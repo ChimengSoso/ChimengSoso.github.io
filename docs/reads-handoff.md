@@ -28,5 +28,8 @@
    - ถ่ายภาพ shelf + หน้าแรกของแต่ละเล่ม ส่งให้เจ้าของ
 4. **ยังค้าง**: ยังไม่ได้เช็ก contrast ในเบราว์เซอร์และไม่ได้เช็กว่าธีมหลุดเมื่อกลับไปหน้า `/divine-lore/` (build ตรวจ contrast ให้แล้ว) · tiny-bridges ตอน 2 ไม่มี diagram เลย (มีแค่ตาราง) · ถ้าใช้ `--window-size=390` กับ Edge headless ภาพมือถือจะถูกตัดขวา ให้ใช้ CDP `Emulation.setDeviceMetricsOverride` แทน (สคริปต์ `mshot.mjs` ใน scratchpad) · ของที่ค้างมาก่อนหน้านี้: diagram ของ quiet-engine ใหญ่ไปนิด (1.37x), คอลัมน์ที่ 375px แคบ (262px)
 
+5. ✅ **ธีมเพิ่ม 8 แบบ (2026-11-28)** ถอดจากสกิล frontend-slides: `paper-ink`, `swiss`, `notebook`, `cobalt`, `zine`, `botanical`, `terminal`, `signal` (รวมเป็น 12) หลักการอยู่ใน `docs/reads-plan.md` ข้อ 8.6 หน้าตัวอย่างทุกธีม `http://localhost:4321/reads/themes/` (เฉพาะในเครื่อง CI ไม่สร้าง) ยังไม่มีเล่มไหนใช้ธีมใหม่ ยังไม่ commit
+   ฟอนต์หัวเรื่องจริงต่อแล้ว: Trirong (`paper-ink`, `signal`), Taviraj (`botanical`), Kanit 800 (`swiss`), Mitr 600 (`zine`) ผ่าน `src/styles/readsFonts.css` ยังไม่ commit
+
 ## ไฟล์หลัก
 `src/data/reads.ts` · `src/lib/readsContent.ts` · `src/layouts/ReadsLayout.astro` · `src/components/EpisodeVideo.astro` · `src/components/Quiz.astro` · `src/pages/reads/**` · `src/content-reads/**` · `src/pages/og/reads/[...slug].png.ts` · `docs/reads-episode-template.astro.txt`

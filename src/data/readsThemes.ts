@@ -12,18 +12,39 @@
 // (ตัวหนังสือหลัก >= 7:1, ตัวรอง/สีเน้นที่เป็นตัวหนังสือ >= 4.5:1) ธีมที่อ่านยากจึง build ไม่ผ่าน
 
 export type ReadScheme = 'light' | 'dark';
-/** ฟอนต์หัวเรื่อง เลือกได้เฉพาะตระกูลที่ self-host ไว้แล้วใน src/styles/fonts.css */
-export type ReadHeadingFont = 'sarabun' | 'chakra' | 'mono';
-/** ลายพื้นหลังทำด้วย CSS gradient ล้วน ไม่มีไฟล์รูป */
-export type ReadTexture = 'none' | 'paper' | 'blueprint' | 'dots';
-/** หน้าตาของ h2: bar = แถบซ้ายตัวพิมพ์ใหญ่แบบ vault, quiet = หัวเรื่องนุ่มมีเส้นสั้นด้านบน, drafting = เลขกำกับแบบแบบแปลน */
-export type ReadH2Style = 'bar' | 'quiet' | 'drafting';
-/** กรอบการ์ดเนื้อหา: plain = การ์ดธรรมดา, sheet = กรอบสองชั้นแบบกระดาษเขียนแบบ */
-export type ReadFrame = 'plain' | 'sheet';
+/**
+ * ฟอนต์หัวเรื่อง เลือกได้เฉพาะตระกูลที่ self-host ไว้แล้ว
+ * sarabun/chakra/mono มาจาก src/styles/fonts.css ส่วน trirong/taviraj/kanit/mitr มาจาก
+ * src/styles/readsFonts.css ซึ่งโหลดเฉพาะน้ำหนักที่พรีเซ็ตใช้ (trirong 600+700, taviraj 600, kanit 800, mitr 600)
+ * ตั้งฟอนต์ใหม่ให้เล่มไหนด้วยน้ำหนักอื่น ต้องเพิ่ม import ในไฟล์นั้นด้วย
+ */
+export type ReadHeadingFont = 'sarabun' | 'chakra' | 'mono' | 'trirong' | 'taviraj' | 'kanit' | 'mitr';
+/**
+ * ลายพื้นหลังทำด้วย CSS gradient ล้วน ไม่มีไฟล์รูป
+ * ruled = เส้นบรรทัดสมุดกับเส้นกั้นหน้าสีแดง, scanlines = เส้นสแกนจอเก่ากับแสงเรือง,
+ * halftone = จุดเม็ดสกรีนถี่ ๆ แบบพิมพ์ริโซ, bloom = ดวงแสงฟุ้งนุ่ม ๆ สามดวงตรงมุม
+ */
+export type ReadTexture = 'none' | 'paper' | 'blueprint' | 'dots' | 'ruled' | 'scanlines' | 'halftone' | 'bloom';
+/**
+ * หน้าตาของ h2: bar = แถบซ้ายตัวพิมพ์ใหญ่แบบ vault, quiet = หัวเรื่องนุ่มมีเส้นสั้นด้านบน,
+ * drafting = เลขกำกับแบบแบบแปลน, rule = หัวเรื่องตามด้วยเส้นบางยาวสุดบรรทัด,
+ * block = เลขกำกับเล็กกับเส้นหนาด้านบนแบบสวิส, prompt = ขึ้นต้นด้วย $ แบบบรรทัดคำสั่ง
+ */
+export type ReadH2Style = 'bar' | 'quiet' | 'drafting' | 'rule' | 'block' | 'prompt';
+/**
+ * กรอบการ์ดเนื้อหา: plain = การ์ดธรรมดา, sheet = กรอบสองชั้นแบบกระดาษเขียนแบบ,
+ * tabs = ป้ายแท็บสีที่ขอบขวากับรูเจาะสมุดที่ขอบซ้าย, rule = มุมฉากมีแถบหนาด้านบน,
+ * offset = แผ่นสีเน้นเหลื่อมอยู่ข้างหลังการ์ดแบบกระดาษซ้อนกระดาษ
+ */
+export type ReadFrame = 'plain' | 'sheet' | 'tabs' | 'rule' | 'offset';
 
 export interface ReadTheme {
   /** ชื่อที่คนอ่าน (โชว์ในคอมเมนต์/เอกสาร) */
   label: string;
+  /** อารมณ์ของธีมหนึ่งบรรทัด ไว้เลือกธีมให้เล่มใหม่ (โชว์ในหน้า /reads/themes/) */
+  mood?: string;
+  /** เล่มแบบไหนที่เข้ากับธีมนี้ */
+  bestFor?: string;
   scheme: ReadScheme;
   /** พื้นหลังของทั้งหน้า (นอกการ์ด) */
   bg: string;
@@ -57,7 +78,7 @@ export interface ReadTheme {
   /** สีของลายพื้นเป็น "r g b" เช่น '120 84 40' */
   textureRgb: string;
   headingFont: ReadHeadingFont;
-  headingWeight: 600 | 700;
+  headingWeight: 600 | 700 | 800;
   /** ขนาด h1 (rem) */
   h1Size: number;
   /** letter-spacing ของ h1 เช่น '-0.4px' */
@@ -70,12 +91,26 @@ export interface ReadTheme {
   shadow: string;
 }
 
-export type ReadThemeName = 'vault' | 'linen' | 'blueprint' | 'ledger';
+export type ReadThemeName =
+  | 'vault'
+  | 'linen'
+  | 'blueprint'
+  | 'ledger'
+  | 'paper-ink'
+  | 'swiss'
+  | 'notebook'
+  | 'cobalt'
+  | 'zine'
+  | 'botanical'
+  | 'terminal'
+  | 'signal';
 
 export const READ_THEMES: Record<ReadThemeName, ReadTheme> = {
   // ห้องนิรภัยเดิม เขียวมรกตบนกรมท่า (เผื่อเล่มที่อยากกลืนกับ /divine-lore/)
   vault: {
     label: 'ห้องนิรภัย',
+    mood: 'ลึกลับ เงียบ เหมือนเปิดตู้เก็บของลับ',
+    bestFor: 'เล่มที่อยากให้กลืนไปกับ /divine-lore/',
     scheme: 'dark',
     bg: '#0d1220',
     surface: '#1c2536',
@@ -107,6 +142,8 @@ export const READ_THEMES: Record<ReadThemeName, ReadTheme> = {
   // กระดาษครีม หมึกน้ำตาลเข้ม เน้นด้วยสีดินเผา อ่านสบายแบบหนังสือเล่ม
   linen: {
     label: 'ลินินกับดินเผา',
+    mood: 'อบอุ่น อ่านสบาย เหมือนหนังสือเล่มกระดาษถนอมสายตา',
+    bestFor: 'หนังสือพัฒนาตัวเอง จิตวิทยา เรื่องเล่าชีวิต',
     scheme: 'light',
     bg: '#eadfcb',
     surface: '#fbf6ec',
@@ -138,6 +175,8 @@ export const READ_THEMES: Record<ReadThemeName, ReadTheme> = {
   // กระดาษเขียนแบบสีน้ำเงิน ตารางจาง ๆ เน้นด้วยเหลืองเตือนภัย
   blueprint: {
     label: 'พิมพ์เขียว',
+    mood: 'วิศวกรรม จริงจังแต่ตื่นเต้น เหมือนกางแบบแปลน',
+    bestFor: 'ออกแบบระบบ วิศวกรรม สถาปัตยกรรม',
     scheme: 'dark',
     bg: '#0b2545',
     surface: '#10325a',
@@ -169,6 +208,8 @@ export const READ_THEMES: Record<ReadThemeName, ReadTheme> = {
   // สมุดบัญชีเทาอมเขียว จุดกริดจาง เน้นด้วยน้ำเงินหมึกปากกา (ยังไม่มีเล่มใช้ ไว้เป็นตัวเลือก)
   ledger: {
     label: 'สมุดบัญชี',
+    mood: 'เป็นระเบียบ เย็น ตัวเลขชัด',
+    bestFor: 'การเงิน บัญชี ข้อมูล สถิติ',
     scheme: 'light',
     bg: '#dfe5e1',
     surface: '#f6f8f6',
@@ -197,6 +238,277 @@ export const READ_THEMES: Record<ReadThemeName, ReadTheme> = {
     radius: 10,
     shadow: '0 18px 40px -26px rgba(20,40,34,0.45)',
   },
+
+  /* ---------- ชุดที่ถอดจากสกิล frontend-slides (MIT, Zara Zhang) ----------
+     เอาแค่จานสี ลายพื้น และจังหวะของหัวเรื่องมาแปลงเป็น token ของเรา ฟอนต์ของต้นฉบับไม่มีอักษรไทย
+     จึงใช้ฟอนต์ไทยที่บุคลิกใกล้กันแทน: Trirong (เซอริฟ, paper-ink กับ signal), Taviraj (เซอริฟหวาน, botanical),
+     Kanit 800 (หนาแน่นแบบสวิส, swiss), Mitr (กลมทำมือ, zine) ธีมที่เหลือใช้น้ำหนัก ขนาด ระยะห่าง และ sans กับ mono
+     หลักการที่สรุปไว้อยู่ใน docs/reads-plan.md ข้อ 8.6 ตัวอย่างทุกธีมดูได้ที่ /reads/themes/ (เฉพาะ build ในเครื่อง) */
+
+  // ต้นแบบ: Paper & Ink กระดาษขาวนวล หมึกถ่าน แดงเลือดนกจุดเดียว เส้นคั่นบางแบบหนังสือวรรณกรรม
+  'paper-ink': {
+    label: 'กระดาษกับหมึก',
+    mood: 'สงบ ลุ่มลึก แบบวรรณกรรมเล่มหนา',
+    bestFor: 'ปรัชญา วรรณกรรม ประวัติศาสตร์ เรียงความยาว',
+    scheme: 'light',
+    bg: '#ebe7dd',
+    surface: '#faf9f7',
+    surface2: '#f2efe8',
+    surface3: '#ffffff',
+    ink: '#1c1b19',
+    strong: '#0d0d0c',
+    muted: '#5c5852',
+    accent: '#c41e3a',
+    accentInk: '#ffffff',
+    accentText: '#ad1a33',
+    emph: '#0d0d0c',
+    line: '#e3ded4',
+    lineStrong: '#b3ab9e',
+    good: '#2f6b34',
+    bad: '#a3361c',
+    note: '#6b5a1e',
+    texture: 'paper',
+    textureRgb: '70 58 44',
+    headingFont: 'trirong',
+    headingWeight: 700,
+    h1Size: 2.2,
+    h1Tracking: '-0.3px',
+    h2Style: 'rule',
+    frame: 'plain',
+    radius: 2,
+    shadow: '0 1px 0 rgba(60,50,40,0.06), 0 30px 60px -36px rgba(40,32,24,0.5)',
+  },
+  // ต้นแบบ: Swiss Modern ขาวล้วน ดำล้วน แดงส้มจุดเดียว ตารางให้เห็น ตัวหัวเรื่องหนักและแน่น
+  swiss: {
+    label: 'สวิส',
+    mood: 'คม แม่น มั่นใจ ดังแต่เป็นระเบียบ',
+    bestFor: 'ออกแบบ ธุรกิจ กลยุทธ์ หนังสือที่มีหลักเป็นข้อ ๆ ชัด',
+    scheme: 'light',
+    bg: '#e8e8e5',
+    surface: '#ffffff',
+    surface2: '#f3f3f1',
+    surface3: '#ffffff',
+    ink: '#111111',
+    strong: '#000000',
+    muted: '#555555',
+    accent: '#ff3300',
+    accentInk: '#000000',
+    accentText: '#c42700',
+    emph: '#000000',
+    line: '#dddddd',
+    lineStrong: '#8a8a8a',
+    good: '#1d6b32',
+    bad: '#b3001b',
+    note: '#1a4fd6',
+    texture: 'blueprint',
+    textureRgb: '0 0 0',
+    headingFont: 'kanit',
+    headingWeight: 800,
+    h1Size: 2.45,
+    h1Tracking: '-1.4px',
+    h2Style: 'block',
+    frame: 'rule',
+    radius: 0,
+    shadow: 'none',
+  },
+  // ต้นแบบ: Notebook Tabs กระดาษสมุดครีมบนโต๊ะ แท็บสีพาสเทลที่ขอบ รูเจาะสันสมุด เส้นบรรทัด
+  notebook: {
+    label: 'สมุดแท็บสี',
+    mood: 'เป็นกันเอง จัดระเบียบดี เหมือนสมุดจดของคนขยัน',
+    bestFor: 'หนังสือสอนวิธีทำ การเรียน การจดโน้ต เล่มที่แบ่งบทชัด',
+    scheme: 'light',
+    bg: '#d8d3c8',
+    surface: '#f8f6f1',
+    surface2: '#efece4',
+    surface3: '#ffffff',
+    ink: '#1a1a1a',
+    strong: '#111111',
+    muted: '#57534b',
+    accent: '#98d4bb',
+    accentInk: '#12372a',
+    accentText: '#2a6e55',
+    emph: '#111111',
+    line: '#e4dfd3',
+    lineStrong: '#b2aa9a',
+    good: '#2a6e3a',
+    bad: '#b0344a',
+    note: '#6a4fb0',
+    texture: 'ruled',
+    textureRgb: '90 130 170',
+    headingFont: 'sarabun',
+    headingWeight: 700,
+    h1Size: 2,
+    h1Tracking: '-0.4px',
+    h2Style: 'quiet',
+    frame: 'tabs',
+    radius: 4,
+    shadow: '0 2px 0 rgba(40,36,28,0.08), 0 26px 50px -30px rgba(30,26,20,0.55)',
+  },
+  // ต้นแบบ: cobalt-grid ครีมกับน้ำเงินโคบอลต์แค่สองสี กระดาษกราฟอยู่หลังทุกอย่าง แบบวารสารพิมพ์ริโซสองสี
+  cobalt: {
+    label: 'โคบอลต์บนกระดาษกราฟ',
+    mood: 'ขยัน ช่างคิด แบบวารสารวิจัยที่พิมพ์สองสี',
+    bestFor: 'เปเปอร์งานวิจัย วิทยาศาสตร์ คณิตศาสตร์ ภาษาโปรแกรม',
+    scheme: 'light',
+    bg: '#e6e0ce',
+    surface: '#f0ebde',
+    surface2: '#e9e3d3',
+    surface3: '#f7f4ec',
+    ink: '#141a52',
+    strong: '#0b1040',
+    muted: '#4a4f7a',
+    accent: '#1f2be0',
+    accentInk: '#ffffff',
+    accentText: '#1f2be0',
+    emph: '#1f2be0',
+    line: '#d9d2bd',
+    lineStrong: '#8f93c4',
+    good: '#1e6b45',
+    bad: '#b3261e',
+    note: '#8a4b00',
+    texture: 'blueprint',
+    textureRgb: '31 43 224',
+    headingFont: 'sarabun',
+    headingWeight: 700,
+    h1Size: 2.1,
+    h1Tracking: '-0.6px',
+    h2Style: 'drafting',
+    frame: 'plain',
+    radius: 0,
+    shadow: '0 24px 48px -32px rgba(20,26,82,0.45)',
+  },
+  // ต้นแบบ: retro-zine กระดาษกากีกับเขียวป่า หมึกดำเป็นโครง เม็ดสกรีนริโซ การ์ดซ้อนแผ่นสีเหลื่อม
+  zine: {
+    label: 'ซีนทำมือ',
+    mood: 'ดิบ สนุก ทำมือ แบบหนังสือทำเองแจกในงาน',
+    bestFor: 'ดนตรี ศิลปะ วัฒนธรรมย่อย หนังสือนอกกระแส',
+    scheme: 'light',
+    bg: '#c8b99a',
+    surface: '#f4efe6',
+    surface2: '#ebe4d6',
+    surface3: '#fffaf2',
+    ink: '#1a1a1a',
+    strong: '#000000',
+    muted: '#474238',
+    accent: '#007a42',
+    accentInk: '#ffffff',
+    accentText: '#006b3a',
+    emph: '#000000',
+    line: '#ddd3c0',
+    lineStrong: '#8e8370',
+    good: '#006b3a',
+    bad: '#b02a1a',
+    note: '#b0174f',
+    texture: 'halftone',
+    textureRgb: '26 26 26',
+    headingFont: 'mitr',
+    headingWeight: 600,
+    h1Size: 2.3,
+    h1Tracking: '0px',
+    h2Style: 'block',
+    frame: 'offset',
+    radius: 2,
+    shadow: 'none',
+  },
+  // ต้นแบบ: Dark Botanical ดำอุ่น ทองแดง ชมพูกลีบดอก ดวงแสงฟุ้งนุ่ม ๆ ที่มุม
+  botanical: {
+    label: 'สวนยามค่ำ',
+    mood: 'หรูหรา ละมุน ซึ้ง แบบนิทรรศการศิลปะตอนกลางคืน',
+    bestFor: 'ศิลปะ ความงาม ชีวประวัติ เรื่องที่อยากให้ประทับใจ',
+    scheme: 'dark',
+    bg: '#0f0f0f',
+    surface: '#191817',
+    surface2: '#141312',
+    surface3: '#201e1c',
+    ink: '#e8e4df',
+    strong: '#faf7f2',
+    muted: '#9a9590',
+    accent: '#d4a574',
+    accentInk: '#1f1408',
+    accentText: '#d4a574',
+    emph: '#e8b4b8',
+    line: '#2b2825',
+    lineStrong: '#4d4741',
+    good: '#9fd4a3',
+    bad: '#f0918a',
+    note: '#c9b896',
+    texture: 'bloom',
+    textureRgb: '212 165 116',
+    headingFont: 'taviraj',
+    headingWeight: 600,
+    h1Size: 2.1,
+    h1Tracking: '0px',
+    h2Style: 'quiet',
+    frame: 'plain',
+    radius: 18,
+    shadow: '0 30px 80px -30px rgba(0,0,0,0.9)',
+  },
+  // ต้นแบบ: Terminal Green พื้นจอแบบ GitHub เขียวเทอร์มินัล ตัวโมโนล้วน เส้นสแกน
+  terminal: {
+    label: 'เทอร์มินัล',
+    mood: 'เนิร์ด ลงมือทำ เหมือนนั่งพิมพ์คำสั่งตอนตีสอง',
+    bestFor: 'เขียนโปรแกรม ความปลอดภัยไซเบอร์ เครื่องมือของนักพัฒนา',
+    scheme: 'dark',
+    bg: '#0d1117',
+    surface: '#161b22',
+    surface2: '#0d1117',
+    surface3: '#21262d',
+    ink: '#c9d1d9',
+    strong: '#f0f6fc',
+    muted: '#8b949e',
+    accent: '#39d353',
+    accentInk: '#04260f',
+    accentText: '#3fdc5a',
+    emph: '#7ee787',
+    line: '#30363d',
+    lineStrong: '#484f58',
+    good: '#56d364',
+    bad: '#ff7b72',
+    note: '#e3b341',
+    texture: 'scanlines',
+    textureRgb: '57 211 83',
+    headingFont: 'mono',
+    headingWeight: 700,
+    h1Size: 1.7,
+    h1Tracking: '0px',
+    h2Style: 'prompt',
+    frame: 'plain',
+    radius: 6,
+    shadow: '0 0 0 1px rgba(57,211,83,0.08), 0 24px 60px -24px rgba(0,0,0,0.85)',
+  },
+  // ต้นแบบ: signal กรมท่าเข้ม ตัวหนังสือสีกระดูก ทองโบราณเป็นสีเน้นสีเดียว สุขุมแบบเอกสารสรุปผู้บริหาร
+  signal: {
+    label: 'กรมท่ากับทอง',
+    mood: 'สุขุม น่าเชื่อถือ หนักแน่นแบบเอกสารสรุปของสถาบัน',
+    bestFor: 'เศรษฐศาสตร์ การเมือง กฎหมาย ภาวะผู้นำ',
+    scheme: 'dark',
+    bg: '#1c2644',
+    surface: '#232f55',
+    surface2: '#1e2849',
+    surface3: '#1a2340',
+    ink: '#e2dcd0',
+    strong: '#f0ece3',
+    muted: '#a6afc2',
+    accent: '#c8a870',
+    accentInk: '#1a2030',
+    accentText: '#d4b884',
+    emph: '#d4b884',
+    line: '#33406b',
+    lineStrong: '#56638c',
+    good: '#9dd6a8',
+    bad: '#f2a093',
+    note: '#a9c1e6',
+    texture: 'none',
+    textureRgb: '0 0 0',
+    headingFont: 'trirong',
+    headingWeight: 600,
+    h1Size: 1.95,
+    h1Tracking: '0px',
+    h2Style: 'rule',
+    frame: 'plain',
+    radius: 4,
+    shadow: '0 26px 60px -28px rgba(6,10,24,0.85)',
+  },
 };
 
 export function resolveReadTheme(t: ReadThemeName | ReadTheme): ReadTheme {
@@ -207,6 +519,10 @@ export const HEADING_FAMILY: Record<ReadHeadingFont, string> = {
   sarabun: '"Sarabun", system-ui, sans-serif',
   chakra: '"Chakra Petch", "Sarabun", sans-serif',
   mono: '"JetBrains Mono", "Sarabun", monospace',
+  trirong: '"Trirong", "Sarabun", serif',
+  taviraj: '"Taviraj", "Sarabun", serif',
+  kanit: '"Kanit", "Sarabun", sans-serif',
+  mitr: '"Mitr", "Sarabun", sans-serif',
 };
 
 /** ลายพื้นเป็น background layers (ไม่รวมสีพื้น) alpha คูณด้วย strength (การ์ดใช้จางกว่าพื้นหน้า) */
@@ -231,6 +547,31 @@ export function readThemeTexture(theme: ReadTheme, strength = 1): string {
       ].join(', ');
     case 'dots':
       return `radial-gradient(${a(0.18)} 1px, transparent 1.4px) 0 0 / 18px 18px`;
+    case 'ruled':
+      // เส้นบรรทัดทุก 28px กับเส้นกั้นหน้ากระดาษสีแดงจาง ๆ ด้านซ้าย (สีแดงตายตัว เพราะสมุดทุกเล่มเป็นแบบนี้)
+      return [
+        `linear-gradient(90deg, transparent 0 46px, rgb(200 70 80 / ${(0.22 * strength).toFixed(3)}) 46px 47px, transparent 47px)`,
+        `repeating-linear-gradient(180deg, transparent 0 27px, ${a(0.2)} 27px 28px)`,
+      ].join(', ');
+    case 'scanlines':
+      // เส้นสแกนถี่ทุก 3px กับแสงเรืองจากขอบบน แบบจอ CRT
+      return [
+        `repeating-linear-gradient(0deg, ${a(0.045)} 0 1px, transparent 1px 3px)`,
+        `radial-gradient(ellipse 120% 60% at 50% 0, ${a(0.1)}, transparent 70%)`,
+      ].join(', ');
+    case 'halftone':
+      // เม็ดสกรีนสองชั้นคนละจังหวะ อ่านเป็นเนื้อกระดาษพิมพ์ริโซ ไม่ใช่ลายจุดเรียบ ๆ
+      return [
+        `radial-gradient(${a(0.13)} 0.7px, transparent 1.2px) 0 0 / 4px 4px`,
+        `radial-gradient(${a(0.07)} 1px, transparent 1.7px) 1px 2px / 7px 9px`,
+      ].join(', ');
+    case 'bloom':
+      // ดวงแสงฟุ้งสามดวง ขนาดเป็น px ตายตัว หน้ายาวแค่ไหนดวงก็ไม่ยืดตาม
+      return [
+        `radial-gradient(circle 420px at 6% 140px, ${a(0.16)}, transparent)`,
+        `radial-gradient(circle 360px at 96% 520px, ${a(0.1)}, transparent)`,
+        `radial-gradient(circle 300px at 70% 40px, rgb(232 180 184 / ${(0.08 * strength).toFixed(3)}), transparent)`,
+      ].join(', ');
     case 'none':
       return 'none';
   }
