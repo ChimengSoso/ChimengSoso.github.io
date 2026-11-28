@@ -1,0 +1,304 @@
+// หมวดอ่านหนังสือ /reads/: เข้าได้ทางเดียวคือประตูในหน้า /divine-lore/ (แบบเดียวกับ /cp/)
+// ไม่อยู่ใน sitemap และทุกหน้าเป็น noindex ผ่าน DivineLoreLayout
+//
+// โครงไฟล์ (ดู docs/reads-plan.md):
+//   - ข้อมูลเล่มกับตอนทั้งหมดอยู่ที่ไฟล์นี้ไฟล์เดียว
+//   - เนื้อหาของตอนอยู่ที่ src/content-reads/<เล่ม>/<ตอน>.astro (ไม่มี layout ไม่มีหัวเรื่อง)
+//   - หน้าเว็บสร้างจาก route แบบไดนามิกสองไฟล์เท่านั้น
+//       src/pages/reads/[book]/index.astro      สารบัญของเล่ม
+//       src/pages/reads/[book]/[episode].astro  หน้าตอน (ห่อเนื้อหาด้วย ReadsLayout ให้เอง)
+//     getStaticPaths ของสองไฟล์นี้อ่านจาก visibleReadBooks / visibleReadEpisodes
+//     จึงเป็นจุดเดียวที่ตัดสินว่าหน้าไหนถูกสร้าง ไม่ต้องมีไฟล์หน้าแยกต่อเล่มหรือต่อตอน
+
+import { assertReadTheme, resolveReadTheme, type ReadTheme, type ReadThemeName } from './readsThemes';
+
+export type ReadKind = 'book' | 'paper' | 'slides';
+export type ReadLicense = 'open' | 'copyrighted';
+
+export interface ReadBook {
+  /** kebab-case = slug ของเล่ม (/reads/<id>/) */
+  id: string;
+  kind: ReadKind;
+  /** กำหนดกติกาการเขียน (docs/reads-plan.md ข้อ 6) */
+  license: ReadLicense;
+  /** ชื่อไทยของเรา */
+  title: string;
+  /** ชื่อต้นฉบับ */
+  originalTitle: string;
+  author: string;
+  year?: number;
+  desc: string;
+  /**
+   * โทนของเล่ม: ชื่อพรีเซ็ตใน src/data/readsThemes.ts หรือออบเจกต์ ReadTheme ทั้งก้อน
+   * ทุกเล่มต้องมี เพราะเจ้าของจำเล่มจากหน้าตา ชั้นหนังสือก็ใช้สีนี้ทำปกด้วย
+   */
+  theme: ReadThemeName | ReadTheme;
+  /** เล่มตัวอย่างไว้ทดสอบโครง ไม่ขึ้นเว็บจริง (ถูกตัดทิ้งตอน build บน CI) */
+  demo?: boolean;
+}
+
+export interface ReadVideo {
+  /** path เทียบกับ public/ เช่น 'reads-video/<เล่ม>/<ตอน>-1.mp4' (gitignore ไว้ ห้าม commit) */
+  local?: string;
+  /** YouTube แบบ Unlisted ต้องมีทุกคลิปก่อน build ขึ้น master */
+  youtubeId?: string;
+  /** ชื่อคลิป ถ้าตอนนั้นมีหลายคลิป */
+  title?: string;
+}
+
+export interface ReadEpisode {
+  bookId: string;
+  /** path แบบไดเรกทอรีเทียบกับ /reads/<เล่ม>/ เช่น 'chapter-3/' */
+  href: string;
+  /** บทในต้นฉบับที่ตอนนี้ครอบคลุม เช่น [3] หรือ [4, 5] */
+  chapters: number[];
+  title: string;
+  desc: string;
+  videos: ReadVideo[];
+  dateISO?: string;
+  readingMinutes?: number;
+  /** ใส่สารบัญทั้งเล่มไว้ตั้งแต่แรก ตอนที่ยังไม่เขียนเป็น soon */
+  soon?: boolean;
+  /** อ่านได้เฉพาะในเครื่อง ไม่ขึ้นเว็บตอน build บน CI */
+  draft?: boolean;
+}
+
+/** props ที่ route หน้าตอนส่งให้ไฟล์เนื้อหาใน src/content-reads/ ทุกไฟล์ */
+export interface ReadsContentProps {
+  book: ReadBook;
+  episode: ReadEpisode;
+}
+
+/**
+ * build บน GitHub Actions คือ build ที่จะขึ้นเว็บจริง
+ * ที่นั่นเล่ม demo กับตอน draft หายไปทั้งหมด และทุกคลิปต้องมี youtubeId
+ * ในเครื่อง (ทั้ง dev และ npm run build) ไม่ตัดอะไรทิ้ง คลิปที่ไม่มี youtubeId ใช้ไฟล์ local
+ */
+export const IS_CI = process.env.GITHUB_ACTIONS === 'true';
+
+const DEMO_DESC_PREFIX = 'เล่มสมมติไว้ทดสอบโครงหมวดอ่านหนังสือ ไม่ใช่หนังสือจริง';
+
+export const readBooks: ReadBook[] = [
+  {
+    id: 'quiet-engine',
+    kind: 'book',
+    license: 'copyrighted',
+    demo: true,
+    theme: 'linen',
+    title: 'เครื่องยนต์เงียบ: นิสัยขับชีวิตเราอย่างไร',
+    originalTitle: 'The Quiet Engine: How Habits Drive Your Day',
+    author: 'Mara Ellison',
+    year: 2021,
+    desc: `${DEMO_DESC_PREFIX} ใช้ดูว่าเล่มยาวสิบแปดตอนที่เพิ่งเขียนไปตอนเดียวหน้าตาเป็นยังไงบนชั้นหนังสือ`,
+  },
+  {
+    id: 'tiny-bridges',
+    kind: 'book',
+    license: 'copyrighted',
+    demo: true,
+    theme: 'blueprint',
+    title: 'สะพานเล็ก ๆ: ออกแบบระบบที่คนใช้จริง',
+    originalTitle: 'Tiny Bridges: Designing Systems People Actually Use',
+    author: 'Dev Okafor',
+    year: 2023,
+    desc: `${DEMO_DESC_PREFIX} ใช้ทดสอบตอนที่มีวิดีโอสองคลิป และลิงก์ก่อนหน้ากับถัดไปภายในเล่ม`,
+  },
+];
+
+const QUIET_ENGINE_CHAPTERS: [string, string][] = [
+  ['ทำไมวันของเราถึงเดินเองได้', 'ครึ่งหนึ่งของสิ่งที่เราทำในหนึ่งวันไม่ได้ผ่านการตัดสินใจเลย บทนี้ชวนดูว่าเครื่องยนต์ที่เงียบที่สุดในหัวทำงานยังไง'],
+  ['สัญญาณ กิจวัตร รางวัล', 'วงจรสามจังหวะที่อยู่เบื้องหลังนิสัยทุกอย่าง ตั้งแต่แปรงฟันไปจนถึงเปิดมือถือตอนตื่น'],
+  ['สมองชอบทางลัด', 'ทำไมสมองถึงยอมแลกความยืดหยุ่นกับพลังงานที่ประหยัดได้ และราคาที่เราจ่ายคืออะไร'],
+  ['นิสัยเล็กที่สุดที่ยังนับ', 'เริ่มให้เล็กจนไม่มีข้ออ้าง แล้วดูว่ามันโตเองได้ยังไง'],
+  ['สภาพแวดล้อมคือคนออกแบบตัวจริง', 'วางของให้ถูกที่ช่วยได้มากกว่ากำลังใจทั้งสัปดาห์'],
+  ['ตัวตนกับนิสัย', 'เปลี่ยนคำถามจากอยากได้อะไร เป็นอยากเป็นคนแบบไหน'],
+  ['แรงเสียดทาน', 'เพิ่มขั้นตอนให้นิสัยที่อยากเลิก ลดขั้นตอนให้นิสัยที่อยากได้'],
+  ['ความอยากไม่ได้มาจากรางวัล', 'สิ่งที่ดึงเราให้ทำซ้ำคือความคาดหวัง ไม่ใช่ตัวรางวัลเอง'],
+  ['เมื่อวงจรพัง', 'วันที่หลุดไม่ได้แปลว่าเริ่มใหม่ทั้งหมด แต่หลุดสองวันติดเริ่มเป็นนิสัยใหม่'],
+  ['นิสัยที่ซ้อนกัน', 'ผูกนิสัยใหม่ไว้กับนิสัยเก่าที่ทำอยู่แล้วทุกวัน'],
+  ['วัดผลแบบไม่ทำร้ายตัวเอง', 'การจดบันทึกที่ช่วย กับการจดบันทึกที่กลายเป็นภาระ'],
+  ['คนรอบตัว', 'นิสัยติดต่อกันได้ผ่านกลุ่มที่เราอยู่ด้วยทุกวัน'],
+  ['ที่ราบสูงของความพยายาม', 'ช่วงที่ทำทุกวันแต่ไม่เห็นผล และเหตุผลที่มันเป็นเรื่องปกติ'],
+  ['นิสัยในที่ทำงาน', 'ประชุม อีเมล และงานลึก วงจรเดียวกันในอีกฉาก'],
+  ['เลิกนิสัยที่ไม่อยากได้', 'แทนที่ง่ายกว่าลบทิ้ง และทำไมการห้ามตัวเองเฉย ๆ ถึงไม่ค่อยได้ผล'],
+  ['ความเบื่อ', 'ศัตรูตัวจริงของนิสัยดีคือความจำเจ ไม่ใช่ความยาก'],
+  ['ทบทวนเครื่องยนต์ของเรา', 'ตรวจสภาพนิสัยทั้งหมดปีละครั้ง เหมือนพารถไปเช็กระยะ'],
+  ['ชีวิตที่ขับเอง', 'เมื่อเครื่องยนต์เงียบทำงานให้เรา แทนที่จะพาเราไปที่ที่ไม่ได้เลือก'],
+];
+
+const TINY_BRIDGES_CHAPTERS: [string, string][] = [
+  ['สะพานที่ไม่มีใครข้าม', 'ระบบที่ออกแบบสวยแต่ไม่มีใครใช้ เริ่มพังตั้งแต่วันที่ไม่ได้ถามว่าคนจะเดินผ่านทางไหน'],
+  ['ระบบที่เงียบ ทำให้คนกดซ้ำ', 'ปุ่มลิฟต์ แอปโอนเงิน บัตรคิว ระบบที่ไม่บอกว่าเกิดอะไรขึ้นทำให้คนกดซ้ำ และสามคำถามที่ฟีดแบ็กที่ดีต้องตอบ'],
+  ['ความซับซ้อนที่ซ่อนได้', 'ความซับซ้อนไม่หายไปไหน แต่เลือกได้ว่าใครเป็นคนแบก'],
+  ['เมื่อผู้ใช้ทำผิด', 'ออกแบบให้ความผิดพลาดย้อนกลับได้ แทนการโทษคนกด'],
+  ['สะพานที่ซ่อมได้', 'ระบบที่อยู่ได้นานคือระบบที่คนรุ่นถัดไปกล้าแก้'],
+];
+
+function chapterEpisodes(bookId: string, rows: [string, string][]): ReadEpisode[] {
+  return rows.map(([title, desc], i) => ({
+    bookId,
+    href: `chapter-${i + 1}/`,
+    chapters: [i + 1],
+    title,
+    desc,
+    videos: [],
+    soon: true,
+  }));
+}
+
+/** ทับค่าของตอนที่เขียนแล้วลงบนสารบัญที่สร้างไว้ */
+function written(list: ReadEpisode[], href: string, patch: Partial<ReadEpisode>): void {
+  const i = list.findIndex((e) => e.href === href);
+  if (i === -1) throw new Error(`reads.ts: ไม่มีตอน "${href}" ให้เติมข้อมูล`);
+  list[i] = { ...list[i], soon: false, ...patch };
+}
+
+const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
+written(quietEngine, 'chapter-1/', {
+  dateISO: '2026-11-28',
+  readingMinutes: 3,
+  videos: [{ local: 'reads-video/quiet-engine/chapter-1-1.mp4' }],
+});
+
+const tinyBridges = chapterEpisodes('tiny-bridges', TINY_BRIDGES_CHAPTERS);
+written(tinyBridges, 'chapter-1/', {
+  dateISO: '2026-11-28',
+  readingMinutes: 4,
+  videos: [{ local: 'reads-video/tiny-bridges/chapter-1-1.mp4' }],
+});
+written(tinyBridges, 'chapter-2/', {
+  dateISO: '2026-11-28',
+  readingMinutes: 4,
+  videos: [
+    { local: 'reads-video/tiny-bridges/chapter-2-1.mp4', title: 'ภาพรวม' },
+    { local: 'reads-video/tiny-bridges/chapter-2-2.mp4', title: 'ตัวอย่างจริง' },
+  ],
+});
+
+/** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
+export const readEpisodes: ReadEpisode[] = [...quietEngine, ...tinyBridges];
+
+/**
+ * ด่านตรวจที่รันตอน import (ทุกหน้าใน /reads/ import ไฟล์นี้ จึงทำงานทุกครั้งที่ build)
+ * ตรวจข้อมูลดิบทั้งหมด ไม่ขึ้นกับว่าอยู่ใน CI หรือไม่ ของที่ผิดจึงล้มตั้งแต่ในเครื่อง
+ */
+function assertReadsData(): void {
+  const KEBAB = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+  const bookIds = new Set<string>();
+  for (const b of readBooks) {
+    const at = `reads.ts: เล่ม "${b.title || b.id}"`;
+    if (!KEBAB.test(b.id)) throw new Error(`${at}: id "${b.id}" ต้องเป็นตัวพิมพ์เล็กคั่นด้วยขีด เช่น "quiet-engine"`);
+    if (bookIds.has(b.id)) throw new Error(`${at}: id "${b.id}" ซ้ำกับเล่มอื่น`);
+    bookIds.add(b.id);
+    if (!b.title.trim()) throw new Error(`${at}: title ว่าง`);
+    if (!b.originalTitle.trim()) throw new Error(`${at}: originalTitle ว่าง`);
+    if (!b.author.trim()) throw new Error(`${at}: author ว่าง`);
+    if (!b.desc.trim()) throw new Error(`${at}: desc ว่าง`);
+    assertReadTheme(resolveReadTheme(b.theme), `${at}: theme`);
+  }
+
+  const seen = new Set<string>();
+  for (const e of readEpisodes) {
+    const at = `reads.ts: ตอน "${e.title || e.href}" ของเล่ม "${e.bookId}"`;
+    if (!bookIds.has(e.bookId))
+      throw new Error(`${at}: bookId "${e.bookId}" ไม่มีใน readBooks (มีอยู่: ${[...bookIds].join(', ')})`);
+    if (!/^[a-z0-9]+(-[a-z0-9]+)*\/$/.test(e.href))
+      throw new Error(`${at}: href "${e.href}" ต้องเป็นตัวพิมพ์เล็กคั่นด้วยขีด และลงท้ายด้วย / เช่น "chapter-3/"`);
+    const key = `${e.bookId}/${e.href}`;
+    if (seen.has(key)) throw new Error(`${at}: href "${e.href}" ซ้ำกับตอนอื่นในเล่มเดียวกัน`);
+    seen.add(key);
+    if (!e.title.trim()) throw new Error(`${at}: title ว่าง`);
+    if (!e.desc.trim()) throw new Error(`${at}: desc ว่าง`);
+    if (e.chapters.length === 0) throw new Error(`${at}: chapters ต้องมีอย่างน้อยหนึ่งบท`);
+
+    if (e.soon) continue; // ตอนที่ยังไม่เขียน ยังไม่ต้องมีวันที่ เวลาอ่าน หรือวิดีโอ
+
+    if (!e.dateISO || !/^\d{4}-\d{2}-\d{2}$/.test(e.dateISO) || Number.isNaN(Date.parse(e.dateISO)))
+      throw new Error(`${at}: dateISO "${e.dateISO ?? ''}" ต้องเป็นวันที่จริงในรูป YYYY-MM-DD`);
+    if (e.readingMinutes === undefined || !Number.isInteger(e.readingMinutes) || e.readingMinutes <= 0)
+      throw new Error(`${at}: readingMinutes ต้องเป็นจำนวนเต็มบวก`);
+    if (e.videos.length === 0) throw new Error(`${at}: ตอนที่เขียนแล้วต้องมีวิดีโออย่างน้อยหนึ่งคลิป`);
+    e.videos.forEach((v, i) => {
+      if (!v.local && !v.youtubeId)
+        throw new Error(`${at}: วิดีโอคลิปที่ ${i + 1} ต้องมี local หรือ youtubeId อย่างน้อยหนึ่งอย่าง`);
+    });
+  }
+}
+assertReadsData();
+
+/** เล่มที่จะถูกสร้างเป็นหน้าเว็บใน build นี้ (CI ตัดเล่ม demo ทิ้ง) */
+export const visibleReadBooks: ReadBook[] = readBooks.filter((b) => !(IS_CI && b.demo));
+const visibleBookIds = new Set(visibleReadBooks.map((b) => b.id));
+
+/** ทุกตอนของเล่มที่มองเห็น รวมตอน soon (ใช้ทำสารบัญ) แต่ตัดตอน draft ทิ้งใน CI */
+const listedEpisodes: ReadEpisode[] = readEpisodes.filter(
+  (e) => visibleBookIds.has(e.bookId) && !(IS_CI && e.draft),
+);
+
+/** ตอนที่มีหน้าเว็บจริงใน build นี้ */
+export const visibleReadEpisodes: ReadEpisode[] = listedEpisodes.filter((e) => !e.soon);
+
+// ด่านขึ้นเว็บ: ทุกตอนที่จะขึ้นเว็บจริงต้องมีคลิปบน YouTube แล้ว (ไฟล์ local ไม่ได้ commit)
+if (IS_CI) {
+  for (const e of visibleReadEpisodes) {
+    e.videos.forEach((v, i) => {
+      if (!v.youtubeId)
+        throw new Error(
+          `reads.ts: ตอน "${e.title}" (/reads/${e.bookId}/${e.href}) วิดีโอคลิปที่ ${i + 1} ยังไม่มี youtubeId ` +
+            'build ขึ้นเว็บจริงไม่ได้ เพราะไฟล์ใน public/reads-video/ ไม่ได้ขึ้น repo ' +
+            'ให้อัป YouTube แบบ Unlisted แล้วเติม youtubeId หรือใส่ draft: true ไว้ก่อน',
+        );
+    });
+  }
+}
+
+/** ธีมที่ใช้จริงของเล่ม (แปลงชื่อพรีเซ็ตเป็นออบเจกต์) */
+export function readBookTheme(book: ReadBook): ReadTheme {
+  return resolveReadTheme(book.theme);
+}
+
+export function getReadBook(id: string): ReadBook | undefined {
+  return visibleReadBooks.find((b) => b.id === id);
+}
+
+export function getReadEpisode(bookId: string, href: string): ReadEpisode | undefined {
+  return visibleReadEpisodes.find((e) => e.bookId === bookId && e.href === href);
+}
+
+/** สารบัญเต็มของเล่ม รวมตอน soon ตามลำดับในอาเรย์ */
+export function readEpisodesOfBook(bookId: string): ReadEpisode[] {
+  return listedEpisodes.filter((e) => e.bookId === bookId);
+}
+
+/** เฉพาะตอนที่มีหน้าแล้ว ของเล่มนี้ */
+export function publishedReadEpisodesOfBook(bookId: string): ReadEpisode[] {
+  return visibleReadEpisodes.filter((e) => e.bookId === bookId);
+}
+
+/** ก่อนหน้า/ถัดไป ภายในเล่มเดียวกัน (ข้ามตอน soon และตอน draft ที่ถูกตัดใน CI) */
+export function getAdjacentReadEpisodes(bookId: string, href: string): {
+  prev?: ReadEpisode;
+  next?: ReadEpisode;
+} {
+  const list = publishedReadEpisodesOfBook(bookId);
+  const i = list.findIndex((e) => e.href === href);
+  if (i === -1) return {};
+  return { prev: list[i - 1], next: list[i + 1] };
+}
+
+/** ลำดับของตอนในเล่ม (นับจาก 1) กับจำนวนตอนทั้งเล่มรวม soon */
+export function readEpisodePosition(bookId: string, href: string): { n: number; total: number } {
+  const list = readEpisodesOfBook(bookId);
+  return { n: list.findIndex((e) => e.href === href) + 1, total: list.length };
+}
+
+export const READ_KIND_LABEL: Record<ReadKind, string> = {
+  book: 'หนังสือ',
+  paper: 'เปเปอร์',
+  slides: 'สไลด์',
+};
+
+/** slug ของไฟล์เนื้อหา: 'quiet-engine/chapter-1' */
+export function readEpisodeSlug(e: ReadEpisode): string {
+  return `${e.bookId}/${e.href.replace(/\/$/, '')}`;
+}
