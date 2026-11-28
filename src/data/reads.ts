@@ -63,6 +63,25 @@ export interface ReadEpisode {
   draft?: boolean;
 }
 
+/**
+ * ศัพท์หนึ่งคำที่แตะแล้วกางคำอธิบาย (คอมโพเนนต์ ReadsTerm)
+ * ตอนนี้แต่ละไฟล์ตอนเก็บเป็นออบเจกต์ TERMS ก้อนเดียวใน frontmatter โดยมี key ตายตัวต่อคำ
+ * วันหน้าจะย้ายไปไฟล์ข้อมูลต่อเล่มเพื่อทำอภิธานศัพท์ทั้งเล่ม key จึงห้ามเปลี่ยนเล่น ๆ
+ * ทุกช่องเป็นสตริง HTML แบบ inline (ใช้ <i> กับคำอังกฤษได้ ห้ามใส่ block อย่าง <p>)
+ */
+export interface ReadTerm {
+  /** คำตามต้นฉบับ เช่น 'Deploy' เป็นหัวกล่อง */
+  term: string;
+  /** คำอ่านภาษาไทย เช่น 'ดีพลอย' */
+  say: string;
+  /** ความหมายสั้น ๆ */
+  meaning: string;
+  /** รากศัพท์หรือที่มาของคำ (ถ้าเล่าได้) */
+  root?: string;
+  /** ข้อมูลเสริมที่ไม่ใช่รากศัพท์ เช่นตัวย่อ หรือบทที่เล่มลงลึก */
+  note?: string;
+}
+
 /** props ที่ route หน้าตอนส่งให้ไฟล์เนื้อหาใน src/content-reads/ ทุกไฟล์ */
 export interface ReadsContentProps {
   book: ReadBook;
@@ -79,6 +98,17 @@ export const IS_CI = process.env.GITHUB_ACTIONS === 'true';
 const DEMO_DESC_PREFIX = 'เล่มสมมติไว้ทดสอบโครงหมวดอ่านหนังสือ ไม่ใช่หนังสือจริง';
 
 export const readBooks: ReadBook[] = [
+  {
+    id: 'bootstrapping-microservices',
+    kind: 'book',
+    license: 'copyrighted',
+    theme: 'terminal',
+    title: 'ปั้นไมโครเซอร์วิสตั้งแต่ศูนย์',
+    originalTitle: 'Bootstrapping Microservices, Second Edition (Manning)',
+    author: 'Ashley Davis',
+    year: 2024,
+    desc: 'อ่านคู่กับเล่มของ Ashley Davis ทีละบท ตั้งแต่เขียนเซอร์วิสตัวแรกด้วย Node.js ไปจนถึงขึ้น Kubernetes บนคลาวด์แบบ deploy อัตโนมัติ ผ่านแอปดูวิดีโอชื่อ FlixTube',
+  },
   {
     id: 'quiet-engine',
     kind: 'book',
@@ -103,6 +133,21 @@ export const readBooks: ReadBook[] = [
     year: 2023,
     desc: `${DEMO_DESC_PREFIX} ใช้ทดสอบตอนที่มีวิดีโอสองคลิป และลิงก์ก่อนหน้ากับถัดไปภายในเล่ม`,
   },
+];
+
+const BOOTSTRAPPING_MICROSERVICES_CHAPTERS: [string, string][] = [
+  ['ทำไมต้องไมโครเซอร์วิส', 'ไมโครเซอร์วิสคืออะไร มอนอลิธพังตรงไหน แลกกับอะไรบ้าง และแอป FlixTube ที่จะสร้างกันทั้งเล่มหน้าตาเป็นยังไง'],
+  ['ไมโครเซอร์วิสตัวแรก', 'ตั้งเครื่องให้พร้อม แล้วเขียนเซิร์ฟเวอร์ HTTP ด้วย Node.js กับ Express ที่สตรีมวิดีโอได้จริง'],
+  ['ห่อแล้วส่ง: Docker', 'คอนเทนเนอร์กับอิมเมจต่างกันยังไง เขียน Dockerfile แล้วส่งอิมเมจขึ้น registry ส่วนตัว'],
+  ['จัดการข้อมูล', 'รันหลายเซอร์วิสพร้อมกันด้วย Docker Compose เก็บไฟล์วิดีโอบนคลาวด์ และเพิ่มฐานข้อมูล MongoDB'],
+  ['ให้เซอร์วิสคุยกัน', 'ส่งข้อความตรงด้วย HTTP กับส่งอ้อมผ่านคิวของ RabbitMQ ต่างกันตรงไหน ใช้แบบไหนเมื่อไร'],
+  ['ทางไปโปรดักชัน', 'รู้จัก Kubernetes ลองบนเครื่องตัวเองก่อน แล้วค่อยขึ้นคลัสเตอร์จริงบน Azure'],
+  ['โครงสร้างพื้นฐานเป็นโค้ด', 'สร้าง registry กับคลัสเตอร์ด้วย Terraform แทนการคลิกในหน้าเว็บ'],
+  ['deploy อัตโนมัติ', 'ใช้ GitHub Actions รันเทสต์และส่งเซอร์วิสขึ้นคลัสเตอร์ทุกครั้งที่ push โค้ด'],
+  ['เทสต์อัตโนมัติ', 'unit test กับ Jest, integration test กับฐานข้อมูลจริง และ end-to-end test กับ Playwright'],
+  ['ส่ง FlixTube ขึ้นเว็บ', 'ประกอบทุกชิ้นเป็นแอปเต็ม เจาะดู gateway การสตรีมและการอัปโหลด แล้ว deploy ทั้งระบบ'],
+  ['ไมโครเซอร์วิสที่แข็งแรง', 'log การเฝ้าดู health check การดีบัก และวิธีให้ระบบรอดเมื่อบางส่วนพัง'],
+  ['เส้นทางสู่การขยาย', 'ขยายทั้งทีมและระบบ deploy แบบไม่ล่ม ความปลอดภัยพื้นฐาน และการแยกมอนอลิธเดิมออกเป็นเซอร์วิส'],
 ];
 
 const QUIET_ENGINE_CHAPTERS: [string, string][] = [
@@ -146,12 +191,53 @@ function chapterEpisodes(bookId: string, rows: [string, string][]): ReadEpisode[
   }));
 }
 
+/**
+ * แตกบทเดียวของต้นฉบับเป็นหลายตอน: แทน 'chapter-N/' ด้วย 'chapter-N-1/', 'chapter-N-2/', ...
+ * ทุกตอนย่อยยังชี้ chapters: [N] และเริ่มเป็น soon จนกว่าจะเรียก written()
+ * บทที่ยังไม่แตกคง href 'chapter-N/' ไว้ พอแตกเมื่อไรก็ใช้ชื่อแบบนี้ ลำดับในสารบัญจึงไม่เพี้ยน
+ */
+function splitChapter(list: ReadEpisode[], chapter: number, parts: [string, string][]): void {
+  const href = `chapter-${chapter}/`;
+  const i = list.findIndex((e) => e.href === href);
+  if (i === -1) throw new Error(`reads.ts: ไม่มีตอน "${href}" ให้แตก`);
+  const base = list[i];
+  list.splice(
+    i,
+    1,
+    ...parts.map(([title, desc], k) => ({ ...base, href: `chapter-${chapter}-${k + 1}/`, title, desc })),
+  );
+}
+
 /** ทับค่าของตอนที่เขียนแล้วลงบนสารบัญที่สร้างไว้ */
 function written(list: ReadEpisode[], href: string, patch: Partial<ReadEpisode>): void {
   const i = list.findIndex((e) => e.href === href);
   if (i === -1) throw new Error(`reads.ts: ไม่มีตอน "${href}" ให้เติมข้อมูล`);
   list[i] = { ...list[i], soon: false, ...patch };
 }
+
+const bootstrappingMicroservices = chapterEpisodes('bootstrapping-microservices', BOOTSTRAPPING_MICROSERVICES_CHAPTERS);
+// บทที่ 1 ยาวราว 17 นาที จึงแตกเป็นสองตอนที่หัวข้อ 1.9 (ไฟล์ chapter-1-1.astro, chapter-1-2.astro)
+splitChapter(bootstrappingMicroservices, 1, [
+  [
+    'ทำไมต้องไมโครเซอร์วิส: คืออะไร ได้อะไร',
+    'ไมโครเซอร์วิสคืออะไร ทำไมมอนอลิธที่โตแล้วถึงทำให้ทีมกลัวการ deploy และแยกเป็นชิ้นเล็กแล้วได้อะไรกลับมา',
+  ],
+  [
+    'ทำไมต้องไมโครเซอร์วิส: ราคา เครื่องมือ และ FlixTube',
+    'ไมโครเซอร์วิสต้องแลกกับอะไร เครื่องมือห้าตัวของเล่ม หลักการแบ่งเซอร์วิสให้ขนาดพอดี และแอป FlixTube ที่จะสร้างกันทั้งเล่ม',
+  ],
+]);
+// ทั้งสองตอนยังเป็นร่าง: อ่านได้ในเครื่อง ยังไม่มีวิดีโอ CI จึงตัดทิ้ง
+written(bootstrappingMicroservices, 'chapter-1-1/', {
+  draft: true,
+  dateISO: '2026-11-28',
+  readingMinutes: 10,
+});
+written(bootstrappingMicroservices, 'chapter-1-2/', {
+  draft: true,
+  dateISO: '2026-11-28',
+  readingMinutes: 7,
+});
 
 const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
 written(quietEngine, 'chapter-1/', {
@@ -176,7 +262,7 @@ written(tinyBridges, 'chapter-2/', {
 });
 
 /** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
-export const readEpisodes: ReadEpisode[] = [...quietEngine, ...tinyBridges];
+export const readEpisodes: ReadEpisode[] = [...bootstrappingMicroservices, ...quietEngine, ...tinyBridges];
 
 /**
  * ด่านตรวจที่รันตอน import (ทุกหน้าใน /reads/ import ไฟล์นี้ จึงทำงานทุกครั้งที่ build)
@@ -217,7 +303,9 @@ function assertReadsData(): void {
       throw new Error(`${at}: dateISO "${e.dateISO ?? ''}" ต้องเป็นวันที่จริงในรูป YYYY-MM-DD`);
     if (e.readingMinutes === undefined || !Number.isInteger(e.readingMinutes) || e.readingMinutes <= 0)
       throw new Error(`${at}: readingMinutes ต้องเป็นจำนวนเต็มบวก`);
-    if (e.videos.length === 0) throw new Error(`${at}: ตอนที่เขียนแล้วต้องมีวิดีโออย่างน้อยหนึ่งคลิป`);
+    // ตอน draft ยังไม่มีวิดีโอได้ (ReadsLayout ไม่วางตัวเล่นเมื่อ videos ว่าง) ตอนที่จะขึ้นเว็บต้องมีอย่างน้อยหนึ่งคลิป
+    if (e.videos.length === 0 && !e.draft)
+      throw new Error(`${at}: ตอนที่เขียนแล้วต้องมีวิดีโออย่างน้อยหนึ่งคลิป (หรือใส่ draft: true ไว้ก่อน)`);
     e.videos.forEach((v, i) => {
       if (!v.local && !v.youtubeId)
         throw new Error(`${at}: วิดีโอคลิปที่ ${i + 1} ต้องมี local หรือ youtubeId อย่างน้อยหนึ่งอย่าง`);
