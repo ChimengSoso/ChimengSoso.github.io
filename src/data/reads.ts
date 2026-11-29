@@ -136,7 +136,7 @@ export const readBooks: ReadBook[] = [
 ];
 
 const BOOTSTRAPPING_MICROSERVICES_CHAPTERS: [string, string][] = [
-  ['ทำไมต้องไมโครเซอร์วิส', 'ไมโครเซอร์วิสคืออะไร มอนอลิธพังตรงไหน แลกกับอะไรบ้าง และแอป FlixTube ที่จะสร้างกันทั้งเล่มหน้าตาเป็นยังไง'],
+  ['ทำไมต้องไมโครเซอร์วิส', 'ไมโครเซอร์วิสคืออะไร โมโนลิธพังตรงไหน แลกกับอะไรบ้าง และแอป FlixTube ที่จะสร้างกันทั้งเล่มหน้าตาเป็นยังไง'],
   ['ไมโครเซอร์วิสตัวแรก', 'ตั้งเครื่องให้พร้อม แล้วเขียนเซิร์ฟเวอร์ HTTP ด้วย Node.js กับ Express ที่สตรีมวิดีโอได้จริง'],
   ['ห่อแล้วส่ง: Docker', 'คอนเทนเนอร์กับอิมเมจต่างกันยังไง เขียน Dockerfile แล้วส่งอิมเมจขึ้น registry ส่วนตัว'],
   ['จัดการข้อมูล', 'รันหลายเซอร์วิสพร้อมกันด้วย Docker Compose เก็บไฟล์วิดีโอบนคลาวด์ และเพิ่มฐานข้อมูล MongoDB'],
@@ -147,7 +147,7 @@ const BOOTSTRAPPING_MICROSERVICES_CHAPTERS: [string, string][] = [
   ['เทสต์อัตโนมัติ', 'unit test กับ Jest, integration test กับฐานข้อมูลจริง และ end-to-end test กับ Playwright'],
   ['ส่ง FlixTube ขึ้นเว็บ', 'ประกอบทุกชิ้นเป็นแอปเต็ม เจาะดู gateway การสตรีมและการอัปโหลด แล้ว deploy ทั้งระบบ'],
   ['ไมโครเซอร์วิสที่แข็งแรง', 'log การเฝ้าดู health check การดีบัก และวิธีให้ระบบรอดเมื่อบางส่วนพัง'],
-  ['เส้นทางสู่การขยาย', 'ขยายทั้งทีมและระบบ deploy แบบไม่ล่ม ความปลอดภัยพื้นฐาน และการแยกมอนอลิธเดิมออกเป็นเซอร์วิส'],
+  ['เส้นทางสู่การขยาย', 'ขยายทั้งทีมและระบบ deploy แบบไม่ล่ม ความปลอดภัยพื้นฐาน และการแยกโมโนลิธเดิมออกเป็นเซอร์วิส'],
 ];
 
 const QUIET_ENGINE_CHAPTERS: [string, string][] = [
@@ -220,23 +220,25 @@ const bootstrappingMicroservices = chapterEpisodes('bootstrapping-microservices'
 splitChapter(bootstrappingMicroservices, 1, [
   [
     'ทำไมต้องไมโครเซอร์วิส: คืออะไร ได้อะไร',
-    'ไมโครเซอร์วิสคืออะไร ทำไมมอนอลิธที่โตแล้วถึงทำให้ทีมกลัวการ deploy และแยกเป็นชิ้นเล็กแล้วได้อะไรกลับมา',
+    'ไมโครเซอร์วิสคืออะไร ทำไมโมโนลิธที่โตแล้วถึงทำให้ทีมกลัวการ deploy และแยกเป็นชิ้นเล็กแล้วได้อะไรกลับมา',
   ],
   [
     'ทำไมต้องไมโครเซอร์วิส: ราคา เครื่องมือ และ FlixTube',
     'ไมโครเซอร์วิสต้องแลกกับอะไร เครื่องมือห้าตัวของเล่ม หลักการแบ่งเซอร์วิสให้ขนาดพอดี และแอป FlixTube ที่จะสร้างกันทั้งเล่ม',
   ],
 ]);
-// ทั้งสองตอนยังเป็นร่าง: อ่านได้ในเครื่อง ยังไม่มีวิดีโอ CI จึงตัดทิ้ง
+// ทั้งสองตอนยังเป็นร่าง: อ่านได้ในเครื่อง CI จึงตัดทิ้ง (1.1 มีวิดีโอในเครื่องแล้ว ยังไม่ขึ้น YouTube)
 written(bootstrappingMicroservices, 'chapter-1-1/', {
   draft: true,
   dateISO: '2026-11-28',
   readingMinutes: 10,
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-1-1.mp4' }],
 });
 written(bootstrappingMicroservices, 'chapter-1-2/', {
   draft: true,
   dateISO: '2026-11-28',
   readingMinutes: 7,
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-1-2.mp4' }],
 });
 
 const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
