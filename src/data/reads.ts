@@ -241,6 +241,41 @@ written(bootstrappingMicroservices, 'chapter-1-2/', {
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-1-2.mp4' }],
 });
 
+// บทที่ 2 แตกสามตอน: 2.1 p.26-36, 2.2 p.37-47, 2.3 p.47-56
+splitChapter(bootstrappingMicroservices, 2, [
+  [
+    'ไมโครเซอร์วิสตัวแรก: เขียนทีละนิด ให้รันได้ตลอด',
+    'เขียนรวดเดียวแล้วพัง จะหาบั๊กตรงไหน วิธีทำงานเป็นรอบเล็ก ๆ ที่เล่มใช้ทั้งเล่ม เหตุผลที่เลือก Node.js และเครื่องมือที่ต้องมี',
+  ],
+  [
+    'ไมโครเซอร์วิสตัวแรก: จาก Hello ถึงเล่นวิดีโอ',
+    'สร้างโปรเจกต์ Node.js ลง Express เปิดเซิร์ฟเวอร์ HTTP แล้วเติมทีละรอบจนวิดีโอเล่นในเบราว์เซอร์',
+  ],
+  [
+    'ไมโครเซอร์วิสตัวแรก: ตั้งค่า เตรียมขึ้นจริง และ live reload',
+    'รับค่าจาก environment variable แยกการรันตอนพัฒนากับ production และให้เซอร์วิสเริ่มใหม่เองเมื่อแก้โค้ด',
+  ],
+]);
+// ร่าง ยังไม่มีวิดีโอ
+written(bootstrappingMicroservices, 'chapter-2-1/', {
+  draft: true,
+  dateISO: '2026-11-30',
+  readingMinutes: 6,
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-2-1-1.mp4' }],
+});
+written(bootstrappingMicroservices, 'chapter-2-2/', {
+  draft: true,
+  dateISO: '2026-11-30',
+  readingMinutes: 8,
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-2-2-1.mp4' }],
+});
+written(bootstrappingMicroservices, 'chapter-2-3/', {
+  draft: true,
+  dateISO: '2026-12-01',
+  readingMinutes: 8,
+  videos: [],
+});
+
 const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
 written(quietEngine, 'chapter-1/', {
   dateISO: '2026-11-28',
