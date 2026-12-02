@@ -351,6 +351,51 @@ written(bootstrappingMicroservices, 'chapter-3-4/', {
   videos: [],
 });
 
+// บทที่ 4 แตกสี่ตอน: 4.1 p.89-101 (Docker Compose), 4.2 p.101-117 (ที่เก็บไฟล์, ยังไม่ได้รัน), 4.3 p.117-124 (MongoDB), 4.4 p.124-128 (production, หนึ่งเซอร์วิสหนึ่งฐานข้อมูล, ทบทวน)
+splitChapter(bootstrappingMicroservices, 4, [
+  [
+    'จัดการข้อมูล: รันหลายเซอร์วิสด้วย Docker Compose',
+    'จดค่าทุกอย่างลงไฟล์ Compose ไฟล์เดียว บูตทั้งแอปด้วย up --build ดูด้วย ps แล้วเก็บกวาดด้วย down และทำไมใช้แค่ตอนพัฒนา',
+  ],
+  [
+    'จัดการข้อมูล: เก็บวิดีโอบนคลาวด์ด้วยเซอร์วิสตัวที่สอง',
+    'เปิดที่เก็บไฟล์บน Azure Storage เขียนเซอร์วิส video-storage ให้ video-streaming ส่งต่อคำขอ และทำไมไม่เก็บไฟล์ไว้ในคลัสเตอร์',
+  ],
+  [
+    'จัดการข้อมูล: เพิ่มฐานข้อมูล MongoDB',
+    'บูต MongoDB ด้วย Compose ให้ video-streaming หาวิดีโอด้วย id ใส่ข้อมูลทดสอบ แล้วลองดูว่าอะไรพังบ้างเมื่อรันจริง',
+  ],
+  [
+    'จัดการข้อมูล: หนึ่งเซอร์วิส หนึ่งฐานข้อมูล',
+    'ฐานข้อมูลบน production ควรอยู่ที่ไหน ทำไมแต่ละเซอร์วิสต้องมีฐานข้อมูลของตัวเอง และทบทวนคำสั่ง Compose ทั้งบท',
+  ],
+]);
+// ร่าง ยังไม่มีวิดีโอ (4.2 ยังไม่ได้รันโค้ด ดูคำว่า RUN-PENDING ในไฟล์)
+written(bootstrappingMicroservices, 'chapter-4-1/', {
+  draft: true,
+  dateISO: '2026-12-02',
+  readingMinutes: 10,
+  videos: [],
+});
+written(bootstrappingMicroservices, 'chapter-4-2/', {
+  draft: true,
+  dateISO: '2026-12-02',
+  readingMinutes: 10,
+  videos: [],
+});
+written(bootstrappingMicroservices, 'chapter-4-3/', {
+  draft: true,
+  dateISO: '2026-12-02',
+  readingMinutes: 9,
+  videos: [],
+});
+written(bootstrappingMicroservices, 'chapter-4-4/', {
+  draft: true,
+  dateISO: '2026-12-02',
+  readingMinutes: 5,
+  videos: [],
+});
+
 const akkaInAction = chapterEpisodes('akka-in-action', AKKA_IN_ACTION_CHAPTERS);
 // บทที่ 1 (p.1-26) แตกห้าตอน: 1.1-1.3 ปัญหาและโจทย์, 1.4 ทางเดิม, 1.5 ทางของ Akka, 1.6 สี่อย่างที่แอคเตอร์ทำได้, 1.7 ข้างในของ Akka + โค้ดที่รันจริง
 // (แยกตามเกณฑ์ไม่เกินราวสิบนาทีต่อตอน)

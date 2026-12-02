@@ -1,0 +1,524 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 3 ของบทที่ 4 หัวข้อ 4.5 ถึง 4.5.2 หน้า 117-124 ของเล่ม (MongoDB ตอนพัฒนา)
+// ผลรันจริง 2026-12-02 (Windows 11, Docker Desktop 29.6.2, Docker Compose v5.3.1, mongo:7.0.0, mongodb 6.0.0) บันทึกที่ .reads-src/bootstrapping-microservices/ch04-run.md
+// รันได้: db, ใส่ข้อมูลทดสอบ, video-streaming ค้นตาม id, port ผิดใน listing 4.5, ข้อมูลหลัง down
+// รันไม่ได้: วิดีโอเล่นครบวงจร เพราะต้องมี video-storage ของตอน 4.2 (RUN-PENDING)
+// ชื่อตอน คำโปรย วันที่ เวลาอ่าน อยู่ใน src/data/reads.ts ที่เดียว
+
+const layout = `example-3/
+  docker-compose.yml
+  azure-storage/      <- เหมือน example-2
+  db-fixture/
+    videos.json       <- ข้อมูลทดสอบที่จะใส่ลงฐานข้อมูล
+  video-streaming/    <- แก้ให้ถามฐานข้อมูล`;
+
+const composeFile = `version: '3'
+services:
+
+  db:
+    image: mongo:7.0.0
+    container_name: db
+    ports:
+     - "4000:27017"
+    restart: always
+
+  azure-storage:
+    image: azure-storage
+    build:
+      context: ./azure-storage
+      dockerfile: Dockerfile
+    container_name: video-storage
+    ports:
+     - "4001:80"
+    environment:
+     - PORT=80
+     - STORAGE_ACCOUNT_NAME=\${STORAGE_ACCOUNT_NAME}
+     - STORAGE_ACCESS_KEY=\${STORAGE_ACCESS_KEY}
+    restart: "no"
+
+  video-streaming:
+    image: video-streaming
+    build:
+      context: ./video-streaming
+      dockerfile: Dockerfile
+    container_name: video-streaming
+    ports:
+     - "4002:3000"       # ดูหัวข้อ "ทดสอบทั้งแอป" ก่อนใช้บรรทัดนี้
+    environment:
+     - PORT=80
+     - DBHOST=mongodb://db:27017
+     - DBNAME=video-streaming
+     - VIDEO_STORAGE_HOST=video-storage
+     - VIDEO_STORAGE_PORT=80
+    restart: "no"`;
+
+const dbUp = `NAME   IMAGE         STATUS          PORTS
+db     mongo:7.0.0   Up 34 seconds   0.0.0.0:4000->27017/tcp`;
+
+const streamingCode = `const express = require("express");
+const http = require("http");
+const mongodb = require("mongodb");
+
+const PORT = process.env.PORT;
+const VIDEO_STORAGE_HOST = process.env.VIDEO_STORAGE_HOST;
+const VIDEO_STORAGE_PORT = parseInt(process.env.VIDEO_STORAGE_PORT);
+const DBHOST = process.env.DBHOST;
+const DBNAME = process.env.DBNAME;
+
+async function main() {
+    const client = await mongodb.MongoClient.connect(DBHOST);
+    const db = client.db(DBNAME);
+    const videosCollection = db.collection("videos");
+
+    const app = express();
+    app.get("/video", async (req, res) => {
+        const videoId = new mongodb.ObjectId(req.query.id);
+        const videoRecord = await videosCollection.findOne({ _id: videoId });
+        if (!videoRecord) {
+            res.sendStatus(404);
+            return;
+        }
+
+        const forwardRequest = http.request(
+            {
+                host: VIDEO_STORAGE_HOST,
+                port: VIDEO_STORAGE_PORT,
+                path: \`/video?path=\${videoRecord.videoPath}\`,
+                method: 'GET',
+                headers: req.headers
+            },
+            forwardResponse => {
+                res.writeHeader(forwardResponse.statusCode, forwardResponse.headers);
+                forwardResponse.pipe(res);
+            }
+        );
+        req.pipe(forwardRequest);
+    });
+
+    app.listen(PORT);
+}
+
+main()
+    .catch(err => {
+        console.error("Microservice failed to start.");
+        console.error(err && err.stack || err);
+    });`;
+
+const fixture = `{
+    "_id" : { "$oid": "5d9e690ad76fe06a3d7ae416" },
+    "videoPath" : "SampleVideo_1280x720_1mb.mp4"
+}`;
+
+const mongoshCmd = `docker exec db mongosh video-streaming --eval 'db.videos.insertOne({ _id: ObjectId("5d9e690ad76fe06a3d7ae416"), videoPath: "SampleVideo_1280x720_1mb.mp4" })'`;
+
+const mongoshOut = `{
+  acknowledged: true,
+  insertedId: ObjectId("5d9e690ad76fe06a3d7ae416")
+}`;
+
+const testUrl = `http://localhost:4002/video?id=5d9e690ad76fe06a3d7ae416`;
+
+const crashLog = `video-streaming  | Error: getaddrinfo ENOTFOUND video-storage
+video-streaming  | Emitted 'error' event on ClientRequest instance at:
+...
+video-streaming  | Node.js v18.17.1`;
+
+const RESULTS: [string, string, string][] = [
+  ['?id= ที่ไม่มีในฐาน (24 ตัวอักษรถูกรูป)', 'HTTP 404 Not Found', 'ตรงตามโค้ด ไม่เจอก็ตอบ 404'],
+  ['?id=abc', 'HTTP 500', 'new ObjectId("abc") โยน error เพราะไม่ใช่รูปแบบ id แล้ว Express ตอบ 500 ให้ เซอร์วิสไม่ล้ม'],
+  ['ไม่ใส่ ?id เลย', 'HTTP 404', 'new ObjectId() ที่ไม่ได้รับค่า สร้าง id ใหม่แบบสุ่มให้ จึงค้นไม่เจอ'],
+  ['?id= ของวิดีโอที่มีอยู่ แต่ video-storage ไม่ได้รัน', 'ฝั่งผู้ขอ การเชื่อมต่อถูกตัดกลางทาง (ECONNRESET)', 'video-streaming ล้มทั้งตัวกลางคำขอ ดูย่อหน้าถัดไป'],
+];
+
+const TERMS = {
+  metadata: {
+    term: 'Metadata',
+    say: 'เมทาดาทา',
+    meaning: 'ข้อมูลที่เล่าเรื่องของข้อมูลอีกที เช่นของวิดีโอคือชื่อ ที่อยู่ไฟล์ ความยาว หมวดหมู่ ไม่ใช่ตัววิดีโอเอง',
+    root: '<i>meta</i> ภาษากรีกแปลว่าเหนือหรือถัดไป ข้อมูลที่อยู่เหนือข้อมูล',
+  },
+  nosql: {
+    term: 'NoSQL',
+    say: 'โนเอสคิวแอล',
+    meaning: 'ฐานข้อมูลกลุ่มที่ไม่ได้เก็บเป็นตารางแถวคอลัมน์แบบฐานข้อมูล SQL ดั้งเดิม (SQL คือภาษาที่ฐานข้อมูลแบบตารางใช้ค้นและแก้ข้อมูล) MongoDB เก็บเป็นเอกสารหน้าตาคล้าย JSON',
+    root: 'มักอ่านกันว่า <i>not only SQL</i> คือไม่ได้มีแค่ SQL',
+  },
+  schema: {
+    term: 'Schema',
+    say: 'สคีมา',
+    meaning: 'ข้อกำหนดว่าข้อมูลแต่ละชิ้นต้องมีช่องอะไรบ้าง แต่ละช่องเป็นชนิดอะไร ฐานข้อมูลแบบตารางบังคับให้ประกาศก่อนใช้',
+    root: 'จากภาษากรีก <i>skhēma</i> แปลว่ารูปทรง โครง',
+  },
+  orm: {
+    term: 'ORM',
+    say: 'โออาร์เอ็ม',
+    meaning: 'ไลบรารีที่จับข้อมูลในฐานข้อมูลคู่กับ object ในโค้ด เช่น Mongoose สำหรับ MongoDB ซึ่งให้ประกาศ schema ได้',
+    root: 'ย่อจาก <i>object-relational mapping</i>',
+  },
+  driver: {
+    term: 'Driver',
+    say: 'ไดรเวอร์',
+    meaning: 'ไลบรารีที่ทำให้โค้ดคุยกับฐานข้อมูลได้ ของ MongoDB บน Node.js คือแพ็กเกจ npm ชื่อ mongodb',
+    root: 'แปลว่าคนขับ ตัวที่พาคำสั่งของเราไปถึงฐานข้อมูล',
+  },
+  collection: {
+    term: 'Collection',
+    say: 'คอลเลกชัน',
+    meaning: 'ใน MongoDB คือกองเอกสารชนิดเดียวกันในฐานข้อมูลหนึ่ง เทียบได้กับตารางในฐานข้อมูล SQL',
+  },
+  document: {
+    term: 'Document',
+    say: 'ด็อกคิวเมนต์',
+    meaning: 'ใน MongoDB คือข้อมูลหนึ่งชิ้นหน้าตาคล้าย JSON เทียบได้กับหนึ่งแถวในตาราง',
+  },
+  objectId: {
+    term: 'ObjectId',
+    say: 'อ็อบเจกต์ ไอดี',
+    meaning: 'ชนิดของรหัสประจำเอกสารที่ MongoDB ใช้เป็นค่าตั้งต้นของช่อง _id เขียนเป็นเลขฐานสิบหก 24 ตัวอักษร',
+  },
+  fixture: {
+    term: 'Database fixture',
+    say: 'ดาต้าเบส ฟิกซ์เจอร์',
+    meaning: 'ข้อมูลทดสอบที่ใส่ลงฐานข้อมูลไว้ใช้ทดสอบโดยเฉพาะ',
+    root: '<i>fixture</i> คือของที่ติดตั้งไว้ประจำที่ เช่นโคมไฟติดเพดาน ข้อมูลชุดที่วางไว้ก่อนทดสอบทุกครั้ง',
+  },
+  mongosh: {
+    term: 'mongosh',
+    say: 'มองโกช',
+    meaning: 'โปรแกรมพิมพ์คำสั่งคุยกับ MongoDB ในเทอร์มินัล อิมเมจ mongo ใส่มาให้แล้ว',
+    root: 'ย่อจาก <i>MongoDB Shell</i>',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอน 4.2 video-streaming ส่งต่อคำขอได้แล้ว แต่ชื่อไฟล์ <code>SampleVideo_1280x720_1mb.mp4</code> ยังเขียนตายตัวไว้ในโค้ด ทุกคำขอจึงได้วิดีโอตัวเดียวกันเสมอ
+  ต้องมีที่จดว่าวิดีโอแต่ละตัวอยู่ไหน ที่จดนั้นคือฐานข้อมูล
+</p>
+<p class="bm-tone">
+  ช่วงที่ขึ้นต้นว่า "สมมุติ" แต่งให้เห็นภาพ ช่วงที่บอกว่า "ลองรันจริง" เรารันบนเครื่องตัวเอง (Windows 11, Docker Desktop 29.6.2, Docker Compose v5.3.1, อิมเมจ mongo:7.0.0)
+  ตอนนี้รันได้เกือบหมด ยกเว้นวิดีโอเล่นครบวงจร เพราะต้องมี video-storage ของตอน 4.2 ซึ่งยังไม่ได้รัน ที่เหลือเล่าตามเล่ม
+</p>
+
+<h2>ฐานข้อมูลจะเก็บอะไร</h2>
+<p class="bm-where">Section 4.5 · p.117-118</p>
+<p>
+  แทบทุกแอปต้องมีฐานข้อมูลไว้เก็บข้อมูลที่แอปสร้างและแก้ไปเรื่อย ๆ FlixTube ก็เช่นกัน Davis ออกตัวว่าบทนี้ไม่ได้สอนออกแบบฐานข้อมูล แค่ให้ดูวิธีต่อฐานข้อมูลหนึ่งแบบเข้ากับไมโครเซอร์วิส
+</p>
+<p>
+  ของชิ้นแรกที่จะเก็บคือ <ReadsTerm t={TERMS.metadata} text="metadata" /> ของวิดีโอ ซึ่งตอนนี้มีแค่ที่อยู่ไฟล์ แค่นี้ก็พอแก้ปัญหาชื่อไฟล์ตายตัว
+  ฐานข้อมูลเป็นคอนเทนเนอร์ที่สามของแอป และมีแค่ video-streaming ที่ต่อกับมัน video-storage ไม่ต้องใช้
+</p>
+
+<h2>ทำไม MongoDB</h2>
+<p class="bm-where">Section 4.5.1 · p.118</p>
+<p>
+  MongoDB เป็นฐานข้อมูลแบบ <ReadsTerm t={TERMS.nosql} text="NoSQL" /> ที่คนใช้มากตัวหนึ่ง พอมี Docker แค่บอกชื่ออิมเมจ Docker ก็ดึงจาก Docker Hub มาเปิดให้ ได้ฐานข้อมูลแทบทันที
+  Davis บอกว่าต่อให้ลงเองแบบไม่มี Docker MongoDB ก็ง่ายกว่าฐานข้อมูลรุ่นเก่า ๆ มาก
+</p>
+<p>
+  เหตุผลที่เขาชอบเป็นการส่วนตัวคือ งานของเขาเจอข้อมูลหน้าตาเดาไม่ได้บ่อย และ MongoDB ไม่บังคับให้ประกาศ <ReadsTerm t={TERMS.schema} text="schema" /> ก่อน
+  สมมุติวิดีโอบางตัวมีคำบรรยาย บางตัวมีหลายภาษา บางตัวไม่มีเลย เอกสารแต่ละชิ้นมีช่องไม่เหมือนกันได้ ไม่ต้องแก้โครงตารางก่อนใส่ (ใครอยากมี schema ก็ใช้ <ReadsTerm t={TERMS.orm} text="ORM" /> อย่าง Mongoose ได้)
+</p>
+<p>ข้อดีอื่นที่เขาเล่า</p>
+<ul class="bm-steps">
+  <li>ค้นและแก้ข้อมูลได้หลายแบบ และใช้ได้จากหลายภาษา</li>
+  <li>เร็ว และขยายรับข้อมูลมาก ๆ ได้ดี</li>
+  <li>เอกสารดี ตัวอย่างเยอะ</li>
+  <li>เป็น open source</li>
+</ul>
+
+<h2>เพิ่มฐานข้อมูลในไฟล์ Compose</h2>
+<p class="bm-where">Section 4.5.2 · p.119-121</p>
+<p>
+  example-3 เพิ่มคอนเทนเนอร์ของ MongoDB หนึ่งตัว เซิร์ฟเวอร์เดียวเก็บได้หลายฐานข้อมูล วันหลังมีเซอร์วิสเพิ่ม ก็สร้างฐานข้อมูลเพิ่มในเซิร์ฟเวอร์เดิมได้เลย
+  โครงโปรเจกต์เหมือน example-2 เกือบทั้งหมด ต่างแค่มีไฟล์ข้อมูลทดสอบเพิ่มมา
+</p>
+<CodeBlock lang="text" title="โครงโปรเจกต์ example-3 (ตามรูป 4.15 ย่อ)" code={layout} />
+<p>
+  Davis บอกว่าเพิ่มไม่กี่บรรทัดก็ได้ฐานข้อมูล เหมือนเสกได้ ส่วน <code>db</code> (ย่อจาก database) ไปอยู่บนสุดของไฟล์ และต่างจากสองเซอร์วิสตรงที่ไม่ต้อง build
+  ใช้อิมเมจ <code>mongo</code> ที่มีคนทำไว้แล้วบน Docker Hub แทน เลข port ฝั่งเครื่องเราจึงขยับใหม่หมด (ระวัง ไม่ตรงกับตอนก่อน) db ได้ 4000 video-storage ได้ 4001 video-streaming ได้ 4002
+</p>
+<CodeBlock lang="yaml" title="example-3/docker-compose.yml (listing 4.5)" code={composeFile} />
+<p>
+  สองบรรทัดใหม่ของ video-streaming คือ <code>DBHOST</code> ที่บอกว่าเซิร์ฟเวอร์ฐานข้อมูลอยู่ไหน และ <code>DBNAME</code> ชื่อฐานข้อมูลที่เซอร์วิสนี้ใช้
+  ส่วน db ตั้ง <code>restart: always</code> กลับกับเซอร์วิสของเรา Davis ให้เหตุผลว่า MongoDB แทบไม่เคยล้ม ถ้าล้มก็ให้มันกลับมาเอง
+</p>
+
+<h3>port ของฐานข้อมูลมีสองฝั่ง</h3>
+<p>
+  <code>"4000:27017"</code> อ่านแบบเดียวกับตอน 4.1 คือเครื่องเรา:คอนเทนเนอร์ 27017 เป็น port ประจำของ MongoDB ข้างในคอนเทนเนอร์จึงใช้เลขนี้ตามปกติ
+  คอนเทนเนอร์อื่นใน Docker เรียกหาด้วยชื่อคอนเทนเนอร์กับเลขนี้ ซึ่งก็คือค่า <code>mongodb://db:27017</code> ใน DBHOST
+</p>
+<p>
+  ฝั่งเครื่องเรา Davis เลือก 4000 ไม่ใช้ 27017 เพราะถ้าเครื่องเรามี MongoDB ลงไว้แล้ว เลขจะชนกัน เปิดไว้แบบนี้ทำให้ใช้โปรแกรมบนเครื่องเรา เช่น Studio 3T (โปรแกรมหน้าจอสำหรับดูและแก้ MongoDB) เข้าไปดูและแก้ข้อมูลผ่าน <code>localhost:4000</code> ได้
+</p>
+
+<ZoomableDiagram caption="ข้างใน Docker เรียก db:27017 ข้างนอกเข้าทาง localhost:4000">
+  <svg viewBox="0 0 742 292" role="img" aria-label="ซ้ายคือเครื่องมือบนเครื่องเราเช่น Studio 3T ลูกศร localhost:4000 เข้ากรอบ Docker ไปที่คอนเทนเนอร์ db ซึ่งฟังที่ 27017 ทางขวาในกรอบ Docker คือ video-streaming ลูกศร db:27017 ไปที่ db ใต้ภาพเขียนว่าข้างใน Docker ใช้ 27017 ข้างนอกเข้าทาง 4000" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:890px">
+    <defs>
+      <marker id="bm43-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="10" y="90" width="140" height="60" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="80" y="116" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">บนเครื่องเรา</text>
+    <text x="80" y="137" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">เช่น Studio 3T</text>
+    <rect x="322" y="20" width="410" height="190" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line)" stroke-width="1.5" />
+    <text x="342" y="44" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">Docker</text>
+    <rect x="352" y="90" width="140" height="60" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="422" y="116" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">db</text>
+    <text x="422" y="137" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ฟังที่ 27017</text>
+    <rect x="572" y="90" width="150" height="60" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="647" y="125" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">video-streaming</text>
+    <text x="251" y="108" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', monospace" style="fill:var(--rd-accent-text)">localhost:4000</text>
+    <line x1="152" y1="120" x2="350" y2="120" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm43-arr)" />
+    <text x="532" y="108" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', monospace" style="fill:var(--rd-accent-text)">db:27017</text>
+    <line x1="570" y1="120" x2="494" y2="120" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm43-arr)" />
+    <text x="371" y="240" text-anchor="middle" font-size="15" style="fill:var(--rd-muted)">ข้างใน Docker ใช้ 27017 เดิม ข้างนอกเข้าทาง 4000</text>
+  </svg>
+</ZoomableDiagram>
+<p>
+  ลองรันจริงบูตแค่ db ก่อนด้วย <code>docker compose up -d db</code> (ใส่ชื่อส่วนต่อท้าย <code>up</code> คือบูตเฉพาะส่วนนั้น) Docker ดึงอิมเมจ mongo ราวหนึ่งถึงสองนาที แล้วขึ้นตามนี้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (docker compose ps ตัดคอลัมน์)" code={dbUp} />
+
+<h2>ให้ video-streaming ถามฐานข้อมูล</h2>
+<p class="bm-where">Section 4.5.2 · p.121-123</p>
+<p>
+  ตัวเซอร์วิสต้องลง <ReadsTerm t={TERMS.driver} text="driver" /> ของ MongoDB ด้วย <code>npm install --save mongodb</code> แล้วแก้โค้ดตามนี้
+</p>
+<CodeBlock lang="js" title="example-3/video-streaming/src/index.js (listing 4.6)" code={streamingCode} />
+<p>
+  โค้ดทั้งหมดถูกห่อไว้ในฟังก์ชัน <code>main</code> เพราะต้อง <code>await</code> การต่อฐานข้อมูลให้เสร็จก่อนเปิดรับคำขอ
+  ถ้าต่อฐานข้อมูลไม่ได้ <code>.catch</code> ท้ายไฟล์จะพิมพ์ว่า <code>Microservice failed to start.</code> พร้อมสาเหตุ
+</p>
+<p>ในตัวจัดการ <code>/video</code> มีสี่จังหวะ</p>
+<ol class="bm-steps">
+  <li>เอาค่า <code>?id=</code> จาก URL มาแปลงเป็น <ReadsTerm t={TERMS.objectId} text="ObjectId" /> ซึ่งเป็นชนิดของรหัสที่ MongoDB ใช้ ส่งเป็นข้อความตรง ๆ จะค้นไม่เจอ เพราะ <code>_id</code> เก็บเป็นชนิด ObjectId ไม่ใช่ข้อความ</li>
+  <li>ค้นใน <ReadsTerm t={TERMS.collection} text="collection" /> <code>videos</code> ด้วย <code>findOne</code> หา <ReadsTerm t={TERMS.document} text="document" /> หนึ่งชิ้นที่ <code>_id</code> ตรงกัน</li>
+  <li>ไม่เจอก็ตอบ 404 แล้วจบ</li>
+  <li>เจอก็หยิบ <code>videoPath</code> ในเอกสารนั้นไปใส่ใน <code>?path=</code> แล้วส่งต่อให้ video-storage แบบตอน 4.2</li>
+</ol>
+
+<ZoomableDiagram caption="ลูกค้าส่งแค่ id แล้ว video-streaming ไปหาที่อยู่ไฟล์จากฐานข้อมูลเอง">
+  <svg viewBox="0 0 680 332" role="img" aria-label="เบราว์เซอร์ส่ง /video?id= ไปที่ video-streaming ขั้นที่หนึ่ง video-streaming ค้นด้วย _id ในฐานข้อมูล db collection videos ขั้นที่สอง ได้ videoPath กลับมา ขั้นที่สาม video-streaming ส่ง /video?path= ไปที่ video-storage" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:816px">
+    <defs>
+      <marker id="bm43-arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="10" y="40" width="110" height="56" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="65" y="73" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">เบราว์เซอร์</text>
+    <rect x="190" y="34" width="170" height="68" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="275" y="73" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">video-streaming</text>
+    <rect x="510" y="34" width="160" height="68" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="590" y="73" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">video-storage</text>
+    <rect x="165" y="190" width="220" height="96" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="275" y="214" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">db · collection videos</text>
+    <text x="275" y="242" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', monospace" style="fill:var(--rd-ink)">_id: 5d9e…</text>
+    <text x="275" y="266" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', monospace" style="fill:var(--rd-ink)">videoPath: Sample…</text>
+    <text x="155" y="26" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', monospace" style="fill:var(--rd-accent-text)">?id=5d9e…</text>
+    <line x1="122" y1="68" x2="188" y2="68" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm43-arr2)" />
+    <line x1="250" y1="104" x2="250" y2="188" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm43-arr2)" />
+    <text x="240" y="152" text-anchor="end" font-size="14" style="fill:var(--rd-ink)">1 ค้นด้วย _id</text>
+    <line x1="300" y1="188" x2="300" y2="104" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm43-arr2)" />
+    <text x="310" y="152" font-size="14" style="fill:var(--rd-ink)">2 ได้ videoPath กลับมา</text>
+    <text x="435" y="58" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', monospace" style="fill:var(--rd-accent-text)">3 ?path=Sample…</text>
+    <line x1="362" y1="68" x2="508" y2="68" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm43-arr2)" />
+  </svg>
+</ZoomableDiagram>
+
+<h3>ทำไมใช้ id ไม่ใช้ที่อยู่ไฟล์</h3>
+<p>
+  จะแก้ปัญหาชื่อไฟล์ตายตัวโดยให้ลูกค้าส่งที่อยู่ไฟล์มาตรง ๆ ก็ได้ แต่ Davis ว่าไม่ดี สมมุติวันหนึ่งจัดโฟลเดอร์ในที่เก็บใหม่ ย้ายวิดีโอไปอยู่ใต้โฟลเดอร์ปี
+  ถ้าทุกที่อ้างวิดีโอด้วยที่อยู่ไฟล์ ทุกที่ต้องตามแก้หมด และวันหลังจะมีหลายฐานข้อมูลที่อ้างถึงวิดีโอ เช่นฐานข้อมูลเก็บหมวดหมู่ ฐานข้อมูลยอดดู ฐานข้อมูลวิดีโอแนะนำ
+</p>
+<p>
+  ถ้าทุกที่จด id ไว้อย่างเดียว เราย้ายไฟล์ได้อิสระ แก้แค่ <code>videoPath</code> ในเอกสารเดียว อีกข้อคือที่อยู่ไฟล์อาจยาว และบอกโครงข้างในของระบบ
+  ซึ่ง Davis มองว่าเป็นเบาะแสให้คนที่คิดจะโจมตี จึงควรเก็บไว้ในแอป ไม่ปล่อยออกไปข้างนอก
+</p>
+
+<h2>ใส่ข้อมูลทดสอบ</h2>
+<p class="bm-where">Section 4.5.2 · p.123-124</p>
+<p>
+  จะทดสอบโค้ดนี้ ฐานข้อมูลต้องมีวิดีโออย่างน้อยหนึ่งรายการ แต่แอปยังไม่มีทางให้ผู้ใช้อัปวิดีโอ ทางหนึ่งคือ mocking (เอาของปลอมมาแทนของจริง ชื่อที่ผ่านมาในตอน 4.2) ใช้ฐานข้อมูลปลอมแทน
+  อีกทางคือ <ReadsTerm t={TERMS.fixture} text="database fixture" /> คือใส่ข้อมูลทดสอบลงฐานข้อมูลจริงเพื่อทดสอบโดยเฉพาะ บทที่ 9 จะกลับมาเรื่องทั้งสองแบบ
+</p>
+<p>
+  ใส่ข้อมูลได้สามวิธี เขียนโค้ดใส่เอง (เล่มจะทำในบทหลัง) ใช้ MongoDB Shell หรือใช้ Studio 3T (ชื่อเก่าคือ Robo 3T และ Robomongo)
+  ซึ่งมีทั้ง Windows, macOS และ Linux Davis ใช้ประจำ ถึงขั้นเขียนถึงในหนังสือเล่มแรกของเขา Data Wrangling with JavaScript
+</p>
+<p>
+  ก่อนใส่ข้อมูล ฐานข้อมูลต้องรันอยู่ก่อน จึงบูตแอปด้วย <code>docker compose up --build</code> แล้วต่อ Studio 3T เข้า <code>localhost:4000</code>
+  สร้างฐานข้อมูลชื่อ <code>video-streaming</code> สร้าง collection ชื่อ <code>videos</code> แล้วแทรกเอกสารนี้
+</p>
+<CodeBlock lang="json" title="example-3/db-fixture/videos.json (listing 4.7)" code={fixture} />
+<p>
+  <code>{'"$oid"'}</code> เป็นรูปแบบพิเศษที่บอก MongoDB ว่าค่านี้คือ ObjectId ไม่ใช่ข้อความธรรมดา เลขชุดนี้คือ id ที่จะใส่ใน URL ตอนทดสอบ
+</p>
+<p>
+  ลองรันจริงเราไม่ได้ลง Studio 3T แต่ใช้ <ReadsTerm t={TERMS.mongosh} text="mongosh" /> ที่อยู่ในคอนเทนเนอร์ db อยู่แล้ว ผ่าน <code>docker exec</code> จากตอน 3.3
+  ข้อที่ต้องรู้คือ <code>{'{"$oid": ...}'}</code> ใช้กับเครื่องมือนำเข้าอย่าง Studio 3T แต่ใน mongosh ต้องเขียนเป็น <code>ObjectId("...")</code>
+</p>
+<CodeBlock lang="bash" title="เทอร์มินัล bash (บรรทัดเดียว)" code={mongoshCmd} />
+<CodeBlock lang="text" title="ลองรันจริง" code={mongoshOut} />
+<p>
+  เราไม่ได้สร้างฐานข้อมูลหรือ collection ไว้ก่อนเลย ลองรันจริงแล้วถามรายชื่อฐานข้อมูล ได้ <code>admin, config, local, video-streaming</code>
+  MongoDB สร้าง <code>video-streaming</code> ให้เองตอนเขียนข้อมูลครั้งแรก ส่วนสามตัวแรกเป็นของระบบที่มากับ MongoDB
+</p>
+<p>
+  เมื่อใช้ driver <code>mongodb</code> 6.0.0 จากเครื่องเราต่อผ่าน <code>localhost:4000</code> ก็อ่านเอกสารนี้กลับมาได้ ตรงกับที่ภาพ port ข้างบนบอก
+</p>
+
+<h2>ทดสอบทั้งแอป</h2>
+<p class="bm-where">Section 4.5.2 · p.124</p>
+<p>
+  ถึงจะดีถ้าทดสอบเซอร์วิสเดี่ยว ๆ ก่อน แต่ Davis ข้ามขั้นนั้นในหัวข้อนี้ แล้วทดสอบทั้งแอปเลย แอปที่บูตไว้ตอนใส่ข้อมูลยังรันอยู่ ให้เปิด
+</p>
+<CodeBlock lang="text" title="URL ตามเล่ม (p.124)" code={testUrl} />
+<p>ตามเล่ม วิดีโอตัวเดิมจะเล่น คราวนี้มาตาม id ที่ส่งไป</p>
+
+<h3>URL ของเล่มใช้ไม่ได้ ต้องแก้ port หนึ่งตัว</h3>
+<p>
+  ลองรันจริงด้วยไฟล์ Compose ตาม listing 4.5 เปิด URL นี้แล้วไม่ได้อะไรกลับมาเลย (ในเบราว์เซอร์จะขึ้นหน้า error)
+  ส่วน curl โปรแกรมส่งคำขอ HTTP จากเทอร์มินัลที่เราใช้ลอง รายงานว่า <code>Empty reply from server</code>
+  สาเหตุอยู่ที่ <code>ports: "4002:3000"</code> ที่บอกให้ส่งคำขอเข้าไปที่ port 3000 ในคอนเทนเนอร์ แต่ <code>PORT=80</code> สั่งให้เซอร์วิสฟังที่ 80
+  Docker รับการเชื่อมต่อที่ 4002 แล้วส่งเข้า 3000 ซึ่งไม่มีใครฟังอยู่
+</p>
+<p>
+  แก้เป็น <code>"4002:80"</code> ให้เลขหลังตรงกับ port ที่เซอร์วิสฟังจริง ลองรันจริงหลังแก้ คำขอผ่าน port 4002 ถึงเซอร์วิสแล้ว (id ที่ไม่มีในฐานได้ 404 ตามโค้ด)
+  สองไฟล์ก่อนหน้าในบทนี้ใช้ <code>:80</code> ทั้งคู่ บรรทัดนี้จึงน่าจะพิมพ์ผิด
+</p>
+
+<h3>ลองส่ง id หลายแบบ</h3>
+<p>
+  วิดีโอเล่นครบวงจรต้องมี video-storage ซึ่งเรายังรันไม่ได้ ลองรันจริงจึงทดสอบส่วนที่ไม่ต้องพึ่งมัน คือการค้นในฐานข้อมูล โดยส่งคำขอจากในคอนเทนเนอร์ video-streaming ตรง ๆ
+  {/* RUN-PENDING: เมื่อ video-storage รันได้ เติมผล id ที่ถูกต้อง (HTTP 200 และขนาดไฟล์) */}
+</p>
+<div class="bm-scroll">
+  <table class="bm-table">
+    <thead><tr><th>ส่งอะไรไป</th><th>ได้อะไร</th><th>ทำไม</th></tr></thead>
+    <tbody>
+      {RESULTS.map(([sent, got, why]) => (
+        <tr><td>{sent}</td><td>{got}</td><td>{why}</td></tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+<p>
+  แถวสุดท้ายน่าสนใจที่สุด video-streaming หาเอกสารเจอ แล้วพยายามส่งต่อให้ <code>video-storage</code> ซึ่งไม่มีอยู่ ตัวเซอร์วิสล้มทั้งตัว สถานะเป็น <code>Exited (1)</code>
+  ฝั่งผู้ขอเห็นแค่ว่าการเชื่อมต่อถูกตัด (ECONNRESET) เพราะเซอร์วิสตายกลางคำขอ ส่วนสาเหตุจริงอยู่ใน log ของ video-streaming
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (log ของ video-streaming ตัดกลาง)" code={crashLog} />
+<p>
+  <code>ENOTFOUND</code> คือหาเครื่องชื่อ video-storage ไม่เจอ บรรทัด <code>Emitted 'error' event</code> บอกว่ามี error เกิดขึ้นแต่ไม่มีโค้ดไหนรับไว้
+  ปกติ error แบบนี้ควรถูกดักไว้แล้วตอบ error กลับ แต่โค้ดใน listing 4.3 และ 4.6 ไม่ได้ดัก error ของ <code>http.request</code>
+  Node.js จึงจบโปรเซสทิ้ง และเพราะ <code>restart: "no"</code> มันจึงล้มค้างให้เราเห็นแบบนี้ ตรงกับเหตุผลที่ Davis ตั้งค่านี้ไว้ในตอน 4.1 บทหน้าที่เล่าเรื่องเซอร์วิสคุยกันจะกลับมาที่ส่วนนี้
+</p>
+
+<h3>ข้อมูลหายไหมหลัง down</h3>
+<p>
+  ตอน 4.1 Davis บอกว่าถ้า <code>down</code> โดยไม่ใส่ <code>--volumes</code> บูตครั้งหน้าคอนเทนเนอร์อาจได้ไฟล์ชุดเดิมกลับมา ลองรันจริงกับฐานข้อมูลที่มีเอกสารหนึ่งชิ้น
+  สั่ง <code>down</code> เฉย ๆ แล้ว <code>up</code> db ใหม่ นับเอกสารใน <code>videos</code> ได้ 0 ข้อมูลหายแม้ไม่ใส่ <code>--volumes</code>
+</p>
+<p>
+  สิ่งที่เกิดคือ อิมเมจ mongo สั่งให้ Docker สร้าง volume ไว้เก็บไฟล์ฐานข้อมูล (ที่ <code>/data/db</code> และ <code>/data/configdb</code>) ทุกครั้งที่สร้างคอนเทนเนอร์
+  เราไม่ได้ตั้งชื่อให้ Docker จึงตั้งเป็นรหัสสุ่มยาว ๆ แทน เรียกว่า volume ไม่มีชื่อ
+</p>
+<p>
+  พอ <code>down</code> โดยไม่ใส่ <code>--volumes</code> volume สองก้อนนั้นไม่ถูกลบ แต่ db ตัวใหม่ได้ volume ใหม่ ข้อมูลเดิมจึงค้างอยู่ในก้อนที่ไม่มีใครใช้ กินที่ในเครื่องเฉย ๆ
+  ใครลองแบบเดียวกันให้ดูด้วย <code>docker volume ls</code> แล้วลบทีละก้อนด้วย <code>docker volume rm</code> ตามชื่อ
+</p>
+<p>ตอนพัฒนาจึงใช้ <code>down --volumes</code> ตามที่เล่มแนะนำ แล้วใส่ข้อมูลทดสอบใหม่ทุกครั้งที่บูต</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ไฟล์ Compose เขียนว่า db มี ports: "4000:27017" แล้ว video-streaming ต้องตั้ง DBHOST เป็นอะไร',
+      choices: ['mongodb://db:27017', 'mongodb://localhost:4000', 'mongodb://db:4000'],
+      answer: 0,
+      why: 'ใน Docker คอนเทนเนอร์เรียกกันด้วยชื่อคอนเทนเนอร์และ port ข้างใน คือ db:27017 ส่วน 4000 เป็นทางเข้าจากเครื่องเรา ใช้กับโปรแกรมบนเครื่อง เช่น Studio 3T',
+    },
+    {
+      q: 'ทำไมเล่มให้ลูกค้าขอวิดีโอด้วย id แทนที่อยู่ไฟล์',
+      choices: [
+        'เพราะ MongoDB เก็บที่อยู่ไฟล์ยาว ๆ ไม่ได้',
+        'ย้ายไฟล์ได้โดยแก้ที่เดียว และไม่เผยโครงข้างใน',
+        'เพราะ id สั้นกว่า URL จึงโหลดวิดีโอได้เร็วกว่า',
+      ],
+      answer: 1,
+      why: 'ที่อยู่ไฟล์เป็นรายละเอียดข้างใน ถ้าทุกที่อ้างด้วย id การจัดที่เก็บใหม่ก็แก้แค่ videoPath และคนข้างนอกไม่ได้เบาะแสเรื่องโครงระบบ',
+    },
+    {
+      q: 'listing 4.5 ตั้ง ports: "4002:3000" กับ PORT=80 เปิด localhost:4002/video?id=... แล้วเกิดอะไร',
+      choices: ['ได้วิดีโอตามปกติ เพราะ Docker แก้ port ให้เอง', 'ได้ 404 เพราะ id ในฐานข้อมูลไม่ถูก', 'ไม่ได้คำตอบเลย เพราะไม่มีใครฟัง port 3000'],
+      answer: 2,
+      why: 'เลขหลังของ ports ต้องตรงกับ port ที่เซอร์วิสฟังจริง ซึ่ง PORT=80 กำหนดไว้ ลองรันจริงได้ Empty reply from server แก้เป็น 4002:80 แล้วคำขอถึงเซอร์วิส',
+    },
+    {
+      q: 'ส่ง ?id=abc ไปที่ video-streaming ของ listing 4.6 ได้อะไร',
+      choices: ['404 เพราะหาเอกสารไม่เจอ', '500 เพราะ abc แปลงเป็น ObjectId ไม่ได้', 'เซอร์วิสล้มทั้งตัว ต้องบูตใหม่'],
+      answer: 1,
+      why: 'new ObjectId("abc") โยน error เพราะไม่ใช่รูปแบบ id Express จับไว้แล้วตอบ 500 เซอร์วิสยังรันอยู่ ลองรันจริงได้ 500 ส่วนที่ทำให้ล้มทั้งตัวคือ error ตอนส่งต่อให้ video-storage',
+    },
+    {
+      q: 'มีเอกสารในฐานข้อมูลหนึ่งชิ้น สั่ง docker compose down (ไม่ใส่ --volumes) แล้ว up ใหม่ ลองรันจริงเจออะไร',
+      choices: ['เอกสารยังอยู่ครบ เพราะไม่ได้ใส่ --volumes', 'นับได้ 0 เพราะ db ตัวใหม่ได้ volume ใหม่', 'MongoDB บูตไม่ขึ้น เพราะ volume เก่าค้าง'],
+      answer: 1,
+      why: 'down ลบคอนเทนเนอร์ แต่ไม่ลบ volume ไม่มีชื่อ คอนเทนเนอร์ใหม่ไม่ได้ผูกกับก้อนเก่า ข้อมูลจึงหายจากมุมของแอป และก้อนเก่ากินที่เปล่า ๆ ตอนพัฒนาจึงใช้ down --volumes แล้วใส่ข้อมูลทดสอบใหม่',
+    },
+  ]}
+/>
+
+<style>
+  .bm-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bm-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+  .bm-steps{
+    padding-left:1.375rem;
+    font-size:0.97rem;
+    color:var(--rd-ink);
+  }
+  .bm-scroll{
+    margin:1rem 0 0.4rem;
+    overflow-x:auto;
+  }
+  .bm-table{
+    border-collapse:collapse;
+    font-size:0.95rem;
+    color:var(--rd-ink);
+  }
+  .bm-table th,
+  .bm-table td{
+    padding:0.45rem 1.1rem 0.45rem 0;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+  }
+  .bm-table th{
+    font-weight:700;
+    color:var(--rd-strong);
+  }
+</style>
