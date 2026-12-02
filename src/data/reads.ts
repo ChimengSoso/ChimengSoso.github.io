@@ -260,13 +260,13 @@ splitChapter(bootstrappingMicroservices, 2, [
 written(bootstrappingMicroservices, 'chapter-2-1/', {
   draft: true,
   dateISO: '2026-11-30',
-  readingMinutes: 6,
+  readingMinutes: 11,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-2-1-1.mp4' }],
 });
 written(bootstrappingMicroservices, 'chapter-2-2/', {
   draft: true,
   dateISO: '2026-11-30',
-  readingMinutes: 8,
+  readingMinutes: 10,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-2-2-1.mp4' }],
 });
 written(bootstrappingMicroservices, 'chapter-2-3/', {
