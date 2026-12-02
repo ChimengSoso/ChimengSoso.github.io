@@ -428,6 +428,26 @@ written(akkaInAction, 'chapter-3-2/', { draft: true, dateISO: '2026-12-02', read
 written(akkaInAction, 'chapter-3-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 7, videos: [] });
 written(akkaInAction, 'chapter-3-4/', { draft: true, dateISO: '2026-12-02', readingMinutes: 5, videos: [] });
 
+// บทที่ 4 (p.65-81) แตกสามตอน: เปิดบท-4.2 เทสต์แบบ sync, 4.3-4.3.2 เทสต์แบบ async กับ probe/monitor/fishing, 4.3.3-Summary log
+// โค้ดทุกตอนรันจริงบน Akka 2.6.20 และ Pekko 1.7.1 (ฝั่ง Pekko ใช้ Scala 2.13.18 เพราะชุดเทสต์บังคับ)
+splitChapter(akkaInAction, 4, [
+  [
+    'เทสต์แอคเตอร์ในโลกจำลอง: BehaviorTestKit',
+    'เทสต์แอคเตอร์ยากตรงไหน ชุดเครื่องมือแบบ sync กับ async ต่างกันยังไง แล้วใช้ BehaviorTestKit ตรวจ effect ข้อความที่ส่งต่อ และ log ของแอคเตอร์ตัวเดียว รันจริงทั้งบน Akka และ Pekko',
+  ],
+  [
+    'เทสต์ใน ActorSystem ตัวจริง: probe, monitor และการตกปลา',
+    'ย้ายไปเทสต์ใน ActorSystem จริงด้วย ActorTestKit ใช้ TestProbe รับข้อความ ห่อแอคเตอร์ด้วย monitor ให้ probe เห็นทุกข้อความ แล้วตกปลาหา Resume จาก counter ที่หยุดหนึ่งวินาที',
+  ],
+  [
+    'เทสต์ log และปิดเสียง log ตอนเทสต์ผ่าน',
+    'ดัก log ระหว่างรันด้วย LoggingTestKit จับข้อความที่ตกไปที่ dead letters ด้วย regex แล้วตั้ง logback ให้เงียบตอนเทสต์ผ่านและเท log ออกมาเมื่อเทสต์ตก',
+  ],
+]);
+written(akkaInAction, 'chapter-4-1/', { draft: true, dateISO: '2026-12-02', readingMinutes: 8, videos: [] });
+written(akkaInAction, 'chapter-4-2/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-4-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [] });
+
 const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
 written(quietEngine, 'chapter-1/', {
   dateISO: '2026-11-28',
