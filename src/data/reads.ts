@@ -306,6 +306,51 @@ written(bootstrappingMicroservices, 'chapter-2-3/', {
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-2-3-1.mp4' }],
 });
 
+// บทที่ 3 แตกสี่ตอน: 3.1 p.57-64 (แนวคิด), 3.2 p.58, 64-69 (Dockerfile และ build), 3.3 p.69-73 (run, logs, exec, stop), 3.4 p.73-88 (ส่งขึ้น registry)
+splitChapter(bootstrappingMicroservices, 3, [
+  [
+    'ห่อแล้วส่ง: คอนเทนเนอร์ อิมเมจ และ Docker',
+    'คอนเทนเนอร์ต่างจากเครื่องเสมือนตรงไหน อิมเมจคืออะไรและทำไมแก้ไม่ได้ Docker ทำงานอะไรให้ และลงให้พร้อมใช้ยังไง',
+  ],
+  [
+    'ห่อแล้วส่ง: เขียน Dockerfile แล้วห่อเป็นอิมเมจ',
+    'เขียน Dockerfile ให้เซอร์วิสสตรีมวิดีโอทีละบรรทัด ห่อเป็นอิมเมจด้วย docker build แล้วอ่านชื่อเต็มกับขนาดของอิมเมจที่ได้',
+  ],
+  [
+    'ห่อแล้วส่ง: รันอิมเมจเป็นคอนเทนเนอร์',
+    'บูตอิมเมจด้วย docker run เปิด port ส่งค่า PORT ดู log เข้าไปดูข้างในด้วย docker exec แล้วหยุดและลบคอนเทนเนอร์',
+  ],
+  [
+    'ห่อแล้วส่ง: ส่งอิมเมจขึ้น registry ส่วนตัว',
+    'สร้าง registry ส่วนตัว login ติดชื่อด้วย docker tag ส่งขึ้นด้วย docker push แล้วลบของในเครื่องทิ้งเพื่อดึงกลับมารันจาก registry',
+  ],
+]);
+// ร่าง ยังไม่มีวิดีโอ
+written(bootstrappingMicroservices, 'chapter-3-1/', {
+  draft: true,
+  dateISO: '2026-12-02',
+  readingMinutes: 10,
+  videos: [],
+});
+written(bootstrappingMicroservices, 'chapter-3-2/', {
+  draft: true,
+  dateISO: '2026-12-02',
+  readingMinutes: 8,
+  videos: [],
+});
+written(bootstrappingMicroservices, 'chapter-3-3/', {
+  draft: true,
+  dateISO: '2026-12-02',
+  readingMinutes: 7,
+  videos: [],
+});
+written(bootstrappingMicroservices, 'chapter-3-4/', {
+  draft: true,
+  dateISO: '2026-12-02',
+  readingMinutes: 9,
+  videos: [],
+});
+
 const akkaInAction = chapterEpisodes('akka-in-action', AKKA_IN_ACTION_CHAPTERS);
 // บทที่ 1 (p.1-26) แตกห้าตอน: 1.1-1.3 ปัญหาและโจทย์, 1.4 ทางเดิม, 1.5 ทางของ Akka, 1.6 สี่อย่างที่แอคเตอร์ทำได้, 1.7 ข้างในของ Akka + โค้ดที่รันจริง
 // (แยกตามเกณฑ์ไม่เกินราวสิบนาทีต่อตอน)
