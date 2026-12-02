@@ -1,0 +1,382 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 7 ของ Akka in Action (2nd ed.) · บทที่ 2 หัวข้อ 2.3 หน้า 33-37 ของเล่ม (เลขหน้า PDF ลบ 24)
+// เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// โค้ดรันจริงเมื่อ 2026-12-02 (Akka 2.6.20 และ Pekko 1.7.1, Scala 2.13.16, sbt 1.9.9, Java 22)
+//   บันทึกการรันอยู่ที่ .reads-src/akka-in-action/ch02-run-chapter-2-2.md (gitignored)
+// กิ่ง Decrease กับข้อความ log ของมันเป็นของเรา (เล่มให้ไปดูใน repo) ข้อความที่สี่ใน WalletStateApp ก็เป็นของเรา
+
+const protocol = `object WalletState {
+  sealed trait Command
+  final case class Increase(amount: Int) extends Command
+  final case class Decrease(amount: Int) extends Command
+  ...
+}`;
+
+const matchSnippet = `message match {
+  case Increase(amount) => ...
+  case Decrease(amount) => ...
+}`;
+
+const exhaustiveWarn = `[warn] WalletState.scala:23:7: match may not be exhaustive.
+[warn] It would fail on the following input: Decrease(_)
+[warn]       message match {
+[warn]       ^
+[warn] one warning found`;
+
+const carrySnippet = `def apply(total: Int, max: Int): Behavior[Command] =
+  Behaviors.receive { (context, message) =>
+    ...
+    val current = total + amount
+    ...
+    apply(current, max)
+  }`;
+
+const walletState = `import akka.actor.typed.{ActorSystem, Behavior}
+import akka.actor.typed.scaladsl.Behaviors
+
+object WalletStateApp extends App {
+  val guardian: ActorSystem[WalletState.Command] =
+    ActorSystem(WalletState(0, 2), "wallet-state")
+  guardian ! WalletState.Increase(1)
+  guardian ! WalletState.Increase(1)
+  guardian ! WalletState.Increase(1)
+  guardian ! WalletState.Increase(1) // ฉบับที่สี่ ส่งหลังกระเป๋าหยุดไปแล้ว
+
+  Thread.sleep(1000)
+  guardian.terminate()
+}
+
+object WalletState {
+  sealed trait Command
+  final case class Increase(amount: Int) extends Command
+  final case class Decrease(amount: Int) extends Command
+
+  def apply(total: Int, max: Int): Behavior[Command] =
+    Behaviors.receive { (context, message) =>
+      message match {
+        case Increase(amount) =>
+          val current = total + amount
+          if (current <= max) {
+            context.log.info(s"increasing to $current")
+            apply(current, max)
+          } else {
+            context.log.info(s"I'm overloaded. Counting '$current' while max is '$max'. Stopping.")
+            Behaviors.stopped
+          }
+        case Decrease(amount) =>
+          val current = total - amount
+          if (current >= 0) {
+            context.log.info(s"decreasing to $current")
+            apply(current, max)
+          } else {
+            context.log.info(s"I'm overdrawn. Counting '$current' while min is '0'. Stopping.")
+            Behaviors.stopped
+          }
+      }
+    }
+}`;
+
+// ผลรันจริง ตัดสามบรรทัดคำเตือน "SLF4J: A number (1) of logging calls ..." ออก
+const runOutput = `13:41:21.174 INFO  [Slf4jLogger] - Slf4jLogger started
+13:41:21.244 INFO  [WalletState$] - increasing to 1
+13:41:21.244 INFO  [WalletState$] - increasing to 2
+13:41:21.244 INFO  [WalletState$] - I'm overloaded. Counting '3' while max is '2'. Stopping.
+13:41:21.282 INFO  [CoordinatedShutdown] - Running CoordinatedShutdown with reason [ActorSystemTerminateReason]`;
+
+const pekkoOutput = `13:42:44.654 INFO  [Slf4jLogger] - Slf4jLogger started
+13:42:44.699 INFO  [WalletState$] - increasing to 1
+13:42:44.700 INFO  [WalletState$] - increasing to 2
+13:42:44.700 INFO  [WalletState$] - I'm overloaded. Counting '3' while max is '2'. Stopping.
+13:42:44.727 INFO  [CoordinatedShutdown] - Running CoordinatedShutdown with reason [ActorSystemTerminateReason]`;
+
+// ตารางไล่ทีละข้อความ (ตรงกับผลรันจริงข้างล่าง)
+const TRACE = [
+  { n: '1', msg: 'Increase(1)', meets: 'apply(0, 2)', calc: '0 + 1 = 1 ไม่เกิน 2', next: 'apply(1, 2)', log: 'increasing to 1' },
+  { n: '2', msg: 'Increase(1)', meets: 'apply(1, 2)', calc: '1 + 1 = 2 ไม่เกิน 2', next: 'apply(2, 2)', log: 'increasing to 2' },
+  { n: '3', msg: 'Increase(1)', meets: 'apply(2, 2)', calc: '2 + 1 = 3 เกิน 2', next: 'Behaviors.stopped', log: "I'm overloaded ..." },
+];
+
+// ช่วงของภาพส่งไม้ต่อ: Behavior แต่ละรุ่นกับข้อความที่พามันไปรุ่นถัดไป
+const RELAY = [
+  { x: 56, label: 'apply(0, 2)', sub: 'เริ่มต้น' },
+  { x: 236, label: 'apply(1, 2)', sub: 'ยอด 1' },
+  { x: 416, label: 'apply(2, 2)', sub: 'ยอด 2' },
+];
+
+const TERMS = {
+  trait: {
+    term: 'Trait',
+    say: 'เทรต',
+    meaning: 'ชนิดข้อมูลแบบนามธรรมของ Scala คล้าย interface ใน Java ใช้เป็นหัวของกลุ่มชนิดที่เป็นพวกเดียวกัน',
+    root: 'แปลว่าลักษณะประจำตัว',
+  },
+  sealed: {
+    term: 'Sealed trait',
+    say: 'ซีลด์ เทรต',
+    meaning: 'trait ที่ปิดผนึกไว้ ชนิดลูกทั้งหมดต้องประกาศในไฟล์เดียวกัน คอมไพเลอร์จึงรู้ว่ามีลูกครบกี่แบบ และเตือนได้เมื่อ match ไม่ครบทุกแบบ',
+    root: '<i>sealed</i> แปลว่าปิดผนึก แบบซองที่ซีลแล้วเติมอะไรเพิ่มจากข้างนอกไม่ได้',
+  },
+  caseClass: {
+    term: 'Case class',
+    say: 'เคส คลาส',
+    meaning: 'คลาสสำหรับเก็บข้อมูลของ Scala สร้างได้โดยไม่ต้อง new ค่าข้างในแก้ไม่ได้ และแกะออกด้วย match ได้ เหมาะทำเป็นข้อความของแอคเตอร์',
+  },
+  patternMatch: {
+    term: 'Pattern matching',
+    say: 'แพตเทิร์น แมตชิง',
+    meaning: 'การเขียน message match { case ... => } เพื่อดูว่าค่าที่ได้มาเป็นแบบไหน แล้วแกะข้อมูลข้างในออกมาใช้ในเวลาเดียวกัน คล้าย switch ที่เก่งกว่า',
+  },
+  deadLetters: {
+    term: 'deadLetters',
+    say: 'เดด เลตเทอส์',
+    meaning: 'แอคเตอร์พิเศษของระบบที่รับข้อความซึ่งส่งไม่ถึง เช่นส่งหาแอคเตอร์ที่หยุดไปแล้ว Akka พิมพ์ log บอกเมื่อมีข้อความตกมาที่นี่',
+    root: 'มาจาก <i>dead letter</i> ของไปรษณีย์ คือจดหมายที่ส่งไม่ถึงและตีกลับไม่ได้',
+    note: 'เล่มเล่าละเอียดในบทที่ 3',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  กระเป๋ารอบแรกลืมทุกอย่างทันทีที่พิมพ์เสร็จ รอบนี้ให้มันจำยอดรวมได้ การจัดการสถานะ (state) เป็นความสามารถที่สำคัญที่สุดอย่างหนึ่งของ Akka ตามที่เล่มว่า
+  ในโปรแกรมที่หลายงานวิ่งพร้อมกันหรือกระจายหลายเครื่อง สถานะเป็นเรื่องยาก เพราะใครก็อาจเข้ามาแก้ตัวเลขเดียวกันในจังหวะเดียวกัน
+</p>
+<p>
+  Akka ทำให้ง่ายลงเพราะแอคเตอร์ทำข้อความทีละฉบับ สถานะข้างในจึงถูกแก้ทีละครั้งเรียงกันไป ไม่มีใครแทรก เหมือนพนักงานที่จดสมุดส่วนตัวของตัวเองคนเดียว
+  ตอนนี้จะดูว่าโค้ดจริงเขียนยังไง และคำตอบออกมาหน้าตาต่างจากตัวแปรที่เราคุ้นมือ
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่ม ยกเว้นกิ่ง Decrease (เล่มให้ไปดูใน repo ผมจึงเขียนเอง) กับข้อความฉบับที่สี่ที่ผมเติมเพื่อลองของ ทั้งหมดรันจริงบน Akka และ Pekko ผลรันตัดคำเตือน SLF4J สามบรรทัดออกเหมือนตอนที่แล้ว</p>
+
+<h2>โจทย์: กระเป๋าที่มีเพดาน</h2>
+<p class="ak-where">Section 2.3 · p.33-34</p>
+<p>
+  กระเป๋ารอบนี้เก็บยอดไว้ในค่าชื่อ <code>total</code> ซึ่งเพิ่มหรือลดได้ในกรอบที่กำหนด เพดานอยู่ที่ 2 และพื้นอยู่ที่ 0 ให้ตัวอย่างสั้น
+  ถ้าเพิ่มจนเกินเพดานหรือลดจนต่ำกว่าพื้น กระเป๋าจะหยุดทำงานไปเลย เป็นสัญญาณว่ามันอยู่ในสภาพที่ยอมรับไม่ได้
+</p>
+<p>
+  ผลที่ต้องการคือ ส่งข้อความเพิ่มทีละ 1 ไปสามครั้ง กระเป๋านับขึ้นไป 1, 2 แล้วฉบับที่สามทำให้ยอดเป็น 3 ซึ่งเกินเพดาน มันจึงบอกว่ารับไม่ไหวแล้วหยุด
+</p>
+
+<h2>protocol แบบที่ใช้กันจริง</h2>
+<p class="ak-where">Section 2.3 · p.34</p>
+<p>
+  รอบแรกใช้ Int เป็น protocol ซึ่งเล่มบอกว่าไว้ใช้เป็นตัวอย่างเท่านั้น งานจริงใช้ข้อความหลายชนิดที่รวมอยู่ใต้หัวเดียวกัน กระเป๋ารอบนี้จึงเป็น <code>Behavior[Command]</code> และมีข้อความสองชนิด คือเพิ่มกับลด
+</p>
+<CodeBlock lang="scala" title="protocol ของ WalletState" code={protocol} />
+<p>ไวยากรณ์ใหม่ทีละคำ</p>
+<ul>
+  <li><code>trait Command</code> ประกาศชื่อกลุ่มชื่อ Command (<ReadsTerm t={TERMS.trait} text="trait" /> คล้าย interface ใน Java) ตัวมันเองไม่มีข้อมูล มีไว้เป็นหัว</li>
+  <li><code>sealed</code> ข้างหน้าแปลว่าปิดผนึก ชนิดที่อยู่ในกลุ่มนี้ต้องประกาศในไฟล์เดียวกันเท่านั้น (<ReadsTerm t={TERMS.sealed} text="sealed trait" />)</li>
+  <li><code>case class Increase(amount: Int)</code> ประกาศชนิดข้อมูลที่ถือจำนวนเงินหนึ่งค่า (<ReadsTerm t={TERMS.caseClass} text="case class" />) สร้างได้ด้วย <code>Increase(1)</code> โดยไม่ต้อง new</li>
+  <li><code>final</code> ข้างหน้าห้ามคนอื่นสร้างคลาสลูกต่อจาก Increase รายชื่อข้อความจึงมีเท่าที่เขียนไว้ตรงนี้ ไม่งอกเพิ่ม</li>
+  <li><code>extends Command</code> บอกว่า Increase เป็นสมาชิกของกลุ่ม Command แอคเตอร์ที่รับ Command จึงรับได้ทั้ง Increase และ Decrease และไม่รับอย่างอื่น</li>
+</ul>
+<p>
+  ฝั่งที่รับข้อความ ใช้ <ReadsTerm t={TERMS.patternMatch} text="pattern matching" /> แยกว่าข้อความที่มาเป็นแบบไหน
+</p>
+<CodeBlock lang="scala" title="แยกข้อความด้วย match" code={matchSnippet} />
+<p>
+  อ่านว่า "ถ้า message เป็น Increase ให้หยิบจำนวนข้างในมาตั้งชื่อว่า amount แล้วทำทางขวาของลูกศร ถ้าเป็น Decrease ก็ทำอีกแบบ" Scala ไล่ทีละ case จากบนลงล่างจนเจอแบบที่ตรง
+</p>
+<p>
+  ที่ต้อง sealed เพราะคอมไพเลอร์จะรู้ว่า Command มีลูกครบกี่แบบ แล้วเตือนเมื่อเราเขียน case ไม่ครบ
+  ผมลองลบ case Decrease ออกจากโค้ดเต็มข้างล่าง แล้วคอมไพล์ ได้คำเตือนแบบนี้
+</p>
+<CodeBlock lang="text" title="คอมไพล์จริง: ลืมรับ Decrease" code={exhaustiveWarn} />
+<p>
+  คอมไพเลอร์บอกถึงขั้นว่าข้อความแบบไหนจะหลุด คือ <code>Decrease(_)</code> เครื่องหมาย <code>_</code> แปลว่า "ค่าอะไรก็ได้ ไม่สนใจ" คือ Decrease จำนวนเท่าไรก็หลุดหมด
+  สังเกตว่าเป็นคำเตือน โปรแกรมยังคอมไพล์ผ่าน แต่เห็นปัญหาก่อนรัน
+</p>
+<p>
+  ชื่อ Command นิยมใช้เพราะบอกทันทีว่าข้อความกลุ่มนี้คือคำสั่งให้แอคเตอร์ทำอะไรสักอย่าง ข้อความบางชนิดไม่ได้เป็นคำสั่ง ซึ่งจะเห็นในบทที่ 3
+  อีกเรื่องที่เล่มทักไว้คือรูรั่ว: ส่ง Increase ด้วยจำนวนติดลบก็ลดยอดได้ ทางแก้คือใช้ค่าสัมบูรณ์ของ amount ทุกครั้งที่อ่าน หรือโยน error เมื่อเจอค่าติดลบ
+</p>
+
+<h2>ส่งยอดต่อไปกับพฤติกรรมถัดไป</h2>
+<p class="ak-where">Section 2.3 · p.35-36</p>
+<p>
+  กระเป๋าต้องรู้ค่าสองค่าตั้งแต่เกิด คือยอดเริ่มต้นกับเพดาน วิธีของเล่มคือใส่เป็นพารามิเตอร์ของ <code>apply</code> แล้วสร้างด้วย <code>WalletState(0, 2)</code> (เท่ากับ <code>WalletState.apply(0, 2)</code> ตามทางลัดจากตอนที่แล้ว)
+  พารามิเตอร์ใน Scala อ่านได้อย่างเดียว เขียนทับไม่ได้ <code>total</code> จึงเปลี่ยนค่าไม่ได้ตลอดอายุของ Behavior ตัวนั้น
+</p>
+<p>
+  ยอดใหม่จึงต้องเดินทางไปอีกทาง: ตอนคืน Behavior ของฉบับถัดไป ให้คืน <code>apply</code> ตัวเดิมที่ใส่ยอดใหม่ลงไป แทน <code>Behaviors.same</code>
+</p>
+<CodeBlock lang="scala" title="ส่วนที่ทำหน้าที่ส่งยอดต่อ (ตัดส่วนอื่นออก)" code={carrySnippet} />
+<p>
+  ไล่ตามจริงทีละข้อความ เมื่อส่ง Increase(1) ไปสามฉบับให้กระเป๋า <code>WalletState(0, 2)</code>
+</p>
+<div class="ak-scroll">
+  <table class="ak-table">
+    <thead>
+      <tr><th>ฉบับ</th><th>Behavior ที่ข้อความเจอ</th><th>คำนวณ</th><th>คืนไปให้ฉบับถัดไป</th><th>log</th></tr>
+    </thead>
+    <tbody>
+      {TRACE.map((r) => (
+        <tr><td>{r.n}</td><td><code>{r.meets}</code></td><td>{r.calc}</td><td><code>{r.next}</code></td><td><code>{r.log}</code></td></tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+<p>
+  แต่ละแถวใช้ค่าที่แถวก่อนคืนมาให้ ไม่มีแถวไหนแก้ตัวเลขของแถวอื่น
+  ในภาพพนักงาน แทนที่จะลบตัวเลขในสมุดแล้วเขียนใหม่ พนักงานคนนี้จดยอดใหม่ลงกระดาษแผ่นใหม่ แล้วยื่นให้ "ตัวเองกะถัดไป" ไปใช้กับจดหมายฉบับหน้า
+</p>
+
+<ZoomableDiagram caption="ทุกข้อความได้ Behavior รุ่นใหม่ที่ถือยอดล่าสุด จนฉบับที่ยอดเกินเพดานคืน Behaviors.stopped">
+  <svg viewBox="40 0 672 240" role="img" aria-label="กล่องเรียงจากซ้ายไปขวา apply(0, 2) ได้ Increase(1) กลายเป็น apply(1, 2) ได้ Increase(1) กลายเป็น apply(2, 2) ได้ Increase(1) ยอดเป็น 3 เกินเพดาน กลายเป็น Behaviors.stopped" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:806px">
+    <defs>
+      <marker id="ak22-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    {RELAY.map((r) => (
+      <g>
+        <rect x={r.x} y="70" width="130" height="64" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x={r.x + 65} y="98" text-anchor="middle" font-size="15" font-family="JetBrains Mono, monospace" style="fill:var(--rd-strong)">{r.label}</text>
+        <text x={r.x + 65} y="120" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{r.sub}</text>
+        <line x1={r.x + 132} y1="102" x2={r.x + 176} y2="102" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak22-arr)" />
+        <text x={r.x + 155} y="60" text-anchor="middle" font-size="14" font-family="JetBrains Mono, monospace" style="fill:var(--rd-accent-text)">Increase(1)</text>
+      </g>
+    ))}
+    <rect x="596" y="70" width="100" height="64" rx="10" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="2" />
+    <text x="646" y="98" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">หยุด</text>
+    <text x="646" y="120" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ยอด 3</text>
+    <text x="376" y="178" text-anchor="middle" font-size="15" style="fill:var(--rd-muted)">ค่าเดิมไม่ถูกแก้ ทุกรุ่นเกิดใหม่พร้อมยอดล่าสุด</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  มีคำถามที่มักตามมา: <code>apply</code> คืน <code>apply(...)</code> แบบนี้ จะเรียกตัวเองซ้อนไปเรื่อย ๆ จน call stack เต็มไหม
+  call stack คือกองงานที่ยังทำไม่เสร็จ เหมือนกองจาน ฟังก์ชันที่เรียกตัวเองซ้ำ ๆ จะวางจานซ้อนสูงขึ้นทุกรอบ
+</p>
+<p>
+  กรณีนี้กองไม่สูงขึ้น เพราะ <code>Behaviors.receive</code> แค่ห่อฟังก์ชันไว้เป็น Behavior ชิ้นใหม่แล้วคืนออกไปทันที <code>apply</code> จบงานตรงนั้น จานใบเดิมถูกเก็บ
+  ฟังก์ชันที่ห่อไว้จะถูกเรียกตอนข้อความฉบับถัดไปมาถึง และคนเรียกคือ Akka เล่มเรียกวิธีเขียนแบบนี้ว่าแบบฟังก์ชัน (functional style) ซึ่งไม่มี recursion (การเรียกตัวเองซ้ำ) เกิดขึ้นเลย
+</p>
+
+<h2>หยุดเมื่อเกินเพดาน</h2>
+<p class="ak-where">Section 2.3 · p.36</p>
+<p>
+  เมื่อยอดใหม่เกินเพดาน กระเป๋าคืน <code>Behaviors.stopped</code> เป็น Behavior ถัดไป แปลว่าแอคเตอร์ตัวนี้หยุดแล้ว รับข้อความอีกไม่ได้
+  ข้อความที่ค้างในถาด หรือข้อความใหม่ที่ส่งมาที่อยู่นี้ ระบบส่งต่อไปให้ <ReadsTerm t={TERMS.deadLetters} text="deadLetters" /> ซึ่งเป็นแอคเตอร์พิเศษของระบบที่เก็บข้อความส่งไม่ถึง เหมือนแผนกจดหมายตีกลับของไปรษณีย์
+</p>
+<details class="expander">
+  <summary>ลองของ: ข้อความฉบับที่สี่ไปไหน</summary>
+  <div class="expander-body">
+    <p>
+      ฉบับที่สี่ที่ผมเติมไว้ตกไปที่ deadLetters จริง รอบแรกที่รันมี log บรรทัด <code>Message [WalletState$Increase] ... was not delivered. [1] dead letters encountered</code>
+      แต่บรรทัดนี้ขึ้นแค่ 3 ใน 6 รอบ เพราะกระเป๋าของเราคือ guardian พอมันหยุด ActorSystem ทั้งระบบก็ปิดตามไปด้วย (ราว 40 มิลลิวินาทีหลังจากนั้น) และ log ของ dead letter บางรอบพิมพ์ไม่ทันก่อนระบบปิด
+    </p>
+  </div>
+</details>
+
+<h2>รันจริง</h2>
+<p class="ak-where">Section 2.3 · p.35-37 (Listing 2.4-2.5)</p>
+<p>
+  แอปสร้างกระเป๋าด้วย <code>WalletState(0, 2)</code> แล้วส่ง Increase ไปสามครั้ง (Listing 2.4) ตัวกระเป๋าคือ Listing 2.5 ผมเติม <code>Thread.sleep</code> กับ <code>terminate</code> ให้โปรแกรมจบเองแทนการกด Enter
+</p>
+<CodeBlock lang="scala" title="src/main/scala/WalletState.scala" code={walletState} />
+<p>
+  นอกจาก match ที่อธิบายไปแล้ว ที่เหลือคือ if ธรรมดา ไม่เกินเพดานก็พิมพ์ยอดแล้วคืน Behavior รุ่นใหม่ เกินก็พิมพ์ว่ารับไม่ไหวแล้วคืน stopped
+  (ข้อความ log ใน Listing 2.5 ไม่มีจุดท้าย "Stopping" แต่ผลรันที่หน้า 35 มี ผมใช้แบบมีจุด และ snippet หน้า 35 พิมพ์ <code>Behavior.receive</code> ซึ่งที่ถูกคือ <code>Behaviors.receive</code>)
+</p>
+<details class="expander">
+  <summary>จุดที่เล่มพิมพ์พลาด (คอมไพล์จริง)</summary>
+  <div class="expander-body">
+    <p>
+      Listing 2.4 หน้า 35 ส่ง <code>guardian ! WalletState.Increase</code> โดยไม่มีจำนวนเงิน คอมไพล์ไม่ผ่าน (<code>type mismatch; found WalletState.Increase.type, required WalletState.Command</code>) ต้องเขียน <code>Increase(1)</code>
+    </p>
+  </div>
+</details>
+<CodeBlock lang="text" title="ผลที่ได้จากการรันจริง (Akka 2.6.20)" code={runOutput} />
+<p>
+  สามบรรทัดกลางตรงกับผลในเล่มทุกคำ และตรงกับตารางข้างบนทีละแถว บรรทัดสุดท้ายคือ ActorSystem ปิดตัวเพราะ guardian หยุด
+</p>
+<p>
+  บน Pekko 1.7.1 โค้ดต่างแค่ import สองบรรทัด (diff กับเหตุผลเรื่อง logback อยู่ใน <a href="/reads/akka-in-action/chapter-2-1/">ตอนที่แล้ว</a>) ผลออกมาเหมือนกัน <code>Behaviors.stopped</code> กับ deadLetters ก็ใช้ชื่อเดิม
+</p>
+<CodeBlock lang="text" title="ผลที่ได้จากการรันจริงบน Pekko 1.7.1" code={pekkoOutput} />
+
+<h2>protocol เป็นของแอคเตอร์</h2>
+<p class="ak-where">Section 2.3 · p.37</p>
+<p>
+  Command, Increase และ Decrease ถูกประกาศไว้ใน <code>object WalletState</code> เอง ข้อความของ protocol ผูกกับแอคเตอร์ตัวนั้นเสมอ ไม่ได้มีไว้ให้แอคเตอร์ตัวอื่นหยิบไปใช้ซ้ำ
+  มันคือ API ของแอคเตอร์ (ช่องทางที่ข้างนอกใช้คุยกับมัน) คนที่จะส่งหากระเป๋าจึงเขียน <code>WalletState.Increase(1)</code> อ่านแล้วรู้ทันทีว่าเป็นข้อความของใคร
+</p>
+<p>
+  ตอนหน้าเป็นวิธีเก็บสถานะแบบที่สองของเล่ม คือให้แอคเตอร์มีพฤติกรรมหลายแบบ
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'กระเป๋า WalletState(0, 2) ได้ Increase(1) ไปหนึ่งฉบับ ข้อความฉบับที่สองจะเจอ Behavior ไหน',
+      choices: ['apply(0, 2) เพราะ total ถูกตั้งไว้ตอนสร้าง', 'apply(1, 2) เพราะฉบับแรกคืน Behavior รุ่นใหม่ที่ถือยอด 1', 'Behaviors.same ที่ยอดเป็น 1'],
+      answer: 1,
+      why: 'ค่า total แก้ไม่ได้ แต่ฉบับแรกคืน apply(current, max) ซึ่งก็คือ apply(1, 2) เป็น Behavior ของฉบับถัดไป',
+    },
+    {
+      q: 'ทำไมการคืน apply(current, max) ไม่ทำให้ call stack สูงขึ้นเรื่อย ๆ',
+      choices: ['เพราะ Scala ลบ stack ให้ทุกสิบรอบ', 'เพราะ Behaviors.receive แค่ห่อฟังก์ชันเป็น Behavior ชิ้นใหม่คืนไป apply จบงานทันที แล้ว Akka เรียกฟังก์ชันนั้นเมื่อข้อความฉบับถัดไปมาถึง', 'เพราะแอคเตอร์ใช้ thread ใหม่ทุกข้อความ'],
+      answer: 1,
+      why: 'apply ไม่ได้เรียกตัวเองตอนนี้ มันแค่สร้างสูตรใหม่ส่งคืน การเรียกจริงเกิดทีหลังโดย Akka กองงานจึงไม่ซ้อน',
+    },
+    {
+      q: 'ลบ case Decrease ออกจากโค้ด จะเกิดอะไรตอนคอมไพล์',
+      choices: ['คอมไพล์ไม่ผ่าน', 'คอมไพล์ผ่าน แต่มีคำเตือนว่า match ไม่ครบ และบอกว่า Decrease(_) จะหลุด', 'คอมไพล์ผ่านเงียบ ๆ'],
+      answer: 1,
+      why: 'Command เป็น sealed trait คอมไพเลอร์จึงรู้ว่ามีลูกสองแบบและเตือนเมื่อรับไม่ครบ ผลจริงคือ warning "match may not be exhaustive"',
+    },
+    {
+      q: 'หลังกระเป๋าคืน Behaviors.stopped แล้วมีคนส่ง Increase(1) มาอีก ข้อความนั้นไปไหน',
+      choices: ['รอในถาดจนกระเป๋ากลับมาทำงาน', 'ถูกส่งต่อไปที่ deadLetters', 'ถูกส่งกลับไปหาคนส่ง'],
+      answer: 1,
+      why: 'แอคเตอร์ที่หยุดแล้วรับข้อความไม่ได้อีก ระบบส่งข้อความที่ค้างหรือที่ตามมาไปให้ deadLetters',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  .ak-scroll{
+    overflow-x:auto;
+    margin:1rem 0 0.4rem;
+  }
+  .ak-table{
+    border-collapse:collapse;
+    font-size:0.9rem;
+    color:var(--rd-ink);
+    min-width:36rem;
+  }
+  .ak-table th,
+  .ak-table td{
+    padding:0.45rem 0.9rem 0.45rem 0;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+  }
+  .ak-table th{
+    font-weight:700;
+    color:var(--rd-strong);
+  }
+</style>

@@ -383,6 +383,51 @@ written(akkaInAction, 'chapter-1-3/', { draft: true, dateISO: '2026-12-02', read
 written(akkaInAction, 'chapter-1-4/', { draft: true, dateISO: '2026-12-02', readingMinutes: 7, videos: [] });
 written(akkaInAction, 'chapter-1-5/', { draft: true, dateISO: '2026-12-02', readingMinutes: 5, videos: [] });
 
+// บทที่ 2 (p.27-43) แตกสามตอน: 2.1-2.2 แอคเตอร์ตัวแรก, 2.3 สถานะเป็นค่า, 2.4-2.5 สถานะเป็นพฤติกรรม ตั้งเวลา และสรุปบท
+// โค้ดทุกตอนรันจริงบน Akka 2.6.20 และ Pekko 1.7.1
+splitChapter(akkaInAction, 2, [
+  [
+    'เขียนแอคเตอร์ตัวแรก: กระเป๋าที่พิมพ์ยอดได้',
+    'ประกาศ protocol สร้าง ActorSystem ส่งข้อความด้วย ! รับด้วย Behaviors.receive ปิดระบบให้เรียบร้อย แล้วรันจริงด้วย sbt พร้อมดูว่าคอมไพเลอร์จับข้อความผิดชนิดยังไง',
+  ],
+  [
+    'กระเป๋าที่จำยอดได้: ส่งยอดต่อไปกับพฤติกรรมถัดไป',
+    'โพรโทคอลแบบ sealed trait ส่งยอดใหม่ไปกับพฤติกรรมถัดไปแทนการแก้ตัวแปร หยุดแอคเตอร์ด้วย Behaviors.stopped และข้อความที่ตกไปที่ deadLetters',
+  ],
+  [
+    'กระเป๋าเปิดปิดได้และตั้งเวลาเปิดเอง',
+    'เก็บสถานะด้วยพฤติกรรมหลายแบบจนเป็น state machine ข้อความ private ของแอคเตอร์ และตั้งเวลาส่งข้อความหาตัวเองด้วย Behaviors.withTimers',
+  ],
+]);
+// ร่าง ยังไม่มีวิดีโอ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz) หาร 1050
+written(akkaInAction, 'chapter-2-1/', { draft: true, dateISO: '2026-12-02', readingMinutes: 8, videos: [] });
+written(akkaInAction, 'chapter-2-2/', { draft: true, dateISO: '2026-12-02', readingMinutes: 5, videos: [] });
+written(akkaInAction, 'chapter-2-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [] });
+
+// บทที่ 3 (p.44-64) แตกสี่ตอน: 3.1-3.1.2 ต้นไม้กับ spawn, 3.1.3-3.1.8 adapter, 3.2-3.2.5 ask, 3.2.6-3.3 signature ของ ask กับ currying
+splitChapter(akkaInAction, 3, [
+  [
+    'แอคเตอร์สร้างแอคเตอร์: ต้นไม้พ่อแม่ลูก',
+    'ทำไมแอคเตอร์ตัวเดียวไม่พอ แอคเตอร์เรียงเป็นต้นไม้พ่อแม่ลูกยังไง แล้วสร้างลูกด้วย context.spawn ใน Behaviors.setup ผ่านแอปแยกคำของเล่มที่รันจริง',
+  ],
+  [
+    'ตอบกลับคนละภาษา: message adapter',
+    'worker ตอบกลับด้วย protocol ของตัวเอง manager จึงต้องมี adapter คอยห่อคำตอบใหม่ รู้จัก replyTo กับ protocol ที่มีทั้ง Command และ Response แล้วรันทั้งบน Akka และ Pekko',
+  ],
+  [
+    'ถามแล้วรอ: ask, timeout และ dead letters',
+    'ส่งข้อความแล้วรอคำตอบภายในเวลาที่ตั้งไว้ด้วย ask ได้ Success หรือ Failure คำตอบที่มาช้าไปตกที่ dead letters เพราะอะไร และ implicit ของ Scala ทำงานยังไงตรงนี้',
+  ],
+  [
+    'ถามพร้อมแนบของ: อ่าน ask ให้ออก',
+    'อยากส่งข้อมูลไปกับคำถาม แต่ Akka เติมให้แค่ replyTo อ่านสองช่องสำคัญใน signature ของ ask ดูว่า Worker.Parse กลายเป็นฟังก์ชันได้ยังไง แล้วใช้ currying แก้ปัญหา',
+  ],
+]);
+written(akkaInAction, 'chapter-3-1/', { draft: true, dateISO: '2026-12-02', readingMinutes: 5, videos: [] });
+written(akkaInAction, 'chapter-3-2/', { draft: true, dateISO: '2026-12-02', readingMinutes: 5, videos: [] });
+written(akkaInAction, 'chapter-3-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-3-4/', { draft: true, dateISO: '2026-12-02', readingMinutes: 5, videos: [] });
+
 const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
 written(quietEngine, 'chapter-1/', {
   dateISO: '2026-11-28',

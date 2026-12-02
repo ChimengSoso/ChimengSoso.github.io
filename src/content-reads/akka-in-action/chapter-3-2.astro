@@ -1,0 +1,435 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 3.2 ของ Akka in Action (2nd ed.) · บทที่ 3 หัวข้อ 3.1.3-3.1.8 หน้า 48-52 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// โค้ดเป็นของเล่ม (Listing 3.2, 3.3) ปรับตามกล่อง "ผมแก้อะไรจากเล่ม" และเพิ่ม log บรรทัด adapter path หนึ่งบรรทัด
+// รันจริงเมื่อ 2026-12-02 บน Akka 2.6.20 และ Pekko 1.7.1 (Scala 2.13.16, sbt 1.9.9, Java 22)
+//   บันทึกการรันและข้อความ error ของคอมไพเลอร์อยู่ใน .reads-src/akka-in-action/ch03-run-3-2.md
+
+const managerCode = `object Manager {
+  sealed trait Command
+  final case class Delegate(texts: List[String]) extends Command
+  private final case class WorkerDoneAdapter(response: Worker.Response)
+      extends Command
+
+  def apply(): Behavior[Command] =
+    Behaviors.setup { context =>
+      val adapter: ActorRef[Worker.Response] =
+        context.messageAdapter(response => WorkerDoneAdapter(response))
+      context.log.info(s"adapter path: \${adapter.path}")
+      Behaviors.receiveMessage {
+        case Delegate(texts) =>
+          texts.foreach { text =>
+            val worker: ActorRef[Worker.Command] =
+              context.spawn(Worker(), s"worker-$text")
+            context.log.info(s"sending text '$text' to worker")
+            worker ! Worker.Parse(adapter, text)
+          }
+          Behaviors.same
+        case WorkerDoneAdapter(Worker.Done(text)) =>
+          context.log.info(s"text '$text' has been finished")
+          Behaviors.same
+      }
+    }
+}`;
+
+const workerCode = `object Worker {
+  sealed trait Command
+  final case class Parse(replyTo: ActorRef[Worker.Response], text: String)
+      extends Command
+  sealed trait Response
+  final case class Done(text: String) extends Response
+
+  def apply(): Behavior[Command] =
+    Behaviors.receive { (context, message) =>
+      message match {
+        case Parse(replyTo, text) =>
+          val parsed = naiveParsing(text)
+          context.log.info(s"'\${context.self}' DONE!. Parsed result: $parsed")
+          replyTo ! Worker.Done(text)
+          Behaviors.stopped
+      }
+    }
+
+  private def naiveParsing(text: String): String =
+    text.replaceAll("-", "")
+}`;
+
+const fullCode = `package errorkernel
+
+import akka.actor.typed.scaladsl.Behaviors
+import akka.actor.typed.{ ActorRef, ActorSystem, Behavior }
+
+object ErrorKernelApp extends App {
+  val guardian: ActorSystem[Guardian.Command] =
+    ActorSystem(Guardian(), "error-kernel")
+  guardian ! Guardian.Start(List("-one-", "--two--"))
+  Thread.sleep(1000)
+  guardian.terminate()
+}
+
+object Guardian {
+  sealed trait Command
+  final case class Start(texts: List[String]) extends Command
+
+  def apply(): Behavior[Command] =
+    Behaviors.setup { context =>
+      context.log.info("setting up. Creating manager")
+      val manager: ActorRef[Manager.Command] =
+        context.spawn(Manager(), "manager-alpha")
+      Behaviors.receiveMessage {
+        case Start(texts) =>
+          manager ! Manager.Delegate(texts)
+          Behaviors.same
+      }
+    }
+}
+
+${managerCode}
+
+${workerCode}`;
+
+// ผลรันจริง ตัดเฉพาะบรรทัด log ของ sbt/Akka/SLF4J ออก (ch03-logs/akka-run1.log, pekko-run1.log)
+const akkaOutput = `INFO  [Guardian$] - setting up. Creating manager
+INFO  [Manager$] - adapter path: akka://error-kernel/user/manager-alpha/$$a-adapter
+INFO  [Manager$] - sending text '-one-' to worker
+INFO  [Worker$] - 'Actor[akka://error-kernel/user/manager-alpha/worker--one-#998592983]' DONE!. Parsed result: one
+INFO  [Manager$] - sending text '--two--' to worker
+INFO  [Worker$] - 'Actor[akka://error-kernel/user/manager-alpha/worker---two--#910444127]' DONE!. Parsed result: two
+INFO  [Manager$] - text '-one-' has been finished
+INFO  [Manager$] - text '--two--' has been finished`;
+
+const pekkoImports = `import org.apache.pekko.actor.typed.scaladsl.Behaviors
+import org.apache.pekko.actor.typed.{ ActorRef, ActorSystem, Behavior }`;
+
+const pekkoOutput = `INFO  [Guardian$] - setting up. Creating manager
+INFO  [Manager$] - adapter path: pekko://error-kernel/user/manager-alpha/$$a-adapter
+INFO  [Manager$] - sending text '-one-' to worker
+INFO  [Manager$] - sending text '--two--' to worker
+INFO  [Worker$] - 'Actor[pekko://error-kernel/user/manager-alpha/worker--one-#-1847173140]' DONE!. Parsed result: one
+INFO  [Worker$] - 'Actor[pekko://error-kernel/user/manager-alpha/worker---two--#299918232]' DONE!. Parsed result: two
+INFO  [Manager$] - text '-one-' has been finished
+INFO  [Manager$] - text '--two--' has been finished`;
+
+const errPrivate = `object WorkerDoneAdapter in object Manager cannot be accessed as a member of
+object errorkernel.Manager from object Outsider in package bad`;
+
+const errResponse = `type mismatch;
+ found   : errorkernel.Worker.Done
+ required: errorkernel.Worker.Command
+    worker ! errorkernel.Worker.Done("x")`;
+
+const dupOutput = `INFO  [Worker$] - 'Actor[akka://duplicate/user/manager-alpha/worker--same-#-1717306731]' DONE!. Parsed result: same
+ERROR [Guardian$] - actor name [worker--same-] is not unique!
+akka.actor.InvalidActorNameException: actor name [worker--same-] is not unique!`;
+
+const TERMS = {
+  adapter: {
+    term: 'Adapter',
+    say: 'อะแดปเตอร์',
+    meaning: 'ตัวแปลงที่รับของรูปแบบหนึ่งแล้วส่งต่อเป็นอีกรูปแบบ ในที่นี้คือตัวรับคำตอบของ worker แล้วห่อเป็นข้อความที่ manager เข้าใจ',
+    root: 'มาจาก <i>adapt</i> ที่แปลว่าปรับให้เข้ากัน แบบหัวแปลงปลั๊กไฟที่พกไปต่างประเทศ',
+  },
+  replyTo: {
+    term: 'replyTo',
+    say: 'รีพลาย ทู',
+    meaning: 'ช่องในข้อความที่บอกว่าให้ตอบกลับไปที่ไหน เป็น ActorRef ของปลายทางที่จะรับคำตอบ',
+    note: 'เป็นแค่ชื่อตัวแปรที่วงการ Akka ตั้งกันจนเป็นธรรมเนียม ภาษาไม่ได้บังคับ',
+  },
+  privateMod: {
+    term: 'private',
+    say: 'ไพรเวต',
+    meaning: 'คำนำหน้าใน Scala ที่บอกว่าของชิ้นนี้ใช้ได้เฉพาะข้างใน object ของมันเอง โค้ดจากที่อื่นมองไม่เห็นและเรียกใช้ไม่ได้',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่แล้ว guardian สร้าง manager แล้วส่งงานลงไปได้ ขาลงง่ายเพราะใช้ tell ส่งต่อกันเป็นทอด ๆ
+  ตอนนี้ดูขากลับ ซึ่งยากกว่าที่คิด: worker ทำงานเสร็จแล้วจะบอก manager ยังไง ในเมื่อสองตัวนี้พูดกันคนละภาษา
+</p>
+<p class="ak-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" กับการทดลองในกล่องเกร็ดท้ายตอนผมทำเอง โค้ดหลักกับผลรันเป็นตัวอย่างของเล่มที่ผมรันจริง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>ปัญหา: ลูกน้องตอบกลับด้วยแบบฟอร์มของตัวเอง</h2>
+<p class="ak-where">Section 3.1.3 · p.48 · Figure 3.3</p>
+<p>
+  manager สร้าง worker หนึ่งตัวต่อข้อความหนึ่งชิ้น แล้วส่งข้อความนั้นไปให้ ส่วนนี้ทำแบบเดียวกับที่ guardian สร้าง manager คือ spawn แล้ว tell
+  ของใหม่อยู่ที่ worker ต้องตอบกลับ
+</p>
+<p>
+  แอคเตอร์แต่ละตัวเข้าใจแค่ protocol ของตัวเอง manager เป็น <code>ActorRef[Manager.Command]</code> จึงรับได้แค่ข้อความที่เป็น <code>Manager.Command</code>
+  แต่คำตอบของ worker เป็นของในชุด protocol ของ worker เอง (เดี๋ยวจะเห็นว่าชื่อ <code>Worker.Response</code>) ส่งตรงไปหา manager ไม่ได้
+</p>
+<p>
+  สมมุติว่าในสำนักงานนี้ ถาดของแต่ละโต๊ะรับเฉพาะแบบฟอร์มสีของโต๊ะนั้น ถาดของ manager รับแต่ฟอร์มสีฟ้า worker เขียนรายงานบนฟอร์มสีเหลืองของตัวเอง ยื่นไปถาดของ manager ก็ไม่รับ
+  ทางออกคือมีเลขาคนหนึ่งยืนรับฟอร์มสีเหลือง แล้วคัดลอกใส่ฟอร์มสีฟ้าส่งต่อให้ manager เลขาคนนี้คือ <ReadsTerm t={TERMS.adapter} text="adapter" />
+</p>
+<p>
+  ต้องมีสองอย่าง คือข้อความของ adapter (ฟอร์มสีฟ้าที่เลขากรอก) กับตัว adapter เอง (ตัวเลขา) ซึ่งในเล่มเรียกว่า adapter function
+  ตัว adapter ถูกส่งแนบไปกับงานที่ให้ worker ส่วนข้อความของ adapter คือสิ่งที่ manager ได้รับกลับมา manager จึงมีสี่ชิ้นเรียงตามเวลา
+</p>
+<ol>
+  <li>ข้อความของ adapter ใน protocol ของ manager</li>
+  <li>ตัว adapter</li>
+  <li>แจกงาน: สร้าง worker หนึ่งตัวต่อข้อความ แล้วส่งข้อความไปให้แยก</li>
+  <li>รับคำตอบของ worker แล้วเขียน log ว่างานนั้นเสร็จ</li>
+</ol>
+
+<h2>ชิ้นที่ 1: ข้อความของ adapter</h2>
+<p class="ak-where">Section 3.1.4 · p.49</p>
+<p>
+  protocol ของ manager มีข้อความสองแบบ <code>Delegate</code> ไว้รับรายการข้อความจาก guardian และ <code>WorkerDoneAdapter</code> ไว้ห่อคำตอบของ worker
+</p>
+<CodeBlock lang="scala" title="protocol ของ Manager" code={`object Manager {
+  sealed trait Command
+  final case class Delegate(texts: List[String]) extends Command
+  private final case class WorkerDoneAdapter(response: Worker.Response)
+      extends Command
+  ...
+}`} />
+<p>
+  สังเกตคำว่า <ReadsTerm t={TERMS.privateMod} text="private" /> หน้า <code>WorkerDoneAdapter</code> ถ้าไม่ปิดไว้ แอคเตอร์ตัวไหนก็ส่งข้อความนี้มาบอก manager ได้ว่ามีข้อความถูกแยกเสร็จแล้ว ทั้งที่ไม่จริง
+  พอปิดไว้ ก็มีแต่ manager ที่แปลง <code>Worker.Response</code> เป็น <code>WorkerDoneAdapter</code> ได้
+</p>
+<p>
+  ผมลองเขียนโค้ดจากนอก Manager ให้ส่งข้อความนี้ดู คอมไพเลอร์ไม่ยอมตั้งแต่ยังไม่ได้รัน
+</p>
+<CodeBlock lang="text" title="error จากคอมไพเลอร์ (ลองจริง)" code={errPrivate} />
+
+<h2>ชิ้นที่ 2: ตัว adapter</h2>
+<p class="ak-where">Section 3.1.5 · p.49 · Figure 3.4</p>
+<p>
+  ตัว adapter สร้างด้วย <code>context.messageAdapter</code> ซึ่งเป็นเครื่องมือของ ActorContext อีกชิ้น
+</p>
+<CodeBlock lang="scala" title="สร้าง adapter ใน setup ของ Manager" code={`val adapter: ActorRef[Worker.Response] =
+  context.messageAdapter(response => WorkerDoneAdapter(response))`} />
+<ul>
+  <li>ชนิดของมันคือ <code>ActorRef[Worker.Response]</code> แปลว่าใครถือ adapter ไว้ก็ส่ง <code>Worker.Response</code> มาที่มันได้ เหมือนส่งหาแอคเตอร์ที่พูดภาษา worker</li>
+  <li><code>response =&gt; WorkerDoneAdapter(response)</code> เป็นฟังก์ชันที่บอกว่า พอได้คำตอบมาแล้วให้ห่อด้วย <code>WorkerDoneAdapter</code></li>
+  <li>เพราะสร้างจาก context ของ manager มันจึงรู้ว่าห่อเสร็จแล้วต้องส่งให้ใคร adapter จึงอยู่ระหว่างสองโลก ฝั่งหนึ่งพูดภาษา worker อีกฝั่งรู้จัก manager</li>
+</ul>
+<p>
+  ผมเพิ่ม log หนึ่งบรรทัดให้พิมพ์ที่อยู่ของ adapter ออกมา ได้ <code>akka://error-kernel/user/manager-alpha/$$a-adapter</code>
+  คือ adapter มีที่อยู่ของตัวเองอยู่ใต้ manager-alpha ส่งข้อความหามันได้เหมือนแอคเตอร์ตัวหนึ่ง
+  และเพราะสร้างใน <code>Behaviors.setup</code> จึงมีตัวเดียวใช้ได้ตลอดชีวิตของ manager ไม่ต้องสร้างใหม่ทุกครั้งที่แจกงาน
+</p>
+
+<ZoomableDiagram caption="manager ส่งงานพร้อมแนบ adapter ไปเป็นที่อยู่ตอบกลับ worker ตอบที่ adapter แล้ว adapter ห่อใหม่ส่งให้ manager (ปรับจากรูป 3.4)">
+  <svg viewBox="14 0 672 316" role="img" aria-label="กล่อง manager ทางซ้ายรับได้เฉพาะ Manager.Command กล่อง worker ทางขวารับได้เฉพาะ Worker.Command กล่อง adapter อยู่ล่างตรงกลาง มีชนิดเป็น ActorRef ของ Worker.Response ลูกศรที่ 1 จาก manager ไป worker คือ Parse ที่แนบ adapter กับข้อความ ลูกศรที่ 2 จาก worker ลงมาที่ adapter คือ Done ลูกศรที่ 3 จาก adapter กลับไปหา manager คือ WorkerDoneAdapter ที่ห่อ Done ไว้" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:806px">
+    <defs>
+      <marker id="ak32-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="30" y="40" width="200" height="80" rx="11" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="130" y="72" text-anchor="middle" font-size="17" font-weight="700" style="fill:var(--rd-strong)">manager</text>
+    <text x="130" y="98" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">รับได้: Manager.Command</text>
+    <rect x="470" y="40" width="200" height="80" rx="11" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="570" y="72" text-anchor="middle" font-size="17" font-weight="700" style="fill:var(--rd-strong)">worker</text>
+    <text x="570" y="98" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">รับได้: Worker.Command</text>
+    <rect x="230" y="196" width="240" height="66" rx="11" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="350" y="224" text-anchor="middle" font-size="17" font-weight="700" style="fill:var(--rd-strong)">adapter</text>
+    <text x="350" y="248" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">ActorRef[Worker.Response]</text>
+
+    <line x1="232" y1="80" x2="466" y2="80" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak32-arr)" />
+    <circle cx="254" cy="62" r="10" style="fill:var(--rd-accent)" />
+    <text x="254" y="67" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">1</text>
+    <text x="360" y="68" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-accent-text)">Parse(adapter, text)</text>
+
+    <path d="M570 120 V229 H474" style="fill:none;stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak32-arr)" />
+    <circle cx="570" cy="156" r="10" style="fill:var(--rd-accent)" />
+    <text x="570" y="161" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">2</text>
+    <text x="552" y="161" text-anchor="end" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-accent-text)">Done(text)</text>
+
+    <path d="M230 229 H130 V124" style="fill:none;stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak32-arr)" />
+    <circle cx="130" cy="156" r="10" style="fill:var(--rd-accent)" />
+    <text x="130" y="161" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">3</text>
+    <text x="148" y="161" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-accent-text)">WorkerDoneAdapter(Done(text))</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>ชิ้นที่ 3 และ 4: แจกงาน แล้วรับคำตอบ</h2>
+<p class="ak-where">Section 3.1.6 · p.49-51 · Listing 3.2</p>
+<p>
+  ก่อนแจกงานต้องรู้ว่า worker รับอะไร protocol ของ worker มีสองข้อความ
+</p>
+<ul>
+  <li><code>Parse(replyTo, text)</code> คำสั่งที่ถือข้อความที่จะแยก และ ActorRef ที่ให้ตอบกลับไปหา</li>
+  <li><code>Done(text)</code> คำตอบที่ถือข้อความชิ้นนั้นกลับไป manager จะได้รู้ว่างานไหนเสร็จแล้ว</li>
+</ul>
+<p>
+  ช่องแรกของ Parse ชื่อ <ReadsTerm t={TERMS.replyTo} text="replyTo" /> แปลตรง ๆ ว่า "ตอบกลับไปที่"
+  เหมือนที่อยู่ผู้ส่งที่เขียนไว้หลังซองจดหมาย worker ไม่ต้องรู้ว่าใครสั่งงานมา แค่ตอบไปตามที่อยู่หลังซอง
+  manager ใส่ adapter ลงไปในช่องนี้ worker เลยตอบไปหาเลขาโดยไม่รู้ตัวด้วยซ้ำ
+</p>
+<p>
+  ในโค้ดของ manager ข้างล่าง ให้มองหาสี่ชิ้นจากรายการข้างบน: WorkerDoneAdapter ใน protocol, adapter ใน setup, กิ่ง Delegate ที่แจกงาน และกิ่ง WorkerDoneAdapter ที่รับคำตอบ
+</p>
+<CodeBlock lang="scala" title="Manager (Listing 3.2)" code={managerCode} />
+
+<h3>อ่าน Manager ทีละบรรทัด</h3>
+<ul>
+  <li><code>context.log.info(s"adapter path: ...")</code> บรรทัดที่ผมเพิ่มเอง พิมพ์ที่อยู่ของ adapter (ตัว <code>s</code> หน้าเครื่องหมายคำพูดทำให้ใส่ค่าตัวแปรด้วย <code>$</code> ได้)</li>
+  <li><code>case Delegate(texts) =&gt;</code> กิ่งที่ทำงานเมื่อได้รายการข้อความจาก guardian</li>
+  <li><code>texts.foreach {'{'} text =&gt; ... {'}'}</code> วนทำของในวงเล็บทีละข้อความ โดยเรียกข้อความปัจจุบันว่า <code>text</code></li>
+  <li><code>context.spawn(Worker(), s"worker-$text")</code> สร้าง worker ใหม่หนึ่งตัวต่อข้อความ ตั้งชื่อเป็น worker- ต่อด้วยตัวข้อความ</li>
+  <li><code>worker ! Worker.Parse(adapter, text)</code> ส่งงาน โดยใส่ adapter ในช่อง replyTo</li>
+  <li><code>case WorkerDoneAdapter(Worker.Done(text)) =&gt;</code> กิ่งที่รับคำตอบ แกะสองชั้นในบรรทัดเดียว ชั้นนอกเป็นฟอร์มสีฟ้าของ manager ชั้นในเป็นคำตอบเดิมของ worker แล้วหยิบ text ออกมา</li>
+  <li>ทั้งสองกิ่งจบด้วย <code>Behaviors.same</code> รอข้อความถัดไป</li>
+</ul>
+<details class="expander">
+  <summary>ผมแก้อะไรจาก Listing 3.2</summary>
+  <ul>
+    <li>ชื่อตัวแปรในเล่มปนกันหลายชื่อ (<code>texts</code>, <code>forms</code>, <code>text</code>, <code>form</code>) ซึ่งคอมไพล์ไม่ผ่าน ผมใช้ <code>texts</code> กับ <code>text</code> ทั้งหมด</li>
+    <li><code>forms.map</code> เป็น <code>texts.foreach</code> เพราะไม่ได้ใช้ผลลัพธ์ที่ map คืนมา</li>
+    <li>Listing เขียน <code>private case class</code> ส่วน snippet ก่อนหน้าเขียน <code>private final case class</code> ผมใช้แบบหลัง</li>
+    <li>ข้อความ log ใช้ตามผลรันที่พิมพ์ในเล่ม และเพิ่ม log บรรทัด adapter path</li>
+  </ul>
+</details>
+
+<h2>Command เข้า Response ออก</h2>
+<p class="ak-where">Section 3.1.7 · p.51</p>
+<p>
+  protocol ของ worker มี trait สองตัว นอกจาก <code>Command</code> ที่เคยเห็นแล้วยังมี <code>Response</code>
+</p>
+<CodeBlock lang="scala" title="protocol ของ Worker" code={`object Worker {
+  sealed trait Command
+  final case class Parse(replyTo: ActorRef[Worker.Response], text: String)
+      extends Command
+  sealed trait Response
+  final case class Done(text: String) extends Response
+  ...
+}`} />
+<p>
+  ชนิดของแอคเตอร์ถูกกำหนดด้วย <code>Command</code> อย่างเดียว worker เป็น <code>Behavior[Command]</code> จึงรับได้แค่ Parse
+  ส่วน <code>Response</code> คือของที่ worker ส่งออกไปหาคนอื่น ส่งเข้าหาตัว worker เองไม่ได้ และคนที่รับไปต้องแปลงเอง ซึ่งในตัวอย่างนี้คือ adapter
+  จำง่าย ๆ ว่า Command คือฟอร์มขาเข้า Response คือฟอร์มขาออก
+</p>
+<p>
+  ลองส่ง <code>Done</code> เข้าไปหา worker ตรง ๆ ดู คอมไพเลอร์ก็ไม่ยอมอีก
+</p>
+<CodeBlock lang="text" title="error จากคอมไพเลอร์ (ลองจริง)" code={errResponse} />
+
+<h2>ฝั่ง worker</h2>
+<p class="ak-where">Section 3.1.8 · p.51-52 · Listing 3.3</p>
+<p>
+  worker ทำสี่อย่างตามลำดับ: รับ Parse, แยกข้อความด้วยการลบขีดทิ้ง (เล่มตั้งใจใช้ฟังก์ชันง่าย ๆ จะได้ไม่หลงไปกับตรรกะของงาน), ตอบ Done กลับไปที่ replyTo, แล้วหยุดตัวเอง
+  ในโค้ดให้มองหาบรรทัดตอบกลับกับบรรทัดหยุดตัวเอง
+</p>
+<CodeBlock lang="scala" title="Worker (Listing 3.3)" code={workerCode} />
+
+<h3>อ่าน Worker ทีละบรรทัด</h3>
+<ul>
+  <li><code>Behaviors.receive {'{'} (context, message) =&gt;</code> แบบที่รับทั้ง context และข้อความ (worker ไม่มี setup จึงเอา context จากตรงนี้)</li>
+  <li><code>case Parse(replyTo, text) =&gt;</code> แกะ Parse ออกเป็นสองตัวแปร</li>
+  <li><code>naiveParsing(text)</code> เรียกฟังก์ชันแยกคำที่ประกาศไว้ล่างสุด ผลเก็บใน <code>parsed</code></li>
+  <li><code>context.self</code> คือ ActorRef ของ worker ตัวนี้เอง พิมพ์ออกมาได้ path ใน log</li>
+  <li><code>replyTo ! Worker.Done(text)</code> ตอบกลับไปที่ replyTo (ซึ่งคือ adapter) โดยแนบข้อความต้นฉบับ เช่น <code>-one-</code> ส่วนผลที่แยกแล้วแค่พิมพ์ลง log</li>
+  <li><code>Behaviors.stopped</code> หยุดตัวเอง ไม่รับข้อความอีก และถูกลบออกจากหน่วยความจำ worker แต่ละตัวจึงมีชีวิตแค่งานเดียว</li>
+  <li><code>private def naiveParsing</code> ฟังก์ชันที่ใช้ได้เฉพาะใน object Worker ข้างในเรียก <code>text.replaceAll("-", "")</code> ซึ่งแทนขีดทุกตัวด้วยสตริงว่าง คือลบขีดทิ้งหมด</li>
+</ul>
+<details class="expander">
+  <summary>ผมแก้อะไรจาก Listing 3.3</summary>
+  <ul>
+    <li>เล่มแกะข้อความเป็น <code>task</code> แต่ใช้ชื่อ <code>text</code> ในบรรทัดถัดไป ผมใช้ <code>text</code> ทั้งหมด</li>
+  </ul>
+</details>
+
+<h2>รันจริงทั้งก้อน</h2>
+<p>
+  เอา App กับ Guardian จากตอนที่แล้ว มารวมกับ Manager และ Worker ข้างบนเป็นไฟล์เดียว แล้วรันด้วย <code>sbt "runMain errorkernel.ErrorKernelApp"</code>
+  build.sbt ใช้ Akka 2.6.20 แบบเดียวกับบทที่ 2
+</p>
+<details class="expander">
+  <summary>ไฟล์ ErrorKernelApp.scala ทั้งไฟล์</summary>
+  <CodeBlock lang="scala" title="src/main/scala/errorkernel/ErrorKernelApp.scala" code={fullCode} />
+</details>
+<p>
+  ให้ดูสองอย่าง: บรรทัด adapter path ที่บอกว่า adapter อยู่ใต้ manager-alpha และสองบรรทัดท้ายที่ manager ได้คำตอบผ่าน adapter (ตัด log ของ sbt/Akka/SLF4J ออกเหมือนตอนที่แล้ว)
+</p>
+<CodeBlock lang="text" title="ผลที่ได้จากการรันจริง (Akka 2.6.20)" code={akkaOutput} />
+<p>
+  ไล่ตามภาพข้างบนได้ทีละขั้น: manager แจกงาน (ลูกศร 1) worker แยกเสร็จแล้วตอบ Done ไปที่ adapter (ลูกศร 2) แล้ว adapter ห่อเป็น WorkerDoneAdapter ส่งให้ manager (ลูกศร 3) manager จึง log สองบรรทัดสุดท้ายได้
+</p>
+
+<h3>รันบน Pekko</h3>
+<p>
+  ฝั่ง Pekko 1.7.1 เปลี่ยนแค่ dependency ใน build.sbt (เป็น <code>org.apache.pekko</code> และ logback รุ่น 1.5 ตามเหตุผลในบทที่ 2) กับ import สองบรรทัดนี้ ที่เหลือเหมือนเดิมทุกตัวอักษร
+</p>
+<CodeBlock lang="scala" title="import ฝั่ง Pekko" code={pekkoImports} />
+<CodeBlock lang="text" title="ผลที่ได้จากการรันจริง (Pekko 1.7.1)" code={pekkoOutput} />
+<p>
+  ผลเหมือนกัน ต่างกันที่ path ขึ้นต้นด้วย <code>pekko://</code> และลำดับบรรทัด: รอบนี้ manager ส่งงานครบทั้งสองชิ้นก่อนที่ worker ตัวแรกจะทันพิมพ์ ลำดับแบบนี้เปลี่ยนได้ทุกครั้งที่รัน เพราะแต่ละตัวทำงานไปพร้อมกัน
+  ส่วนที่ไม่เปลี่ยนคือ log ของ manager ว่าเสร็จ จะมาหลัง worker ตัวนั้นพิมพ์ DONE เสมอ เพราะ manager ต้องรอคำตอบผ่าน adapter ก่อน
+</p>
+
+<details class="expander">
+  <summary>เกร็ด: ถ้าข้อความสองชิ้นเหมือนกันจะเกิดอะไรขึ้น</summary>
+  <p>
+    worker ตั้งชื่อตามข้อความ ผมจึงลองส่ง <code>-same-</code> สองชิ้นดู (การทดลองนี้ผมทำเอง เล่มไม่ได้พูดถึง)
+  </p>
+  <CodeBlock lang="text" title="ผลรันจริง (Akka 2.6.20)" code={dupOutput} />
+  <p>
+    worker ตัวแรกทำงานเสร็จปกติ แต่ตอน spawn ตัวที่สอง Akka โยน error ว่าชื่อซ้ำ เพราะพี่น้องที่มีพ่อแม่เดียวกันห้ามชื่อซ้ำกัน (บทที่ 1 ตอนที่ 5)
+    error นี้เกิดใน manager ทำให้ manager ล้มและถูกหยุด คำตอบของ worker ตัวแรกจึงไม่มีใครรับ Pekko ให้ error ชื่อซ้ำแบบเดียวกัน
+    ในงานจริงจึงควรตั้งชื่อลูกจากของที่ไม่ซ้ำแน่ ๆ เช่นต่อท้ายด้วยเลขลำดับ ส่วนเรื่องว่าแอคเตอร์ล้มแล้วเกิดอะไรต่อ เล่มเล่าในบทที่ 5
+  </p>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'ทำไม worker ส่ง Worker.Done ไปหา manager ตรง ๆ ไม่ได้',
+      choices: ['เพราะ manager อยู่อีกเครื่อง', 'เพราะ manager รับได้แค่ Manager.Command แต่ Done เป็น Worker.Response', 'เพราะ worker หยุดตัวเองก่อนส่ง'],
+      answer: 1,
+      why: 'แต่ละแอคเตอร์เข้าใจแค่ protocol ของตัวเอง Done เป็นฟอร์มขาออกของ worker จึงต้องมี adapter รับไว้แล้วห่อเป็น WorkerDoneAdapter ซึ่งเป็น Manager.Command',
+    },
+    {
+      q: 'context.messageAdapter(response => WorkerDoneAdapter(response)) คืนอะไรออกมา',
+      choices: ['ActorRef[Worker.Response] ที่ห่อคำตอบแล้วส่งต่อให้ manager', 'ActorRef[Manager.Command] ตัวใหม่ที่แทน manager', 'ข้อความ WorkerDoneAdapter หนึ่งฉบับ'],
+      answer: 0,
+      why: 'adapter พูดภาษา worker (รับ Worker.Response) แต่รู้จัก manager พอได้คำตอบก็ห่อด้วยฟังก์ชันที่ให้ไว้แล้วส่งต่อ ในผลรันมันมีที่อยู่ของตัวเองอยู่ใต้ manager-alpha',
+    },
+    {
+      q: 'ถ้าลบคำว่า private หน้า WorkerDoneAdapter ออก จะเสี่ยงอะไร',
+      choices: ['คอมไพล์ไม่ผ่าน', 'แอคเตอร์ตัวอื่นส่งข้อความนี้มาหลอก manager ได้ว่ามีข้อความแยกเสร็จแล้ว', 'adapter จะหยุดทำงาน'],
+      answer: 1,
+      why: 'private ทำให้มีแต่ manager ที่สร้างข้อความนี้ได้ ซึ่งในทางปฏิบัติแปลว่ามันมาจาก adapter ของ manager เท่านั้น โค้ดจากข้างนอกที่ลองส่งก็โดนคอมไพเลอร์ปฏิเสธ',
+    },
+    {
+      q: 'Worker.Parse มีช่อง replyTo ไว้ทำอะไร',
+      choices: ['บอก worker ว่าต้องตอบกลับไปที่ ActorRef ไหน', 'บอกชื่อของ worker', 'บอกว่าข้อความนี้ส่งซ้ำได้กี่ครั้ง'],
+      answer: 0,
+      why: 'replyTo คือที่อยู่หลังซอง worker แค่ตอบไปที่นั่น ในตัวอย่างนี้ manager ใส่ adapter ไว้ worker จึงตอบหา adapter โดยไม่ต้องรู้จัก manager เลย',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

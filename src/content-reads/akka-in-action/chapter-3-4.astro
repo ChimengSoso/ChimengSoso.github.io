@@ -1,0 +1,486 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 3.4 ของ Akka in Action (2nd ed.) · บทที่ 3 หัวข้อ 3.2.6-3.3 และ Summary หน้า 59-64 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// โค้ดเป็นของเล่ม (แพ็กเกจ questionwithpayload) ประกอบเป็นแอปเต็มแล้วรันจริงเมื่อ 2026-12-02 บน Akka 2.6.20 และ Pekko 1.7.1
+//   ตัวอย่าง multiplication, placeholder และทางเลือกแบบ lambda รันจริงเช่นกัน บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch03-run-3-4.md
+
+const askSignature = `def ask[Req, Res](target: RecipientRef[Req], createRequest: ActorRef[Res] => Req)
+                 (mapResponse: Try[Res] => T)
+                 (implicit responseTimeout: Timeout, ...): Unit`;
+
+const curryCode = `object CurryDemo extends App {
+  def multiplication(x: Int)(y: Int): Int = x * y
+
+  val multiplicationCurried: Int => Int = multiplication(4) _
+  println(s"multiplicationCurried(3) = \${multiplicationCurried(3)}")
+
+  val sameThing: Int => Int = multiplication(4)
+  println(s"without underscore = \${sameThing(3)}")
+}`;
+
+const curryOutput = `multiplicationCurried(3) = 12
+without underscore = 12`;
+
+const placeholderCode = `def multiplication2(x: Int, y: Int): Int = x * y
+
+val timesFour: Int => Int = multiplication2(4, _)
+println(s"multiplication2(4, _)(3) = \${timesFour(3)}")`;
+
+const placeholderOutput = `multiplication2(4, _)(3) = 12`;
+
+const errPayload = `type mismatch;
+ found   : questionwithpayload.Worker.Parse.type
+ required: akka.actor.typed.ActorRef[?] => ?
+      context.ask(worker, Worker.Parse) {`;
+
+const managerCode = `object Manager {
+  sealed trait Command
+  final case class Delegate(texts: List[String]) extends Command
+  private final case class Report(description: String) extends Command
+
+  def auxCreateRequest(text: String)(replyTo: ActorRef[Worker.Response]): Worker.Parse =
+    Worker.Parse(text, replyTo)
+
+  def apply(): Behavior[Command] =
+    Behaviors.setup { context =>
+      implicit val timeout: Timeout = Timeout(3, SECONDS)
+      Behaviors.receiveMessage {
+        case Delegate(texts) =>
+          texts.foreach { text =>
+            val worker: ActorRef[Worker.Command] =
+              context.spawn(Worker(), s"worker-$text")
+            context.ask(worker, auxCreateRequest(text)) {
+              case Success(Worker.Done) =>
+                Report(s"$text parsed by \${worker.path.name}")
+              case Failure(ex) =>
+                Report(s"parsing '$text' has failed with [\${ex.getMessage()}")
+            }
+          }
+          Behaviors.same
+        case Report(description) =>
+          context.log.info(description)
+          Behaviors.same
+      }
+    }
+}`;
+
+const workerCode = `object Worker {
+  sealed trait Command
+  final case class Parse(text: String, replyTo: ActorRef[Worker.Response]) extends Command
+  sealed trait Response
+  final case object Done extends Response
+
+  def apply(): Behavior[Command] =
+    Behaviors.receive { (context, message) =>
+      message match {
+        case Parse(text, replyTo) =>
+          context.log.info(s"\${context.self.path.name}: got '$text'")
+          replyTo ! Worker.Done
+          Behaviors.same
+      }
+    }
+}`;
+
+const fullCode = `package questionwithpayload
+
+import akka.actor.typed.scaladsl.Behaviors
+import akka.actor.typed.{ ActorRef, ActorSystem, Behavior }
+import akka.util.Timeout
+
+import scala.concurrent.duration.SECONDS
+import scala.util.{ Failure, Success }
+
+object PayloadApp extends App {
+  val guardian: ActorSystem[Guardian.Command] =
+    ActorSystem(Guardian(), "example-ask-with-payload")
+  guardian ! Guardian.Start(List("text-a", "text-b"))
+  Thread.sleep(1500)
+  guardian.terminate()
+}
+
+object Guardian {
+  sealed trait Command
+  final case class Start(texts: List[String]) extends Command
+
+  def apply(): Behavior[Command] =
+    Behaviors.setup { context =>
+      val manager: ActorRef[Manager.Command] =
+        context.spawn(Manager(), "manager-1")
+      Behaviors.receiveMessage {
+        case Start(texts) =>
+          manager ! Manager.Delegate(texts)
+          Behaviors.same
+      }
+    }
+}
+
+${managerCode}
+
+${workerCode}`;
+
+// ผลรันจริง ตัดบรรทัด log ของ sbt/Akka/SLF4J ออก ได้สี่บรรทัดเดียวกันทั้ง Akka 2.6.20 และ Pekko 1.7.1
+const payloadOutput = `INFO  [Worker$] - worker-text-a: got 'text-a'
+INFO  [Worker$] - worker-text-b: got 'text-b'
+INFO  [Manager$] - text-a parsed by worker-text-a
+INFO  [Manager$] - text-b parsed by worker-text-b`;
+
+const lambdaCode = `context.ask(worker, (replyTo: ActorRef[Worker.Response]) => Worker.Parse("text-l", replyTo)) {
+  case Success(Worker.Done) => Report("text-l parsed (lambda)")
+  case Failure(ex)          => Report(s"failed: \${ex.getMessage}")
+}`;
+
+const lambdaOutput = `INFO  [Worker$] - worker-lambda: got 'text-l'
+INFO  [LambdaAskApp$Manager$] - text-l parsed (lambda)`;
+
+const SIG_ROWS = [
+  { group: 'ชุด 1', param: 'target: RecipientRef[Req]', value: 'worker' },
+  { group: '', param: 'createRequest: ActorRef[Res] => Req', value: 'Worker.Parse (ใช้ apply)' },
+  { group: 'ชุด 2', param: 'mapResponse: Try[Res] => T', value: 'case Success / Failure => Report' },
+  { group: 'ชุด 3', param: 'implicit responseTimeout: Timeout', value: 'implicit val timeout (3 วินาที)' },
+];
+
+const TERMS = {
+  typeParam: {
+    term: 'Type parameter',
+    say: 'ไทป์ พารามิเตอร์',
+    meaning: 'ตัวแทนชนิดข้อมูลที่ยังไม่ระบุตอนเขียนเมธอด ผู้เรียกหรือคอมไพเลอร์เป็นคนเติมชนิดจริงทีหลัง เขียนไว้ในวงเล็บเหลี่ยม เช่น [Req, Res]',
+  },
+  apply: {
+    term: 'apply',
+    say: 'แอพพลาย',
+    meaning: 'เมธอดชื่อพิเศษใน Scala ถ้า object มีเมธอดนี้ จะเรียก object นั้นเหมือนเรียกฟังก์ชันได้เลย Foo(x) แปลว่า Foo.apply(x)',
+  },
+  sugar: {
+    term: 'Syntactic sugar',
+    say: 'ซินแทกติก ชูการ์',
+    meaning: 'รูปเขียนย่อที่ภาษาเตรียมไว้ให้อ่านง่าย คอมไพเลอร์แปลงกลับเป็นรูปเต็มให้เอง ความหมายไม่เปลี่ยน',
+    root: 'แปลตรง ๆ ว่าน้ำตาลทางไวยากรณ์ Peter Landin ตั้งคำนี้ราวปี 1964 แบบน้ำตาลที่ทำให้ยากลืนง่ายขึ้น',
+  },
+  payload: {
+    term: 'Payload',
+    say: 'เพย์โหลด',
+    meaning: 'ข้อมูลที่ข้อความแบกไปด้วย ส่วนที่ปลายทางต้องใช้ทำงานจริง',
+    root: 'เดิมใช้กับยานพาหนะ หมายถึงน้ำหนักบรรทุกที่ทำเงิน (คนหรือสินค้า) ไม่นับน้ำมันกับตัวรถ',
+  },
+  currying: {
+    term: 'Currying',
+    say: 'เคอร์รี่อิ้ง',
+    meaning: 'การเขียนฟังก์ชันให้รับพารามิเตอร์ทีละชุด ใส่ชุดแรกแล้วได้ฟังก์ชันใหม่ที่รอชุดถัดไป',
+    root: 'ตั้งตามชื่อ Haskell Curry นักตรรกศาสตร์ชาวอเมริกัน ไม่เกี่ยวกับแกงกะหรี่ (ภาษา Haskell ก็ตั้งตามชื่อเขาเหมือนกัน)',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่แล้ว worker ได้ข้อความที่จะแยกตอนถูกสร้าง Parse จึงถือแค่ replyTo แต่ในงานจริงเรามักอยากส่งข้อมูลไปกับคำถามเลย เช่นให้ Parse ถือข้อความที่จะแยกด้วย
+  ปัญหาคือ Akka เติมให้แค่ replyTo ส่วนข้อความเราต้องใส่เอง ตอนนี้ดูว่าทำยังไง และระหว่างทางจะได้รู้ว่า Akka เติม replyTo ให้ได้ยังไง
+</p>
+<p class="ak-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" กับตัวอย่าง placeholder และ lambda เป็นของผม โค้ดหลักกับผลรันเป็นตัวอย่างของเล่มที่ผมรันจริง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>ถามพร้อมแนบของ: ปัญหาที่ต้องแก้</h2>
+<p class="ak-where">Section 3.3 · p.61-62</p>
+<p>
+  เล่มแบ่ง ask เป็นสองแบบ แบบว่างที่ข้อความคำถามถือแค่ replyTo (แบบในตอนที่แล้ว) กับแบบที่ข้อความแบก<ReadsTerm t={TERMS.payload} text="ข้อมูล" /> (<i>payload</i>) ไปด้วย ซึ่งใช้บ่อยที่สุด
+  แบบหลังทำให้ worker ตัวเดียวแยกข้อความคนละชิ้นได้ทุกครั้งที่ถูกถาม protocol ของ worker เป็นแบบนี้ (แพ็กเกจ <code>questionwithpayload</code>)
+</p>
+<CodeBlock lang="scala" title="protocol ใหม่ของ Worker" code={`object Worker {
+  sealed trait Command
+  final case class Parse(text: String, replyTo: ActorRef[Worker.Response]) extends Command
+  sealed trait Response
+  final case object Done extends Response
+  ...
+}`} />
+<p>
+  ผมลองถามด้วย <code>context.ask(worker, Worker.Parse)</code> แบบตอนที่แล้ว คอมไพเลอร์ไม่ยอม
+</p>
+<CodeBlock lang="text" title="error จากคอมไพเลอร์ (ลองจริง บน Akka 2.6.20)" code={errPayload} />
+<p>
+  error บอกว่าช่องนั้นต้องการของชนิด <code>ActorRef[?] =&gt; ?</code> คือฟังก์ชันที่รับ ActorRef ตัวเดียว จะเข้าใจว่าทำไม ต้องอ่าน ask ให้ออกก่อน
+</p>
+
+<h2>อ่าน ask ให้ออก: สองช่องที่สำคัญ</h2>
+<p class="ak-where">Section 3.2.7 · p.59-61</p>
+<p>
+  signature คือบรรทัดประกาศเมธอดที่บอกว่ารับอะไรและคืนอะไร ของ ask ใน ActorContext หน้าตาประมาณนี้ (ตัดส่วนที่ไม่เกี่ยวออก)
+</p>
+<CodeBlock lang="scala" title="signature ของ ActorContext.ask (ย่อ)" code={askSignature} />
+<p>
+  วงเล็บมีสามชุด ชุดสุดท้ายคือ implicit ที่คอมไพเลอร์เติมให้ (เวลารอจากตอนที่แล้ว)
+  <code>[Req, Res]</code> ตรงหัวเป็น<ReadsTerm t={TERMS.typeParam} text="ตัวแทนชนิด" /> (<i>type parameter</i>) Req แทนชนิดของคำถาม Res แทนชนิดของคำตอบ คอมไพเลอร์เติมให้จากของที่เราใส่ และใช้เช็กว่าเข้ากันได้
+  ในตัวอย่างนี้ Req คือ <code>Worker.Command</code> และ Res คือ <code>Worker.Response</code> ส่วน <code>target</code> ก็คือ worker ที่เราถาม
+</p>
+<p>
+  ช่องที่สำคัญคือสองช่องนี้
+</p>
+<ul>
+  <li><code>createRequest: ActorRef[Res] =&gt; Req</code> ชนิดแบบมีลูกศร <code>=&gt;</code> คือชนิดของฟังก์ชัน อ่านว่า "ฟังก์ชันที่รับ ActorRef ที่ใช้ตอบกลับหนึ่งตัว แล้วคืนข้อความคำถาม" Akka จะเรียกฟังก์ชันนี้โดยส่งที่อยู่ของตัวกลางชั่วคราวเข้าไป แล้วได้ข้อความที่พร้อมส่งให้ worker ออกมา นี่คือวิธีที่ Akka เติม replyTo</li>
+  <li><code>mapResponse: Try[Res] =&gt; T</code> คือ callback จากตอนที่แล้ว รับ Success หรือ Failure แล้วคืน T ซึ่งคือชนิดข้อความของ manager เอง (<code>Manager.Command</code> ในที่นี้คือ Report)</li>
+</ul>
+<p>
+  เรื่อง Res เล่มเขียนว่าเป็น <code>Worker.Done</code> แต่ error ของคอมไพเลอร์ที่ผมได้ในตอนที่แล้วบอกชนิดเป็น <code>Try[simplequestion.Worker.Response]</code>
+  คือ Res เป็นชนิดคำตอบทั้งชุด และ Done เป็นคำตอบแบบเดียวในชุดนั้น callback จึงจับ <code>Success(Worker.Done)</code> ได้
+</p>
+
+<ZoomableDiagram caption="แต่ละช่องใน signature ของ ask ตรงกับอะไรในโค้ดของ manager ตอนที่แล้ว">
+  <svg viewBox="12 0 728 310" role="img" aria-label="ด้านบนบอกว่า Req คือ Worker.Command Res คือ Worker.Response และ T คือ Manager.Command ด้านล่างเป็นสี่แถว แต่ละแถวจับคู่พารามิเตอร์ของ ask กับของจริงในโค้ด ชุดที่ 1 target คือ worker และ createRequest คือ Worker.Parse ที่ใช้เมธอด apply ชุดที่ 2 mapResponse คือ callback ที่แปลง Success หรือ Failure เป็น Report ชุดที่ 3 responseTimeout ซึ่งเป็น implicit ได้จาก implicit val timeout สามวินาที" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:874px">
+    <defs>
+      <marker id="ak34-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-muted)" />
+      </marker>
+    </defs>
+    <text x="376" y="30" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-accent-text)">Req = Worker.Command · Res = Worker.Response · T = Manager.Command</text>
+    <text x="258" y="62" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-muted)">ช่องใน signature</text>
+    <text x="601" y="62" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-muted)">ของจริงใน manager</text>
+    {SIG_ROWS.map((r, i) => (
+      <g>
+        <rect x="78" y={74 + i * 50} width="360" height="38" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.4" />
+        <text x="258" y={98 + i * 50} text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">{r.param}</text>
+        <line x1="440" y1={93 + i * 50} x2="474" y2={93 + i * 50} style="stroke:var(--rd-muted)" stroke-width="1.6" marker-end="url(#ak34-arr)" />
+        <rect x="478" y={74 + i * 50} width="246" height="38" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.4" />
+        <text x="601" y={98 + i * 50} text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">{r.value}</text>
+      </g>
+    ))}
+    <path d="M72 78 H64 V158 H72" style="fill:none;stroke:var(--rd-accent)" stroke-width="1.6" />
+    <text x="58" y="123" text-anchor="end" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">ชุด 1</text>
+    <path d="M72 178 H64 V208 H72" style="fill:none;stroke:var(--rd-accent)" stroke-width="1.6" />
+    <text x="58" y="198" text-anchor="end" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">ชุด 2</text>
+    <path d="M72 228 H64 V258 H72" style="fill:none;stroke:var(--rd-accent)" stroke-width="1.6" />
+    <text x="58" y="248" text-anchor="end" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">ชุด 3</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ตอนนี้ก็เห็นที่มาของ error ใน Listing 3.4 จากตอนที่แล้วด้วย: <code>(timeout)</code> ไปอยู่ในวงเล็บชุดที่สองซึ่งเป็นที่ของ mapResponse คอมไพเลอร์จึงฟ้องว่าได้ Timeout มาแต่ต้องการฟังก์ชันจาก Try
+</p>
+
+<h2>Worker.Parse กลายเป็นฟังก์ชันได้ยังไง</h2>
+<p class="ak-where">Section 3.2.7 · p.60</p>
+<p>
+  ตอนที่แล้วเราใส่ <code>Worker.Parse</code> (แบบที่มีแค่ replyTo) ลงในช่อง createRequest ซึ่งต้องการฟังก์ชัน แล้วมันผ่าน เพราะอะไร
+</p>
+<p>
+  ใน Scala คลาสหรือ object ที่มีเมธอดชื่อ <ReadsTerm t={TERMS.apply} text="apply" /> ใช้เหมือนฟังก์ชันได้ และทุก <code>case class</code> ได้เมธอด apply มาฟรี ๆ คอมไพเลอร์สร้างให้เอง
+  สำหรับ <code>case class Parse(replyTo: ActorRef[Worker.Response])</code> เมธอดที่ได้หน้าตาประมาณนี้
+</p>
+<CodeBlock lang="scala" title="apply ที่คอมไพเลอร์สร้างให้ (โดยประมาณ)" code={`def apply(replyTo: ActorRef[Worker.Response]): Worker.Parse =
+  new Worker.Parse(replyTo)`} />
+<p>
+  ปกติเราเขียน <code>Worker.Parse(x)</code> ซึ่งก็คือ <code>Worker.Parse.apply(x)</code> แบบย่อ
+  พอเราใส่ <code>Worker.Parse</code> เฉย ๆ ลงในช่องที่ต้องการฟังก์ชันชนิด <code>ActorRef[Worker.Response] =&gt; Worker.Parse</code>
+  คอมไพเลอร์ก็สรุปว่าเราหมายถึงเมธอด apply ตัวนี้ เพราะเป็นอย่างเดียวที่เข้ากับช่องนั้นได้ เล่มเรียกสิ่งนี้ว่า<ReadsTerm t={TERMS.sugar} text="รูปเขียนย่อ" /> (<i>syntactic sugar</i>) บวกความฉลาดของคอมไพเลอร์
+</p>
+<p>
+  สมมุติว่า Worker.Parse เป็นแบบฟอร์มเปล่าที่มีช่องเดียวว่า "ตอบกลับที่" เราไม่กรอกเอง แต่ยื่นแบบฟอร์มเปล่าให้ ask
+  ask สร้างตัวกลางชั่วคราวขึ้นมา เอาที่อยู่ของตัวกลางกรอกลงช่องนั้น แล้วส่งให้ worker
+  นี่คือที่มาของ replyTo หน้าตา <code>.../temp/worker-text-a$a</code> ที่เราเห็นใน log ตอนที่แล้ว
+</p>
+<p>
+  Parse ตัวใหม่มีสองช่อง (text กับ replyTo) apply ของมันจึงรับสองตัว ไม่เข้ากับช่องที่รับตัวเดียว นั่นคือ error ข้างบน
+  สิ่งที่ต้องการคือฟังก์ชันที่กรอก text ไว้แล้ว เหลือแค่ช่อง replyTo ให้ Akka กรอก เล่มใช้เทคนิคชื่อ currying
+</p>
+
+<h2>currying: รับพารามิเตอร์ทีละชุด</h2>
+<p class="ak-where">Section 3.3 · p.62</p>
+<p>
+  <ReadsTerm t={TERMS.currying} text="currying" /> คือการเขียนฟังก์ชันให้รับพารามิเตอร์ทีละชุด แต่ละชุดอยู่ในวงเล็บของตัวเอง
+  ใส่ชุดแรกแล้วได้ฟังก์ชันใหม่ที่รอชุดถัดไป ตัวอย่างของเล่มคือฟังก์ชันคูณ <code>multiplication(x: Int)(y: Int) = x * y</code>
+</p>
+<p>
+  ถ้าใส่แค่ชุดแรก x = 4 จะได้ฟังก์ชันใหม่ที่รอ y ตัวเดียว ทำงานเหมือน "เอาอะไรมาก็คูณ 4" เล่มตั้งชื่อสมมุติให้มันว่า multiplicationCurried (ชื่ออะไรก็ได้) เรียกด้วย 3 ก็ได้ 12
+  ใน Scala เขียนตอนใส่ชุดแรกเป็น <code>multiplication(4) _</code> ขีดล่างหลังวงเล็บบอกว่าชุดที่เหลือยังว่าง ขอฟังก์ชันคืนมาก่อน
+  ส่วนชนิด <code>Int =&gt; Int</code> อ่านว่าฟังก์ชันที่รับ Int หนึ่งตัวแล้วคืน Int ผมลองรันดู
+</p>
+<CodeBlock lang="scala" title="CurryDemo.scala" code={curryCode} />
+<CodeBlock lang="text" title="ผลที่ได้จากการรันจริง" code={curryOutput} />
+<p>
+  บรรทัดที่สองเป็นสิ่งที่ผมลองเพิ่ม บน Scala 2.13 ถ้าบอกชนิดปลายทางไว้ชัดว่าเป็น <code>Int =&gt; Int</code> ไม่ต้องใส่ขีดล่างก็ได้ คอมไพเลอร์แปลงให้เอง
+  ซึ่งก็คือกรณีเดียวกับช่อง createRequest ของ ask ที่ประกาศชนิดฟังก์ชันไว้แล้ว
+</p>
+<p>
+  เล่มบอกว่าใน Scala ต้องแยกพารามิเตอร์ไว้คนละวงเล็บแบบนี้ถึงจะใส่ทีละชุดได้ ซึ่งจริงสำหรับรูป <code>multiplication(4) _</code> แต่ไม่ใช่ทางเดียว
+  ฟังก์ชันที่รับสองตัวในวงเล็บเดียวก็เติมบางช่องได้ โดยใช้ขีดล่างเป็นที่ว่าง (ผมลองรันเพิ่ม)
+</p>
+<CodeBlock lang="scala" title="ใช้ขีดล่างเป็นที่ว่าง" code={placeholderCode} />
+<CodeBlock lang="text" title="ผลที่ได้จากการรันจริง" code={placeholderOutput} />
+<aside class="ak-box">
+  <p>
+    ในตำรา functional programming แยกสองคำนี้ออกจากกัน currying คือการเขียนฟังก์ชันให้รับทีละชุด ส่วนการใส่แค่บางชุดเรียกว่า partial application
+    เล่มเรียกรวมกันว่า currying ตอนนี้ใช้ตามเล่ม
+  </p>
+</aside>
+
+<ZoomableDiagram caption="ใส่พารามิเตอร์ชุดแรกแล้วได้ฟังก์ชันที่รอชุดที่เหลือ แถวล่างคือสิ่งที่ ask ต้องการ">
+  <svg viewBox="0 0 726 270" role="img" aria-label="สองแถว แถวบน multiplication มีสองช่องคือ x กับ y ใส่ x เท่ากับ 4 ได้ฟังก์ชันที่รอแค่ y ใส่ y เท่ากับ 3 ได้ 12 แถวล่าง auxCreateRequest มีสองช่องคือ text กับ replyTo manager ใส่ text ได้ฟังก์ชันที่รอแค่ replyTo ซึ่งตรงกับชนิดที่ createRequest ต้องการ จากนั้น ask ใส่ replyTo ด้วยที่อยู่ของตัวกลาง ได้ข้อความ Parse ที่ครบ" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:871px">
+    <defs>
+      <marker id="ak34-arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    {[
+      { y: 24, name: 'multiplication', a: 'x', b: 'y', fill1: 'ใส่ x = 4', fill2: 'ใส่ y = 3', done: '12' },
+      { y: 144, name: 'auxCreateRequest', a: 'text', b: 'replyTo', fill1: 'manager ใส่ text', fill2: 'ask ใส่ replyTo', done: 'Parse(text, replyTo)' },
+    ].map((r) => (
+      <g>
+        <rect x="12" y={r.y} width="156" height="80" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="90" y={r.y + 24} text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">{r.name}</text>
+        <rect x="20" y={r.y + 42} width="64" height="28" rx="5" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.2" stroke-dasharray="4 3" />
+        <text x="52" y={r.y + 61} text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{r.a}</text>
+        <rect x="96" y={r.y + 42} width="64" height="28" rx="5" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.2" stroke-dasharray="4 3" />
+        <text x="128" y={r.y + 61} text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{r.b}</text>
+
+        <line x1="172" y1={r.y + 44} x2="284" y2={r.y + 44} style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak34-arr2)" />
+        <text x="228" y={r.y + 34} text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">{r.fill1}</text>
+
+        <rect x="288" y={r.y} width="130" height="80" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+        <text x="353" y={r.y + 20} text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">ฟังก์ชันใหม่</text>
+        <text x="353" y={r.y + 38} text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">รออีกช่อง</text>
+        <rect x="321" y={r.y + 46} width="64" height="28" rx="5" style="fill:var(--rd-surface);stroke:var(--rd-note)" stroke-width="1.2" stroke-dasharray="4 3" />
+        <text x="353" y={r.y + 65} text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{r.b}</text>
+
+        <line x1="422" y1={r.y + 44} x2="534" y2={r.y + 44} style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak34-arr2)" />
+        <text x="478" y={r.y + 34} text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">{r.fill2}</text>
+
+        <rect x="538" y={r.y + 16} width="176" height="48" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x="626" y={r.y + 46} text-anchor="middle" font-size="13" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">{r.done}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<h2>auxCreateRequest: ฟังก์ชันที่ ask ต้องการ</h2>
+<p class="ak-where">Section 3.3 · p.62-63</p>
+<p>
+  เอา currying มาใช้กับ worker ได้ฟังก์ชันช่วยใน manager แบบนี้
+</p>
+<CodeBlock lang="scala" title="ฟังก์ชันช่วยใน Manager" code={`def auxCreateRequest(text: String)(replyTo: ActorRef[Worker.Response]): Worker.Parse =
+  Worker.Parse(text, replyTo)`} />
+<p>
+  ถ้าเรียก <code>auxCreateRequest("text-a")</code> จะได้ฟังก์ชันที่รับ <code>ActorRef[Worker.Response]</code> แล้วคืน <code>Worker.Parse("text-a", replyTo)</code>
+  ซึ่งตรงกับชนิด <code>ActorRef[Res] =&gt; Req</code> ที่ createRequest ต้องการพอดี
+  จากนั้นแก้ manager สองจุด: spawn worker โดยไม่ส่งข้อความให้ตอนสร้าง (<code>Worker()</code>) และถามด้วย <code>auxCreateRequest(text)</code> แทน <code>Worker.Parse</code>
+</p>
+<CodeBlock lang="diff" title="สิ่งที่เปลี่ยนใน manager" code={`-  context.spawn(Worker(text), s"worker-$text")
+-context.ask(worker, Worker.Parse) {
++  context.spawn(Worker(), s"worker-$text")
++context.ask(worker, auxCreateRequest(text)) {`} />
+<p>
+  เล่มแสดงแค่สองจุดนี้ ผมประกอบเป็นแอปเต็มโดยใช้ guardian แบบเดิม แล้วรันทั้ง Akka 2.6.20 และ Pekko 1.7.1 (Pekko ต่างแค่ import แบบเดียวกับตอนที่แล้ว)
+  ใน manager ให้มองหา auxCreateRequest กับบรรทัด ask ที่ใช้มัน ส่วน worker ให้ดูว่าข้อความมากับ Parse แทนที่จะมาตอนสร้าง
+</p>
+<CodeBlock lang="scala" title="Manager ที่ถามพร้อมส่งข้อความไปด้วย" code={managerCode} />
+<CodeBlock lang="scala" title="Worker ที่รับข้อความมากับ Parse" code={workerCode} />
+<ul>
+  <li><code>def auxCreateRequest(text: String)(replyTo: ...)</code> สองวงเล็บ ชุดแรกคือข้อความ ชุดที่สองคือที่อยู่ตอบกลับ</li>
+  <li><code>context.ask(worker, auxCreateRequest(text))</code> ใส่แค่ชุดแรก ได้ฟังก์ชันที่รอ replyTo ส่งให้ ask ไปเติมเอง</li>
+  <li><code>case Parse(text, replyTo) =&gt;</code> worker แกะได้ทั้งข้อความและที่อยู่ตอบกลับ พิมพ์ข้อความ แล้วตอบ Done ทันที</li>
+</ul>
+<details class="expander">
+  <summary>ไฟล์ PayloadApp.scala ทั้งไฟล์</summary>
+  <CodeBlock lang="scala" title="src/main/scala/questionwithpayload/PayloadApp.scala" code={fullCode} />
+</details>
+<p>
+  ให้ดูว่า worker แต่ละตัวได้ข้อความของตัวเองมากับ Parse (บรรทัด got) และ manager ได้ Success ทั้งสองข้อความ (ตัด log ของ sbt/Akka/SLF4J ออก)
+</p>
+<CodeBlock lang="text" title="ผลที่ได้จากการรันจริง (Akka 2.6.20 และ Pekko 1.7.1 ได้สี่บรรทัดนี้เหมือนกัน)" code={payloadOutput} />
+<p>
+  worker ตอบทันทีเพราะไม่มีการแยกปลอมที่กินเวลาแล้ว จึงไม่มีข้อความไหนหมดเวลา
+</p>
+
+<h3>อีกทางหนึ่ง: เขียนเป็น lambda</h3>
+<p>
+  ส่วนนี้ผมเพิ่มเอง ถ้าไม่อยากประกาศฟังก์ชันช่วย ก็เขียนฟังก์ชันไม่มีชื่อ (<i>lambda</i>) ที่รับ replyTo แล้วคืน Parse ลงในช่อง createRequest ตรง ๆ ได้
+  ผมลองรันแบบนี้ทั้งบน Akka และ Pekko ได้ผลตรงกัน
+</p>
+<CodeBlock lang="scala" title="ใส่ lambda แทน auxCreateRequest" code={lambdaCode} />
+<CodeBlock lang="text" title="ผลที่ได้จากการรันจริง" code={lambdaOutput} />
+
+<p>
+  ปิดท้ายเรื่อง context (หัวข้อ 3.2.6 ของเล่ม): ทั้งบทเราใช้ context มาสี่แบบ คือเขียน log, ถาม, สร้างลูก และอ้างถึงตัวเองด้วย <code>context.self</code> ซึ่งมีประโยชน์เวลาอยากรู้ path ของตัวเอง
+</p>
+
+<details class="expander">
+  <summary>บทสรุปของเล่ม</summary>
+  <p>สรุปท้ายบทที่ 3 ของเล่มมีห้าข้อ</p>
+  <ul>
+    <li>แอป Akka แบบดั้งเดิมเป็นต้นไม้ของแอคเตอร์ ActorSystem อยู่บนสุด ลูกของมันสร้างลูกต่อไปได้เรื่อย ๆ</li>
+    <li>ส่งข้อความไปกลับระหว่างสองแอคเตอร์ ต้องมี adapter แปลงคำตอบให้เป็น protocol ของผู้รับ</li>
+    <li>adapter สร้างด้วย <code>context.messageAdapter</code></li>
+    <li>แอคเตอร์ถาม (ask) แทนการบอกแบบไม่รอผล (tell) ได้ โดยต้องตั้งเวลารอและเขียน callback รับทั้ง Success และ Failure</li>
+    <li>currying ช่วยสร้าง adapter ที่ซับซ้อนขึ้นสำหรับใช้กับ ask</li>
+  </ul>
+  <p>
+    ตัวอย่างในสรุปเขียนเป็น <code>sum(Int: a, Int: b)</code> ซึ่งสลับชื่อกับชนิด ใน Scala จริงต้องเป็น <code>sum(a: Int)(b: Int)</code>
+  </p>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'ทำไมใส่ Worker.Parse (แบบที่มีแค่ replyTo) ลงในช่อง createRequest ได้ ทั้งที่ช่องนั้นต้องการฟังก์ชัน',
+      choices: ['เพราะ case class ได้เมธอด apply มาให้ และคอมไพเลอร์ใช้ apply เป็นฟังก์ชันที่ต้องการ', 'เพราะ Akka แปลงคลาสทุกตัวเป็นฟังก์ชันตอนรัน', 'เพราะ Worker.Parse เป็น object ที่ไม่มีพารามิเตอร์'],
+      answer: 0,
+      why: 'Worker.Parse(x) คือ Worker.Parse.apply(x) แบบย่อ พอช่องนั้นต้องการฟังก์ชัน ActorRef[Worker.Response] => Worker.Parse คอมไพเลอร์ก็สรุปว่าหมายถึง apply ตัวนี้',
+    },
+    {
+      q: 'ใน ask แบบมีของ ทำไมต้องใช้ auxCreateRequest(text) แทน Worker.Parse',
+      choices: ['เพราะ Parse มีสองพารามิเตอร์ แต่ createRequest ต้องการฟังก์ชันที่รับแค่ replyTo ตัวเดียว', 'เพราะ Worker.Parse ใช้กับ Pekko ไม่ได้', 'เพราะ auxCreateRequest ทำงานเร็วกว่า'],
+      answer: 0,
+      why: 'auxCreateRequest(text) ใส่ text ไว้แล้วคืนฟังก์ชันที่รอแค่ replyTo ซึ่งตรงกับ ActorRef[Res] => Req ส่วน Worker.Parse ตรง ๆ คอมไพเลอร์ฟ้องว่าชนิดไม่ตรง',
+    },
+    {
+      q: 'def multiplication(x: Int)(y: Int) = x * y แล้ว val f: Int => Int = multiplication(4) จากนั้น f(3) ได้เท่าไร',
+      choices: ['7', '12', 'คอมไพล์ไม่ผ่าน เพราะไม่ได้ใส่ y'],
+      answer: 1,
+      why: 'ใส่ชุดแรก x = 4 ได้ฟังก์ชันที่รอ y พอเรียกด้วย 3 ก็คือ 4 * 3 = 12 ผลที่ผมรันได้ 12 ทั้งแบบมีขีดล่างและแบบไม่มี (เมื่อบอกชนิด Int => Int ไว้)',
+    },
+    {
+      q: 'Akka เติม replyTo ให้ได้ยังไง',
+      choices: ['มันเรียกฟังก์ชันในช่อง createRequest โดยส่งที่อยู่ของตัวกลางชั่วคราวเข้าไป แล้วได้ข้อความที่พร้อมส่ง', 'มันแก้ข้อความหลังส่งไปแล้ว', 'worker หา replyTo เอง'],
+      answer: 0,
+      why: 'createRequest มีชนิด ActorRef[Res] => Req คือฟังก์ชันที่รอที่อยู่ตอบกลับ ask สร้างตัวกลาง เอาที่อยู่ของมันส่งเข้าฟังก์ชัน แล้วส่งข้อความที่ได้ให้ worker',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+  .ak-box{
+    max-width:34rem;
+    margin:1rem 0;
+    padding:0.6rem 0.9rem;
+    border-left:3px solid var(--rd-note);
+    border-radius:0 8px 8px 0;
+    background:var(--rd-note-soft);
+  }
+  .ak-box p{
+    margin:0;
+    font-size:0.86rem;
+    color:var(--rd-ink);
+  }
+</style>
