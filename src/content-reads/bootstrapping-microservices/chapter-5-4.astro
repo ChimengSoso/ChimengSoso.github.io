@@ -1,0 +1,432 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 4 ของบทที่ 5 หัวข้อ 5.8.6 ถึง 5.8.7 หน้า 158-164 ของเล่ม (ข้อความถึงผู้รับคนเดียวผ่านคิว และกระจายถึงหลายผู้รับผ่าน exchange)
+// ผลรันจริง 2026-12-02 (Windows 11, Docker Desktop 29.6.2, Docker Compose v5, node:18.17.1, rabbitmq:3.12.4-management, amqplib 0.10.3, mongo:7.0.0) บันทึกที่ .reads-src/bootstrapping-microservices/ch05-run.md
+// เล่มไม่ใช้ video-storage ในบทนี้ (p.132) รันของ example-3 และ 4 ใช้ video-storage ตัวแทน (Express เล็ก ๆ เสิร์ฟไฟล์จากดิสก์) โค้ดส่งข้อความตาม listing
+// recommendations ของ example-4 เป็น stub ที่เราเขียนเอง (เล่มบอกแค่ว่าพิมพ์ข้อความที่ได้รับ)
+// ชื่อตอน คำโปรย วันที่ เวลาอ่าน อยู่ใน src/data/reads.ts ที่เดียว
+
+const consumeCode = `async function main() {
+    // --snip-- (ต่อฐานข้อมูล ต่อ RabbitMQ แบบ listing 5.9)
+
+    const historyCollection = db.collection("history");
+    await messageChannel.assertQueue("viewed", {});
+
+    await messageChannel.consume("viewed", async (msg) => {
+        const parsedMsg = JSON.parse(msg.content.toString());
+        await historyCollection.insertOne({
+            videoPath: parsedMsg.videoPath
+        });
+        messageChannel.ack(msg);
+    });
+
+    // --snip--
+}`;
+
+const typoLog = `history  |     await messageChannel.consume("viewed", async (msg) {
+history  |                                                      ^
+history  | SyntaxError: missing ) after argument list
+...
+history  | [nodemon] app crashed - waiting for file changes before starting...`;
+
+const publishCode = `function sendViewedMessage(messageChannel, videoPath) {
+    const msg = { videoPath: videoPath };
+    const jsonMsg = JSON.stringify(msg);
+    messageChannel.publish(
+        "",
+        "viewed",
+        Buffer.from(jsonMsg)
+    );
+}`;
+
+const queueLog = `video-streaming  | Published viewed message for SampleVideo_1280x720_1mb.mp4
+video-streaming  | Published viewed message for SampleVideo_1280x720_1mb.mp4
+history          | Received viewed message for SampleVideo_1280x720_1mb.mp4
+history          | Received viewed message for SampleVideo_1280x720_1mb.mp4`;
+
+const waitingStats = `"consumers":0 "messages_ready":3`;
+
+const exchangeConsume = `const historyCollection = db.collection("history");
+
+await messageChannel.assertExchange("viewed", "fanout");
+
+const { queue } = await messageChannel.assertQueue("", { exclusive: true });
+
+await messageChannel.bindQueue(queue, "viewed", "");
+
+await messageChannel.consume(queue, async (msg) => {
+    const parsedMsg = JSON.parse(msg.content.toString());
+    await historyCollection.insertOne({
+        videoPath: parsedMsg.videoPath
+    });
+    messageChannel.ack(msg);
+});`;
+
+const exchangePublish = `async function main() {
+    const messagingConnection = await amqp.connect(RABBIT);
+    const messageChannel = await messagingConnection.createChannel();
+    await messageChannel.assertExchange(
+        "viewed",
+        "fanout"
+    );
+
+    function broadcastViewedMessage(messageChannel, videoPath) {
+        const msg = { videoPath: videoPath };
+        const jsonMsg = JSON.stringify(msg);
+        messageChannel.publish(
+            "viewed",
+            "",
+            Buffer.from(jsonMsg)
+        );
+    }
+
+    app.get("/video", async (req, res) => {
+        // --snip-- (ส่งวิดีโอให้เบราว์เซอร์)
+        broadcastViewedMessage(messageChannel, videoPath);  // เล่มพิมพ์ว่า sendViewedMessage
+    });
+
+    // --snip--
+}`;
+
+const refLog = `video-streaming  | ReferenceError: sendViewedMessage is not defined`;
+
+const fanoutLog = `history          | history received viewed message for SampleVideo_1280x720_1mb.mp4
+history          | history received viewed message for SampleVideo_1280x720_1mb.mp4
+recommendations  | recommendations received viewed message for SampleVideo_1280x720_1mb.mp4
+recommendations  | recommendations received viewed message for SampleVideo_1280x720_1mb.mp4`;
+
+const TERMS = {
+  assert: {
+    term: 'Assert (คิว)',
+    say: 'แอสเซิร์ต',
+    meaning: 'ใน RabbitMQ คือเช็กว่ามีคิวชื่อนี้หรือยัง ถ้ายังไม่มีก็สร้าง ถ้ามีแล้วก็ใช้ตัวเดิม หลายเซอร์วิสสั่งซ้ำกันได้โดยไม่เกิดคิวซ้ำ',
+    root: 'แปลว่ายืนยัน คนละความหมายกับ assert ที่ใช้เช็กเงื่อนไขในโค้ดหรือในเทสต์',
+  },
+  consume: {
+    term: 'Consume',
+    say: 'คอนซูม',
+    meaning: 'ลงทะเบียนฟังก์ชันไว้รับข้อความจากคิว ทุกข้อความที่เข้ามาจะเรียกฟังก์ชันนี้หนึ่งครั้ง',
+    root: 'แปลว่าบริโภค ผู้รับคือผู้บริโภคข้อความ (<i>consumer</i>)',
+  },
+  ack: {
+    term: 'Ack',
+    say: 'แอ็ก',
+    meaning: 'การบอก RabbitMQ ว่าจัดการข้อความนี้เสร็จแล้ว ลบทิ้งได้ ถ้ายังไม่ ack ข้อความยังนับว่าค้างอยู่ และถ้าผู้รับหลุดไปก่อน ack ตามเอกสารของ RabbitMQ ข้อความจะกลับเข้าคิวรอส่งใหม่',
+    root: 'ย่อจาก <i>acknowledge</i> แปลว่ารับทราบ',
+  },
+  buffer: {
+    term: 'Buffer',
+    say: 'บัฟเฟอร์',
+    meaning: 'ก้อนไบต์ดิบใน Node.js .toString() แปลงไบต์เป็นข้อความ ส่วน Buffer.from(ข้อความ) แปลงข้อความเป็นไบต์',
+    root: 'แปลว่ากันชน หรือที่พักของ ในคอมพิวเตอร์คือที่พักข้อมูลระหว่างทาง',
+  },
+  serialize: {
+    term: 'Serialize',
+    say: 'ซีเรียลไลซ์',
+    meaning: 'แปลง object ในโค้ดเป็นข้อความหรือไบต์เรียงกันเป็นแถว เพื่อส่งหรือเก็บ JSON.stringify คือการ serialize เป็น JSON',
+    root: 'จาก <i>serial</i> ที่แปลว่าเรียงต่อกันเป็นลำดับ',
+  },
+  durable: {
+    term: 'Durable',
+    say: 'ดูราเบิล',
+    meaning: 'คิวที่ RabbitMQ จดไว้บนดิสก์ รีสตาร์ตเซิร์ฟเวอร์แล้วตัวคิวยังอยู่ แต่ตามเอกสารของ RabbitMQ ข้อความในคิวจะรอดด้วยก็ต่อเมื่อผู้ส่งตั้งให้เป็น persistent ซึ่งโค้ดในบทนี้ไม่ได้ตั้ง',
+    root: 'แปลว่าทนทาน',
+  },
+  broadcast: {
+    term: 'Broadcast',
+    say: 'บรอดคาสต์',
+    meaning: 'ส่งข้อความเดียวให้ผู้รับหลายรายพร้อมกัน',
+    root: 'เดิมคือหว่านเมล็ดให้กระจายทั่วแปลง ภายหลังใช้กับการกระจายเสียงวิทยุและโทรทัศน์',
+  },
+  exchange: {
+    term: 'Exchange',
+    say: 'เอ็กซ์เชนจ์',
+    meaning: 'จุดรับข้อความใน RabbitMQ ที่ไม่ได้เก็บข้อความเอง แต่ส่งต่อเข้าคิวที่ผูกไว้ตามกติกาของมัน',
+    root: 'แปลว่าชุมสาย เหมือนชุมสายโทรศัพท์ที่ต่อสายไปปลายทาง',
+  },
+  routingKey: {
+    term: 'Routing key',
+    say: 'เราติง คีย์',
+    meaning: 'ข้อความสั้น ๆ ที่แนบไปกับข้อความตอนส่ง exchange ใช้ดูว่าจะส่งต่อเข้าคิวไหน exchange บางชนิดก็ไม่ดูค่านี้เลย',
+    root: '<i>routing</i> การเลือกเส้นทาง <i>key</i> กุญแจหรือป้ายชื่อ',
+  },
+  fanout: {
+    term: 'Fanout',
+    say: 'แฟนเอาต์',
+    meaning: 'ชนิดของ exchange ที่ส่งสำเนาข้อความไปทุกคิวที่ผูกไว้ ไม่ดูอะไรเลย',
+    root: 'กางออกแบบพัด (<i>fan</i>) จากจุดเดียวแผ่ไปหลายทาง',
+  },
+  binding: {
+    term: 'Binding',
+    say: 'ไบนดิง',
+    meaning: 'การผูกคิวเข้ากับ exchange ข้อความที่ส่งเข้า exchange จึงไหลเข้าคิวนั้น',
+    root: 'แปลว่าการมัดหรือผูก',
+  },
+  exclusive: {
+    term: 'Exclusive queue',
+    say: 'เอ็กซ์คลูซีฟ คิว',
+    meaning: 'คิวที่เป็นของการเชื่อมต่อเดียว เจ้าของตัดการเชื่อมต่อเมื่อไร RabbitMQ ลบคิวทิ้งให้',
+    root: '<i>exclusive</i> แปลว่าเฉพาะตัว ไม่แบ่งใคร',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนนี้ RabbitMQ รันอยู่และ history ต่อเข้าไปได้แล้ว แต่ยังไม่มีข้อความสักชิ้นวิ่งผ่าน
+  RabbitMQ จัดเส้นทางข้อความได้หลายแบบ Davis เลือกมาแค่สองแบบที่ใช้แก้ปัญหาส่วนใหญ่ได้ คือข้อความที่ไปถึง<strong>ผู้รับคนเดียว</strong> กับข้อความที่<strong>กระจายถึงทุกคน</strong>
+</p>
+<p class="bm-tone">
+  ช่วงที่ขึ้นต้นว่า "สมมุติ" แต่งให้เห็นภาพ ช่วงที่บอกว่า "ลองรันจริง" เรารันบนเครื่องตัวเอง (Windows 11, Docker Desktop 29.6.2, Docker Compose v5, node:18.17.1, อิมเมจ rabbitmq:3.12.4-management, amqplib 0.10.3) ที่เหลือเล่าตามเล่ม
+  เหมือนสองตอนก่อน รันของเราดึงวิดีโอจาก video-storage ตัวเล็กที่เขียนเอง (เล่มใส่วิดีโอไว้ใน video-streaming) และ recommendations เป็น stub ที่เราเขียนเองให้พิมพ์ข้อความที่ได้รับ ตามที่เล่มบอก
+</p>
+
+<h2>ข้อความถึงผู้รับคนเดียว</h2>
+<p class="bm-where">Section 5.8.6 · p.158-159</p>
+<p>
+  สมมุติมีงานแปลงวิดีโอเข้าคิวหนึ่งชิ้น และมีเซอร์วิสแปลงวิดีโอสามตัวรอรับจากคิวเดียวกัน ชิ้นนั้นไปถึงตัวที่ว่างก่อนแค่ตัวเดียว ไม่ถูกแปลงซ้ำสามรอบ
+  นี่คือแบบแรก ทางเดินหนึ่งต่อหนึ่งที่อ้อมผ่านคิว ผู้ส่งกับผู้รับมีหลายตัวได้ แต่แต่ละข้อความไปถึงผู้รับแค่ตัวเดียว ในตัวอย่างของเล่มมีผู้รับตัวเดียวคือ history
+</p>
+
+<h3>ฝั่งรับ</h3>
+<p>
+  history ต่อ RabbitMQ ได้แล้วจากตอนที่แล้ว ขั้นต่อไปคือ <ReadsTerm t={TERMS.assert} text="assert" /> คิว แล้วเริ่มรับข้อความ
+  amqplib ใช้คำว่า assert แทน create และ Davis ชี้ให้สังเกตว่าคำนี้บอกอะไร หลายเซอร์วิสสั่งกับคิวชื่อเดียวกันได้ คิวถูกสร้างครั้งแรกครั้งเดียว แล้วทุกตัวใช้ร่วมกัน
+</p>
+<CodeBlock lang="js" title="example-3/history/src/index.js (listing 5.12 แก้ให้รันได้)" code={consumeCode} />
+<ol class="bm-steps">
+  <li><code>assertQueue("viewed", {'{}'})</code> ทำให้แน่ใจว่ามีคิวชื่อ viewed ค่าที่สอง <code>{'{}'}</code> คือตัวเลือกของคิว ตอนนี้ไม่ได้ตั้งอะไร</li>
+  <li><code>consume</code> ลงทะเบียนฟังก์ชันที่จะถูกเรียกทุกครั้งที่มีข้อความเข้ามา (<ReadsTerm t={TERMS.consume} text="consume" />)</li>
+  <li>ข้อความมาเป็นไบต์ดิบใน <code>msg.content</code> (<ReadsTerm t={TERMS.buffer} text="Buffer" />) <code>.toString()</code> แปลงเป็นข้อความ แล้ว <code>JSON.parse</code> แปลงกลับเป็น object</li>
+  <li>จดลงฐานข้อมูลแบบเดียวกับ listing 5.7</li>
+  <li><ReadsTerm t={TERMS.ack} text="ack" /> บอก RabbitMQ ว่าจัดการเสร็จแล้ว ถ้าเกิด error ก่อนถึงบรรทัดนี้ ข้อความจะยังไม่ถูกนับว่าเสร็จ</li>
+</ol>
+<p>
+  ที่ต้อง parse เองเพราะ RabbitMQ ไม่สนว่าข้อความข้างในเป็นรูปแบบอะไร สำหรับมันข้อความคือก้อนไบต์ก้อนหนึ่ง
+</p>
+<details class="expander">
+  <summary>เกร็ด: listing 5.12 ในเล่มขาด =&gt; ไปหนึ่งตัว</summary>
+  <div class="expander-body">
+    <p>
+      เล่มพิมพ์ว่า <code>async (msg) {'{'}</code> (listing 5.14 ข้างล่างก็พิมพ์แบบเดียวกัน) ลองรันจริงตามที่พิมพ์ได้ SyntaxError
+      เติม <code>=&gt;</code> แล้วบันทึกไฟล์ live reload จากตอน 5.1 ก็เริ่ม history ใหม่ให้เองโดยไม่ต้องบูตแอป
+    </p>
+    <CodeBlock lang="text" title="ลองรันจริง (listing 5.12 ตามเล่ม)" code={typoLog} />
+  </div>
+</details>
+
+<h3>ฝั่งส่ง</h3>
+<p class="bm-where">Section 5.8.6 · p.160</p>
+<p>Davis ว่าฝั่งส่งง่ายกว่าฝั่งรับอีก video-streaming ต่อ RabbitMQ แบบ listing 5.9 แล้วเรียกฟังก์ชันนี้ทุกครั้งที่มีคนดูวิดีโอ</p>
+<CodeBlock lang="js" title="example-3/video-streaming/src/index.js (listing 5.13)" code={publishCode} />
+<p>
+  <code>JSON.stringify</code> คือการ <ReadsTerm t={TERMS.serialize} text="serialize" /> object เป็นข้อความ JSON แล้ว <code>Buffer.from</code> แปลงเป็นไบต์ เพราะ RabbitMQ รับแต่ไบต์
+</p>
+<p>
+  <code>publish</code> รับสามค่า ค่าสามคือตัวข้อความ ส่วนสองค่าแรกเล่มไม่ได้อธิบาย เราอ่านจากเอกสารของ RabbitMQ (หน้า AMQP 0-9-1 Model Explained)
+  ใน RabbitMQ ผู้ส่งไม่ได้วางข้อความลงคิวเอง แต่ส่งให้ <ReadsTerm t={TERMS.exchange} text="exchange" /> แล้ว exchange ส่งต่อเข้าคิว ค่าแรกคือชื่อ exchange
+  ค่าที่สองคือ <ReadsTerm t={TERMS.routingKey} text="routing key" /> ป้ายที่ exchange ใช้เลือกคิว
+</p>
+<p>
+  ค่าแรกเป็นสตริงว่าง <code>""</code> หมายถึง exchange ตั้งต้นที่ RabbitMQ สร้างไว้ให้ ทุกคิวผูกกับมันเองโดยใช้ชื่อคิวเป็น routing key
+  ข้อความที่ส่งด้วย routing key <code>"viewed"</code> จึงตรงเข้าคิวชื่อ viewed จำสองค่านี้ไว้ เพราะอีกไม่กี่ย่อหน้ามันจะสลับที่กัน
+</p>
+
+<h3>ลองรัน และลองหยุดผู้รับ</h3>
+<p class="bm-where">Section 5.8.6 · p.160-161</p>
+<p>
+  ใน <code>chapter-5/example-3</code> สั่ง <code>docker compose up --build</code> รอให้ฐานข้อมูลกับ RabbitMQ ขึ้นและเซอร์วิสต่อได้ แล้วเปิด <code>localhost:4001/video</code>
+  ลองรันจริงเปิดสองครั้ง ได้วิดีโอ HTTP 200 ทั้งคู่ และใน log มีแบบนี้ (บรรทัด log มาจาก <code>console.log</code> ที่เราใส่เอง) ฐานข้อมูลของ history มีเอกสารเพิ่มสองชิ้น
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (log ตัดมาเฉพาะข้อความ)" code={queueLog} />
+<p>
+  ทีนี้ลองสิ่งที่ส่งตรงทำไม่ได้ในตอน 5.2 หยุด history แล้วเปิดวิดีโอสามครั้ง ผู้ใช้ได้วิดีโอครบเหมือนเดิม แล้วถาม API ของ dashboard ว่าคิว viewed เป็นยังไง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (สถานะคิว viewed ตอน history หยุด)" code={waitingStats} />
+<p>
+  ไม่มีผู้รับต่ออยู่เลย (<code>consumers: 0</code>) และมีข้อความรอ 3 ชิ้น (<code>messages_ready: 3</code>) พอเริ่ม history ใหม่ มันได้รับข้อความทั้งสามย้อนหลังและจดลงฐานข้อมูลครบ
+  ข้อความที่ตอน 5.2 หายไปเฉย ๆ ตอนนี้รออยู่ในคิวจนผู้รับกลับมา
+</p>
+<p>
+  สองข้อสังเกตจากรันนี้ คิว viewed เป็นแบบ <ReadsTerm t={TERMS.durable} text="durable" /> ซึ่ง <code>assertQueue</code> ตั้งให้เป็นค่าตั้งต้น
+  และตัวเลขใน dashboard อัปเดตเป็นรอบ ๆ ครั้งแรกเราอ่านเร็วเกินไป (ราว 2 วินาทีหลังส่ง) ได้ <code>messages_ready: 0</code> ทั้งที่ข้อความรออยู่ รอสัก 8 วินาทีแล้วอ่านใหม่จึงตรง
+</p>
+
+<h2>ข้อความถึงทุกคนที่สนใจ</h2>
+<p class="bm-where">Section 5.8.7 · p.161</p>
+<p>
+  แบบที่สองที่ Davis ว่าอาจมีประโยชน์กว่าคือ <ReadsTerm t={TERMS.broadcast} text="broadcast" /> เซอร์วิสเดียวส่ง แต่หลายตัวรับได้ เหมาะกับข้อความแจ้งเหตุการณ์สำคัญ เช่นมีคนดูวิดีโอ
+  ซึ่งหลายเซอร์วิสอาจอยากรู้ ใช้คิวเดียวทำแบบนี้ไม่ได้ เพราะคิวเดียวส่งแต่ละข้อความให้ผู้รับตัวเดียว คราวนี้ต้องใช้ exchange ที่เพิ่งรู้จักให้เต็มที่
+</p>
+<p>
+  เพื่อให้มีผู้รับสองตัว Davis แอบเพิ่มเซอร์วิส <strong>recommendations</strong> เข้ามาในแอปเงียบ ๆ ตามที่เขาสารภาพเอง ไม่มีวิธีอื่นให้เห็นข้อความแบบนี้ทำงาน
+  วันหลังมันจะแนะนำวิดีโอให้ผู้ใช้ แต่ตอนนี้แค่พิมพ์ข้อความที่ได้รับ
+</p>
+
+<ZoomableDiagram caption="exchange แบบ fanout ส่งสำเนาไปทุกคิวที่ผูกไว้ (ปรับจากรูป 5.14)">
+  <svg viewBox="0 0 700 346" role="img" aria-label="ซ้ายคือ video-streaming ลูกศรเข้า exchange ชื่อ viewed แบบ fanout จาก exchange แยกเป็นสองลูกศรไปคิวไม่มีชื่อสองคิว ชื่อขึ้นต้นด้วย amq.gen คิวบนไปที่ history คิวล่างไปที่ recommendations ใต้ภาพเขียนว่าข้อความเดียว ทุกคิวที่ผูกไว้ได้สำเนาของตัวเอง" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:840px">
+    <defs>
+      <marker id="bm54-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="20" y="120" width="140" height="64" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="90" y="158" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">video-streaming</text>
+    <rect x="200" y="110" width="150" height="84" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="275" y="144" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">exchange viewed</text>
+    <text x="275" y="170" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">ชนิด fanout</text>
+    <rect x="400" y="36" width="110" height="64" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" stroke-dasharray="6 4" />
+    <text x="455" y="62" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">คิวไม่มีชื่อ</text>
+    <text x="455" y="86" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', monospace" style="fill:var(--rd-muted)">amq.gen-…</text>
+    <rect x="400" y="204" width="110" height="64" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" stroke-dasharray="6 4" />
+    <text x="455" y="230" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">คิวไม่มีชื่อ</text>
+    <text x="455" y="254" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', monospace" style="fill:var(--rd-muted)">amq.gen-…</text>
+    <rect x="550" y="36" width="140" height="64" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="620" y="74" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">history</text>
+    <rect x="550" y="204" width="140" height="64" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="620" y="242" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">recommendations</text>
+    <line x1="162" y1="152" x2="198" y2="152" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm54-arr)" />
+    <line x1="352" y1="134" x2="398" y2="76" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm54-arr)" />
+    <line x1="352" y1="170" x2="398" y2="228" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm54-arr)" />
+    <line x1="512" y1="68" x2="548" y2="68" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm54-arr)" />
+    <line x1="512" y1="236" x2="548" y2="236" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm54-arr)" />
+    <text x="350" y="300" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ข้อความเดียว ทุกคิวที่ผูกไว้ได้สำเนาของตัวเอง</text>
+  </svg>
+</ZoomableDiagram>
+
+<h3>ฝั่งรับ</h3>
+<p class="bm-where">Section 5.8.7 · p.162</p>
+<p>ฝั่งรับต่างจาก listing 5.12 ไม่มาก แค่เพิ่มสองขั้นก่อนเริ่มรับ</p>
+<CodeBlock lang="js" title={'example-4/history/src/index.js (listing 5.14 เติม => ให้รันได้)'} code={exchangeConsume} />
+<ol class="bm-steps">
+  <li><code>assertExchange("viewed", "fanout")</code> ทำให้แน่ใจว่ามี exchange ชื่อ viewed ชนิด <ReadsTerm t={TERMS.fanout} text="fanout" /> ซึ่งกระจายข้อความไปทุกคิวที่ผูกไว้</li>
+  <li><code>assertQueue("")</code> ไม่ใส่ชื่อ RabbitMQ จึงสร้างคิวใหม่ตั้งชื่อสุ่มให้ คิวนี้เป็นของ history ตัวเดียว ไม่แชร์กับใคร</li>
+  <li><code>{'{ exclusive: true }'}</code> ทำให้เป็น <ReadsTerm t={TERMS.exclusive} text="exclusive queue" /> history ตัดการเชื่อมต่อเมื่อไร คิวถูกลบ Davis บอกว่าถ้าไม่ตั้งไว้ คิวที่ไม่มีเจ้าของจะค้างกินหน่วยความจำไปเรื่อย ๆ</li>
+  <li><code>bindQueue</code> สร้าง <ReadsTerm t={TERMS.binding} text="binding" /> ผูกคิวสุ่มนั้นเข้ากับ exchange viewed ชื่อสุ่มใช้ตรงนี้ที่เดียว คือตอนบอกว่าจะผูกคิวไหน ค่าที่สาม <code>""</code> คือ routing key ซึ่ง exchange แบบ fanout ไม่ดูอยู่แล้ว (ตามเอกสารของ RabbitMQ) จึงใส่ว่าง</li>
+  <li><code>consume</code> รับจากคิวของตัวเอง ที่เหลือเหมือนเดิม</li>
+</ol>
+<p>
+  exchange viewed ใช้ร่วมกันทุกเซอร์วิส แต่คิวไม่มีชื่อเป็นของใครของมัน ผู้รับแต่ละตัวจึงมีคิวของตัวเอง recommendations ก็ทำแบบเดียวกัน สร้างคิวของตัวเองแล้วผูกเข้า exchange เดียวกัน
+  จะมีเซอร์วิสผูกเพิ่มอีกกี่ตัวก็ได้ ทุกตัวได้สำเนาของทุกข้อความในคิวของตัวเอง
+</p>
+<p>
+  ข้อควรระวัง exchange ส่งสำเนาเข้าเฉพาะคิวที่ผูกอยู่ตอนนั้น ถ้า recommendations ยังไม่เริ่ม คิวของมันยังไม่มี ข้อความที่ส่งช่วงนั้นจึงไม่ถึงมัน (เราไม่ได้ลองกรณีนี้ แต่เป็นกติกาของ fanout ตามเอกสาร)
+  และพอมันหยุด คิว exclusive ของมันก็ถูกลบ ข้อความไม่หายจึงจริงเฉพาะคิวที่ยังอยู่ แบบคิว viewed ที่มีชื่อในตัวอย่างก่อน
+</p>
+
+<h3>ฝั่งส่ง</h3>
+<p class="bm-where">Section 5.8.7 · p.163</p>
+<p>
+  ฝั่งส่ง assert exchange ครั้งเดียวตอนเซอร์วิสเริ่ม แล้วเชื่อได้ว่ามันมีอยู่ตลอดอายุของเซอร์วิส การส่งยังใช้ <code>publish</code> แต่ค่าแรกเป็นชื่อ exchange <code>"viewed"</code> และ routing key ว่าง
+  สลับกับ listing 5.13 ตามที่บอกไว้ เพราะคราวนี้ส่งเข้า exchange ชื่อ viewed ซึ่งไม่ดู routing key แต่ส่งสำเนาให้ทุกคิวที่ผูกไว้
+</p>
+<CodeBlock lang="js" title="example-4/video-streaming/src/index.js (listing 5.15 แก้ชื่อฟังก์ชันที่เรียก)" code={exchangePublish} />
+<p>
+  listing 5.15 ในเล่มตั้งชื่อฟังก์ชันว่า <code>broadcastViewedMessage</code> แต่ในตัวจัดการ <code>/video</code> เรียก <code>sendViewedMessage</code> ซึ่งเป็นชื่อเก่าจาก listing 5.13
+  ลองรันจริงตามที่พิมพ์ เปิดวิดีโอแล้วได้ HTTP 500 กับบรรทัดนี้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (listing 5.15 ตามเล่ม)" code={refLog} />
+<p>แก้ให้เรียก <code>broadcastViewedMessage</code> แล้วทุกอย่างผ่าน</p>
+
+<h3>ลองรันแบบกระจาย</h3>
+<p class="bm-where">Section 5.8.7 · p.163-164</p>
+<p>ใน <code>chapter-5/example-4</code> สั่ง <code>docker compose up --build</code> แล้วเปิด <code>localhost:4001/video</code> ลองรันจริงเปิดสองครั้ง ทั้งสองเซอร์วิสได้ทั้งสองข้อความ</p>
+<CodeBlock lang="text" title="ลองรันจริง (log ตัดมาเฉพาะข้อความ)" code={fanoutLog} />
+<p>
+  ถาม API ของ dashboard ได้ภาพตรงกับรูปข้างบน exchange <code>viewed</code> ชนิด <code>fanout</code> มี binding สองอันไปที่คิวชื่อสุ่ม <code>amq.gen-...</code> สองคิว และทั้งสองคิวเป็น exclusive
+  พอหยุด recommendations คิวของมันหายไปทันที เหลือคิวเดียว เปิดวิดีโออีกครั้งยังได้ HTTP 200 และ history ยังได้รับข้อความตามปกติ ตรงกับที่เล่มบอกว่า exclusive queue ถูกลบเมื่อเจ้าของตัดการเชื่อมต่อ
+</p>
+<p>
+  ผลนี้ต่างจากคิวเดียวตรงไหน ถ้าหลายเซอร์วิสรับจากคิวชื่อเดียวกัน (แบบ example-3) พวกมันจะแย่งกันรับ แบบงานแปลงวิดีโอที่สมมุติไว้ต้นตอน
+  Davis เทียบว่าคือการเกลี่ยงานแบบ load balancer จากตอน 1.2 มีประโยชน์ในบางงาน แต่โดยทั่วไปแบบกระจายใช้บ่อยกว่า (เราไม่ได้ลองหลายผู้รับบนคิวเดียว)
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ทำไม amqplib ใช้คำว่า assertQueue ไม่ใช่ createQueue',
+      choices: [
+        'เพราะสร้างคิวเฉพาะตอนที่ยังไม่มี หลายเซอร์วิสสั่งกับชื่อเดียวกันได้ แล้วใช้คิวเดียวกัน',
+        'เพราะมันเช็กเงื่อนไขแบบ assert ในเทสต์ ถ้าคิวไม่มีอยู่ก่อนจะโยน error ให้',
+        'เพราะคิวที่ assert จะถูกลบทิ้งเองเมื่อเซอร์วิสที่สร้างมันหยุด',
+      ],
+      answer: 0,
+      why: 'assert คือยืนยันว่ามีอยู่ ถ้าไม่มีค่อยสร้าง จึงไม่เกิดคิวซ้ำ เป็นคนละเรื่องกับ assert ในโค้ดทดสอบ ส่วนคิวที่หายเมื่อเจ้าของหลุดคือ exclusive queue',
+    },
+    {
+      q: 'หยุด history แล้วเปิดวิดีโอสามครั้ง (ส่งผ่านคิว viewed) เริ่ม history ใหม่แล้วเกิดอะไร',
+      choices: [
+        'ข้อความสามชิ้นหายไปเหมือนตอนส่งด้วย HTTP เพราะไม่มีผู้รับตอนส่ง',
+        'history ได้แค่ข้อความล่าสุด เพราะคิวเก็บข้อความได้ทีละชิ้น',
+        'history ได้รับทั้งสามข้อความย้อนหลังและจดครบ',
+      ],
+      answer: 2,
+      why: 'ระหว่างที่ไม่มีผู้รับ คิวเก็บข้อความไว้ ลองรันจริงเห็น messages_ready: 3 แล้ว history รับครบเมื่อกลับมา',
+    },
+    {
+      q: 'publish("", "viewed", ...) กับ publish("viewed", "", ...) ต่างกันยังไง',
+      choices: [
+        'เหมือนกัน amqplib ดูเองว่าค่าไหนเป็นชื่อคิว ค่าไหนเป็นชื่อ exchange',
+        'แบบแรกเข้าคิว viewed ผ่าน exchange ตั้งต้น แบบหลังกระจายผ่าน exchange viewed',
+        'แบบแรกกระจายให้ผู้รับทุกตัว แบบหลังส่งให้ผู้รับที่ว่างก่อนตัวเดียว',
+      ],
+      answer: 1,
+      why: 'ค่าแรกคือชื่อ exchange ค่าที่สองคือ routing key exchange ตั้งต้นส่งเข้าคิวที่ชื่อตรงกับ routing key ส่วน exchange แบบ fanout ไม่ดู routing key',
+    },
+    {
+      q: 'ทำไมผู้รับแต่ละตัวต้องมีคิวไม่มีชื่อของตัวเอง แทนที่จะรับจากคิวเดียวกัน',
+      choices: [
+        'เพราะคิวที่มีชื่อผูกกับ exchange ไม่ได้ ต้องเป็นคิวที่ RabbitMQ ตั้งชื่อให้เท่านั้น',
+        'เพราะ exchange แบบ fanout ส่งได้แค่คิวเดียว จึงต้องแยกคิวไว้คนละ exchange',
+        'เพราะถ้าใช้คิวเดียวกัน หลายตัวจะแย่งกันรับ ข้อความแต่ละชิ้นไปถึงตัวเดียว',
+      ],
+      answer: 2,
+      why: 'คิวเดียวหลายผู้รับคือการแจกงาน ใครดึงก่อนได้ไป ถ้าอยากให้ทุกตัวได้ทุกข้อความ แต่ละตัวต้องมีคิวของตัวเองผูกเข้า exchange fanout',
+    },
+    {
+      q: 'ส่งข้อความเข้า exchange viewed ตอนที่ recommendations ยังไม่เริ่ม ข้อความนั้นถึง recommendations ไหม',
+      choices: [
+        'ไม่ถึง เพราะตอนนั้นคิวของ recommendations ยังไม่มี',
+        'ถึง exchange เก็บข้อความไว้รอจนผู้รับตัวใหม่ผูกคิวเข้ามา',
+        'ถึง เพราะคิวไม่มีชื่อเป็นแบบ durable จึงอยู่รอแม้ผู้รับยังไม่เริ่ม',
+      ],
+      answer: 0,
+      why: 'exchange ไม่เก็บข้อความเอง มันส่งสำเนาเข้าคิวที่ผูกอยู่ตอนนั้น และคิวไม่มีชื่อเป็น exclusive ซึ่งถูกลบเมื่อเจ้าของหลุด',
+    },
+  ]}
+/>
+
+<style>
+  .bm-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bm-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  /* layout ให้พื้น expander เป็นสีตายตัวของ vault จึงชี้กลับมาที่ token ของเล่ม */
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+  .bm-steps{
+    padding-left:1.375rem;
+    font-size:0.97rem;
+    color:var(--rd-ink);
+  }
+</style>

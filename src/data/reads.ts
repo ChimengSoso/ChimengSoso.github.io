@@ -396,6 +396,61 @@ written(bootstrappingMicroservices, 'chapter-4-4/', {
   videos: [],
 });
 
+// บทที่ 5 แตกห้าตอน: 5.1 p.129-143 (live reload ทั้งแอป), 5.2 p.143-151 (ส่งตรงกับส่งอ้อม, HTTP POST), 5.3 p.151-158 (ตั้ง RabbitMQ), 5.4 p.158-164 (คิวกับ exchange), 5.5 p.164-168 (เลือกแบบ, ทบทวน)
+splitChapter(bootstrappingMicroservices, 5, [
+  [
+    'ให้เซอร์วิสคุยกัน: live reload ทั้งแอป',
+    'ทำไม live reload หายไปตอนย้ายเข้า Docker แยก Dockerfile ตอนพัฒนากับตอนขึ้นจริง แชร์โค้ดเข้าคอนเทนเนอร์ แล้วลองแก้และลองทำพังขณะแอปรันอยู่',
+  ],
+  [
+    'ให้เซอร์วิสคุยกัน: ส่งตรงด้วย HTTP',
+    'ส่งตรงกับส่งอ้อมต่างกันยังไง ส่งข้อความ viewed ด้วย HTTP POST ไปหาเซอร์วิส history และดูว่าข้อความหายไปไหนเมื่อผู้รับไม่อยู่',
+  ],
+  [
+    'ให้เซอร์วิสคุยกัน: ตั้งตัวกลางด้วย RabbitMQ',
+    'ทำไมเลือก RabbitMQ ส่งเข้าคิวกับดึงออกจากคิวต่างจาก HTTP ตรงไหน เปิดเซิร์ฟเวอร์กับ dashboard แล้วให้เซอร์วิสรอจน RabbitMQ พร้อม',
+  ],
+  [
+    'ให้เซอร์วิสคุยกัน: คิวผู้รับเดียว กับ exchange ที่กระจายถึงทุกคน',
+    'รับและส่งข้อความผ่านคิว ดูข้อความรอในคิวตอนผู้รับหยุด แล้วกระจายข้อความเดียวให้หลายเซอร์วิสด้วย exchange แบบ fanout',
+  ],
+  [
+    'ให้เซอร์วิสคุยกัน: เลือกแบบให้ตรงงาน',
+    'แอปที่ไม่มีผู้คุมกลางทำงานได้ยังไง เมื่อไรควรส่งตรง เมื่อไรควรส่งอ้อม และทบทวนทั้งบทก่อนขึ้น production',
+  ],
+]);
+// ร่าง ยังไม่มีวิดีโอ (รันด้วย video-storage ตัวแทน เพราะไม่มีอิมเมจ Azurite ดู ch05-run.md)
+written(bootstrappingMicroservices, 'chapter-5-1/', {
+  draft: true,
+  dateISO: '2026-12-02',
+  readingMinutes: 10,
+  videos: [],
+});
+written(bootstrappingMicroservices, 'chapter-5-2/', {
+  draft: true,
+  dateISO: '2026-12-02',
+  readingMinutes: 8,
+  videos: [],
+});
+written(bootstrappingMicroservices, 'chapter-5-3/', {
+  draft: true,
+  dateISO: '2026-12-02',
+  readingMinutes: 7,
+  videos: [],
+});
+written(bootstrappingMicroservices, 'chapter-5-4/', {
+  draft: true,
+  dateISO: '2026-12-02',
+  readingMinutes: 8,
+  videos: [],
+});
+written(bootstrappingMicroservices, 'chapter-5-5/', {
+  draft: true,
+  dateISO: '2026-12-02',
+  readingMinutes: 5,
+  videos: [],
+});
+
 const akkaInAction = chapterEpisodes('akka-in-action', AKKA_IN_ACTION_CHAPTERS);
 // บทที่ 1 (p.1-26) แตกห้าตอน: 1.1-1.3 ปัญหาและโจทย์, 1.4 ทางเดิม, 1.5 ทางของ Akka, 1.6 สี่อย่างที่แอคเตอร์ทำได้, 1.7 ข้างในของ Akka + โค้ดที่รันจริง
 // (แยกตามเกณฑ์ไม่เกินราวสิบนาทีต่อตอน)
