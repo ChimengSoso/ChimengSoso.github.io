@@ -110,6 +110,17 @@ export const readBooks: ReadBook[] = [
     desc: 'อ่านคู่กับเล่มของ Ashley Davis ทีละบท ตั้งแต่เขียนเซอร์วิสตัวแรกด้วย Node.js ไปจนถึงขึ้น Kubernetes บนคลาวด์แบบ deploy อัตโนมัติ ผ่านแอปดูวิดีโอชื่อ FlixTube',
   },
   {
+    id: 'akka-in-action',
+    kind: 'book',
+    license: 'copyrighted',
+    theme: 'blueprint',
+    title: 'Akka ภาคสนาม',
+    originalTitle: 'Akka in Action, Second Edition (Manning)',
+    author: 'Francisco Lopez-Sancho Abraham',
+    year: 2023,
+    desc: 'อ่านคู่กับเล่ม Akka in Action ทีละบท ตั้งแต่แนวคิดแอคเตอร์ที่คุยกันด้วยข้อความ ไปจนถึงคลัสเตอร์ sharding persistence และ stream บน JVM',
+  },
+  {
     id: 'quiet-engine',
     kind: 'book',
     license: 'copyrighted',
@@ -148,6 +159,25 @@ const BOOTSTRAPPING_MICROSERVICES_CHAPTERS: [string, string][] = [
   ['ส่ง FlixTube ขึ้นเว็บ', 'ประกอบทุกชิ้นเป็นแอปเต็ม เจาะดู gateway การสตรีมและการอัปโหลด แล้ว deploy ทั้งระบบ'],
   ['ไมโครเซอร์วิสที่แข็งแรง', 'log การเฝ้าดู health check การดีบัก และวิธีให้ระบบรอดเมื่อบางส่วนพัง'],
   ['เส้นทางสู่การขยาย', 'ขยายทั้งทีมและระบบ deploy แบบไม่ล่ม ความปลอดภัยพื้นฐาน และการแยกโมโนลิธเดิมออกเป็นเซอร์วิส'],
+];
+
+const AKKA_IN_ACTION_CHAPTERS: [string, string][] = [
+  ['รู้จัก Akka', 'ทำไมการขยายระบบแบบเดิมถึงซับซ้อนขึ้นทุกรอบ และแอคเตอร์ที่คุยกันด้วยข้อความช่วยให้เขียนครั้งเดียวแล้วขยายได้ทั้งขึ้นและออกยังไง'],
+  ['ลงมือรันแอคเตอร์ตัวแรก', 'สร้างแอคเตอร์กระเป๋าเงิน ส่งข้อความหา เก็บสถานะด้วยตัวแปรและด้วยพฤติกรรม แล้วตั้งเวลาส่งข้อความ'],
+  ['แอคเตอร์ตัวเดียวไม่ใช่แอคเตอร์', 'ให้หลายแอคเตอร์คุยกันไปมา ถามแล้วรอคำตอบด้วย ask'],
+  ['เทสต์แอคเตอร์', 'เทสต์แบบ sync กับแบบ async ด้วย Akka test kit'],
+  ['ทนต่อความล้มเหลว', 'วงจรชีวิตของแอคเตอร์ สัญญาณ กลยุทธ์ supervision และการเฝ้าดูแอคเตอร์ตัวอื่น'],
+  ['หากันเจอและแจกงาน', 'receptionist ไว้หาแอคเตอร์ที่ไม่ใช่ลูกของเรา กับ router ที่กระจายงาน'],
+  ['การตั้งค่า', 'ตั้งค่า Akka และแอปของเราด้วย Typesafe Config รวมถึงหลายระบบและตอนเทสต์'],
+  ['คลัสเตอร์', 'รวมหลายเครื่องเป็นคลัสเตอร์เดียว และวงจรชีวิตของโหนดในคลัสเตอร์'],
+  ['Sharding และ persistence', 'กระจายแอคเตอร์ไปทั่วคลัสเตอร์ และเก็บสถานะให้รอดด้วย event sourcing'],
+  ['Stream, persistence query และ projection', 'อ่านประวัติเหตุการณ์ของแอคเตอร์กลับมาเป็น stream แล้วทำเป็นมุมมองใหม่'],
+  ['ประตูสู่แอคเตอร์', 'เปิดให้ข้างนอกเรียกแอคเตอร์ผ่าน HTTP และ gRPC'],
+  ['ตัวอย่างจริง: บ้านพนัน Akka', 'ประกอบทุกอย่างเป็นแอปรับพนันกีฬา มีแอคเตอร์เดิมพัน ตลาด และกระเป๋าเงิน'],
+  ['คลัสเตอร์ ภาคสอง', 'ตั้งคลัสเตอร์โดยไม่ต้องรู้ IP ล่วงหน้า แล้ว deploy ขึ้น Kubernetes'],
+  ['ต่อกับระบบอื่นด้วย Alpakka', 'เชื่อมแอคเตอร์กับ Kafka และไฟล์'],
+  ['บ้านพนัน Akka ภาคสอง', 'เติม endpoint และ projection จากฐานข้อมูลไปฐานข้อมูลและ Kafka'],
+  ['Akka Streams ภาคสอง', 'ลงลึก stream ซึ่งเป็นฐานของหลายโมดูลใน Akka'],
 ];
 
 const QUIET_ENGINE_CHAPTERS: [string, string][] = [
@@ -276,6 +306,38 @@ written(bootstrappingMicroservices, 'chapter-2-3/', {
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-2-3-1.mp4' }],
 });
 
+const akkaInAction = chapterEpisodes('akka-in-action', AKKA_IN_ACTION_CHAPTERS);
+// บทที่ 1 (p.1-26) แตกห้าตอน: 1.1-1.3 ปัญหาและโจทย์, 1.4 ทางเดิม, 1.5 ทางของ Akka, 1.6 สี่อย่างที่แอคเตอร์ทำได้, 1.7 ข้างในของ Akka + โค้ดที่รันจริง
+// (แยกตามเกณฑ์ไม่เกินราวสิบนาทีต่อตอน)
+splitChapter(akkaInAction, 1, [
+  [
+    'ข้าวฟรีหมดแล้ว: ทำไมโลกต้องมีแอคเตอร์',
+    'ยุคที่รอ CPU เร็วขึ้นจบไปแล้ว ขยายขึ้นกับขยายออกต่างกันยังไง ทำไม thread กับ RPC ถึงไม่พอ แอคเตอร์หน้าตาเป็นยังไง และแอปแชตที่บทนี้ใช้เป็นโจทย์',
+  ],
+  [
+    'แอปแชตแบบเดิม ขยายทีไรรื้อทุกที',
+    'สร้างแอปแชตด้วยวิธีที่คุ้นมือ ย้ายทุกอย่างลงฐานข้อมูล ถามซ้ำเพื่อแจ้งเตือน เรียกบริการข้างนอกแล้วค้าง จนแอปเดียวมีวิธีเขียนโปรแกรมสี่แบบ',
+  ],
+  [
+    'แอปแชตเดิม เขียนใหม่ด้วยแอคเตอร์',
+    'แก้โจทย์เดิมด้วยแอคเตอร์: เก็บเหตุการณ์ลง journal แบ่งบทสนทนาเป็น shard ส่งเหตุการณ์ไปหาแทนการถามซ้ำ และให้ส่วนที่พังไม่ลากส่วนอื่นลงไปด้วย',
+  ],
+  [
+    'แอคเตอร์ทำได้สี่อย่าง',
+    'concurrency กับ parallelism ต่างกันยังไง ทำไมต้องไม่รอกัน และสี่อย่างที่แอคเตอร์ทำได้: ส่ง สร้าง สลับพฤติกรรม และดูแลลูก',
+  ],
+  [
+    'ข้างในของ Akka: จาก ActorSystem ถึง dispatcher',
+    'ActorSystem, ActorRef, mailbox, dispatcher และการส่งข้อความข้ามเครื่องโดยโค้ดไม่เปลี่ยน ปิดท้ายด้วยแอปแชตจิ๋วที่รันจริง',
+  ],
+]);
+// ร่าง ยังไม่มีวิดีโอ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz) หาร 1050
+written(akkaInAction, 'chapter-1-1/', { draft: true, dateISO: '2026-12-02', readingMinutes: 9, videos: [] });
+written(akkaInAction, 'chapter-1-2/', { draft: true, dateISO: '2026-12-02', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-1-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-1-4/', { draft: true, dateISO: '2026-12-02', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-1-5/', { draft: true, dateISO: '2026-12-02', readingMinutes: 5, videos: [] });
+
 const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
 written(quietEngine, 'chapter-1/', {
   dateISO: '2026-11-28',
@@ -299,7 +361,12 @@ written(tinyBridges, 'chapter-2/', {
 });
 
 /** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
-export const readEpisodes: ReadEpisode[] = [...bootstrappingMicroservices, ...quietEngine, ...tinyBridges];
+export const readEpisodes: ReadEpisode[] = [
+  ...bootstrappingMicroservices,
+  ...akkaInAction,
+  ...quietEngine,
+  ...tinyBridges,
+];
 
 /**
  * ด่านตรวจที่รันตอน import (ทุกหน้าใน /reads/ import ไฟล์นี้ จึงทำงานทุกครั้งที่ build)
