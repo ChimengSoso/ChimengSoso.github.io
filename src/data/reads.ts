@@ -478,6 +478,26 @@ written(akkaInAction, 'chapter-5-3/', { draft: true, dateISO: '2026-12-02', read
 written(akkaInAction, 'chapter-5-4/', { draft: true, dateISO: '2026-12-02', readingMinutes: 4, videos: [] });
 written(akkaInAction, 'chapter-5-5/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [] });
 
+// บทที่ 6 (p.108-125) แตกสามตอน: เปิดบท-6.2 receptionist กับเหตุผลของ router, 6.3-6.3.3 pool กับ group, 6.3.4-Summary consistent hashing กับ router ที่เป็นแอคเตอร์ธรรมดา
+// โค้ดทุกตอนรันจริงบน Akka 2.6.20 และ Pekko 1.7.1 (ฝั่ง Pekko ใช้ Scala 2.13.18 เพราะชุดเทสต์บังคับ)
+splitChapter(akkaInAction, 6, [
+  [
+    'หาแอคเตอร์ที่ไม่ได้สร้างเอง: receptionist',
+    'ลงชื่อกับ ServiceKey สมัครรับรายชื่อผ่าน adapter ถามครั้งเดียวด้วย Find ถอนชื่อเมื่อออก แล้วดูสามเหตุผลที่ระบบต้องมี router คอยแจกข้อความ',
+  ],
+  [
+    'แจกงานด้วย router สำเร็จรูป: pool กับ group',
+    'pool สร้าง routee เอง group หาผ่าน receptionist ลอง round-robin, random และ broadcast ดูว่า routee ที่พังทำให้ pool หายไปยังไง และข้อความที่ส่งตอนยังไม่มีใครลงชื่อไปไหน',
+  ],
+  [
+    'ส่งของคู่กันไปที่เดียว: consistent hashing และ router ที่เขียนเอง',
+    'สองครึ่งของงานเดียวกันต้องไปเจอกันที่ aggregator ตัวเดียว consistent hashing กับ virtual node ทำได้ยังไง แล้วเขียน router ตามเนื้อหาและตามสถานะด้วยแอคเตอร์ธรรมดา',
+  ],
+]);
+written(akkaInAction, 'chapter-6-1/', { draft: true, dateISO: '2026-12-02', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-6-2/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-6-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 8, videos: [] });
+
 const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
 written(quietEngine, 'chapter-1/', {
   dateISO: '2026-11-28',
