@@ -273,7 +273,7 @@ written(bootstrappingMicroservices, 'chapter-2-3/', {
   draft: true,
   dateISO: '2026-12-01',
   readingMinutes: 8,
-  videos: [],
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-2-3-1.mp4' }],
 });
 
 const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
