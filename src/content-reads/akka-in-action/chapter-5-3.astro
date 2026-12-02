@@ -1,0 +1,341 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 5.3 ของ Akka in Action (2nd ed.) · บทที่ 5 หัวข้อ 5.3.3 (ครึ่งหลัง restartWithBackoff) และ 5.3.4 หน้า 96-97 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// โค้ด supervisorStrategy เป็นของเล่ม (แก้ให้คอมไพล์ผ่าน) แอคเตอร์ flaky และตัวส่งข้อความเป็นของผม
+// รันจริงเมื่อ 2026-12-02 บน Akka 2.6.20 และ Pekko 1.7.1 (Scala 2.13.16 ทั้งสองฝั่ง), sbt 1.9.9, Java 22
+//   เวลาในผลรันมาจาก %r ของ logback (มิลลิวินาทีนับจากเริ่มโปรแกรม) บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch05-run.md
+
+const bookSignature = `def restartWithBackoff(minBackoff: FiniteDuration, maxBackoff: FiniteDuration,
+    randomFactor: Double): BackoffSupervisorStrategy`;
+
+const flakyCode = `val flaky: Behavior[String] = Behaviors.setup { c =>
+  c.log.info("flaky: started")
+  Behaviors.receiveMessage { m => throw new RuntimeException(m) }
+}
+val w = ctx.spawn(
+  Behaviors
+    .supervise(flaky)
+    .onFailure[RuntimeException](
+      SupervisorStrategy
+        .restartWithBackoff(minBackoff = 1.second, maxBackoff = 8.seconds, randomFactor = 0.0)
+        .withResetBackoffAfter(15.seconds)),
+  "flaky")
+w ! "crash 1"
+ctx.scheduleOnce(100.millis, w, "crash 2 (sent at 100 ms, during the 1 s wait)")
+ctx.scheduleOnce(1500.millis, w, "crash 3")
+ctx.scheduleOnce(4000.millis, w, "crash 4")`;
+
+const flakyOut = `273 ms  INFO  [RunBackoff$] - flaky: started
+279 ms  ERROR [RunBackoff$] - Supervisor RestartSupervisor saw failure [1]: crash 1
+1298 ms INFO  [RunBackoff$] - flaky: started
+1353 ms ERROR [RunBackoff$] - Supervisor RestartSupervisor saw failure [2]: crash 2 (sent at 100 ms, during the 1 s wait)
+3370 ms INFO  [RunBackoff$] - flaky: started
+3380 ms ERROR [RunBackoff$] - Supervisor RestartSupervisor saw failure [3]: crash 3
+7388 ms INFO  [RunBackoff$] - flaky: started
+7396 ms ERROR [RunBackoff$] - Supervisor RestartSupervisor saw failure [4]: crash 4`;
+
+const nested = `Behaviors.supervise(
+  Behaviors.supervise(
+    Behaviors.supervise(
+      behavior                      // Behavior[T] ตัวจริงอยู่ตรงนี้
+    ).onFailure[ExceptionX](SupervisorStrategy.resume)
+  ).onFailure[ExceptionY](SupervisorStrategy.restart)
+).onFailure[ExceptionZ](SupervisorStrategy.stop)`;
+
+const dbWriterCode = `object DbWriterLike {
+  sealed trait Command
+  final case class Line(time: Long, message: String, messageType: String) extends Command
+
+  class UnexpectedColumnsException(msg: String) extends Exception(msg)
+  class DbBrokenConnectionException(msg: String) extends Exception(msg)
+
+  def apply(url: String): Behavior[Command] =
+    supervisorStrategy(
+      Behaviors.setup[Command] { ctx =>
+        ctx.log.info(s"DbWriter: connecting to $url")
+        Behaviors
+          .receiveMessage[Command] { case Line(t, m, mt) =>
+            if (mt == "columns") throw new UnexpectedColumnsException(s"bad columns in $m")
+            if (mt == "broken") throw new DbBrokenConnectionException(s"connection broke at $m")
+            if (mt == "other") throw new IllegalArgumentException(s"unplanned: $m")
+            ctx.log.info(s"DbWriter: saved $m")
+            Behaviors.same
+          }
+          .receiveSignal {
+            case (c, PostStop)   => c.log.info("DbWriter: PostStop, close connection"); Behaviors.same
+            case (c, PreRestart) => c.log.info("DbWriter: PreRestart, close connection"); Behaviors.same
+          }
+      })
+
+  // ของเล่ม p.97 แก้ให้คอมไพล์ผ่าน
+  def supervisorStrategy(behavior: Behavior[Command]): Behavior[Command] =
+    Behaviors
+      .supervise {
+        Behaviors
+          .supervise(behavior)
+          .onFailure[UnexpectedColumnsException](SupervisorStrategy.resume)
+      }
+      .onFailure[DbBrokenConnectionException](
+        SupervisorStrategy
+          .restartWithBackoff(minBackoff = 3.seconds, maxBackoff = 30.seconds, randomFactor = 0.1)
+          .withResetBackoffAfter(15.seconds))
+}`;
+
+const dbSend = `val w = ctx.spawn(DbWriterLike("db://one"), "writer")
+w ! DbWriterLike.Line(1, "row-1", "ok")
+w ! DbWriterLike.Line(2, "row-2", "columns")  // UnexpectedColumnsException
+w ! DbWriterLike.Line(3, "row-3", "ok")
+w ! DbWriterLike.Line(4, "row-4", "broken")   // DbBrokenConnectionException
+w ! DbWriterLike.Line(5, "row-5", "ok")
+w ! DbWriterLike.Line(6, "row-6", "other")    // IllegalArgumentException ไม่มีใครรับ
+w ! DbWriterLike.Line(7, "row-7", "ok")`;
+
+const dbOut = `250 ms  INFO  [DbWriterLike$] - DbWriter: connecting to db://one
+252 ms  INFO  [DbWriterLike$] - DbWriter: saved row-1
+256 ms  ERROR [DbWriterLike$] - Supervisor ResumeSupervisor saw failure: bad columns in row-2
+257 ms  INFO  [DbWriterLike$] - DbWriter: saved row-3
+259 ms  INFO  [DbWriterLike$] - DbWriter: PreRestart, close connection
+260 ms  ERROR [DbWriterLike$] - Supervisor RestartSupervisor saw failure [1]: connection broke at row-4
+3541 ms INFO  [DbWriterLike$] - DbWriter: connecting to db://one
+3544 ms INFO  [DbWriterLike$] - DbWriter: saved row-5
+3580 ms ERROR [SupervisorStrategy] - unplanned: row-6
+3585 ms INFO  [DbWriterLike$] - DbWriter: PostStop, close connection`;
+
+const compileErr = `[error] Bad.scala:14:24: overloaded method restartWithBackoff with alternatives:
+[error]   (minBackoff: java.time.Duration,maxBackoff: java.time.Duration,randomFactor: Double)akka.actor.typed.BackoffSupervisorStrategy <and>
+[error]   (minBackoff: scala.concurrent.duration.FiniteDuration,maxBackoff: scala.concurrent.duration.FiniteDuration,randomFactor: Double)akka.actor.typed.BackoffSupervisorStrategy
+[error]  cannot be applied to (minBackoff: Int, maxBackoff: Int, randomFactor: Double)`;
+
+const TERMS = {
+  backoff: {
+    term: 'Backoff',
+    say: 'แบ็กออฟ',
+    meaning: 'การถอยไปรอก่อนลองใหม่ และรอนานขึ้นทุกครั้งที่ลองแล้วยังพัง',
+    root: '<i>back off</i> แปลว่าถอยออกมา ใช้ในงานเครือข่ายมานาน เช่นเครื่องที่ส่งข้อมูลชนกันจะสุ่มรอก่อนส่งใหม่',
+  },
+  exponential: {
+    term: 'Exponential',
+    say: 'เอ็กซ์โปเนนเชียล',
+    meaning: 'โตแบบคูณ เช่นเพิ่มเป็นสองเท่าทุกรอบ 1, 2, 4, 8 ต่างจากโตแบบบวกทีละเท่า ๆ กัน',
+    root: 'มาจาก exponent ที่แปลว่าเลขชี้กำลัง (ตัวยกในเลขยกกำลัง)',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ในตอนที่แล้ว restart เกิดทันทีที่ล้ม แต่ถ้าต้นเหตุอยู่ข้างนอก เช่นฐานข้อมูลล่ม การเริ่มใหม่ทุกเสี้ยววินาทีก็แค่ไปเคาะประตูบ้านที่ยังไม่มีใครอยู่ซ้ำ ๆ
+  ตอนนี้ดูสองเรื่องที่ปิดท้ายหัวข้อ supervision คือ restart แบบเว้นระยะ กับการใช้หลายกลยุทธ์ในแอคเตอร์ตัวเดียว
+</p>
+<p class="ak-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" กับแอคเตอร์ flaky (ล้มเป็นพัก ๆ) และ DbWriterLike เป็นของผม ฟังก์ชัน supervisorStrategy เป็นของเล่มที่แก้ให้คอมไพล์ผ่าน ผลรันทั้งหมดรันจริง</p>
+
+<h2>restart แบบเว้นระยะ: restartWithBackoff</h2>
+<p class="ak-where">Section 5.3.3 · p.96-97</p>
+<p>
+  ถ้า exception มาจากของข้างนอกอย่าง HTTP server หรือฐานข้อมูล การพยายามต่อใหม่ทุกมิลลิวินาทีไม่มีประโยชน์
+  ทางที่นิยมคู่กับ restart คือ <code>restartWithBackoff</code> ซึ่ง<ReadsTerm t={TERMS.backoff} text="ถอยไปรอ" /> (<i>backoff</i>) ก่อนเริ่มใหม่
+  เวลารอเริ่มจากค่าต่ำสุด และเพิ่มแบบ<ReadsTerm t={TERMS.exponential} text="ทวีคูณ" /> (<i>exponential</i>) ทุกครั้งที่เจอ exception อีก จนถึงค่าสูงสุด
+</p>
+<p>
+  ยังมีอีกปัญหา ตอนบริการข้างนอกกลับมา ถ้าแอคเตอร์หลายตัว restart พร้อมกันพอดี มันจะขอ connection พร้อม ๆ กัน ต่อให้มี backoff ก็ยังเกิดยอดพุ่งชั่วขณะ
+  เล่มจึงเติมตัวสุ่ม <code>randomFactor</code> ให้แต่ละตัวรอไม่เท่ากัน ค่านี้คือส่วนที่สุ่มเพิ่มบนเวลาที่คำนวณได้ เอกสาร API ของ Akka ยกตัวอย่างว่า 0.2 เพิ่มได้ถึง 20% ส่วน 0 คือไม่สุ่มเลย
+</p>
+<CodeBlock lang="scala" title="รูปของ restartWithBackoff ตามเล่ม p.97" code={bookSignature} />
+<p>
+  สองช่องแรกเป็น <code>FiniteDuration</code> (ระยะเวลาแบบมีหน่วย จากบทที่ 2) เขียนเป็นตัวเลขต่อด้วยหน่วย เช่น <code>3.seconds</code> (3 วินาที) หรือ <code>100.millis</code> (100 มิลลิวินาที) หลัง import <code>scala.concurrent.duration._</code>
+  ตัวอย่างในเล่มเขียนเป็นเลขเปล่า ซึ่งคอมไพล์ไม่ผ่าน (ดูกล่องท้ายตอน) ส่วนค่าที่คืนมาเป็นกลยุทธ์ชนิด <code>BackoffSupervisorStrategy</code> ซึ่งต่อเมธอดตั้งค่าเพิ่มได้ เช่น withResetBackoffAfter ข้างล่าง
+</p>
+
+<h3>ลองรันดูว่ารอนานเท่าไร</h3>
+<p>
+  ผมเขียนแอคเตอร์ flaky ที่โยน exception ทุกข้อความที่ได้ ตั้ง backoff ต่ำสุด 1 วินาที สูงสุด 8 วินาที ปิดตัวสุ่มไว้ (0.0) จะได้เห็นเวลาชัด ๆ
+  แล้วส่งข้อความสี่ฉบับ ฉบับแรกทันที ฉบับที่สองหลังนั้น 100 มิลลิวินาที (ตอนที่มันกำลังรออยู่) ฉบับที่สามที่ 1.5 วินาที และฉบับที่สี่ที่ 4 วินาที
+  การส่งแบบตั้งเวลาใช้ <code>ctx.scheduleOnce(เวลา, ผู้รับ, ข้อความ)</code> ซึ่งส่งข้อความหนึ่งฉบับเมื่อครบเวลา คล้าย startSingleTimer ในบทที่ 2
+</p>
+<CodeBlock lang="scala" title="แอคเตอร์ flaky และตัวส่ง (ผมเขียน)" code={flakyCode} />
+<CodeBlock lang="text" title="ผลรันจริง (Akka 2.6.20 ตัวเลขหน้าบรรทัดคือมิลลิวินาทีนับจากเริ่มโปรแกรม)" code={flakyOut} />
+<p>
+  ดูที่ระยะจากบรรทัด ERROR ถึงบรรทัด started ถัดไป ซึ่งคือเวลาที่รอก่อนเริ่มใหม่
+</p>
+<ul>
+  <li>รอบแรกรอราว 1 วินาที</li>
+  <li>รอบสองรอราว 2 วินาที</li>
+  <li>รอบสามรอราว 4 วินาที</li>
+</ul>
+<p>
+  เพิ่มเป็นสองเท่าทุกรอบ ตัวเลขในวงเล็บเหลี่ยม [1] ถึง [4] ในบรรทัด ERROR นับว่าล้มติดกันกี่ครั้งแล้ว
+</p>
+<p>
+  อีกเรื่องที่น่าสนใจ crash 2 ถูกส่งตอน 100 มิลลิวินาที ระหว่างที่ flaky กำลังรอ มันไม่หาย ตัวใหม่หยิบไปทำทันทีที่เริ่ม (1353) crash 3 ก็เหมือนกัน
+  เพราะระหว่างรอ supervisor พักข้อความที่เข้ามาไว้ใน stash (ที่พักข้อความไว้ทำทีหลัง) แล้วส่งให้ตัวใหม่ ค่าเริ่มต้นจุได้ 1,000 ฉบับ เกินนั้นถูกทิ้ง ปรับได้ด้วย <code>withStashCapacity</code> (ผมอ่านจาก source และ reference.conf ของ Akka 2.6.20 ไม่ได้ลองให้ล้น)
+</p>
+
+<ZoomableDiagram caption="รอเพิ่มเป็นสองเท่าทุกรอบ ข้อความระหว่างรอไม่หาย (จากการรันจริง)">
+  <svg viewBox="-10 0 720 258" role="img" aria-label="เส้นเวลาจาก 0 ถึง 8 วินาที เหนือเส้นมีแถบสามแถบคือช่วงรอก่อน restart แถบแรกรอ 1 วินาทีจากราว 0.3 ถึง 1.3 วินาที แถบที่สองรอ 2 วินาทีจากราว 1.35 ถึง 3.4 วินาที แถบที่สามรอ 4 วินาทีจากราว 3.4 ถึง 7.4 วินาที จุดสีแดงคือจุดที่ล้ม ใต้เส้นมีขีดบอกเวลาที่ส่งข้อความ crash 1 และ 2 ตอนต้น crash 3 ที่ 1.5 วินาที crash 4 ที่ 4 วินาที" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <line x1="80" y1="120" x2="640" y2="120" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((t) => (
+      <g>
+        <line x1={80 + t * 70} y1="116" x2={80 + t * 70} y2="124" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={80 + t * 70} y="142" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{t === 8 ? '8 วิ' : `${t}`}</text>
+      </g>
+    ))}
+    {[
+      { a: 0.28, b: 1.3, label: 'รอ 1 วิ' },
+      { a: 1.35, b: 3.37, label: 'รอ 2 วิ' },
+      { a: 3.38, b: 7.39, label: 'รอ 4 วิ' },
+    ].map((w) => (
+      <g>
+        <rect x={80 + w.a * 70} y="84" width={(w.b - w.a) * 70} height="18" rx="5" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.2" />
+        <text x={80 + ((w.a + w.b) / 2) * 70} y="74" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">{w.label}</text>
+      </g>
+    ))}
+    {[0.28, 1.35, 3.38, 7.4].map((t) => (
+      <circle cx={80 + t * 70} cy="93" r="5" style="fill:var(--rd-bad)" />
+    ))}
+    {[
+      { t: 0.05, label: 'crash 1, 2' },
+      { t: 1.5, label: 'crash 3' },
+      { t: 4.0, label: 'crash 4' },
+    ].map((s) => (
+      <g>
+        <line x1={80 + s.t * 70} y1="148" x2={80 + s.t * 70} y2="160" style="stroke:var(--rd-accent)" stroke-width="2" />
+        <text x={80 + s.t * 70} y="178" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-accent-text)">{s.label}</text>
+      </g>
+    ))}
+    <text x="360" y="208" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">จุดแดง = ล้ม · แถบ = ช่วงรอก่อน restart · ขีดล่าง = เวลาที่ส่งข้อความ</text>
+  </svg>
+</ZoomableDiagram>
+
+<h3>ตัวสุ่มกับการล้างตัวนับ</h3>
+<p>
+  ตัวอย่างของเล่มใช้ <code>randomFactor</code> 0.1 กับต่ำสุด 3 วินาที หัวข้อถัดไปผมรันแบบนั้นแล้วรอจริงราว 3.3 วินาที
+</p>
+<p>
+  ตัวอย่างของเล่มยังต่อท้ายด้วย <code>.withResetBackoffAfter(15.seconds)</code> ถ้าผ่านไป 15 วินาทีโดยไม่ล้มอีก รอบหน้าจะกลับไปเริ่มรอจากค่าต่ำสุดใหม่
+  สมมุติฐานข้อมูลล่มตอนเช้า แอคเตอร์รอนานขึ้นเรื่อย ๆ จนฐานข้อมูลกลับมา ถ้าตอนบ่ายล่มอีก เราอยากให้มันเริ่มลองจาก 3 วินาที ไม่ใช่ต่อจากรอบเช้าที่ยาวแล้ว
+  ผมไม่ได้รันส่วนนี้ (ต้องรอเกิน 15 วินาทีแล้วทำให้ล้มใหม่)
+</p>
+
+<h2>ผสมหลายกลยุทธ์ในตัวเดียว</h2>
+<p class="ak-where">Section 5.3.4 · p.97</p>
+<p>
+  ของจริงมักไม่อยากจัดการทุก exception ด้วยทางเดียว ข้อมูลเสียแถวเดียวไม่ควรทำให้ต้องตัดสายฐานข้อมูล แต่สายขาดก็ควรต่อใหม่
+  วิธีผสมคือหลักเดิมที่เพิ่งเห็น ห่อ Behavior ซ้อนเข้าไปอีกชั้น ชั้นละชนิดของ exception
+</p>
+<CodeBlock lang="scala" title="รูปแบบการซ้อนตามเล่ม p.97 (ExceptionX, Y, Z เป็นชื่อสมมุติ)" code={nested} />
+<p>
+  ที่ต้องซ้อน เพราะ <code>onFailure</code> คืนค่าเป็น Behavior ทันที ต่อ onFailure ตัวที่สองบน supervise เดิมไม่ได้
+  exception ที่แอคเตอร์โยนจะวิ่งออกจากชั้นในสุดไปชั้นนอกทีละชั้น ชั้นแรกที่ชนิดตรงเป็นคนจัดการ
+  เล่มชี้ว่าชั้นนอกสุดที่ stop ExceptionZ ไม่ต้องเขียนก็ได้ เพราะ stop เป็นค่าเริ่มต้นของ exception ทุกชนิดที่ไม่ร้ายแรงอยู่แล้ว
+</p>
+<p>
+  เพื่อให้อ่านง่าย เล่มรวมทุกชั้น (รวม backoff) ไว้ในฟังก์ชันเดียวชื่อ <code>supervisorStrategy</code> แล้วใช้ว่า <code>supervisorStrategy(someBehavior)</code>
+  ผมเอาฟังก์ชันนั้นไปห่อแอคเตอร์ DbWriterLike ที่แกล้งโยน exception ตามชนิดของบรรทัดที่ได้ และปิด connection (สมมุติ) ตอนได้สัญญาณ
+  บรรทัดแบบ <code>class UnexpectedColumnsException(msg: String) extends Exception(msg)</code> คือการประกาศ exception ชนิดใหม่ของเราเอง รับข้อความแล้วส่งต่อให้ Exception
+</p>
+<CodeBlock lang="scala" title="DbWriterLike.scala (ตัวแอคเตอร์ผมเขียน supervisorStrategy เป็นของเล่ม)" code={dbWriterCode} />
+<CodeBlock lang="scala" title="ตัวส่ง (ผมเขียน)" code={dbSend} />
+<CodeBlock lang="text" title="ผลรันจริง (Akka 2.6.20 ตัวเลขหน้าบรรทัดคือมิลลิวินาที)" code={dbOut} />
+<ul>
+  <li>row-2 โยน UnexpectedColumnsException ชั้นในรับไป resume แถว row-3 จึงเขียนต่อได้ทันทีด้วย connection เดิม</li>
+  <li>row-4 โยน DbBrokenConnectionException ชั้นในไม่รับ ส่งต่อออกไป ชั้นนอกรับแล้ว restart แบบเว้นระยะ ได้ PreRestart ปิด connection</li>
+  <li>ตัวใหม่ต่อ connection ใหม่ที่ 3541 มิลลิวินาที คือรอไปราว 3.3 วินาที (3 วินาทีบวกส่วนสุ่ม) แล้วเขียน row-5 ที่ส่งมาระหว่างรอ</li>
+  <li>row-6 โยน IllegalArgumentException ไม่มีชั้นไหนรับ ตกไปที่ stop ค่าเริ่มต้น (logger SupervisorStrategy) ได้ PostStop ปิด connection แล้ว row-7 ก็ไม่ได้เขียน</li>
+</ul>
+
+<ZoomableDiagram caption="exception วิ่งออกทีละชั้น ชั้นแรกที่ชนิดตรงเป็นคนจัดการ ไม่มีใครรับก็ stop">
+  <svg viewBox="0 0 720 348" role="img" aria-label="กล่องซ้อนสามชั้น ชั้นนอกคือ supervise ที่รับ DbBrokenConnectionException แล้ว restartWithBackoff เช่น row-4 ชั้นกลางรับ UnexpectedColumnsException แล้ว resume เช่น row-2 ชั้นในสุดคือ DbWriter ตัวงานที่โยน exception ใต้กล่องเขียนว่า exception ชนิดอื่นอย่าง row-6 หลุดออกทุกชั้น จึงได้ stop ที่เป็นค่าเริ่มต้น" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <rect x="40" y="20" width="640" height="250" rx="14" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="360" y="47" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">ชั้นนอก · รับ DbBrokenConnectionException</text>
+    <text x="360" y="69" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">restartWithBackoff (เช่น row-4)</text>
+    <rect x="80" y="88" width="560" height="160" rx="12" style="fill:var(--rd-surface-3);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="360" y="115" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">ชั้นกลาง · รับ UnexpectedColumnsException</text>
+    <text x="360" y="137" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">resume (เช่น row-2)</text>
+    <rect x="130" y="158" width="460" height="68" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="360" y="186" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">DbWriter (ตัวงาน)</text>
+    <text x="360" y="208" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ทำงานแบบ happy path แล้วโยน exception ออกไปข้างนอก</text>
+    <text x="360" y="298" text-anchor="middle" font-size="14" style="fill:var(--rd-bad)">exception ชนิดอื่น (เช่น row-6) หลุดออกทุกชั้น จึงได้ stop ที่เป็นค่าเริ่มต้น</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>ฝั่ง Pekko</h2>
+<p>
+  ต่างแค่ import แบบเดียวกับตอนที่แล้ว ชื่อ <code>SupervisorStrategy.restartWithBackoff</code> และ <code>withResetBackoffAfter</code> เหมือนเดิม
+  ผลเหมือนกัน รอบ flaky รอ 1, 2, 4 วินาทีเหมือนฝั่ง Akka รอบ DbWriterLike ก็รอราว 3 วินาทีก่อนต่อ connection ใหม่แล้วเขียน row-5
+</p>
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม</summary>
+  <ul>
+    <li>p.97 และ p.106 เขียน <code>restartWithBackoff(minBackoff = 3, maxBackoff = 30, randomFactor = 0.1)</code> คอมไพล์ไม่ผ่านทั้งสองฝั่ง ต้องเป็น <code>3.seconds</code> และ <code>30.seconds</code> ข้อความจากคอมไพเลอร์ (ตัด path ออก) อยู่ข้างล่าง คำว่า overloaded method แปลว่าเมธอดชื่อนี้มีหลายแบบ (แบบรับ FiniteDuration กับแบบรับ java.time.Duration) แต่ไม่มีแบบไหนรับ Int</li>
+    <li><code>.withResetBackoffAfter(15)</code> ไม่ผ่านด้วยเหตุผลเดียวกัน ต้องเป็น <code>15.seconds</code></li>
+    <li><code>.onFailure[UnexpectedColumnsException].SupervisorStrategy.resume</code> (มีจุดแทนวงเล็บ) ไม่ผ่าน คอมไพเลอร์ฟ้อง <code>missing argument list for method onFailure</code> ต้องเป็น <code>.onFailure[UnexpectedColumnsException](SupervisorStrategy.resume)</code></li>
+    <li>รูปแบบการซ้อนใน p.97 ชั้นนอกสองชั้นเขียน <code>Behavior.supervise</code> (ไม่มี s) ซึ่งไม่มีอยู่จริง (<code>value supervise is not a member of object akka.actor.typed.Behavior</code>) ต้องเป็น <code>Behaviors.supervise</code></li>
+    <li>เอกสารของเมธอด restartWithBackoff ใน Akka 2.6.20 ยังเขียนว่าข้อความที่เข้ามาระหว่างรอจะถูกทิ้ง แต่เอกสารของ withStashCapacity ในไฟล์เดียวกันบอกว่าถูกพักไว้ใน stash และผลรันทั้งสองฝั่งก็ตรงกับแบบหลัง ถ้าข้อความสำคัญมาก อย่าพึ่ง stash นี้อย่างเดียว เพราะเต็มแล้วข้อความถูกทิ้ง</li>
+  </ul>
+  <CodeBlock lang="text" title="ผลคอมไพล์ตามเล่ม (Akka 2.6.20 ฝั่ง Pekko ข้อความเดียวกันแต่เป็น org.apache.pekko)" code={compileErr} />
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'ตั้ง restartWithBackoff ต่ำสุด 1 วินาที สูงสุด 8 วินาที ไม่สุ่ม แล้วแอคเตอร์ล้มติดกันสี่ครั้ง ช่วงรอสามช่วงแรกน่าจะเป็นเท่าไร',
+      choices: ['1, 1, 1 วินาที', '1, 8, 8 วินาที', '1, 2, 4 วินาที'],
+      answer: 2,
+      why: 'เวลารอเพิ่มเป็นสองเท่าทุกครั้งจนถึงค่าสูงสุด ในการรันจริงได้ราว 1, 2 และ 4 วินาที',
+    },
+    {
+      q: 'randomFactor มีไว้แก้ปัญหาอะไร',
+      choices: ['ทำให้ข้อความที่ส่งมาระหว่างรอไม่หาย', 'หลายตัวกลับมาขอ connection พร้อมกันเป๊ะ', 'ทำให้ restart เร็วขึ้นกว่าเดิม'],
+      answer: 1,
+      why: 'ถ้าทุกตัวรอเท่ากันเป๊ะ ก็จะกลับมาพร้อมกันเป๊ะ การสุ่มเพิ่มเวลารอเล็กน้อยกระจายให้แต่ละตัวกลับมาไม่ตรงกัน',
+    },
+    {
+      q: 'เขียน restartWithBackoff(minBackoff = 3, maxBackoff = 30, randomFactor = 0.1) ตามเล่ม จะเกิดอะไร',
+      choices: ['คอมไพล์ไม่ผ่าน ต้องเป็น 3.seconds', 'ได้ 3 มิลลิวินาที เพราะเป็นหน่วยเริ่มต้น', 'ได้ 3 วินาทีตามที่ตั้งใจ'],
+      answer: 0,
+      why: 'ช่องเหล่านั้นรับ FiniteDuration หรือ java.time.Duration ไม่รับ Int คอมไพเลอร์ฟ้อง overloaded method restartWithBackoff ... cannot be applied to (Int, Int, Double)',
+    },
+    {
+      q: 'ใน supervisorStrategy ของ DbWriter ถ้าแอคเตอร์โยน IllegalArgumentException จะเกิดอะไร',
+      choices: ['resume เพราะชั้นในรับทุกอย่าง', 'หยุด เพราะไม่มีชั้นไหนรับชนิดนี้', 'restart เพราะชั้นนอกรับทุกอย่าง'],
+      answer: 1,
+      why: 'ชั้นในรับแค่ UnexpectedColumnsException ชั้นนอกรับแค่ DbBrokenConnectionException ในการรันจริง row-6 ทำให้ได้ PostStop และ row-7 ไม่ได้เขียน',
+    },
+    {
+      q: 'ทำไมไม่ต้องเขียนชั้น .onFailure[ExceptionZ](SupervisorStrategy.stop) ไว้นอกสุด',
+      choices: ['เพราะซ้อนเกินสองชั้นไม่ได้', 'เพราะ stop ใช้กับชนิดเจาะจงไม่ได้', 'เพราะ stop เป็นค่าเริ่มต้นอยู่แล้ว'],
+      answer: 2,
+      why: 'exception ที่หลุดทุกชั้นได้ stop อยู่แล้ว การเขียนเพิ่มได้ผลเท่าเดิม',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

@@ -448,6 +448,36 @@ written(akkaInAction, 'chapter-4-1/', { draft: true, dateISO: '2026-12-02', read
 written(akkaInAction, 'chapter-4-2/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [] });
 written(akkaInAction, 'chapter-4-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [] });
 
+// บทที่ 5 (p.82-107) แตกห้าตอน: เปิดบท-5.1.2 ทำไมต้องปล่อยให้พัง, 5.2-5.3.3 สัญญาณกับสามกลยุทธ์, 5.3.3-5.3.4 backoff กับการผสมกลยุทธ์, 5.4 watching, 5.5-Summary ออกแบบแอป log
+// โค้ดทุกตอนรันจริงบน Akka 2.6.20 และ Pekko 1.7.1 (5.1 มีแต่ pseudocode)
+splitChapter(akkaInAction, 5, [
+  [
+    'ปล่อยให้พัง: ทำไม try/catch ถึงกู้ระบบไม่ได้',
+    'ระบบที่ไม่เคยพังไม่มีจริง แปดอย่างที่อยากได้เมื่อมีของพัง ทำไม object กับ exception ธรรมดาทำไม่ได้ และแอคเตอร์ที่ถูกห่อด้วย supervisor แก้โจทย์เดียวกันยังไง',
+  ],
+  [
+    'resume, stop, restart: สามทางเมื่อแอคเตอร์ล้ม',
+    'สัญญาณ PostStop กับ PreRestart ห่อแอคเตอร์ด้วย Behaviors.supervise แล้วลองทั้งสามกลยุทธ์กับข้อความชุดเดียวกัน ดูว่าสถานะ ข้อความที่ทำให้ล้ม และลูกของมันไปจบที่ไหน',
+  ],
+  [
+    'restart แบบเว้นระยะ และผสมหลายกลยุทธ์',
+    'restartWithBackoff ที่รอนานขึ้นเป็นสองเท่าทุกครั้งที่ล้ม ตัวสุ่มที่กันไม่ให้ทุกตัวกลับมาพร้อมกัน แล้วซ้อน supervise หลายชั้นให้ exception แต่ละชนิดได้กลยุทธ์ของตัวเอง',
+  ],
+  [
+    'เฝ้าดูแอคเตอร์ตัวอื่น: Terminated กับ ChildFailed',
+    'context.watch แอคเตอร์ตัวไหนก็ได้ แยก Terminated กับ ChildFailed ให้ถูกลำดับ เทสต์ด้วย LoggingTestKit และ DeathPactException เมื่อเฝ้าแล้วไม่รับสัญญาณ',
+  ],
+  [
+    'กลับไปที่แอป log: วางแอคเตอร์ให้ทนพัง',
+    'เทียบสองแบบการวางแอคเตอร์ของแอปประมวลผล log ร่างแบบที่ดีกว่าเป็นโค้ดที่รันได้ ดูว่าแต่ละความผิดพลาดถูกรับมือยังไง แล้วปิดบทด้วยบทสรุปของเล่ม',
+  ],
+]);
+written(akkaInAction, 'chapter-5-1/', { draft: true, dateISO: '2026-12-02', readingMinutes: 10, videos: [] });
+written(akkaInAction, 'chapter-5-2/', { draft: true, dateISO: '2026-12-02', readingMinutes: 8, videos: [] });
+written(akkaInAction, 'chapter-5-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 5, videos: [] });
+written(akkaInAction, 'chapter-5-4/', { draft: true, dateISO: '2026-12-02', readingMinutes: 4, videos: [] });
+written(akkaInAction, 'chapter-5-5/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [] });
+
 const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
 written(quietEngine, 'chapter-1/', {
   dateISO: '2026-11-28',
