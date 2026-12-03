@@ -95,8 +95,6 @@ export interface ReadsContentProps {
  */
 export const IS_CI = process.env.GITHUB_ACTIONS === 'true';
 
-const DEMO_DESC_PREFIX = 'เล่มสมมติไว้ทดสอบโครงหมวดอ่านหนังสือ ไม่ใช่หนังสือจริง';
-
 export const readBooks: ReadBook[] = [
   {
     id: 'bootstrapping-microservices',
@@ -130,30 +128,6 @@ export const readBooks: ReadBook[] = [
     author: 'Kalle Rosenbaum',
     year: 2019,
     desc: 'อ่านคู่กับเล่ม Grokking Bitcoin ทีละบท เริ่มจากสมุดบัญชีคุกกี้ในออฟฟิศ แล้วค่อย ๆ แก้ปัญหาทีละข้อจนกลายเป็นบิตคอยน์ทั้งระบบ ทั้ง hash ลายเซ็น ธุรกรรม บล็อกเชน และการขุด',
-  },
-  {
-    id: 'quiet-engine',
-    kind: 'book',
-    license: 'copyrighted',
-    demo: true,
-    theme: 'linen',
-    title: 'เครื่องยนต์เงียบ: นิสัยขับชีวิตเราอย่างไร',
-    originalTitle: 'The Quiet Engine: How Habits Drive Your Day',
-    author: 'Mara Ellison',
-    year: 2021,
-    desc: `${DEMO_DESC_PREFIX} ใช้ดูว่าเล่มยาวสิบแปดตอนที่เพิ่งเขียนไปตอนเดียวหน้าตาเป็นยังไงบนชั้นหนังสือ`,
-  },
-  {
-    id: 'tiny-bridges',
-    kind: 'book',
-    license: 'copyrighted',
-    demo: true,
-    theme: 'blueprint',
-    title: 'สะพานเล็ก ๆ: ออกแบบระบบที่คนใช้จริง',
-    originalTitle: 'Tiny Bridges: Designing Systems People Actually Use',
-    author: 'Dev Okafor',
-    year: 2023,
-    desc: `${DEMO_DESC_PREFIX} ใช้ทดสอบตอนที่มีวิดีโอสองคลิป และลิงก์ก่อนหน้ากับถัดไปภายในเล่ม`,
   },
 ];
 
@@ -203,35 +177,6 @@ const AKKA_IN_ACTION_CHAPTERS: [string, string][] = [
   ['ต่อกับระบบอื่นด้วย Alpakka', 'เชื่อมแอคเตอร์กับ Kafka และไฟล์'],
   ['บ้านพนัน Akka ภาคสอง', 'เติม endpoint และ projection จากฐานข้อมูลไปฐานข้อมูลและ Kafka'],
   ['Akka Streams ภาคสอง', 'ลงลึก stream ซึ่งเป็นฐานของหลายโมดูลใน Akka'],
-];
-
-const QUIET_ENGINE_CHAPTERS: [string, string][] = [
-  ['ทำไมวันของเราถึงเดินเองได้', 'ครึ่งหนึ่งของสิ่งที่เราทำในหนึ่งวันไม่ได้ผ่านการตัดสินใจเลย บทนี้ชวนดูว่าเครื่องยนต์ที่เงียบที่สุดในหัวทำงานยังไง'],
-  ['สัญญาณ กิจวัตร รางวัล', 'วงจรสามจังหวะที่อยู่เบื้องหลังนิสัยทุกอย่าง ตั้งแต่แปรงฟันไปจนถึงเปิดมือถือตอนตื่น'],
-  ['สมองชอบทางลัด', 'ทำไมสมองถึงยอมแลกความยืดหยุ่นกับพลังงานที่ประหยัดได้ และราคาที่เราจ่ายคืออะไร'],
-  ['นิสัยเล็กที่สุดที่ยังนับ', 'เริ่มให้เล็กจนไม่มีข้ออ้าง แล้วดูว่ามันโตเองได้ยังไง'],
-  ['สภาพแวดล้อมคือคนออกแบบตัวจริง', 'วางของให้ถูกที่ช่วยได้มากกว่ากำลังใจทั้งสัปดาห์'],
-  ['ตัวตนกับนิสัย', 'เปลี่ยนคำถามจากอยากได้อะไร เป็นอยากเป็นคนแบบไหน'],
-  ['แรงเสียดทาน', 'เพิ่มขั้นตอนให้นิสัยที่อยากเลิก ลดขั้นตอนให้นิสัยที่อยากได้'],
-  ['ความอยากไม่ได้มาจากรางวัล', 'สิ่งที่ดึงเราให้ทำซ้ำคือความคาดหวัง ไม่ใช่ตัวรางวัลเอง'],
-  ['เมื่อวงจรพัง', 'วันที่หลุดไม่ได้แปลว่าเริ่มใหม่ทั้งหมด แต่หลุดสองวันติดเริ่มเป็นนิสัยใหม่'],
-  ['นิสัยที่ซ้อนกัน', 'ผูกนิสัยใหม่ไว้กับนิสัยเก่าที่ทำอยู่แล้วทุกวัน'],
-  ['วัดผลแบบไม่ทำร้ายตัวเอง', 'การจดบันทึกที่ช่วย กับการจดบันทึกที่กลายเป็นภาระ'],
-  ['คนรอบตัว', 'นิสัยติดต่อกันได้ผ่านกลุ่มที่เราอยู่ด้วยทุกวัน'],
-  ['ที่ราบสูงของความพยายาม', 'ช่วงที่ทำทุกวันแต่ไม่เห็นผล และเหตุผลที่มันเป็นเรื่องปกติ'],
-  ['นิสัยในที่ทำงาน', 'ประชุม อีเมล และงานลึก วงจรเดียวกันในอีกฉาก'],
-  ['เลิกนิสัยที่ไม่อยากได้', 'แทนที่ง่ายกว่าลบทิ้ง และทำไมการห้ามตัวเองเฉย ๆ ถึงไม่ค่อยได้ผล'],
-  ['ความเบื่อ', 'ศัตรูตัวจริงของนิสัยดีคือความจำเจ ไม่ใช่ความยาก'],
-  ['ทบทวนเครื่องยนต์ของเรา', 'ตรวจสภาพนิสัยทั้งหมดปีละครั้ง เหมือนพารถไปเช็กระยะ'],
-  ['ชีวิตที่ขับเอง', 'เมื่อเครื่องยนต์เงียบทำงานให้เรา แทนที่จะพาเราไปที่ที่ไม่ได้เลือก'],
-];
-
-const TINY_BRIDGES_CHAPTERS: [string, string][] = [
-  ['สะพานที่ไม่มีใครข้าม', 'ระบบที่ออกแบบสวยแต่ไม่มีใครใช้ เริ่มพังตั้งแต่วันที่ไม่ได้ถามว่าคนจะเดินผ่านทางไหน'],
-  ['ระบบที่เงียบ ทำให้คนกดซ้ำ', 'ปุ่มลิฟต์ แอปโอนเงิน บัตรคิว ระบบที่ไม่บอกว่าเกิดอะไรขึ้นทำให้คนกดซ้ำ และสามคำถามที่ฟีดแบ็กที่ดีต้องตอบ'],
-  ['ความซับซ้อนที่ซ่อนได้', 'ความซับซ้อนไม่หายไปไหน แต่เลือกได้ว่าใครเป็นคนแบก'],
-  ['เมื่อผู้ใช้ทำผิด', 'ออกแบบให้ความผิดพลาดย้อนกลับได้ แทนการโทษคนกด'],
-  ['สะพานที่ซ่อมได้', 'ระบบที่อยู่ได้นานคือระบบที่คนรุ่นถัดไปกล้าแก้'],
 ];
 
 function chapterEpisodes(bookId: string, rows: [string, string][]): ReadEpisode[] {
@@ -1251,35 +1196,11 @@ written(akkaInAction, 'chapter-16-2/', { draft: true, dateISO: '2026-12-03', rea
 written(akkaInAction, 'chapter-16-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 written(akkaInAction, 'chapter-16-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 9, videos: [] });
 
-const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
-written(quietEngine, 'chapter-1/', {
-  dateISO: '2026-11-28',
-  readingMinutes: 3,
-  videos: [{ local: 'reads-video/quiet-engine/chapter-1-1.mp4' }],
-});
-
-const tinyBridges = chapterEpisodes('tiny-bridges', TINY_BRIDGES_CHAPTERS);
-written(tinyBridges, 'chapter-1/', {
-  dateISO: '2026-11-28',
-  readingMinutes: 4,
-  videos: [{ local: 'reads-video/tiny-bridges/chapter-1-1.mp4' }],
-});
-written(tinyBridges, 'chapter-2/', {
-  dateISO: '2026-11-28',
-  readingMinutes: 4,
-  videos: [
-    { local: 'reads-video/tiny-bridges/chapter-2-1.mp4', title: 'ภาพรวม' },
-    { local: 'reads-video/tiny-bridges/chapter-2-2.mp4', title: 'ตัวอย่างจริง' },
-  ],
-});
-
 /** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
   ...akkaInAction,
   ...grokkingBitcoin,
-  ...quietEngine,
-  ...tinyBridges,
 ];
 
 /**
