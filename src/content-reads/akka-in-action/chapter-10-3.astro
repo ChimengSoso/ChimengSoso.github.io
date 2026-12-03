@@ -1,0 +1,416 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 10.3 ของ Akka in Action (2nd ed.) · บทที่ 10 หัวข้อ 10.3 ถึง 10.3.3 และครึ่งแรกของ 10.4 (โหนดเดียว) หน้า 204-209, 213-215 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 + akka-projection 1.2.5 + akka-persistence-jdbc 5.0.4
+//   และ Pekko 1.7.1 + pekko-projection 1.1.0 + pekko-persistence-jdbc 1.4.0, Postgres 18.6 ใน Docker, Java 22, Windows 11
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch10-run.md (หัวข้อ 10.3) ScalikeJdbcSetup/ScalikeJdbcSession เป็นของผม (เล่มให้ไปดูใน repository)
+
+const listing105 = `val sourceProvider =
+  EventSourcedProvider.eventsByTag[SPContainer.Event](
+    system = system,
+    readJournalPluginId = JdbcReadJournal.Identifier,
+    tag = tag)`;
+
+const listing106 = `class CPCProjectionHandler(repository: CargosPerContainerRepository)
+    extends JdbcHandler[EventEnvelope[SPContainer.Event], ScalikeJdbcSession] {
+
+  val logger = LoggerFactory.getLogger(classOf[CPCProjectionHandler])
+
+  override def process(
+      session: ScalikeJdbcSession,
+      envelope: EventEnvelope[SPContainer.Event]): Unit = {
+    envelope.event match {
+      case SPContainer.CargoAdded(containerId, cargo) =>
+        repository.addCargo(containerId, session)
+      case x =>
+        logger.debug("ignoring event {} in projection", x)
+    }
+  }
+}`;
+
+const listing107 = `trait CargosPerContainerRepository {
+  def addCargo(containerId: String, session: ScalikeJdbcSession): Unit
+}
+
+class CargosPerContainerRepositoryImpl extends CargosPerContainerRepository {
+  override def addCargo(containerId: String, session: ScalikeJdbcSession): Unit = {
+    session.db.withinTx { implicit dbSession =>
+      sql"""INSERT INTO cargos_per_container (containerId, cargos)
+            VALUES ($containerId, 1)
+            ON CONFLICT (containerId) DO
+            UPDATE SET cargos = cargos_per_container.cargos + 1
+      """.executeUpdate().apply()
+    }
+  }
+}`;
+
+const listing108 = `object CargosPerContainerProjection {
+  def createProjectionFor(
+      system: ActorSystem[_],
+      repository: CargosPerContainerRepository,
+      indexTag: Int): ExactlyOnceProjection[Offset, EventEnvelope[SPContainer.Event]] = {
+    val tag = "container-tag-" + indexTag
+
+    val sourceProvider =                                      // ฝั่งอ่าน
+      EventSourcedProvider.eventsByTag[SPContainer.Event](
+        system = system,
+        readJournalPluginId = JdbcReadJournal.Identifier,
+        tag = tag)
+
+    JdbcProjection.exactlyOnce(                               // ฝั่งเขียน
+      projectionId = ProjectionId("CargosPerContainerProjection", tag),
+      sourceProvider = sourceProvider,
+      handler = () => new CPCProjectionHandler(repository),
+      sessionFactory = () => new ScalikeJdbcSession())(system)
+  }
+}`;
+
+const failOut = `IllegalArgumentException: Config value for
+  'akka.projection.jdbc.blocking-jdbc-dispatcher.thread-pool-executor.fixed-pool-size' is not configured.
+  The thread pool size must be integer and be as large as the JDBC connection pool.
+
+IllegalArgumentException: Dialect type not set. Settings 'akka.projection.jdbc.dialect' currently set to []
+
+PSQLException: ERROR: relation "akka_projection_management" does not exist
+  ... Restarting stream due to failure [1] ... [2] ... [3]`;
+
+const fixConf = `# ไม่มีในเล่ม akka-projection-jdbc 1.2.5 ไม่ยอมเริ่มถ้าขาดสองบรรทัดนี้
+akka.projection.jdbc.blocking-jdbc-dispatcher.thread-pool-executor.fixed-pool-size = 10
+akka.projection.jdbc.dialect = "postgres-dialect"`;
+
+const mgmtSql = `-- ไม่มีในรายการสคริปต์ของเล่ม รุ่น 1.2.5 อ่านตารางนี้ด้วย
+CREATE TABLE IF NOT EXISTS akka_projection_management (
+  projection_name VARCHAR(255) NOT NULL,
+  projection_key VARCHAR(255) NOT NULL,
+  paused BOOLEAN NOT NULL,
+  last_updated BIGINT NOT NULL,
+  PRIMARY KEY(projection_name, projection_key)
+);`;
+
+const okOut = `Starting projection [ProjectionId(CargosPerContainerProjection, container-tag-0)]
+Starting projection [ProjectionId(CargosPerContainerProjection, container-tag-2)]
+Starting projection [ProjectionId(CargosPerContainerProjection, container-tag-1)]
+processing CargoAdded for container 11 (offset Sequence(1))
+processing CargoAdded for container 9 (offset Sequence(2))
+processing CargoAdded for container 9 (offset Sequence(3))`;
+
+const tablesOut = `cargos_per_container
+  containerid | cargos
+  11          | 1
+  9           | 2
+
+akka_projection_offset_store
+  projection_key  | current_offset | manifest | mergeable
+  container-tag-0 | 3              | SEQ      | f
+  container-tag-2 | 1              | SEQ      | f`;
+
+const restartOut = `# เปิดใหม่ ไม่มี event ใหม่
+Starting projection [... container-tag-2)]  Starting projection [... container-tag-0)]  Starting projection [... container-tag-1)]
+(ไม่มีบรรทัด processing)
+
+# เพิ่มของชิ้นใหม่ให้ตู้ 9 แล้วเปิดใหม่
+processing CargoAdded for container 9 (offset Sequence(5))
+cargos_per_container: 9 -> 3 ; offset store: container-tag-0 -> 5`;
+
+const pekkoDiff = `-"com.lightbend.akka" %% "akka-projection-eventsourced" % "1.2.5"
+-"com.lightbend.akka" %% "akka-projection-jdbc" % "1.2.5"
++"org.apache.pekko" %% "pekko-projection-eventsourced" % "1.1.0"
++"org.apache.pekko" %% "pekko-projection-jdbc" % "1.1.0"
+-akka.projection.jdbc.dialect = "postgres-dialect"
++pekko.projection.jdbc.dialect = "postgres-dialect"
+-akka_projection_offset_store    akka_projection_management
++pekko_projection_offset_store   pekko_projection_management`;
+
+const TERMS = {
+  effectivelyOnce: {
+    term: 'Effectively-once',
+    say: 'เอฟเฟกทีฟลี วันซ์',
+    meaning: 'ผลลัพธ์ออกมาเหมือนประมวลแต่ละ event ครั้งเดียวพอดี แม้ระบบจะล้มแล้วเริ่มใหม่ คนมักเรียกว่า exactly-once',
+    root: 'effectively แปลว่าในทางปฏิบัติ ผลที่ได้เท่ากับ',
+  },
+  handler: {
+    term: 'Handler',
+    say: 'แฮนด์เลอร์',
+    meaning: 'โค้ดที่ถูกเรียกเมื่อมีของมาให้จัดการ ในที่นี้ถูกเรียกหนึ่งครั้งต่อ event หนึ่งซอง',
+    root: 'ดูตอนที่ 9.3 (command handler)',
+  },
+  repository: {
+    term: 'Repository',
+    say: 'รีพอสิทอรี',
+    meaning: 'ชั้นที่ซ่อนวิธีเก็บและดึงข้อมูลไว้หลังเมธอด คนเรียกไม่ต้องรู้ว่าข้างหลังเป็น SQL หรืออะไร',
+    root: 'แปลว่าคลังเก็บของ',
+  },
+  transaction: {
+    term: 'Transaction',
+    say: 'ทรานแซกชัน',
+    meaning: 'กลุ่มคำสั่งฐานข้อมูลที่สำเร็จพร้อมกันทั้งหมด (commit) หรือยกเลิกพร้อมกันทั้งหมด (rollback) ไม่มีครึ่ง ๆ กลาง ๆ',
+    root: 'ละติน <i>transigere</i> ทำให้เสร็จสิ้น',
+  },
+  dialect: {
+    term: 'Dialect',
+    say: 'ไดอะเล็กต์',
+    meaning: 'แบบของ SQL ที่ฐานข้อมูลแต่ละยี่ห้อพูด ซึ่งต่างกันเล็กน้อย ต้องบอกไลบรารีว่าใช้แบบไหน',
+    root: 'แปลว่าภาษาถิ่น',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่แล้วอ่าน journal ตามป้ายได้ แต่ตำแหน่งที่อ่านถึงต้องจำเอง ถ้าโปรแกรมล้มตอนอ่านไปครึ่งทาง เปิดใหม่แล้วจะเริ่มตรงไหน เริ่มต้นใหม่หมดก็นับของซ้ำ เริ่มผิดที่ก็ข้ามของไป
+  เครื่องมือของตอนนี้ดูแลเรื่องนั้นให้ และเราได้ตารางใหม่ที่ถามได้ทันทีว่าตู้ไหนมีของกี่ชิ้น
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่มที่ผมแก้ให้คอมไพล์ผ่าน ส่วนเชื่อมฐานข้อมูล บรรทัด log ของ handler และค่าตั้งที่ต้องเติมเป็นของผม ผลรันทั้งหมดรันจริง ภาพวาดเป็นของใหม่ ส่วนที่เหลือเล่าตามเล่ม</p>
+
+<h2>projection คืออะไร</h2>
+<p class="ak-where">Section 10.3 · p.204</p>
+<p>
+  เล่มเปิดด้วยภาพแผนที่ แผนที่โลกคือการฉายจุดบนลูกโลกลงบนแผ่นเรียบ เปลี่ยนจากรูปหนึ่งเป็นอีกรูป และคำเดียวกันใช้เรียกทั้งผลลัพธ์และกระบวนการ
+  projection ของ Akka ก็ทำแบบนั้นกับ event เอา event จาก journal ไปเขียนลงที่เก็บอีกแบบ เช่นตารางในฐานข้อมูล หรือสายข้อความอย่าง Kafka ต้นทางเป็น Kafka ก็ได้ และปลายทางเป็นเซอร์วิส gRPC (ช่องทางเรียกเซอร์วิสข้ามเครื่องที่บทที่ 11 สร้าง) ก็ได้
+</p>
+<p>
+  สิ่งที่ projection ให้เกินกว่า stream ธรรมดามีสองเรื่อง เรื่องแรก มันจำ offset ให้ ล้มแล้วเริ่มใหม่ก็ไม่ต้องกังวลว่า event ไหนประมวลไปแล้ว เพราะตั้งให้ทำงานแบบ<ReadsTerm t={TERMS.effectivelyOnce} text="effectively-once" /> ได้ (มันทำได้ยังไง เห็นในหัวข้อ "หนึ่ง projection ต่อหนึ่งป้าย")
+  เรื่องที่สอง มันมีค่าตั้งให้ขยายเป็นหลายตัวทำพร้อมกัน แต่ทำได้มากสุดเท่าจำนวนป้ายที่ entity ติดไว้
+</p>
+<p>
+  ข้อจำกัดที่เล่มบอกตรง ๆ คือ projection ที่อ่าน journal ผ่าน Persistence Query ใช้คำสั่งได้ตัวเดียว คือ <code>eventsByTag</code> ตัวอย่างของตอนนี้อ่าน journal แล้วเขียนลงตารางในฐานข้อมูล (โค้ดของเล่มอยู่ในโปรเจกต์ chapter10c)
+</p>
+
+<h2>ฝั่งอ่าน กับฝั่งเขียน</h2>
+<p class="ak-where">Sections 10.3-10.3.1 · p.205 · Listing 10.5</p>
+<p>
+  projection หนึ่งตัวประกอบด้วยสองฝั่ง ฝั่งอ่านคือเลือกว่าอ่าน event จากไหน ฝั่งเขียนคือ handler ที่แปลง event เป็นการเขียนลงที่ใหม่ (เช่น upsert) กับที่มาของ connection ฐานข้อมูล Listing 10.5 รวมทั้งสองฝั่งไว้ให้ดู นี่คือฝั่งอ่าน
+</p>
+<CodeBlock lang="scala" title="ฝั่งอ่านของ Listing 10.5 (p.205)" code={listing105} />
+<p>
+  <code>EventSourcedProvider.eventsByTag[SPContainer.Event]</code> คือตัวจัดหา event (source provider) ในวงเล็บเหลี่ยมบอกว่า event เป็นชนิด SPContainer.Event ได้ event ของป้ายที่บอก รันบน ActorSystem ที่ส่งให้
+  <code>readJournalPluginId</code> เลือก plugin ที่ใช้อ่าน ตรงนี้คือ JDBC (ค่าเดียวกับ <code>JdbcReadJournal.Identifier</code> ที่ตอนที่แล้วใช้) ถ้าเก็บ event ใน Cassandra ก็เปลี่ยนเป็น <code>CassandraReadJournal.Identifier</code>
+</p>
+<p>
+  ป้ายต้องตรงกับที่ entity ติดไว้ ในตัวอย่างนี้คือ container-tag-0, 1, 2 คนเขียน projection จึงต้องรู้ว่าแอปติดป้ายอะไรบ้าง ฝั่งเขียนอยู่ในสองหัวข้อถัดไป
+</p>
+
+<h2>handler กับ repository</h2>
+<p class="ak-where">Section 10.3.2 · p.205-207 · Listings 10.6, 10.7</p>
+<p>
+  ฝั่งเขียนลงฐานข้อมูลแบบตารางต้องมี<ReadsTerm t={TERMS.handler} text="handler" /> ที่ขยาย <code>JdbcHandler</code> และเขียนเมธอด <code>process(session, envelope)</code> ทับ ทุก event ที่อ่านได้ถูกส่งเข้าเมธอดนี้หนึ่งครั้ง พร้อม session ของฐานข้อมูล
+  ชนิดสองตัวในวงเล็บเหลี่ยมของ <code>JdbcHandler</code> ก็คือสองอย่างนี้ ตัวแรกคือของที่รับ (ซองของ event ตู้) ตัวที่สองคือ session
+</p>
+<CodeBlock lang="scala" title="Listing 10.6 (p.206)" code={listing106} />
+<p>
+  handler ดูว่า event เป็น CargoAdded ไหม ถ้าใช่ส่งต่อให้<ReadsTerm t={TERMS.repository} text="repository" /> ถ้าไม่ใช่ก็จด log แล้วข้าม
+  repository มีสองชิ้น trait <code>CargosPerContainerRepository</code> บอกแค่ว่ามีเมธอด <code>addCargo</code> และคลาส <code>CargosPerContainerRepositoryImpl</code> ที่เขียนเมธอดนั้นด้วยคำสั่ง upsert ของ Postgres
+</p>
+<CodeBlock lang="scala" title="Listing 10.7 (p.206-207)" code={listing107} />
+<p>
+  ครั้งแรกที่เจอตู้หนึ่ง คำสั่งนี้เพิ่มแถว (id ตู้, 1) ครั้งต่อไปเจอว่า id ซ้ำ (<code>ON CONFLICT</code>) ก็บวกหนึ่งที่แถวเดิม ผลคือจำนวนของในแต่ละตู้
+</p>
+<p>
+  ทำไมต้องแยก trait กับคลาส เล่มบอกว่าตัวอย่างนี้ไม่แยกก็ได้ แต่ชั้นคั่นกลางแบบนี้ทำให้เทสต์ projection ได้โดยไม่ต้องเปิดฐานข้อมูล เขียนคลาสอีกตัวที่เก็บ <code>Map[String, Int]</code> ไว้ในตัวแทนคำสั่ง SQL ก็พอ
+</p>
+<p>
+  โค้ดนี้ใช้ ScalikeJDBC (ไลบรารี Scala สำหรับคุยกับฐานข้อมูลผ่าน JDBC) ซึ่งเล่มบอกว่ารายละเอียดเกินขอบเขต แต่อธิบายสองจุด <code>session.db.withinTx</code> รันคำสั่งเป็น<ReadsTerm t={TERMS.transaction} text="transaction" /> จบได้สองทาง commit หรือ rollback
+  ส่วน <code>implicit dbSession =&gt;</code> แปลว่าข้างในต้องมี <code>DBSession</code> แบบ implicit ให้ใช้ ซึ่งเตรียมไว้ด้วย ScalikeJdbcSetup ที่เล่มให้ไปดูใน repository (ผมเขียนตัวนี้เองตามรูปแบบปกติของ ScalikeJDBC)
+  ข้างในนั้น <code>sql"""..."""</code> คือเขียนคำสั่ง SQL พร้อมแทรกค่าตัวแปร และ <code>.executeUpdate().apply()</code> คือสั่งรันจริง
+</p>
+
+<h2>หนึ่ง projection ต่อหนึ่งป้าย</h2>
+<p class="ak-where">Section 10.3.3 · p.207-208 · Listing 10.8</p>
+<p>
+  เอาสองฝั่งมาประกอบกันในเมธอด <code>createProjectionFor</code> รับ ActorSystem (<code>ActorSystem[_]</code> แปลว่าชนิดไหนก็ได้), repository และเลขป้าย แล้วคืน projection หนึ่งตัว
+</p>
+<CodeBlock lang="scala" title="Listing 10.8 (p.208)" code={listing108} />
+<p>
+  ส่งเลข 1 ก็ได้ projection ที่อ่านเฉพาะ container-tag-1 <code>ProjectionId</code> คือชื่อของ projection (CargosPerContainerProjection) คู่กับป้าย ชื่อคู่นี้คือกุญแจที่ใช้จำ offset ของแต่ละตัว ลงในตาราง <code>akka_projection_offset_store</code> ที่เรียกสั้น ๆ ว่า offset store
+</p>
+<p>
+  <code>JdbcProjection.exactlyOnce</code> เก็บ offset ลงฐานข้อมูลใน transaction เดียวกับที่ handler เขียน สองอย่างจึงสำเร็จหรือยกเลิกพร้อมกัน ถ้าล้มหลังเขียนตาราง offset ก็ยังไม่ถูกบันทึก เริ่มใหม่จึงไม่นับซ้ำ
+  ชื่อในโค้ดคือ exactlyOnce ส่วน effectively-once คือชื่อของผลที่ได้ (กลไกนี้เล่มไม่ได้อธิบาย เป็นตามเอกสารของ akka-projection การรันข้างล่างแสดงว่าเปิดใหม่แล้วเริ่มต่อได้ถูกที่ ส่วนการทำให้ล้มกลาง transaction ผมไม่ได้ทดลอง)
+</p>
+<p>
+  <code>sessionFactory</code> คือที่มาของ connection ที่ handler ได้รับ ทั้ง handler และ sessionFactory ส่งเป็นฟังก์ชัน (<code>() =&gt; new ...</code>) เพื่อให้ projection สร้างของใหม่เองเมื่อต้องใช้ เช่นตอนเริ่มใหม่หลังล้ม (ข้อนี้ก็มาจากเอกสาร ไม่ได้อยู่ในเล่ม)
+</p>
+<p>
+  ป้ายมีสามป้าย จึงต้องมี projection สามตัว และอยากให้แต่ละตัวอยู่คนละโหนด ทั้งเพื่อกระจายงานและเพื่อให้ตัวหนึ่งล้มแล้วอีกตัวไม่ล้มตาม ใครเป็นคนสร้างสามตัวนี้และวางไว้โหนดไหน เป็นเรื่องของตอนถัดไป
+  ในการรันข้างล่าง โปรแกรมสร้างครบสามตัวบนโหนดเดียว
+</p>
+
+<h2>ลองรันบนโหนดเดียว</h2>
+<p class="ak-where">Section 10.4 · p.213-215 · Tables 10.4-10.6</p>
+<p>
+  ขั้นตอนของเล่มมีสองช่วง ช่วงแรกเขียน journal เปิด Postgres ด้วย <code>docker compose up</code> ในโปรเจกต์ chapter09b สร้างตาราง event_journal, event_tag, snapshot ด้วย <code>psql</code> แล้วรัน <code>sbt chapter09b/run</code> และพิมพ์ของสามชิ้นลงใน console
+  ช่วงที่สองสร้างตาราง <code>akka_projection_offset_store</code> กับ <code>cargos_per_container</code> แล้วรัน <code>sbt "chapter10c/runMain example.projection.Main 25525"</code>
+</p>
+<p>
+  (<code>docker compose up</code> เปิดกล่อง Docker ตามที่ไฟล์ของโปรเจกต์บอก ส่วน <code>psql</code> คือโปรแกรมพิมพ์คำสั่ง SQL ของ Postgres)
+  เครื่องผมไม่มี <code>psql</code> จึงส่งสคริปต์เข้าไปรันในกล่องของ Postgres ด้วย <code>docker exec</code> (สั่งคำสั่งข้างในกล่องที่รันอยู่) แทน ใช้ชื่อผู้ใช้และฐานข้อมูลเดียวกับเล่ม journal คือสามแถวเดียวกับ<a href="/reads/akka-in-action/chapter-10-2/">ตอนที่แล้ว</a> แล้วสั่งเริ่ม projection
+</p>
+<h3>เริ่มครั้งแรก ล้มสามรอบ</h3>
+<p>
+  ผมทำตามเล่มทุกอย่าง แต่ projection ไม่ทำงาน แก้ทีละข้อ ได้ error สามแบบตามลำดับ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 + akka-projection-jdbc 1.2.5 ตัด stack trace)" code={failOut} />
+<p>
+  ข้อแรก projection แบบ JDBC รันงานฐานข้อมูลบน dispatcher (ตัวจัดงานลงเธรดแบบที่<a href="/reads/akka-in-action/chapter-1-5/">ตอนที่ 1.5</a> เล่า) แยกของมัน และต้องบอกว่าให้มีกี่เธรด ข้อความ error บอกว่าควรเท่ากับจำนวน connection ฐานข้อมูล ข้อสอง ต้องบอก<ReadsTerm t={TERMS.dialect} text="dialect" /> ว่าฐานข้อมูลพูด SQL แบบ Postgres ทั้งสองข้อแก้ด้วยค่าตั้ง
+</p>
+<CodeBlock lang="hcl" title="ค่าตั้งที่ผมเติม (application.conf)" code={fixConf} />
+<p>
+  ข้อสามหนักกว่า ตาราง <code>akka_projection_management</code> ไม่มีในสคริปต์ที่เล่มให้สร้าง รุ่นที่ผมใช้ต้องมีตารางนี้ (เก็บว่า projection ไหนถูกสั่งพักไว้) และตอนขาด มันไม่ได้หยุด แต่วนเริ่ม stream ใหม่ไปเรื่อย ๆ (log บอก "Restarting stream due to failure" projection มีกลไกเริ่มใหม่เองเมื่อล้ม) โปรแกรมยังเปิดอยู่แต่ไม่ประมวลอะไรเลย
+</p>
+<CodeBlock lang="sql" title="ตารางที่ผมสร้างเพิ่ม" code={mgmtSql} />
+<p>
+  สิ่งที่ต้องระวังคือ ในสามรอบที่ล้ม log ขึ้นบรรทัด "Starting projection" ครบสามบรรทัดก่อนทุกรอบ ซึ่งคือผลที่เล่มพิมพ์ไว้ให้ดูว่าสำเร็จ คนที่ทำตามเล่มจะคิดว่าทำงานแล้ว ดูให้ถึงบรรทัดที่ประมวล event จริง หรือเปิดตารางดู
+</p>
+
+<h3>รอบที่ทำงาน</h3>
+<p>
+  ผมเติม log หนึ่งบรรทัดใน handler ให้บอกว่ากำลังประมวลตู้ไหนที่ offset เท่าไหร่
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 Pekko เหมือนกัน ต่างแค่ชื่อ logger)" code={okOut} />
+<CodeBlock lang="text" title="ลองรันจริง (ตารางหลังรัน Akka และ Pekko ได้เหมือนกัน)" code={tablesOut} />
+<p>
+  ตารางแรก cargos_per_container คือตารางใหม่ที่เราอยากได้ แถวละตู้ บอกว่าตู้นั้นมีของกี่ชิ้น ตู้ 11 มีหนึ่งชิ้น ตู้ 9 มีสองชิ้น ตรงกับตาราง 10.5 ของเล่ม Postgres แปลงชื่อคอลัมน์ containerId เป็นตัวเล็ก (containerid) แต่คำสั่ง upsert ของเล่มยังใช้ได้โดยไม่ต้องแก้
+</p>
+<p>
+  ตารางที่สองคือ offset store แถวละป้าย <code>current_offset</code> คือ offset ล่าสุดที่ projection ของป้ายนั้นประมวลเสร็จ (สองคอลัมน์ท้ายบอกชนิดของ offset ตรงกับตาราง 10.6) ป้าย tag-1 ไม่มีแถวเพราะไม่มี event
+</p>
+<p>
+  ตัวเลข offset ไม่ตรงกับเล่ม ตาราง 10.6 ให้ tag-0 เป็น 1 และ tag-2 เป็น 2 และเนื้อความบอกว่า offset เท่ากับ sequence_number ของ journal ผลรันคือ 3 กับ 1 ซึ่งคือเลข ordering ของ event ตัวสุดท้ายในแต่ละป้าย เรื่องเดียวกับที่ตอนที่แล้วเห็น
+</p>
+
+<ZoomableDiagram caption="handler เขียนตารางกับ offset ใน transaction เดียวกัน (ลองรันจริง Akka 2.6.20)">
+  <svg viewBox="0 0 720 320" role="img" aria-label="ซ้ายคือ journal ลูกศรไปที่กล่องฝั่งอ่าน eventsByTag ป้าย tag-0 แล้วไปที่ handler process ฝั่งขวามีกรอบเส้นประชื่อ transaction เดียวกัน ข้างในมีสองกล่อง กล่องบน cargos_per_container ตู้ 9 เป็น 2 กล่องล่าง offset store tag-0 เป็น 3 handler มีลูกศรเข้าทั้งสองกล่อง ด้านบนเขียนว่าฝั่งอ่าน เหนือกล่อง eventsByTag และฝั่งเขียน เหนือ handler กับกรอบ transaction" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <defs>
+      <marker id="ak103-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <text x="250" y="40" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">ฝั่งอ่าน</text>
+    <text x="540" y="40" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">ฝั่งเขียน</text>
+    <line x1="190" y1="50" x2="310" y2="50" style="stroke:var(--rd-accent)" stroke-width="1.5" />
+    <line x1="370" y1="50" x2="710" y2="50" style="stroke:var(--rd-accent)" stroke-width="1.5" />
+
+    <rect x="20" y="120" width="130" height="84" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="85" y="156" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">journal</text>
+    <text x="85" y="180" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">event + ป้าย</text>
+
+    <rect x="190" y="120" width="120" height="84" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="250" y="156" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">eventsByTag</text>
+    <text x="250" y="180" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-muted)">tag-0</text>
+
+    <rect x="350" y="120" width="120" height="84" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="410" y="156" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">handler</text>
+    <text x="410" y="180" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-muted)">process()</text>
+
+    <rect x="500" y="68" width="210" height="200" rx="12" style="fill:none;stroke:var(--rd-accent)" stroke-width="1.8" stroke-dasharray="6 5" />
+    <text x="605" y="92" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">transaction เดียวกัน</text>
+    <rect x="516" y="104" width="178" height="64" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="605" y="130" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">cargos_per_container</text>
+    <text x="605" y="154" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ตู้ 9 → 2</text>
+    <rect x="516" y="188" width="178" height="64" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="605" y="214" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">offset store</text>
+    <text x="605" y="238" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">tag-0 → 3</text>
+
+    <line x1="152" y1="162" x2="186" y2="162" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak103-arr)" />
+    <line x1="312" y1="162" x2="346" y2="162" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak103-arr)" />
+    <line x1="472" y1="150" x2="512" y2="136" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak103-arr)" />
+    <line x1="472" y1="174" x2="512" y2="220" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak103-arr)" />
+  </svg>
+</ZoomableDiagram>
+
+<h3>ปิดแล้วเปิดใหม่</h3>
+<p>
+  เรื่องที่อยากรู้ที่สุดคือ projection จำได้จริงไหมว่าอ่านถึงไหน ผมปิดโปรแกรมแล้วเปิดใหม่โดยไม่มี event ใหม่ จากนั้นเพิ่มของอีกชิ้นให้ตู้ 9 แล้วเปิดใหม่อีกรอบ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 Pekko เหมือนกัน)" code={restartOut} />
+<p>
+  รอบแรกไม่ประมวลอะไรเลย ทั้งสามตัวเจอ offset ที่เก็บไว้และรู้ว่าไม่มีอะไรใหม่ รอบที่สองประมวลแค่ event ใหม่ตัวเดียว ตู้ 9 เป็น 3 และ offset ของ tag-0 เป็น 5 event เก่าสองตัวของตู้ 9 ไม่ถูกนับซ้ำ
+  นี่คือสิ่งที่เล่มหมายถึงตอนบอกว่า projection ดูแล offset ให้ และเป็นผลของการเขียนตารางกับ offset ใน transaction เดียวตามภาพข้างบน
+</p>
+<p>
+  ทำไม offset ของ tag-0 กระโดดจาก 3 เป็น 5 ก่อนรันรอบนี้ ผมลบแถวทดลองแถวหนึ่งใน journal ทิ้งเอง (ordering 4) เลข ordering จึงขาดช่วง เป็น 1, 2, 3, 5
+  รอบที่เปิดใหม่หลังเพิ่ม event ที่ ordering 5 ไม่ประมวลอะไรเลยใน 20 วินาที แต่รอบถัดไปได้ (Pekko ได้ภายในการรัน 60 วินาที)
+</p>
+<p>
+  ผมสันนิษฐานว่าตัวอ่าน journal ของ JDBC รอดูก่อนว่าเลขที่ขาดไปจะโผล่มาไหม แล้วค่อยอ่านต่อ (ไม่ได้วัดว่ารอนานแค่ไหน และไม่ได้เปิดดูค่าตั้งของมัน) ถ้าเป็นแบบนั้น ในงานจริงที่การเขียนบางรายการถูกยกเลิกจนเลขขาด event ใหม่อาจโผล่ใน projection ช้ากว่าที่คิด
+</p>
+<p>
+  ฝั่ง Pekko ต้องเติมค่าตั้งสองบรรทัดและตาราง management เหมือนกัน แต่ชื่อเปลี่ยนตามนำหน้า pekko ทั้งค่าตั้งและตารางของ projection ส่วนตาราง journal ยังชื่อเดิม (event_journal, event_tag, snapshot)
+  ตอนลืมสร้าง <code>pekko_projection_management</code> ก็วนเริ่มใหม่แบบเดียวกัน
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>ค่าตั้ง <code>fixed-pool-size</code>, <code>dialect</code> และตาราง <code>akka_projection_management</code> ไม่มีในเล่ม ขาดแล้วเริ่มไม่ได้ (เล่มไม่ได้บอกรุ่นของ akka-projection ผมใช้ 1.2.5 ซึ่งใช้ได้กับ Akka 2.6.20)</li>
+    <li>Listing 10.5 สร้าง handler ด้วย <code>(tag, system, repository)</code> แต่ Listing 10.6 กับ 10.8 รับแค่ <code>repository</code> ผมใช้แบบหลัง Listing 10.6 ใช้ <code>LoggerFactory</code> โดยไม่ import <code>org.slf4j.LoggerFactory</code></li>
+    <li>p.214-215 บอกว่า offset เท่ากับ sequence_number ของ journal และตาราง 10.6 ให้ 1 กับ 2 ผลรันคือเลข ordering (3 กับ 1) หัวตาราง 10.5 เขียน cargo แต่คอลัมน์จริงชื่อ cargos</li>
+    <li>ใช้ <code>docker exec ... psql</code> แทน <code>psql -h 127.0.0.1</code> และรันด้วย <code>java -cp</code> แทน <code>sbt chapter10c/runMain</code> เพราะไม่มี build หลายโมดูลของเล่ม</li>
+    <li>ไม่ได้รัน: projection ที่อ่านหรือเขียน Kafka, Cassandra, gRPC, คลาส repository แบบ Map สำหรับเทสต์</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'ปิด projection แล้วเปิดใหม่โดยไม่มี event ใหม่ ในการรันจริงมันประมวลกี่ event',
+      choices: ['ศูนย์ เพราะเจอ offset ที่เก็บไว้', 'สามตัวเดิม แต่ตารางไม่เปลี่ยนเพราะ upsert', 'เฉพาะ event ของป้าย tag-1'],
+      answer: 0,
+      why: 'มีแค่บรรทัด Starting projection สามบรรทัด ไม่มีบรรทัด processing ทั้งสามตัวเริ่มต่อจาก offset ใน offset store',
+    },
+    {
+      q: 'ทำไม JdbcProjection.exactlyOnce ถึงไม่นับของซ้ำหลังล้ม',
+      choices: ['เพราะ upsert ไม่ยอมเพิ่มแถวซ้ำลงตารางมุมมอง', 'เพราะ journal ลบ event ที่อ่านแล้วทิ้ง', 'เพราะเขียนตารางมุมมองกับ offset ใน transaction เดียว'],
+      answer: 2,
+      why: 'สองอย่างสำเร็จหรือยกเลิกพร้อมกัน offset ที่เก็บไว้จึงตรงกับสิ่งที่เขียนลงตารางแล้ว (กลไกนี้มาจากเอกสารของ akka-projection เล่มบอกแค่ผล) upsert เองบวกหนึ่งทุกครั้งที่ถูกเรียก',
+    },
+    {
+      q: 'ทำตามเล่มแล้ว log ขึ้น Starting projection ครบสามบรรทัด แปลว่าอะไร',
+      choices: ['projection ทำงานแล้ว ตารางจะมีข้อมูลแน่นอน', 'ยังบอกไม่ได้ รอบที่ล้มก็ขึ้นบรรทัดนี้', 'ฐานข้อมูลมีตารางครบทุกตัวแล้ว'],
+      answer: 1,
+      why: 'ตอนขาดค่าตั้งหรือตาราง management บรรทัดนี้ยังขึ้นก่อน error ต้องดูบรรทัดที่ประมวล event หรือเปิดตารางดู',
+    },
+    {
+      q: 'แยก CargosPerContainerRepository เป็น trait ไว้ได้ประโยชน์อะไรตามที่เล่มบอก',
+      choices: ['เทสต์ projection ได้โดยไม่ต้องมีฐานข้อมูล', 'ทำให้ upsert เร็วขึ้น', 'Akka บังคับให้ handler รับ trait เท่านั้น'],
+      answer: 0,
+      why: 'เขียนคลาสอีกตัวที่เก็บ Map[String, Int] ไว้ในตัวแทนคำสั่ง SQL ก็เทสต์ได้',
+    },
+    {
+      q: 'หลังรัน ตาราง offset store ของ container-tag-0 มี current_offset เท่าไหร่',
+      choices: ['2 เท่ากับ sequence_number ของ event สุดท้ายของตู้ 9', '1 ตามตาราง 10.6 ของเล่ม', '3 เท่ากับเลข ordering ของ event สุดท้ายในป้ายนั้น'],
+      answer: 2,
+      why: 'offset คือเลข ordering ของ journal event สุดท้ายของ tag-0 อยู่ ordering 3 ตาราง 10.6 ของเล่มไม่ตรงกับผลรัน',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

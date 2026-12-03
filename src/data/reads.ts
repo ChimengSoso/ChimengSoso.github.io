@@ -733,6 +733,31 @@ written(akkaInAction, 'chapter-9-2/', { draft: true, dateISO: '2026-12-03', read
 written(akkaInAction, 'chapter-9-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
 written(akkaInAction, 'chapter-9-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 9, videos: [] });
 
+// บทที่ 10 (p.192-216) แตกสี่ตอน: เปิดบท-10.1.8 Akka Streams, 10.2-10.2.1 Persistence Query, 10.3-10.3.3 + 10.4 โหนดเดียว projection, ท้าย 10.3.3-10.3.6 + 10.4 โหนดที่สอง + Summary ShardedDaemonProcess
+// รันจริงบน Akka 2.6.20 และ Pekko 1.7.1 กับ Postgres ใน Docker (akka-persistence-jdbc 5.0.4 / akka-projection 1.2.5, pekko-persistence-jdbc 1.4.0 / pekko-projection 1.1.0) ดู ch10-run.md
+splitChapter(akkaInAction, 10, [
+  [
+    'Akka Streams: source, flow, sink และ backpressure',
+    'ปลายทางช้าแล้วต้นทางรอ แยก stream เป็น Source Flow Sink แบบที่ยังไม่รันกับการรันแต่ละครั้ง materialized value และ stream ไม่รู้จบที่สั่งหยุดได้ พร้อมเลขสุ่มที่ไม่สุ่มใน Listing 10.2',
+  ],
+  [
+    'Persistence Query: อ่าน journal เป็น stream',
+    'ค่าตั้ง JDBC ให้อ่าน journal ใน Postgres ถามรายชื่อ entity คำสั่ง current ที่ถามแล้วจบ อ่านตามป้ายด้วย offset ที่จริงคือเลข ordering และเหตุผลที่ควรอ่าน journal ไปสร้างที่เก็บแยก',
+  ],
+  [
+    'Projection: สร้างตารางนับของจาก journal',
+    'ฝั่งอ่านกับฝั่งเขียน handler และ repository ที่ upsert หนึ่ง projection ต่อหนึ่งป้าย ค่าตั้งสามอย่างที่เล่มไม่บอก และปิดแล้วเปิดใหม่โดยไม่นับของซ้ำ',
+  ],
+  [
+    'ShardedDaemonProcess: กระจาย projection ไปทั้งคลัสเตอร์',
+    'ต่างจาก sharding ตรงไหน LoggerBehavior สามตัวที่ย้ายช้าเกินนาทีเพราะไม่มีข้อความหยุด ห่อ projection ด้วย ProjectionBehavior main ของแอป และโหนดที่สองรับ projection ไป',
+  ],
+]);
+written(akkaInAction, 'chapter-10-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-10-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-10-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-10-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+
 const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
 written(quietEngine, 'chapter-1/', {
   dateISO: '2026-11-28',

@@ -1,0 +1,397 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 10.2 ของ Akka in Action (2nd ed.) · บทที่ 10 หัวข้อ 10.2 ถึง 10.2.1 หน้า 198-204 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 + akka-persistence-jdbc 5.0.4 และ Pekko 1.7.1 + pekko-persistence-jdbc 1.4.0
+//   Postgres 18.6 ใน Docker (พอร์ต 55432) Java 22, Windows 11 บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch10-run.md (หัวข้อ 10.2)
+// SPContainer ของการรันเป็นของผม (โค้ด chapter09b ของเล่มไม่ได้พิมพ์ในหนังสือ) tag คิดจาก abs(id.hashCode) % 3 ซึ่งได้ป้ายเดียวกับตอนที่ 9.4 สำหรับตู้ 9 และ 11
+
+const configCode = `akka.persistence {
+  journal.plugin = "jdbc-journal"
+  auto-start-journals = ["jdbc-journal"]
+  snapshot-store.plugin = "jdbc-snapshot-store"
+  auto-start-snapshot-stores = ["jdbc-snapshot-store"]
+}
+jdbc-journal { use-shared-db = "default" }
+jdbc-snapshot-store { use-shared-db = "default" }
+jdbc-read-journal { use-shared-db = "default" }   // บรรทัดของผม เล่มไม่ได้พิมพ์
+
+akka-persistence-jdbc {
+  shared-databases {
+    default {
+      profile = "slick.jdbc.PostgresProfile$"
+      db {
+        url = "jdbc:postgresql://127.0.0.1:5432/containers"
+        user = containers
+        password = containers
+        driver = "org.postgresql.Driver"
+        numThreads = 5
+        maxConnections = 5
+        minConnections = 1
+      }
+    }
+  }
+}`;
+
+const journalOut = `ordering | persistence_id          | sequence_number | event_ser_id | event_ser_manifest
+1        | spcontainer-type-key|11 | 1               | 33           | example.persistence.SPContainer$CargoAdded
+2        | spcontainer-type-key|9  | 1               | 33           | example.persistence.SPContainer$CargoAdded
+3        | spcontainer-type-key|9  | 2               | 33           | example.persistence.SPContainer$CargoAdded
+
+event_tag: (1, container-tag-2) (2, container-tag-0) (3, container-tag-0)`;
+
+const listing104 = `val readJournal: JdbcReadJournal = PersistenceQuery(system)
+  .readJournalFor[JdbcReadJournal](JdbcReadJournal.Identifier)
+
+val source: Source[String, NotUsed] = readJournal.persistenceIds
+
+source.runForeach(println)`;
+
+const liveVsCurrentOut = `currentPersistenceIds -> spcontainer-type-key|9
+currentPersistenceIds -> spcontainer-type-key|11
+currentPersistenceIds stream COMPLETED
+persistenceIds -> spcontainer-type-key|9
+persistenceIds -> spcontainer-type-key|11
+...
+liveTag0 completed yet? false ; persistenceIds completed yet? false
+== now add a 4th cargo to container 9 (new actor, same persistence id)
+eventsByTag(live) -> EventEnvelope(Sequence(4),spcontainer-type-key|9,3,CargoAdded(9,Cargo(777,crate,5)),...)`;
+
+const byTagCode = `val source: Source[EventEnvelope, NotUsed] =
+  readJournal.eventsByTag("container-tag-0", Offset.noOffset)`;
+
+const byTagOut = `EventEnvelope(Sequence(2),spcontainer-type-key|9,1,CargoAdded(9,Cargo(456,sack,22)),1796268545812,None)
+EventEnvelope(Sequence(3),spcontainer-type-key|9,2,CargoAdded(9,Cargo(456,sack,22)),1796268546091,None)`;
+
+const pekkoDiff = `-akka.persistence { journal.plugin = "jdbc-journal" ... }
+-akka-persistence-jdbc { shared-databases { default { ... } } }
++pekko.persistence { journal.plugin = "jdbc-journal" ... }
++pekko-persistence-jdbc { shared-databases { default { ... } } }
+-"com.lightbend.akka" %% "akka-persistence-jdbc" % "5.0.4"
++"org.apache.pekko" %% "pekko-persistence-jdbc" % "1.4.0"
+-import akka.persistence.jdbc.query.scaladsl.JdbcReadJournal
++import org.apache.pekko.persistence.jdbc.query.scaladsl.JdbcReadJournal`;
+
+// แถวใน journal หลังเพิ่ม cargo ชิ้นที่ 4 (ลองรันจริง)
+const rows = [
+  { ord: 1, pid: 'spcontainer-type-key|11', seq: 1, tag: 'container-tag-2', t0: false },
+  { ord: 2, pid: 'spcontainer-type-key|9', seq: 1, tag: 'container-tag-0', t0: true },
+  { ord: 3, pid: 'spcontainer-type-key|9', seq: 2, tag: 'container-tag-0', t0: true },
+  { ord: 4, pid: 'spcontainer-type-key|9', seq: 3, tag: 'container-tag-0', t0: true },
+];
+const ry = (i: number) => 92 + i * 40;
+
+const TERMS = {
+  projection: {
+    term: 'Projection',
+    say: 'โปรเจกชัน',
+    meaning: 'ใน Akka คือตัวที่อ่าน event จาก journal ทีละป้าย แปลงแล้วเขียนลงที่เก็บอีกแบบ พร้อมจำว่าอ่านถึงไหน',
+    root: 'ละติน <i>proicere</i> ฉายออกไปข้างหน้า แบบเครื่องฉายภาพ (projector)',
+  },
+  plugin: {
+    term: 'Plugin',
+    say: 'ปลั๊กอิน',
+    meaning: 'ชิ้นส่วนที่เสียบเพิ่มให้โปรแกรมหลัก ในที่นี้คือตัวที่พา Akka Persistence ไปคุยกับฐานข้อมูลยี่ห้อหนึ่ง',
+    root: 'มาจากการเสียบปลั๊ก',
+  },
+  readJournal: {
+    term: 'ReadJournal',
+    say: 'รีด เจอร์นัล',
+    meaning: 'ส่วนต่อของ Akka Persistence Query ที่รวมคำสั่งอ่าน journal ทั้งหมด แต่ละ plugin ทำของตัวเอง เช่น JdbcReadJournal',
+  },
+  offset: {
+    term: 'Offset',
+    say: 'ออฟเซ็ต',
+    meaning: 'ตำแหน่งในสายของ event ที่บอกว่าอ่านถึงไหนแล้ว ครั้งหน้าเริ่มต่อจากตรงนั้นได้',
+    root: 'เดิมแปลว่าระยะที่เยื้องออกไปจากจุดเริ่ม',
+  },
+  upsert: {
+    term: 'Upsert',
+    say: 'อัปเสิร์ต',
+    meaning: 'คำสั่งที่เพิ่มแถวใหม่ถ้ายังไม่มี และแก้แถวเดิมถ้ามีแล้ว',
+    root: 'update + insert มาชนกันเป็นคำเดียว',
+  },
+  aggregate: {
+    term: 'Aggregate',
+    say: 'แอกกริเกต',
+    meaning: 'รวมข้อมูลหลายแถวให้เหลือค่าสรุป เช่นผลรวมหรือจำนวน',
+    root: 'ดูตอนที่ 6.3',
+  },
+  etl: {
+    term: 'ETL',
+    say: 'อี ที แอล',
+    meaning: 'งานย้ายข้อมูลสามขั้น ดึงออกมา แปลง แล้วบรรจุลงที่ใหม่',
+    root: 'ย่อจาก <i>extract, transform, load</i>',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  journal ของตู้คอนเทนเนอร์ในบทที่แล้วเป็นแถวในฐานข้อมูล ใครจะเปิดอ่านด้วย SQL ก็ได้ แต่ในนั้นมีไบต์ที่อ่านด้วยตาไม่ออก มีป้ายแยกไว้อีกตาราง และ event ใหม่มาเพิ่มได้ทุกเมื่อ
+  Akka จึงมีทางอ่าน journal ให้แบบสำเร็จ ได้ event กลับมาเป็นคลาสของเราและไหลมาเป็น stream แบบที่ตอนที่แล้วเล่า
+</p>
+<p class="ak-tone">ค่าตั้งและโค้ดอ่าน journal เป็นของเล่มที่ผมแก้ให้คอมไพล์ผ่าน ตู้ที่เขียน journal และโปรแกรมทดลองคำถามแต่ละแบบเป็นของผม ผลรันทั้งหมดรันจริง ภาพวาดเป็นของใหม่ ส่วนที่เหลือเล่าตามเล่ม</p>
+
+<h2>ให้ Akka อ่าน journal ใน Postgres</h2>
+<p class="ak-where">Section 10.2 · p.198-200 · Listing 10.3</p>
+<p>
+  โมดูลที่อ่าน journal ชื่อ Akka Persistence Query คำสั่งอ่านทุกตัวอยู่ใน<ReadsTerm t={TERMS.readJournal} text="ReadJournal" /> และต้องเลือก<ReadsTerm t={TERMS.plugin} text="plugin" /> ที่ทำส่วนนี้ไว้ให้ฐานข้อมูลของเรา
+  Akka ดูแล plugin เองสามตัว คือ Cassandra, Couchbase (ฐานข้อมูลสองยี่ห้อ) และ JDBC (ช่องทางมาตรฐานของ Java ที่ใช้คุยกับฐานข้อมูลแบบตารางได้หลายยี่ห้อ เคยเจอใน<a href="/reads/akka-in-action/chapter-7-1/">ตอนที่ 7.1</a>) ตัวอย่างในเล่มใช้ JDBC กับ PostgreSQL
+</p>
+<p>
+  ในบทที่ 9 เล่มเขียน journal ลง Postgres โดยไม่ได้โชว์ค่าตั้ง Listing 10.3 คือค่าตั้งนั้น ใช้ร่วมกันทั้งตอนเขียนและตอนอ่าน สิ่งที่ต้องรู้มีสามอย่าง
+</p>
+<ul>
+  <li>journal และ snapshot ใช้ plugin ของ JDBC (<code>jdbc-journal</code>, <code>jdbc-snapshot-store</code>)</li>
+  <li>ทุก plugin ชี้ไปที่ฐานข้อมูลก้อนเดียวชื่อ <code>default</code> ซึ่งบอก URL ชื่อผู้ใช้ รหัสผ่าน และจำนวน connection</li>
+  <li><code>profile</code> บอก Slick (ไลบรารีคุยกับฐานข้อมูลที่ plugin ใช้อยู่ข้างใน) ว่าฐานข้อมูลเป็น Postgres</li>
+</ul>
+<CodeBlock lang="hcl" title="Listing 10.3 (p.199-200 ตัด host ออก เติม jdbc-read-journal)" code={configCode} />
+<p>
+  ผมรัน Postgres ใน Docker ใช้ชื่อผู้ใช้ รหัสผ่าน และชื่อฐานข้อมูล <code>containers</code> แบบเดียวกับเล่ม ค่าตั้งนี้ใช้ได้เกือบตามที่พิมพ์ ตอนรันผมเปลี่ยนพอร์ต (โค้ดข้างบนคงพอร์ตของเล่มไว้) ตัดบรรทัด host และเติมบล็อก <code>jdbc-read-journal</code> ให้ตัวอ่านชี้ไปฐานข้อมูลเดียวกัน (มีบล็อกนี้แล้วอ่านได้ ผมไม่ได้ลองตอนไม่มี)
+</p>
+<p>
+  โค้ด chapter09b ที่เขียน journal ไม่ได้พิมพ์ในเล่ม ผมจึงเขียนตู้ SPContainer (แอคเตอร์ตู้คอนเทนเนอร์ของบทที่ 9) เองให้ตรงกับที่เล่มเล่า แล้วเติมของแบบเล่มสามชิ้น สองชิ้นลงตู้ 9 หนึ่งชิ้นลงตู้ 11 ได้ journal แบบนี้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (แถวใน event_journal และ event_tag, Akka กับ Pekko ได้เหมือนกัน)" code={journalOut} />
+<p>
+  คอลัมน์ที่ต้องจำมีสองตัว <code>ordering</code> คือเลขที่ฐานข้อมูลแจกให้ทุกแถวเรียงตามลำดับที่เขียนลงจริง ไม่ว่าเป็นของตู้ไหน ส่วน <code>sequence_number</code> นับแยกในแต่ละตู้ ตู้ 9 จึงมี 1 กับ 2
+  สองคอลัมน์ท้ายบอกว่า event ถูกแปลงเป็นไบต์ด้วยวิธีไหนและเป็นคลาสอะไร แถวล่างสุดคือป้ายของแต่ละแถว (เก็บแยกในตาราง event_tag)
+</p>
+<p>
+  แถวพวกนี้คือตาราง 10.2 กับ 10.3 ของเล่ม (และตาราง 9.1, 9.2 ที่<a href="/reads/akka-in-action/chapter-9-4/">ตอนที่ 9.4</a> เล่า) ต่างกันแค่ลำดับ ผมส่งสามคำสั่งพร้อมกันโดยไม่รอ ตู้ 11 จึงได้ ordering 1 ไป ส่วนในเล่มตู้ 9 มาก่อน
+</p>
+
+<h2>ถามว่า journal มี entity ไหนบ้าง</h2>
+<p class="ak-where">Section 10.2 · p.200-201 · Listing 10.4</p>
+<p>
+  คำสั่งแรกที่เล่มให้ดูคือ <code>persistenceIds</code> คืนชื่อ persistence id ทุกตัวใน journal วิธีได้ตัวอ่านมาคือขอจาก <code>PersistenceQuery(system)</code> ในวงเล็บเหลี่ยมบอกชนิดของตัวอ่านที่อยากได้ ในวงเล็บกลมบอก id ของ plugin
+  ได้ <code>JdbcReadJournal</code> ซึ่งเล่มบอกว่าใช้ได้กับ Postgres, MySQL, Oracle, H2 และ SQL Server
+</p>
+<CodeBlock lang="scala" title="Listing 10.4 (p.201)" code={listing104} />
+<p>
+  ผลคือ <code>spcontainer-type-key|9</code> กับ <code>spcontainer-type-key|11</code> สองบรรทัดแบบเดียวกับในเล่ม ตัวแปร <code>source</code> คือ Source ธรรมดาของ Akka Streams จะต่อ Flow หรือ Sink อะไรก็ได้
+</p>
+
+<h2>current กับไม่มี current ต่างกันตรงไหน</h2>
+<p class="ak-where">Section 10.2 · p.198-199 · Table 10.1</p>
+<p>
+  คำสั่งอ่าน journal มาเป็นคู่ ตัวหนึ่งมีคำว่า current นำหน้า อีกตัวไม่มี ผมรันทั้งสองแบบในโปรแกรมเดียว แล้วรอ 2 วินาที (<code>liveTag0</code> คือชื่อที่ผมตั้งให้ <code>eventsByTag</code> แบบไม่มี current ของป้าย tag-0)
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 ตัดบางบรรทัด Pekko ได้เหมือนกัน)" code={liveVsCurrentOut} />
+<p>
+  <code>currentPersistenceIds</code> คืนสองชื่อที่มีตอนนั้นแล้วจบ (stream COMPLETED) ส่วน <code>persistenceIds</code> คืนสองชื่อเดียวกันแต่ไม่จบ หลัง 2 วินาทียังรออยู่
+  จากนั้นผมเพิ่มของชิ้นที่ 4 ลงตู้ 9 มีแค่ <code>eventsByTag</code> แบบไม่มี current ที่เห็นมัน stream แบบ current จบไปแล้วจึงไม่มีทางเห็น
+</p>
+<p>
+  สรุปคือ แบบ current อ่านเท่าที่มีอยู่ตอนนี้แล้วจบ เหมาะกับงานที่ต้องการคำตอบครั้งเดียว แบบไม่มี current อ่านของเดิมแล้วฟังต่อไปเรื่อย ๆ event ใหม่มาเมื่อไหร่ก็ได้รับ ทั้งสองแบบเริ่มอ่านจากตำแหน่งที่เราส่งให้ (ผมรันแค่ plugin JDBC ทั้งฝั่ง Akka และ Pekko)
+  p.198 ของเล่มเขียนสลับกัน และบอกว่าทุกคำสั่งไม่รู้จบ ผลรันไม่เป็นแบบนั้น
+</p>
+<p>
+  คำสั่งทั้งหกตัวในตาราง 10.1 คือ <code>eventsByTag</code>, <code>persistenceIds</code>, <code>eventsByPersistenceId</code> และคู่ current ของแต่ละตัว แต่ตารางในเล่มจัดช่องรับค่าและผลลัพธ์ปนกันอ่านไม่ออก ตัวจริงที่ผมใช้คือ
+</p>
+<ul>
+  <li><code>eventsByTag(tag, offset)</code> คืน event ที่ติดป้ายนั้น เริ่มหลังตำแหน่ง offset</li>
+  <li><code>persistenceIds</code> และ <code>currentPersistenceIds()</code> ไม่รับค่าอะไร คืนชื่อเป็น String</li>
+  <li><code>eventsByPersistenceId(id, fromSeqNr, toSeqNr)</code> คืน event ของ entity ตัวเดียว ตั้งแต่ลำดับหนึ่งถึงอีกลำดับหนึ่ง เช่นเวลาอยากดูประวัติของตู้ใบเดียว</li>
+</ul>
+
+<h2>อ่านตามป้าย และตำแหน่งที่อ่านถึง</h2>
+<p class="ak-where">Section 10.2 · p.199-202 · Table 10.3</p>
+<p>
+  คำสั่งที่ใช้บ่อยที่สุดคือ <code>eventsByTag</code> เล่มให้เหตุผลสองข้อ ข้อแรกคือเลือกเฉพาะ event ที่สนใจ ตอนนี้ตู้มีแค่ CargoAdded แต่ถ้าวันหน้ามี CargoRemoved หรือ ContainerShipped ก็คัดได้
+  ข้อสองไม่ชัดเท่า คือใช้ป้ายแบ่งงานอ่าน ป้าย container-tag-0 กับ container-tag-2 แยกเป็นสอง stream อ่านพร้อมกันได้ อาจอยู่คนละเครื่องด้วย
+</p>
+<CodeBlock lang="scala" title="อ่านตามป้าย (p.202)" code={byTagCode} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20)" code={byTagOut} />
+<p>
+  แต่ละ event มาห่อใน <code>EventEnvelope</code> (ซองแบบที่<a href="/reads/akka-in-action/chapter-9-1/">ตอนที่ 9.1</a> เล่า) ช่องในซองเรียงตามนี้
+</p>
+<ul>
+  <li><ReadsTerm t={TERMS.offset} text="offset" /> เช่น <code>Sequence(2)</code></li>
+  <li>persistence id ของตู้</li>
+  <li>ลำดับของ event ในตู้นั้น (sequence_number)</li>
+  <li>ตัว event</li>
+  <li>เวลาที่เขียน เป็นมิลลิวินาที และ <code>None</code> ท้ายสุดคือช่องข้อมูลเสริมที่รุ่นที่ผมใช้มีเพิ่ม</li>
+</ul>
+<p>
+  <code>Offset.noOffset</code> แปลว่าเริ่มจากต้น journal
+</p>
+<p>
+  ดูตัวเลขในซองที่สองให้ดี ลำดับในตู้ (sequence_number) คือ 2 แต่ offset คือ <code>Sequence(3)</code> offset คือเลข ordering ของทั้งตาราง ตู้ 11 มี event เดียวที่ ordering 1 ก็ได้ Sequence(1)
+  เหตุผลก็เข้าใจได้ ป้ายหนึ่งรวม event หลายตู้ ลำดับของตู้ใดตู้หนึ่งจึงบอกตำแหน่งในสายรวมไม่ได้ ส่วนเล่มp.199 บอกว่า offset คือ sequence_number ล่าสุดที่อ่านไป ซึ่งไม่ตรงกับผลรัน
+</p>
+
+<ZoomableDiagram caption="offset คือเลข ordering ของทั้งตาราง (ลองรันจริง Akka 2.6.20)">
+  <svg viewBox="0 0 720 403" role="img" aria-label="ตาราง journal สี่แถว คอลัมน์ ordering, persistence_id, sequence_number และ tag แถว 1 คือตู้ 11 ลำดับ 1 ป้าย container-tag-2 แถว 2 ถึง 4 คือตู้ 9 ลำดับ 1 ถึง 3 ป้าย container-tag-0 คอลัมน์ ordering เน้นสีว่าเป็น offset แถวของป้าย tag-0 เน้นพื้น ใต้ตารางบอกว่า eventsByTag ป้าย tag-0 จาก noOffset ได้ Sequence 2 3 4 และจาก Offset.sequence 2 ได้แค่ Sequence 3 และ 4" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <text x="60" y="66" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">ordering</text>
+    <text x="170" y="66" font-size="14" font-weight="700" style="fill:var(--rd-strong)">persistence_id</text>
+    <text x="410" y="66" font-size="14" font-weight="700" style="fill:var(--rd-strong)">sequence_number</text>
+    <text x="560" y="66" font-size="14" font-weight="700" style="fill:var(--rd-strong)">tag</text>
+    <text x="60" y="38" font-size="14" style="fill:var(--rd-accent-text)">offset ใช้คอลัมน์นี้</text>
+    <line x1="40" y1="76" x2="690" y2="76" style="stroke:var(--rd-line-strong)" stroke-width="1.2" />
+    {rows.map((r, i) => (
+      <g>
+        {r.t0 && <rect x="40" y={ry(i) - 14} width="650" height="36" rx="4" style="fill:var(--rd-surface-2)" />}
+        <rect x="52" y={ry(i) - 10} width="64" height="28" rx="6" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x="84" y={ry(i) + 9} text-anchor="middle" font-size="15" font-weight="700" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-accent-text)">{r.ord}</text>
+        <text x="170" y={ry(i) + 9} font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">{r.pid}</text>
+        <text x="470" y={ry(i) + 9} text-anchor="middle" font-size="15" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">{r.seq}</text>
+        <text x="560" y={ry(i) + 9} font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style={r.t0 ? 'fill:var(--rd-strong)' : 'fill:var(--rd-muted)'}>{r.tag}</text>
+      </g>
+    ))}
+    <text x="40" y="276" font-size="15" font-weight="700" style="fill:var(--rd-strong)">eventsByTag("container-tag-0", Offset.noOffset)</text>
+    <text x="40" y="300" font-size="14" style="fill:var(--rd-ink)">ได้ Sequence(2), Sequence(3), Sequence(4)</text>
+    <text x="40" y="330" font-size="15" font-weight="700" style="fill:var(--rd-strong)">currentEventsByTag("container-tag-0", Offset.sequence(2))</text>
+    <text x="40" y="354" font-size="14" style="fill:var(--rd-ink)">ได้แค่ Sequence(3), Sequence(4) เริ่มหลังเลข 2</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  แถวที่ 4 คือของชิ้นที่ 4 ที่ผมเพิ่มทีหลัง และเมื่อส่ง <code>Offset.sequence(2)</code> ให้ ได้กลับมาแค่ 3 กับ 4 ไม่รวม 2 (Pekko ได้เหมือนกัน) แปลว่าเลขที่ส่งไปคือ "อ่านถึงตัวนี้แล้ว" แล้วเริ่มที่ตัวถัดไป
+</p>
+<p>
+  ป้าย container-tag-1 ไม่มี event เลย ถาม <code>currentEventsByTag</code> ด้วยป้ายนี้ก็ได้ stream ว่างที่จบทันที ไม่มี error
+</p>
+
+<h2>อ่าน journal ไปทำอะไร</h2>
+<p class="ak-where">Section 10.2.1 · p.202-204 · Figures 10.3, 10.4</p>
+<p>
+  ส่วนใหญ่อ่าน journal เพื่อไปทำอย่างอื่นต่อ เช่นสร้างตาราง ส่งเข้า topic ของ Kafka (สายข้อความที่ตอนที่ 10.1 เล่า) หรือเรียกเซอร์วิสข้างนอก เล่มยกตัวอย่าง บริษัทอยากรู้น้ำหนักรวมของแต่ละตู้รวมของข้างใน เพื่อส่งให้คนที่ท่าเรือวางตู้ซ้อนกันได้ดีขึ้น
+</p>
+<p>
+  ทางที่นึกได้ก่อนคือเพิ่มตัวแปร <code>totalWeight</code> ใน SPContainer ใช้ได้กับคำขอนี้ แต่เล่มชี้ว่าคิดล่วงหน้าทุกคำขอไม่ไหว วันหน้าบริษัทจะถามเรื่องที่ไม่มีใครเตรียมไว้อีกเรื่อย ๆ
+  ทางที่ดีกว่าคือใช้ข้อมูลที่อยู่ใน journal อยู่แล้ว อ่าน event CargoAdded แล้ว<ReadsTerm t={TERMS.aggregate} text="รวม" /> (aggregate) ตามตู้ แล้วเก็บผลรวมไว้อีกที่ ฝั่งเขียนกับฝั่งอ่านจึงแยกจากกัน ดูแลง่ายกว่า และขยายแยกกันได้
+</p>
+<p>
+  รูป 10.3 ของเล่มคือคลัสเตอร์สามโหนด แต่ละโหนดอ่าน journal รวมผล แล้วเขียนลงที่เก็บอีกที่ ซึ่งเป็นฐานข้อมูลหรือ topic ก็ได้ ตัวที่เขียนลงที่เก็บเล่มเรียกว่า connector (ตัวต่อเข้ากับที่เก็บ) มัน<ReadsTerm t={TERMS.upsert} text="upsert" /> ลงฐานข้อมูล หรือส่งข้อความเข้า topic
+  คลัสเตอร์ไม่จำเป็นสำหรับการอ่าน journal แต่ให้ความทนทานและการขยายที่ส่วนใหญ่ก็ต้องการอยู่แล้ว ในภาพของผมให้แต่ละโหนดอ่านคนละป้าย ตามเหตุผลข้อสองของหัวข้อที่แล้ว
+</p>
+<p>
+  รูป 10.4 ต่อยอดอีกขั้น สนใจเฉพาะของบางชนิด เช่นวัตถุอันตราย อ่าน journal แล้วกรองเฉพาะของพวกนั้น เรียกเซอร์วิสข้างนอกขอข้อมูลว่าอันตรายแบบไหน แล้วเขียนลง topic หรือฐานข้อมูล คนที่ท่าเรือจะได้ตัดสินใจ เช่นย้ายของอันตรายไปอีกตู้หรือห้ามรับของนั้นเลย
+</p>
+
+<ZoomableDiagram caption="แต่ละโหนดอ่าน journal กรอง ถามเซอร์วิส แล้วเขียนลงที่เก็บ (ปรับจากรูป 10.3 และ 10.4 ป้ายของแต่ละโหนดเป็นของผม)">
+  <svg viewBox="0 0 720 333" role="img" aria-label="ซ้ายสุดคือกล่อง journal ในฐานข้อมูล ลูกศรสามเส้นไปที่โหนด N1 N2 N3 แต่ละโหนดอ่านป้ายของตัวเอง tag-0 tag-1 tag-2 จากโหนด N1 แสดงขั้นต่อไปเป็นแถว ได้แก่ กรอง (filter) แล้วเติมข้อมูล (map) ซึ่งส่งคำขอไปที่กล่อง เซอร์วิส ข้างล่างและได้คำตอบกลับ จากนั้นลูกศรไปที่กล่อง ที่เก็บ ทางขวาสุด ซึ่งเป็นฐานข้อมูลหรือ topic" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <defs>
+      <marker id="ak102-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="20" y="70" width="110" height="140" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="75" y="134" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">journal</text>
+    <text x="75" y="158" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ฐานข้อมูล</text>
+    {[0, 1, 2].map((i) => (
+      <g>
+        <rect x="180" y={40 + i * 76} width="110" height="56" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width={i === 0 ? 2 : 1.2} />
+        <text x="235" y={64 + i * 76} text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{`N${i + 1}`}</text>
+        <text x="235" y={84 + i * 76} text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-muted)">{`tag-${i}`}</text>
+        <line x1="132" y1={120 + (i - 1) * 30} x2="176" y2={68 + i * 76} style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak102-arr)" />
+      </g>
+    ))}
+    <rect x="340" y="40" width="100" height="56" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="390" y="64" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">กรอง</text>
+    <text x="390" y="84" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">filter</text>
+    <rect x="480" y="40" width="100" height="56" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="530" y="64" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">เติมข้อมูล</text>
+    <text x="530" y="84" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">map</text>
+    <rect x="610" y="40" width="90" height="56" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="655" y="64" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ที่เก็บ</text>
+    <text x="655" y="84" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">DB / topic</text>
+    <line x1="292" y1="68" x2="336" y2="68" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak102-arr)" />
+    <line x1="442" y1="68" x2="476" y2="68" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak102-arr)" />
+    <line x1="582" y1="68" x2="606" y2="68" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak102-arr)" />
+    <rect x="480" y="190" width="100" height="56" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="530" y="223" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">เซอร์วิส</text>
+    <line x1="515" y1="98" x2="515" y2="186" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak102-arr)" />
+    <line x1="545" y1="188" x2="545" y2="100" style="stroke:var(--rd-accent)" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ak102-arr)" />
+    <text x="508" y="150" text-anchor="end" font-size="14" style="fill:var(--rd-muted)">ขอ</text>
+    <text x="552" y="150" font-size="14" style="fill:var(--rd-muted)">ตอบ</text>
+    <text x="340" y="284" font-size="14" style="fill:var(--rd-muted)">N2 กับ N3 ทำขั้นเดียวกันกับป้ายของตัวเอง</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  งานแบบนี้มีชื่อเรียกกันมานานว่า<ReadsTerm t={TERMS.etl} text="ETL" /> เล่มบอกว่าใน Akka ทำได้ด้วย <ReadsTerm t={TERMS.projection} text="projection" /> (ตัวที่อ่าน journal ไปสร้างที่เก็บแบบใหม่) ซึ่งเป็นชั้นที่สูงกว่า stream ตอนถัดไปจะเห็นว่ามันดูแลเรื่องตำแหน่งที่อ่านถึงให้ด้วย เรื่องที่ตอนนี้เราต้องจำเอง
+</p>
+<p>
+  ฝั่ง Pekko ทุกผลในตอนนี้เหมือนกัน (ต่างแค่ชื่อ logger และเวลา) ค่าตั้งเดิมใช้ได้เมื่อเปลี่ยน akka เป็น pekko ทุกที่ รวมชื่อบล็อก <code>pekko-persistence-jdbc</code> ส่วน id ของ plugin ยังเป็น jdbc-journal, jdbc-snapshot-store และ jdbc-read-journal เหมือนเดิม
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>p.198-199 สลับความหมายของ current กับแบบไม่มี current และบอกว่าทุกคำสั่งไม่รู้จบ ผลรันคือ current อ่านแล้วจบ แบบไม่มี current ฟังต่อ</li>
+    <li>p.199 บอกว่า offset คือ sequence_number ผลรันคือเลข ordering ของ journal และอ่านเริ่มหลังเลขที่ส่ง</li>
+    <li>ตาราง 10.1 จัดช่องรับค่าปนกัน (<code>currentPersistenceIds</code> ไม่ได้รับ from/to) p.201 เขียน <code>.eventByTag</code> ชื่อจริงคือ <code>eventsByTag</code></li>
+    <li>ชื่อตารางในเล่มไม่ตรงกันเอง ตาราง 10.2 เขียน journal_events แต่ SQL และตาราง 10.4 ใช้ <code>event_journal</code> และตาราง 10.4 พิมพ์ persistence id ขาด s ตัวหน้า</li>
+    <li>serializer id 33 ในตารางตรงกับเล่ม ตัวนี้คือ Jackson CBOR ที่<a href="/reads/akka-in-action/chapter-8-5/">ตอนที่ 8.5</a> เล่า (เล่มไม่ได้บอกชื่อ)</li>
+    <li>ฝั่ง Pekko ตัวเขียนที่หยุดหลัง 3 วินาทีบางรอบไม่ได้เขียนอะไรเลย (plugin เริ่มช้า) และไม่มี error ผมขยายเป็น 8 วินาที</li>
+    <li>ไม่ได้รัน: Cassandra, Couchbase, การเติมข้อมูลจากเซอร์วิสในรูป 10.4, คลัสเตอร์สามโหนดของรูป 10.3, โค้ด chapter09b และสคริปต์ SQL ของเล่ม (ผมเขียนตารางเอง)</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'สั่ง currentPersistenceIds() แล้วรอ 2 วินาที เกิดอะไรในการรันจริง',
+      choices: ['คืนชื่อที่มีอยู่ตอนนั้นแล้ว stream จบ', 'รออยู่จนมีตู้ใหม่ถูกสร้าง แล้วค่อยคืนชื่อ', 'ไม่คืนอะไรเลย เพราะ current อ่านแค่ของใหม่หลังสั่ง'],
+      answer: 0,
+      why: 'ผลรันมี currentPersistenceIds stream COMPLETED หลังสองชื่อ ตัวที่ไม่มี current ต่างหากที่ยังรอฟังอยู่',
+    },
+    {
+      q: 'เพิ่มของชิ้นที่ 4 ลงตู้ 9 หลังทุกคำสั่งเริ่มไปแล้ว คำสั่งไหนเห็นมัน',
+      choices: ['currentEventsByTag ที่จบไปแล้ว', 'eventsByTag แบบไม่มี current', 'ทั้งสองแบบเห็นพร้อมกัน'],
+      answer: 1,
+      why: 'stream แบบ current จบไปแล้ว มีแค่ eventsByTag ที่ยังฟังอยู่ซึ่งพิมพ์ Sequence(4) ออกมา',
+    },
+    {
+      q: 'event ที่สองของตู้ 9 มี sequence_number 2 ใน eventsByTag มันได้ offset เท่าไหร่',
+      choices: ['Sequence(2) เท่ากับ sequence_number', 'Sequence(0) เพราะเริ่มจาก noOffset', 'Sequence(3) ตามเลข ordering ของทั้งตาราง'],
+      answer: 2,
+      why: 'offset คือเลข ordering ตู้ 11 ได้ ordering 1 ไปก่อน event นี้จึงอยู่ ordering 3 เล่มบอกว่าเป็น sequence_number ซึ่งไม่ตรงกับผลรัน',
+    },
+    {
+      q: 'ส่ง Offset.sequence(2) ให้ currentEventsByTag ของป้าย tag-0 ได้ event ไหนกลับมา',
+      choices: ['Sequence(3) และ (4)', 'Sequence(2), (3) และ (4)', 'เฉพาะ Sequence(2)'],
+      answer: 0,
+      why: 'เลขที่ส่งคือตำแหน่งที่อ่านไปแล้ว คำสั่งเริ่มที่ตัวถัดไป',
+    },
+    {
+      q: 'บริษัทอยากรู้น้ำหนักรวมของแต่ละตู้ เล่มแนะนำทางไหน',
+      choices: ['เพิ่มตัวแปร totalWeight ใน SPContainer', 'แก้แถวเก่าใน journal ให้มีน้ำหนักรวมด้วย', 'อ่าน journal รวมผลตามตู้แล้วเก็บไว้อีกที่'],
+      answer: 2,
+      why: 'คำขอใหม่จะมาเรื่อย ๆ เพิ่มตัวแปรในตู้ไม่จบ อ่าน journal ไปสร้างที่เก็บแยกทำให้ฝั่งเขียนกับฝั่งอ่านไม่ผูกกัน',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>
