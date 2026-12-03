@@ -290,6 +290,29 @@ splitChapter(grokkingBitcoin, 1, [
 written(grokkingBitcoin, 'chapter-1-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
 written(grokkingBitcoin, 'chapter-1-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
 written(grokkingBitcoin, 'chapter-1-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 10, videos: [] });
+// บทที่ 2 (Section 2.1-2.6) แตกสี่ตอน: 2.1-2.2.2 ตารางคุกกี้กับ hash, 2.2.3-2.2.7 คุณสมบัติของ hash, 2.3-2.3.4 ลายเซ็นกับคู่กุญแจ, 2.3.5-2.6 เซ็น ตรวจ และเก็บกุญแจ
+splitChapter(grokkingBitcoin, 2, [
+  [
+    'ตารางเหรียญคุกกี้ของ Lisa กับ hash ลายนิ้วมือของข้อมูล',
+    'ระบบเงินในออฟฟิศที่จะค่อย ๆ กลายเป็นบิตคอยน์ เงินใหม่มาจากไหน แล้ว hash คืออะไร ใช้จับไฟล์ที่ถูกแก้ยังไง และลองทำ hash ของเล่นด้วยการบวกไบต์',
+  ],
+  [
+    'hash ที่ดีต้องมีอะไร และ "ยาก" แค่ไหน',
+    'สี่คุณสมบัติของ cryptographic hash, collision กับ pre-image ต่างกันยังไง, ทำไมต้องลองสุ่มนานกว่าอายุเอกภพ และทำไม SHA-1 กับ MD5 ถึงถูกเลิกเชื่อ',
+  ],
+  [
+    'ลายเซ็นดิจิทัลกับคู่กุญแจ',
+    'Mallory แอบอ้างเป็น Anne ลายเซ็นมาแก้ยังไง เซ็นและตรวจมีสามช่วง John สร้าง private key กับ public key และคู่กุญแจล็อกได้สองทิศ',
+  ],
+  [
+    'เซ็น ตรวจ และเก็บ private key ไม่ให้โดนขโมย',
+    'ลายเซ็นคือ hash ที่เข้ารหัสด้วย private key Lisa ตรวจยังไง Mallory ขโมยเงิน John ไปได้ยังไง และเลือกวิธีเก็บกุญแจระหว่างปลอดภัยกับสะดวก',
+  ],
+]);
+written(grokkingBitcoin, 'chapter-2-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(grokkingBitcoin, 'chapter-2-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-2-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(grokkingBitcoin, 'chapter-2-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
 
 const bootstrappingMicroservices = chapterEpisodes('bootstrapping-microservices', BOOTSTRAPPING_MICROSERVICES_CHAPTERS);
 // บทที่ 1 ยาวราว 17 นาที จึงแตกเป็นสองตอนที่หัวข้อ 1.9 (ไฟล์ chapter-1-1.astro, chapter-1-2.astro)
