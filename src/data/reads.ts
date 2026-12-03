@@ -469,6 +469,35 @@ written(grokkingBitcoin, 'chapter-7-3/', { draft: true, dateISO: '2026-12-03', r
 written(grokkingBitcoin, 'chapter-7-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 written(grokkingBitcoin, 'chapter-7-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
 written(grokkingBitcoin, 'chapter-7-6/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+// บทที่ 8 (Section 8.1-8.11) แตกห้าตอน: 8.1-8.3 เลิกโฟลเดอร์กลาง, 8.4-8.4.3 ส่งธุรกรรม, 8.4.4-8.5.1 ส่งบล็อกและบอกวอลเล็ต, 8.6-8.7.2 node ใหม่เริ่มและหาเพื่อน, 8.7.3-8.11 sync รัน node เองและสรุป
+splitChapter(grokkingBitcoin, 8, [
+  [
+    'ทิ้งโฟลเดอร์กลาง: เครือข่ายแบบ peer-to-peer',
+    'Luke ผู้ดูแลโฟลเดอร์กลางเซ็นเซอร์บล็อกได้และส่งบล็อกช้า ทางแก้คือให้ node คุยกันเองแบบปากต่อปาก แล้วดูว่าสอง node ต่อสายกันด้วย TCP ยังไง',
+  ],
+  [
+    'ธุรกรรมของ John เดินทางในเครือข่าย',
+    'ภาษากลางของ node ข้อความ inv getdata และ tx ธุรกรรมกระจายต่อจาก Tom ไปทั้งเครือข่าย และวอลเล็ตแบบเบาของร้านรู้ตัวว่ามีเงินกำลังเข้า',
+  ],
+  [
+    'บล็อกของ Rashid และวอลเล็ตได้ confirmation',
+    'ส่งบล็อกด้วย headers วอลเล็ตแบบเบาขอ merkleblock ตรวจว่าธุรกรรมอยู่ในบล็อก confirmation เพิ่มขึ้นทีละบล็อก และลาเหรียญคุกกี้',
+  ],
+  [
+    'node ใหม่ของ Selma: ตรวจโปรแกรมและหาเพื่อน',
+    'สี่ขั้นของการเริ่ม node ตรวจลายเซ็นของ Bitcoin Core หา peer แรกจากสามแหล่ง handshake และขอที่อยู่ peer เพิ่ม',
+  ],
+  [
+    'sync บล็อกเชน รัน node เอง และสรุปบท',
+    'โหลด header ก่อนแล้วโหลดบล็อกจากหลาย peer พร้อมกัน ข้ามการตรวจลายเซ็นบล็อกเก่า ขั้นตอนติดตั้ง Bitcoin Core ตามเล่ม และ release สุดท้ายของเหรียญคุกกี้',
+  ],
+]);
+written(grokkingBitcoin, 'chapter-8-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-8-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-8-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-8-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(grokkingBitcoin, 'chapter-8-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+
 
 const bootstrappingMicroservices = chapterEpisodes('bootstrapping-microservices', BOOTSTRAPPING_MICROSERVICES_CHAPTERS);
 // บทที่ 1 ยาวราว 17 นาที จึงแตกเป็นสองตอนที่หัวข้อ 1.9 (ไฟล์ chapter-1-1.astro, chapter-1-2.astro)
