@@ -336,6 +336,39 @@ written(grokkingBitcoin, 'chapter-3-1/', { draft: true, dateISO: '2026-12-03', r
 written(grokkingBitcoin, 'chapter-3-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
 written(grokkingBitcoin, 'chapter-3-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 written(grokkingBitcoin, 'chapter-3-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+// บทที่ 4 (Section 4.1-4.11) แตกหกตอน: 4.1 แอปวอลเล็ต, 4.2 สำรองด้วยรหัสผ่าน, 4.3-4.4 HD wallet กับ xprv, 4.5 mnemonic sentence, 4.6-4.7 xpub กับ hardened, 4.8-4.11 คณิตของ public key และสรุป
+splitChapter(grokkingBitcoin, 4, [
+  [
+    'แอปวอลเล็ต: สแกน QR แล้วจ่ายให้เอง',
+    'หกงานที่วอลเล็ตทำแทนคนใช้ John จ่ายค่าคุกกี้ด้วยการสแกน payment URI วอลเล็ตเลือกกุญแจที่มีเงินพอแล้วเซ็นให้ และทำไมยอดเงินยังไม่เปลี่ยนจนกว่ารายการจะขึ้นตาราง',
+  ],
+  [
+    'สำรองกุญแจด้วยรหัสผ่าน: entropy กับปัญหาที่ตามมา',
+    'ส่งกุญแจเข้าอีเมลเสี่ยงยังไง ล็อกไฟล์ด้วยรหัสผ่านแล้ววัดความแข็งเป็นบิต ทำไม j0Hn4321 เดาได้ในวันเดียว และปัญหาสี่ข้อที่ยังเหลือ',
+  ],
+  [
+    'HD wallet: ต้นไม้กุญแจจาก seed เดียว',
+    'สร้างกุญแจทุกดอกจากเลขสุ่มก้อนเดียว จัดเป็นต้นไม้ m/1/0 xprv คือ private key กับ chain code สร้าง master ด้วย HMAC-SHA512 และสร้างลูกด้วยการบวก',
+  ],
+  [
+    'จด seed เป็นคำ 12 คำ: mnemonic sentence',
+    'seed ฐานสิบหกยังพิมพ์ผิดง่าย จึงแปลงเป็นคำจากรายการ 2,048 คำพร้อม checksum แล้วแปลงกลับเป็น seed ด้วยการ hash 2,048 รอบ และ Rita กู้วอลเล็ตหลังมือถือจมทะเล',
+  ],
+  [
+    'xpub บนเว็บ และ hardened key กันท่าลบของ Mallory',
+    'ร้านวาง xpub บนเว็บเพื่อสร้างแอดเดรสโดยไม่มี private key การบวกแบบ public key Mallory ลบย้อนจากกุญแจ 10 CT จนได้ทั้งบัญชี และ hardened derivation กันได้แค่ไหน',
+  ],
+  [
+    'คณิตของ public key และสรุปบทวอลเล็ต',
+    'public key คือจุดบนเส้นโค้ง y² = x³ + 7 บวกจุด คูณสอง ทำไมย้อนกลับไม่ได้ ทำไม xpub ใช้ได้ ทำไม public key ยาว 33 ไบต์ และ release 4.0',
+  ],
+]);
+written(grokkingBitcoin, 'chapter-4-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-4-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-4-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-4-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-4-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-4-6/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 
 const bootstrappingMicroservices = chapterEpisodes('bootstrapping-microservices', BOOTSTRAPPING_MICROSERVICES_CHAPTERS);
 // บทที่ 1 ยาวราว 17 นาที จึงแตกเป็นสองตอนที่หัวข้อ 1.9 (ไฟล์ chapter-1-1.astro, chapter-1-2.astro)
