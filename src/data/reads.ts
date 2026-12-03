@@ -564,6 +564,34 @@ written(grokkingBitcoin, 'chapter-10-5/', { draft: true, dateISO: '2026-12-03', 
 written(grokkingBitcoin, 'chapter-10-6/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 written(grokkingBitcoin, 'chapter-10-7/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
 
+// บทที่ 11 (Section 11.1-11.6) แตกห้าตอน: 11.1-11.1.1 fork คืออะไร, 11.1.2-11.1.4 hard fork กับ soft fork, 11.2-11.3.2 replay และการอัปเกรดยุคแรก, 11.3.3-11.3.5 BIP9 กับ segwit, 11.3.6-11.6 user-activated soft fork และปิดเล่ม
+splitChapter(grokkingBitcoin, 11, [
+  [
+    'fork คืออะไร: ร้านมังสวิรัติกับ compact blocks',
+    'ในเล่มนี้ fork แปลว่าเปลี่ยน consensus rule ร้านมังสวิรัติที่เปลี่ยนเมนูช่วยแยก soft fork กับ hard fork และทำไมข้อความ kill ไม่มีใครใช้ แต่ compact blocks ทุกคนอยากได้',
+  ],
+  [
+    'hard fork กับ soft fork: ฝั่งไหนเสี่ยงโดนลบ',
+    'ขยายบล็อกเป็น 8,000,000 WU แล้วบล็อกเชนแยก ใครชนะขึ้นกับ hashrate reorg ลบ branch ทั้งสายได้ยังไง Bitcoin Cash กันไว้ยังไง และทำไม soft fork เสี่ยงอีกฝั่ง',
+  ],
+  [
+    'จ่ายซ้ำสองเชน และการอัปเกรดยุคแรก',
+    'หลังบล็อกเชนแยก ธุรกรรมเดียวถูกเล่นซ้ำบนอีกเชนได้ replay protection กันยังไง แล้ว p2sh กับ BIP34 ให้นักขุดส่งสัญญาณผ่าน coinbase และ block version จนเปิดใช้ได้โดยไม่แยก',
+  ],
+  [
+    'BIP9 และเส้นทางวุ่น ๆ ของ segwit',
+    'block version 29 บิตส่งสัญญาณได้หลายเรื่องพร้อมกัน ห้าสถานะของ BIP9 csv ผ่านฉลุย แต่ segwit ค้างที่ 30% จน BIP148, segwit2x และ BIP91 เข้ามาเกี่ยว และบทเรียนว่า 5% ของ hashrate ขวางได้',
+  ],
+  [
+    'user-activated soft fork: ผู้ใช้คือคนตั้งกติกา',
+    'ผู้ใช้ 99% ไม่รับบล็อกใหญ่ นักขุดที่ดื้อได้รางวัลที่ไม่มีใครรับ จนต้องย้ายมาฝั่งผู้ใช้ ทวนทั้งบท และปิดเล่มว่าตารางคุกกี้ของ Lisa กลายเป็นอะไร',
+  ],
+]);
+written(grokkingBitcoin, 'chapter-11-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-11-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-11-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-11-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-11-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 
 const bootstrappingMicroservices = chapterEpisodes('bootstrapping-microservices', BOOTSTRAPPING_MICROSERVICES_CHAPTERS);
 // บทที่ 1 ยาวราว 17 นาที จึงแตกเป็นสองตอนที่หัวข้อ 1.9 (ไฟล์ chapter-1-1.astro, chapter-1-2.astro)
