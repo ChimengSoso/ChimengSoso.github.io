@@ -1,0 +1,400 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 8.5 ของ Akka in Action (2nd ed.) · บทที่ 8 หัวข้อ 8.5 ถึง Summary หน้า 166-170 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 (Scala 2.13.16) และ Pekko 1.7.1 (Scala 2.13.18), Java 22, Windows 11
+//   seed 28551, director 28555, aggregator 28556/28557 แล้วตัวใหม่ 28558  log ของแอปนี้พิมพ์เวลาเป็น UTC
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch08-run.md  ตัวเลข lag ในกราฟอ่านจาก log ของ director รอบสุดท้ายของ Akka
+
+// lag ทุก tick ตั้งแต่ 03:33:38 ถึง 03:34:36 (59 tick) จาก log บรรทัด "receiving, current lag N"
+const lagSeries = [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5,
+  5, 5, 6, 6, 6, 7, 7, 7, 8, 8, 8, 9, 9, 9, 10, 10, 10, 11, 11, 11,
+  12, 12, 12, 13, 13, 13, 14, 14, 14, 15, 0, 0, 0, 0, 0, 0, 0,
+];
+const barX = (i: number) => 60 + i * 10.8 + 1.4;
+const barH = (v: number) => v * 9;
+
+const killOut = `10:33:41 (UTC 03:33:41)  ผมสั่ง taskkill /F /T กับ aggregator ทั้งสองตัว
+[03:33:47] [DEBUG] akka.actor.ActorCell - failed, adding text to lag 0
+[03:33:48] [WARN]  akka.cluster.Cluster - Cluster Node [...28555] - Marking node as UNREACHABLE [Member(akka://WordsCluster@127.0.0.1:28556, Up)].
+[03:33:50] [WARN]  akka.cluster.Cluster - Cluster Node [...28555] - Marking node as UNREACHABLE [Member(akka://WordsCluster@127.0.0.1:28557, Up)].
+[03:33:53] [DEBUG] akka.actor.ActorCell - failed, adding text to lag 0
+[03:33:53] [DEBUG] akka.actor.ActorCell - failed, adding text to lag 1
+[03:33:53] [DEBUG] akka.actor.ActorCell - failed, adding text to lag 2`;
+
+const newAggOut = `10:34:20 (UTC 03:34:20)  เริ่ม aggregator ตัวใหม่ที่พอร์ต 28558
+# log ของ seed 28551
+[03:34:25] ... Node [akka://WordsCluster@127.0.0.1:28558] is JOINING, roles [aggregator, dc-default] ...
+[03:34:26] ... Leader is moving node [akka://WordsCluster@127.0.0.1:28558] to [WeaklyUp]
+[03:34:47] ... Leader can currently not perform its duties, reachability status: [... -> ...28556: Unreachable ...],
+               member status: [...28551 Up, ...28555 Up, ...28556 Up, ...28557 Up, ...28558 WeaklyUp]
+# log ของ aggregator ตัวใหม่
+[03:34:28] [DEBUG] example.countwords.Worker$ - processing this simulates a stream, a very simple stream
+# log ของ director
+[03:34:29] [DEBUG] akka.actor.ActorCell - receiving, current lag 15
+[03:34:30] [DEBUG] akka.actor.ActorCell - receiving, current lag 0`;
+
+const jacksonDep = `val AkkaVersion = "2.6.20"
+libraryDependencies += "com.typesafe.akka" %% "akka-serialization-jackson" % AkkaVersion`;
+
+const serializers = `akka {
+  actor {
+    serializers {
+      jackson-json = "akka.serialization.jackson.JacksonJsonSerializer"   # เป็นข้อความ JSON
+      jackson-cbor = "akka.serialization.jackson.JacksonCborSerializer"   # เป็นไบต์แบบกะทัดรัด
+    }
+  }
+}`;
+
+const binding = `akka.actor.serialization-bindings {
+  "example.countwords.CborSerializable" = jackson-cbor
+}`;
+
+const traitCode = `package example.countwords
+
+trait CborSerializable
+
+// แล้วติด trait นี้ให้ทุกข้อความที่ข้าม JVM
+final case class Process(text: String, replyTo: ActorRef[Master.Event])
+    extends Command
+    with CborSerializable`;
+
+const noSerOut = `[03:48:33] [WARN]  a.s.Serialization(akka://WordsCluster) - Using the Java serializer for class [example.countwords.Worker$Process]
+           which is not recommended because of performance implications. ...
+[03:48:33] [WARN]  a.s.DisabledJavaSerializer - Outgoing message attempted to use Java Serialization even though
+           \`akka.actor.allow-java-serialization = off\` was set! Message type was: [class example.countwords.Worker$Process]
+[03:48:33] [ERROR] akka.remote.artery.Encoder - Failed to serialize message [example.countwords.Worker$Process].
+akka.serialization.DisabledJavaSerializer$JavaSerializationException: Attempted to serialize message using Java serialization
+  while \`akka.actor.allow-java-serialization\` was disabled. Check WARNING logs for more details.`;
+
+const specCode = `package example.countwords
+
+import akka.actor.testkit.typed.scaladsl.ScalaTestWithActorTestKit
+import akka.actor.typed.scaladsl.{ Behaviors, Routers }
+import org.scalatest.wordspec.AnyWordSpecLike
+
+class WordsSampleSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike {
+
+  "The words app" should {
+    "send work from the master to the workers and back" in {
+      //given
+      val numberOfWorkers =
+        system.settings.config.getInt("example.countwords.workers-per-node")
+      for (i <- 0 to numberOfWorkers) {
+        spawn(Worker(), s"worker-$i")
+      }
+      val router = spawn {
+        Routers.group(Worker.RegistrationKey)
+      }
+      //when
+      val probe = createTestProbe[Master.Event]()
+      val masterMonitored = Behaviors.monitor(probe.ref, Master(router))
+      spawn(masterMonitored, "master0")
+      //then
+      probe.expectMessage(Master.Tick)
+      val expected = Master.CountedWords(
+        Map("this" -> 1, "a" -> 2, "very" -> 1, "simulates" -> 1, "simple" -> 1, "stream" -> 2))
+      probe.expectMessage(expected)
+      probe.expectMessage(Master.Tick)          // เล่มเขียน ... ว่าทำซ้ำอีกรอบ
+      probe.expectMessage(expected)
+    }
+  }
+}`;
+
+const testConf = `# src/test/resources/application-test.conf
+example.countwords {
+  workers-per-node = 5
+  delegation-parallelism = 20
+}`;
+
+const testOut = `[info] WordsSampleSpec:
+[info] The words app
+[info] - should send work from the master to the workers and back
+[info] Tests: succeeded 1, failed 0`;
+
+const pekkoDiff = `-"com.typesafe.akka" %% "akka-serialization-jackson" % "2.6.20"
+-"com.typesafe.akka" %% "akka-actor-testkit-typed" % "2.6.20" % Test
++"org.apache.pekko" %% "pekko-serialization-jackson" % "1.7.1"
++"org.apache.pekko" %% "pekko-actor-testkit-typed" % "1.7.1" % Test
+-akka.actor.serialization-bindings {
++pekko.actor.serialization-bindings {
+   "example.countwords.CborSerializable" = jackson-cbor
+ }`;
+
+const TERMS = {
+  weaklyUp: {
+    term: 'WeaklyUp',
+    say: 'วีกลี อัป',
+    meaning: 'สถานะของโหนดใหม่ที่ leader รับเข้ามาระหว่างที่คลัสเตอร์ยังเห็นไม่ตรงกัน ใช้งานได้ แต่ยังไม่นับเป็น Up เต็มตัว',
+    root: '<i>weakly</i> แปลว่าอย่างอ่อน ๆ คือ Up แบบยังไม่เต็มที่',
+  },
+  serialization: {
+    term: 'Serialization',
+    say: 'ซีเรียลไลเซชัน',
+    meaning: 'การแปลง object เป็นลำดับไบต์เพื่อส่งข้ามเครือข่าย ฝั่งรับแปลงกลับเป็น object (ขากลับเรียก deserialization)',
+    root: 'คำเดียวกับ serializable ที่ตอนที่ 5.5 แกะไว้ <i>serial</i> คือเรียงเป็นลำดับ',
+  },
+  jackson: {
+    term: 'Jackson',
+    say: 'แจ็กสัน',
+    meaning: 'ไลบรารีของ Java ที่แปลง object เป็น JSON และรูปแบบอื่นแล้วแปลงกลับ Akka ห่อไว้ในโมดูล akka-serialization-jackson',
+  },
+  cbor: {
+    term: 'CBOR',
+    say: 'ซีบอร์',
+    meaning: 'รูปแบบข้อมูลที่โครงเหมือน JSON แต่เก็บเป็นไบต์ จึงเล็กกว่าและอ่านเร็วกว่า แต่คนเปิดอ่านตรง ๆ ไม่ได้',
+    root: 'ย่อจาก <i>Concise Binary Object Representation</i> (concise แปลว่ากระชับ)',
+  },
+  protobuf: {
+    term: 'Protocol Buffers',
+    say: 'โพรโทคอล บัฟเฟอร์ส',
+    meaning: 'รูปแบบข้อมูลแบบไบต์ของ Google ที่ต้องเขียนไฟล์บอกโครงข้อมูลไว้ก่อน แล้วสร้างโค้ดแปลงจากไฟล์นั้น',
+  },
+  schema: {
+    term: 'Schema evolution',
+    say: 'สคีมา อีโวลูชัน',
+    meaning: 'การเปลี่ยนโครงของข้อความเมื่อเวลาผ่านไป เช่นเพิ่มฟิลด์ โดยที่ระบบรุ่นเก่ากับรุ่นใหม่ยังคุยกันรู้เรื่อง',
+    root: '<i>schema</i> แปลว่าโครงร่าง <i>evolution</i> แปลว่าวิวัฒนาการ',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  คลัสเตอร์นับคำจากตอนที่แล้วทำงานดี lag เป็น 0 ทุกวินาที ทีนี้ถึงคำถามที่บทนี้ตั้งไว้ตั้งแต่ต้น ถ้าโหนดที่ทำงานตายไปหมดทุกตัว งานที่ส่งไประหว่างนั้นหายไหม แล้วระบบกลับมาเองได้หรือเปล่า
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่มที่ผมแก้ให้คอมไพล์ผ่าน การทดลองถอด trait ออกเป็นของผม ผลรันทั้งหมดรันจริง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>ฆ่า aggregator ทิ้งทั้งสองตัว</h2>
+<p class="ak-where">Section 8.5 · p.166-167</p>
+<p>
+  เล่มให้ทำแบบนี้ เริ่มคลัสเตอร์ รอให้ master นับไปสักพัก แล้วฆ่า aggregator ทุกตัวทิ้ง เล่มทำนายว่าระหว่างที่ไม่มี worker เลย master เก็บทุกข้อความที่ล้มไว้ใน lag
+  และพอมี aggregator ใหม่เข้ามา master ก็แจกงานได้อีก จน lag ลดลงเป็นศูนย์ ผมลองดูว่าจริงไหม
+</p>
+<p>
+  ผมปล่อยให้นับปกติราว 17 วินาที (ข้อความแรก 03:33:24 ถึงตอนสั่งฆ่า 03:33:41) แล้วฆ่า aggregator ทั้งสองพร้อมกันด้วย <code>taskkill /F /T</code>
+</p>
+<CodeBlock lang="text" title="ลองรันจริง log ของ director (Akka 2.6.20 เวลา UTC)" code={killOut} />
+<p>
+  ข้อความที่ส่งไปก่อนฆ่าไม่กี่วินาทีเริ่มล้มตอน 03:33:47 เพราะ ask ต้องรอครบสามวินาทีก่อนจะยอมแพ้ หลังสั่งฆ่า 7 และ 9 วินาที director จึงติดป้ายว่า aggregator ทั้งสองติดต่อไม่ได้
+  ทุกข้อความที่ล้มเข้า lag ตามที่โค้ดเขียนไว้ ระหว่างนั้น router จะยังส่งไปหา worker ที่ตายหรือไม่มีใครให้ส่งก็ตาม ฝั่ง master เห็นผลเดียวกัน คือ ask หมดเวลา
+</p>
+<p>
+  ดูตัวเลขท้ายบรรทัด failed, adding text to lag N ตัวเลขนี้คือขนาดของ lag ตอนที่ข้อความนั้นถูกจัดการ มันจึงวนกลับไป 0 ทุกรอบ ไม่ได้เรียง 0, 1, 2 ไปเรื่อย ๆ
+  เพราะแต่ละ Tick ตัด lag ทั้งหมดส่งออกไปใหม่ lag จึงกลับเป็นศูนย์ แล้วโตอีกเมื่อคำตอบล้มกลับมา
+</p>
+<p>
+  ในเล่ม ตัวเลขชุดนี้กระโดดไปมา (59, 56, 57, 58) ซึ่งเล่มบอกว่านี่คือธรรมชาติของการส่งข้อความ ที่ลำดับการมาถึงกำหนดล่วงหน้าไม่ได้
+</p>
+
+<ZoomableDiagram caption="lag ของ master ทุกวินาที (ลองรันจริง Akka 2.6.20)">
+  <svg viewBox="6 0 720 340" role="img" aria-label="กราฟแท่ง lag ทุก tick ตั้งแต่ 03:33:38 ถึง 03:34:36 lag เป็น 0 ช่วงแรก หลังฆ่า aggregator ตอน 03:33:41 lag เริ่มโตตอน 03:33:47 ขึ้นทีละหนึ่งทุกสาม tick จนถึง 15 ตอน 03:34:29 เริ่ม aggregator ใหม่ตอน 03:34:20 ได้ WeaklyUp ตอน 03:34:26 แล้ว lag กลับเป็น 0 ตอน 03:34:30" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    {[0, 5, 10, 15, 20].map((v) => (
+      <g>
+        <line x1="60" y1={250 - barH(v)} x2="700" y2={250 - barH(v)} style="stroke:var(--rd-line)" stroke-width="1" />
+        <text x="50" y={255 - barH(v)} text-anchor="end" font-size="14" style="fill:var(--rd-muted)">{v}</text>
+      </g>
+    ))}
+    {lagSeries.map((v, i) => (
+      v > 0 && <rect x={barX(i)} y={250 - barH(v)} width="8" height={barH(v)} style="fill:var(--rd-accent)" />
+    ))}
+    <line x1={barX(3) + 4} y1="50" x2={barX(3) + 4} y2="250" style="stroke:var(--rd-bad)" stroke-width="2" stroke-dasharray="5 4" />
+    <text x={barX(3) + 10} y="42" font-size="14" style="fill:var(--rd-bad)">ฆ่า aggregator ทั้งสอง</text>
+    <line x1={barX(42) + 4} y1="50" x2={barX(42) + 4} y2="250" style="stroke:var(--rd-good)" stroke-width="2" stroke-dasharray="5 4" />
+    <text x={barX(42)} y="42" text-anchor="end" font-size="14" style="fill:var(--rd-good)">เริ่มตัวใหม่</text>
+    <line x1={barX(48) + 4} y1="62" x2={barX(48) + 4} y2="250" style="stroke:var(--rd-good)" stroke-width="2" stroke-dasharray="5 4" />
+    <text x={barX(48) + 10} y="58" font-size="14" style="fill:var(--rd-good)">WeaklyUp</text>
+    <text x={barX(52) + 10} y="230" font-size="14" style="fill:var(--rd-ink)">lag = 0</text>
+    <text x="60" y="20" font-size="14" style="fill:var(--rd-muted)">lag (ข้อความ)</text>
+    {[[2, '03:33:40'], [22, '03:34:00'], [42, '03:34:20']].map(([i, t]) => (
+      <text x={barX(i as number) + 4} y="274" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-muted)">{t}</text>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  กราฟนี้คือ lag ที่ master พิมพ์ทุก Tick lag โตช้ากว่าที่คิด คือหนึ่งข้อความทุกสามวินาที ทั้งที่ master สร้างข้อความใหม่ทุกวินาที
+  เพราะ lag นับเฉพาะข้อความที่ล้มกลับมาแล้วรอส่ง ข้อความที่เพิ่งส่งออกไปและยังรอครบสามวินาทีไม่อยู่ในนั้น ของทั้งหมดที่ค้างจึงมากกว่าตัวเลขในกราฟ
+  ในเล่ม lag ขึ้นไปถึง 351 เพราะรอนานกว่ามาก
+</p>
+
+<h2>aggregator ตัวใหม่เข้ามาแบบ WeaklyUp</h2>
+<p class="ak-where">Section 8.5 · p.166-167</p>
+<p>
+  ผมรอ 39 วินาทีหลังฆ่า แล้วเริ่ม aggregator ตัวใหม่ที่พอร์ต 28558 โดยไม่ได้สั่ง Down สองตัวที่ตายไป สองตัวนั้นจึงยังติดต่อไม่ได้อยู่ในรายชื่อ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 เวลา UTC ตัดข้อความยาว)" code={newAggOut} />
+<p>
+  ตรงนี้เห็นสิ่งที่<a href="/reads/akka-in-action/chapter-8-2/">ตอนที่ 8.2</a>เล่าไว้ ระหว่างที่ยังมีโหนดติดต่อไม่ได้ leader ทำหน้าที่ปกติไม่ได้ (log บอกตรง ๆ ว่า Leader can currently not perform its duties) ย้ายใครเป็น Up ไม่ได้
+  มันจึงรับ 28558 เป็น<ReadsTerm t={TERMS.weaklyUp} text="WeaklyUp" /> แทน หนึ่งวินาทีหลังขอเข้า
+</p>
+<p>
+  worker บนโหนด WeaklyUp ลงชื่อกับ receptionist และ router ของ master ก็ส่งงานให้ได้เลย worker ตัวใหม่เริ่มนับตอน 03:34:28 สองวินาทีต่อมา lag เป็น 0 และอยู่ที่ 0 จนจบการรัน
+  เล่มบอกว่าพอ aggregator ใหม่เข้ามา lag จะลดเป็นศูนย์ในที่สุด ผลรันบอกเพิ่มว่าเรื่องนี้เกิดได้แม้ยังไม่มีใคร Down โหนดที่ตาย ซึ่งเล่มไม่ได้พูดถึง WeaklyUp ในหัวข้อนี้
+  ตามเอกสารของ Akka เมื่อโหนดที่ติดต่อไม่ได้ถูก Down และทุกโหนดเห็นตรงกันแล้ว leader จะย้าย WeaklyUp เป็น Up ตามปกติ (ส่วนนี้ผมไม่ได้รัน)
+</p>
+<p>
+  งานหายไหม ผมนับจาก log ของรอบนี้ ตั้งแต่เริ่มจนจบ master พิมพ์ receiving 105 ครั้ง คือสร้างข้อความ 105 ข้อความ และ current count บรรทัดสุดท้ายคือ <code>this -&gt; 105</code>
+  this มีหนึ่งตัวต่อข้อความ ตัวเลขตรงกันพอดี ในรอบนี้จึงไม่มีข้อความหายและไม่มีข้อความถูกนับซ้ำ (ผมนับแค่รอบนี้รอบเดียว)
+</p>
+<p>
+  ฝั่ง Pekko ได้ภาพเดียวกัน aggregator ทั้งสองติดต่อไม่ได้, lag โตแล้วกลับเป็น 0, ตัวใหม่ได้ WeaklyUp และมีบรรทัด Leader can currently not perform its duties (ตัวเลขแต่ละรอบต่างกัน สิ่งที่ตรงกันคือรูปทรง)
+</p>
+<p>
+  เล่มสรุปว่าถ้าดึง aggregator ออกแค่ตัวเดียว แอปก็ยังทำงานต่อได้เหมือนกัน (ผมไม่ได้ลองแบบตัวเดียว) และชี้ว่าโค้ดของ master กับ worker ไม่มีบรรทัดไหนพูดถึงโหนดตายเลย
+  ask หมดเวลากับ lag ก็ไม่ได้รู้จักโหนด มันรับมือกับคำตอบที่ไม่มาโดยไม่สนว่าเพราะอะไร
+  เรื่องความล้มเหลวของโหนดไปอยู่ที่การออกแบบจุดเริ่มและ role ส่วน logic ทางธุรกิจเขียนเหมือนทุกอย่างอยู่เครื่องเดียว เล่มบอกว่านี่คือส่วนสำคัญของ Akka คู่กับ supervision
+</p>
+
+<h2>ข้อความข้าม JVM ต้องแปลงเป็นไบต์</h2>
+<p class="ak-where">Section 8.5.1 · p.167-168</p>
+<p>
+  ทุกบทก่อนหน้าแอคเตอร์อยู่ JVM เดียวกัน ข้อความส่งเป็น object ตรง ๆ ได้ พอข้าม JVM ไม่ว่าจะเครื่องเดียวกันหรือคนละเครื่อง ข้อความต้องผ่าน<ReadsTerm t={TERMS.serialization} text="serialization" /> ก่อน
+  ข้อความที่ไม่ได้บอกว่าใช้ serializer ตัวไหนส่งข้าม JVM ไม่ได้เลย (ผมลองให้ดูท้ายหัวข้อนี้)
+  ตัวเลือกที่เล่มบอกว่าคนใช้มากที่สุด ทั้งเร็วและตั้งค่าง่าย คือโมดูลของ Akka ที่ใช้ <ReadsTerm t={TERMS.jackson} text="Jackson" />
+</p>
+<CodeBlock lang="scala" title="build.sbt (p.167)" code={jacksonDep} />
+<p>
+  โมดูลนี้มี serializer สองตัว ตัวหนึ่งเขียนเป็นข้อความ JSON อีกตัวเขียนเป็น <ReadsTerm t={TERMS.cbor} text="CBOR" /> ซึ่งเล่มบอกว่ากะทัดรัดกว่าและเร็วกว่า JSON เล็กน้อย
+  ทั้งสองตัวประกาศไว้แล้วใน reference.conf ของโมดูล ไม่ต้องเขียนเอง (ผมไม่ได้เขียนบล็อกนี้ลง words.conf และทุกอย่างทำงาน)
+</p>
+<CodeBlock lang="hcl" title="serializer สองตัวที่มีให้ (p.167 อยู่ใน reference.conf แล้ว)" code={serializers} />
+<p>
+  ที่ต้องเขียนเองคือการผูก บอกว่าข้อความชนิดไหนใช้ serializer ตัวไหน เล่มผูกกับ trait ว่างหนึ่งตัว แล้วติด trait นั้นให้ทุกข้อความที่วิ่งระหว่าง master กับ worker
+  trait ไม่มีเนื้อในเลย มีไว้เป็นป้ายชี้ว่าใช้ serializer ไหน
+  ใน Process มี <code>replyTo</code> ที่เป็น ActorRef ด้วย ซึ่งส่งได้เพราะโมดูล Jackson ของ Akka แปลง ActorRef เป็นที่อยู่เต็มของมัน (ที่อยู่ที่ตอนที่ 8.1 บอกว่าติดไปกับ ActorRef) แล้วฝั่งรับแปลงกลับ ข้อนี้มาจากเอกสารของ Akka ผลรันยืนยันว่าคำตอบกลับมาถึง master
+</p>
+<CodeBlock lang="hcl" title="การผูก (p.167 อยู่ใน words.conf)" code={binding} />
+<CodeBlock lang="scala" title="trait และการใช้ (p.168)" code={traitCode} />
+
+<h3>ลองถอด trait ออก</h3>
+<p>
+  เล่มบอกว่าต้องติด trait ให้ทุกข้อความที่ข้าม JVM ผมอยากรู้ว่าลืมแล้วเป็นยังไง จึงลบ <code>with CborSerializable</code> ออกจาก <code>Process</code> ตัวเดียว แล้วรันสี่โหนดเหมือนเดิม
+  คลัสเตอร์ขึ้นครบ Up ทุกตัวปกติ แต่ director พ่นข้อความนี้ทุกครั้งที่ส่งงาน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง log ของ director (Akka 2.6.20 Process ไม่มี CborSerializable)" code={noSerOut} />
+<p>
+  เมื่อไม่มีการผูก Akka หันไปหา Java serialization ตัวเดิมของ Java ซึ่ง Akka 2.6 ปิดไว้เป็นค่าเริ่มต้น (<code>allow-java-serialization = off</code>) ข้อความจึงส่งไม่ออก
+</p>
+<p>
+  ใน log ของรอบนั้นไม่มีบรรทัด current count เลยสักบรรทัด master เห็นแค่ ask หมดเวลาแล้วต่อข้อความเข้า lag ไปเรื่อย ๆ
+  ข้อดีคือรู้ทันทีว่าพัง และรู้ตรงฝั่งคนส่ง log บอกสาเหตุไว้เลย ข้อความตอบ CountedWords ก็ต้องมี trait ด้วยเหตุผลเดียวกัน
+</p>
+<p>
+  อีกทางที่เล่มพูดถึงคือ <ReadsTerm t={TERMS.protobuf} text="Protocol Buffers" /> ของ Google เร็วกว่า Jackson และเปลี่ยนโครงข้อมูลได้ยืดหยุ่น แต่ตั้งค่าและดูแลยากกว่า
+  ไม่ว่าเลือกแบบไหน เล่มเตือนให้คิดเรื่อง<ReadsTerm t={TERMS.schema} text="schema evolution" /> ไว้ด้วย เป็นหัวข้อใหญ่ที่ไม่ได้เฉพาะกับ Akka
+  เล่มบอกว่าส่วนใหญ่ Jackson แบบในตัวอย่างนี้ก็พอสำหรับโปรดักชัน
+</p>
+
+<h2>เทสต์ไม่ต้องมีคลัสเตอร์</h2>
+<p class="ak-where">Section 8.5.2 · p.168-169 · Listing 8.13</p>
+<p>
+  เล่มบอกว่าจุดแข็งข้อหนึ่งของ Akka คือเทสต์แอคเตอร์ได้โดยไม่ต้องมีอะไรเพิ่ม และไม่ต้องเริ่มคลัสเตอร์ เทสต์นี้สร้าง worker, router และ master ใน ActorSystem ของเทสต์ แล้วดูว่า master ได้ Tick และได้ผลนับที่ถูกทุกรอบ
+</p>
+<CodeBlock lang="scala" title="WordsSampleSpec.scala (Listing 8.13 เติมส่วนที่เป็น ...)" code={specCode} />
+<p>
+  <code>Behaviors.monitor</code> ส่งสำเนาของทุกข้อความที่ master ได้รับไปให้ <a href="/reads/akka-in-action/chapter-4-2/">probe</a> ด้วย เทสต์จึงเห็นทั้ง Tick ที่ timer ส่ง และ CountedWords ที่ worker ตอบ โดยไม่ต้องแก้ master สักบรรทัด
+  ค่าที่คาดคือหนึ่งข้อความแบบเดียวกับที่ตอนที่แล้วเห็นใน log (this 1, a 2, stream 2 ...)
+</p>
+<CodeBlock lang="text" title="ลองรันจริง sbt test (Akka 2.6.20 และ Pekko 1.7.1 ผ่านทั้งคู่)" code={testOut} />
+<p>
+  เทสต์ผ่านในราวสามวินาที ไม่มีคลัสเตอร์และไม่มี JVM ที่สอง receptionist ทำงานแบบในเครื่องเดียว
+  Tick แรกมาหลังหนึ่งวินาที (timer แบบ fixed delay รอครบรอบก่อนส่งครั้งแรก) ตอนนั้น worker ลงชื่อเสร็จนานแล้ว
+</p>
+<p>
+  สิ่งที่เทสต์นี้ไม่ได้ตรวจคือ serialization เพราะไม่มีข้อความไหนข้าม JVM ลืมติด trait แบบหัวข้อก่อนหน้า เทสต์นี้ก็ไม่บอก (ผมไม่ได้ลองถอด trait แล้วรันเทสต์)
+  ค่าตั้งของเทสต์ต้องอยู่ใน application-test.conf ตามที่<a href="/reads/akka-in-action/chapter-7-2/">ตอนที่ 7.2</a>ลองให้ดูแล้ว
+</p>
+<CodeBlock lang="hcl" title="ค่าตั้งของเทสต์ (ผมเขียนเพิ่ม)" code={testConf} />
+<p>
+  ฝั่ง Pekko สิ่งที่เปลี่ยนในตอนนี้คือชื่อโมดูลกับรากของค่าตั้ง ชื่อ serializer <code>jackson-cbor</code> เหมือนเดิม
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+
+<h2>ปิดบท</h2>
+<p class="ak-where">Chapter 8 closing · Summary · p.169-170</p>
+<p>
+  เล่มปิดว่าตัวอย่างนับคำคือแบบทั่วไปของการแบ่งงานบนคลัสเตอร์ด้วย router กับ ask และการเทสต์ logic โดยไม่ต้องตั้งคลัสเตอร์ช่วยให้เจอปัญหาก่อนขึ้นระบบใหญ่
+  บทถัดไป (บทที่ 9) กระจายแอคเตอร์ให้เท่า ๆ กันทั่วคลัสเตอร์ และเก็บสถานะของแอคเตอร์ให้รอดลงที่เก็บถาวร
+</p>
+
+<details class="expander">
+  <summary>บทสรุปของเล่ม</summary>
+  <p>สรุปท้ายบท (p.169-170) มีสี่ข้อ ตรงกับที่เล่ามาแล้ว: สร้างคลัสเตอร์ด้วยสามค่าตั้งกับ ActorSystem (<a href="/reads/akka-in-action/chapter-8-1/">ตอนที่ 8.1</a>), วงจรชีวิตของโหนดตั้งแต่ Joining ถึง Removed (<a href="/reads/akka-in-action/chapter-8-2/">ตอนที่ 8.2</a>), แอปนับคำที่ฆ่าโหนดแล้วงานไม่หาย (ตอนที่ 8.4 และตอนนี้) และเทสต์ logic ได้โดยไม่ต้องคิดเรื่องคลัสเตอร์ (หัวข้อเทสต์ข้างบน)</p>
+</details>
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>log ใน p.166 พิมพ์ <code>tick, current lag 60</code> แต่โค้ดใน Listing 8.10 พิมพ์ <code>receiving, current lag</code> ผลรันออกมาตามโค้ด</li>
+    <li>เทสต์ต้องการค่า workers-per-node ใน src/test/resources ผมวางเป็น application.conf ก่อน ได้ <code>ConfigException$Missing ... No configuration setting found for key 'example'</code> เปลี่ยนชื่อเป็น application-test.conf แล้วผ่าน (ทั้งสองฝั่ง)</li>
+    <li>ใน Listing 8.13 ผมใส่ <code>createTestProbe[Master.Event]()</code> มีวงเล็บท้าย และเขียนสองรอบที่เล่มย่อเป็น <code>...</code> ออกมาเต็ม</li>
+    <li>ฝั่ง Pekko ใช้ logback 1.5.18 ซึ่งไม่รับรูปแบบเวลา <code>%d&#123;HH:mm:ss,SSS&#125;</code> (อ่าน SSS เป็นชื่อ time zone แล้วไม่พิมพ์อะไรเลย) ต้องใช้จุดแทนจุลภาค เป็นเรื่องของ logback ไม่ใช่ Pekko</li>
+    <li>เล่มหมายเหตุว่า test kit ของ Akka มีเครื่องมือเทสต์คลัสเตอร์หลาย JVM อัตโนมัติด้วย ตัว Akka Cluster เองใช้เยอะ แต่นักพัฒนาทั่วไปแทบไม่ได้ใช้ และอยู่นอกขอบเขตของเล่ม</li>
+    <li>ไม่ได้ลอง jackson-json, Protocol Buffers, เทสต์หลาย JVM และไม่ได้ลองดึง aggregator ออกแค่ตัวเดียว การถอด trait ลองแค่บน Akka และถอดแค่ Process</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'ฆ่า aggregator ทั้งสองตัวแล้ว ระหว่างที่ไม่มี worker เลย ข้อความที่ master สร้างไปไหน',
+      choices: ['หายไป เพราะ router ไม่มี routee', 'ค้างอยู่ใน mailbox ของ router จนกว่าจะมี worker', 'ask หมดเวลาแล้วกลับเข้า lag รอส่งใหม่'],
+      answer: 2,
+      why: 'ผลรันมีบรรทัด failed, adding text to lag ตลอดช่วงนั้น และ lag โตขึ้นเรื่อย ๆ จนมี worker ใหม่',
+    },
+    {
+      q: 'aggregator ตัวใหม่เข้ามาตอนที่สองตัวเก่ายังติดต่อไม่ได้และไม่มีใคร Down มันได้สถานะอะไร',
+      choices: ['Up ตามปกติ เหมือนตอนเริ่มคลัสเตอร์ครั้งแรก', 'WeaklyUp เพราะ leader ย้ายใครเป็น Up ไม่ได้', 'ค้างที่ Joining จนกว่าจะมีคนสั่ง Down สองตัวเก่า'],
+      answer: 1,
+      why: 'log ของ seed บอก Leader is moving node [...28558] to [WeaklyUp] และ worker บนโหนดนี้รับงานได้เลย lag กลับเป็น 0 สองวินาทีหลังเริ่มนับ',
+    },
+    {
+      q: 'ทำไม lag โตแค่หนึ่งข้อความทุกสามวินาที ทั้งที่ master สร้างข้อความใหม่ทุกวินาที',
+      choices: ['lag นับแค่ข้อความที่ล้มกลับมาแล้ว', 'master สร้างข้อความช้าลงเองเมื่อไม่มี worker ให้ส่ง', 'ข้อความสองในสามหายไประหว่างทางโดยไม่มีใครรู้'],
+      answer: 0,
+      why: 'ข้อความที่ส่งออกไปแล้วไม่อยู่ใน lag ราวสามวินาที จนกว่า ask จะล้มแล้วมันกลับเข้ามา',
+    },
+    {
+      q: 'ลบ with CborSerializable ออกจาก Process แล้วรันสี่โหนด เกิดอะไรในการรันจริง',
+      choices: ['คลัสเตอร์ไม่ยอมขึ้นเลย เพราะค่าตั้งไม่ครบ', 'ทำงานได้ แต่ช้าลงเพราะไปใช้ Java serialization แทน', 'คลัสเตอร์ขึ้นปกติ แต่ส่ง Process ไม่ออก'],
+      answer: 2,
+      why: 'Java serialization ถูกปิดไว้เป็นค่าเริ่มต้น log บอก Failed to serialize message ทุกครั้งที่ส่ง และไม่มีบรรทัด current count เลย',
+    },
+    {
+      q: 'WordsSampleSpec ต้องเริ่มคลัสเตอร์ก่อนรันไหม',
+      choices: ['ไม่ต้อง ทุกอย่างอยู่ใน JVM เดียวของเทสต์', 'ต้อง อย่างน้อยหนึ่ง seed ที่พอร์ต 28551', 'ต้อง เพราะ group router ใช้ receptionist ของคลัสเตอร์'],
+      answer: 0,
+      why: 'เทสต์ผ่านในราวสามวินาทีโดยไม่มีคลัสเตอร์ receptionist ทำงานในเครื่องเดียว นี่คือประเด็นของหัวข้อเทสต์ไม่ต้องมีคลัสเตอร์',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

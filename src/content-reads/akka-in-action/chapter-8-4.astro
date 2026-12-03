@@ -1,0 +1,521 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 8.4 ของ Akka in Action (2nd ed.) · บทที่ 8 หัวข้อ 8.4 ถึง 8.4.4 หน้า 157-166 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 (Scala 2.13.16) และ Pekko 1.7.1 (Scala 2.13.18), Java 22, Windows 11
+//   สี่ JVM บนเครื่องเดียว: seed 28551, director 28555, aggregator 28556/28557 (เล่มใช้ 2551, 2555-2557)
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch08-run.md  log ของแอปนี้พิมพ์เวลาเป็น UTC
+
+const appCode = `package example.countwords
+
+import akka.cluster.typed.{ Cluster, SelfUp, Subscribe }   // เล่ม import จาก akka.cluster ดูกล่องท้ายตอน
+import akka.actor.typed.scaladsl.{ Behaviors, Routers }
+import akka.actor.typed.{ ActorSystem, Behavior }
+import com.typesafe.config.ConfigFactory
+
+object CounterApp {
+
+  def main(args: Array[String]): Unit = {
+    if (args.isEmpty) {
+      startup("aggregator", 0)                    // ไม่ส่งอะไรมา: เป็น aggregator พอร์ตสุ่ม
+    } else {
+      require(args.size == 2, "Usage: two params required 'role' and 'port'")
+      startup(args(0), args(1).toInt)
+    }
+  }
+
+  def startup(role: String, port: Int): Unit = {
+    val config = ConfigFactory
+      .parseString(s"""
+      akka.remote.artery.canonical.port=$port
+      akka.cluster.roles = [$role]
+      """)
+      .withFallback(ConfigFactory.load("words"))
+    ActorSystem[SelfUp](ClusteredGuardian(), "WordsCluster", config)   // เล่มเขียน [ClusterDomainEvent]
+  }
+
+  private object ClusteredGuardian {
+    def apply(): Behavior[SelfUp] =
+      Behaviors.setup[SelfUp] { context =>
+        val cluster = Cluster(context.system)
+        if (cluster.selfMember.hasRole("director")) {
+          Cluster(context.system).subscriptions ! Subscribe(context.self, classOf[SelfUp])
+        }
+        if (cluster.selfMember.hasRole("aggregator")) {
+          val numberOfWorkers =
+            context.system.settings.config.getInt("example.countwords.workers-per-node")
+          for (i <- 0 to numberOfWorkers) {       // 0 ถึง 5 รวมหัวท้าย = 6 ตัว
+            context.spawn(Worker(), s"worker-$i")
+          }
+        }
+        Behaviors.receiveMessage {
+          case SelfUp(_) =>
+            val router = context.spawnAnonymous {
+              Routers.group(Worker.RegistrationKey)
+            }
+            context.spawn(Master(router), "master")
+            Behaviors.same
+        }
+      }
+  }
+}`;
+
+const runCmds = `sbt:chapter08b> runMain example.countwords.CounterApp seed 2551
+sbt:chapter08b> runMain example.countwords.CounterApp director 2555
+sbt:chapter08b> runMain example.countwords.CounterApp aggregator 2556
+sbt:chapter08b> runMain example.countwords.CounterApp aggregator 2557`;
+
+const wordsConf = `akka {
+  actor {
+    provider = "cluster"
+    serialization-bindings {
+      "example.countwords.CborSerializable" = jackson-cbor    # เรื่องของตอนถัดไป
+    }
+  }
+  remote.artery {
+    transport = tcp
+    canonical.hostname = 127.0.0.1
+  }
+  cluster {
+    seed-nodes = [
+      "akka://WordsCluster@127.0.0.1:28551",
+      "akka://WordsCluster@127.0.0.1:28552",
+      "akka://WordsCluster@127.0.0.1:28553"
+    ]
+    role {
+      seed.min-nr-of-members = 1
+      aggregator.min-nr-of-members = 2     # ต้องมี aggregator สองตัวก่อน ใครก็ยัง Up ไม่ได้
+    }
+  }
+}
+example.countwords {
+  workers-per-node = 5          # worker ต่อหนึ่ง aggregator (ได้จริง 6 ดูข้างล่าง)
+  delegation-parallelism = 20   # ส่งงานจาก lag ได้ครั้งละกี่ข้อความ
+}`;
+
+const minNrOut = `# seed + director + aggregator ตัวแรก (log ของ seed 28551)
+[03:32:50] ... Node [akka://WordsCluster@127.0.0.1:28551] is JOINING itself (with roles [seed, dc-default] ...
+[03:32:56] ... Node [akka://WordsCluster@127.0.0.1:28555] is JOINING, roles [director, dc-default] ...
+[03:33:08] ... Node [akka://WordsCluster@127.0.0.1:28556] is JOINING, roles [aggregator, dc-default] ...
+           (ไม่มีบรรทัด Leader is moving ... to [Up] เลย)
+
+# aggregator ตัวที่สองเข้ามา
+[03:33:22] ... Leader is moving node [akka://WordsCluster@127.0.0.1:28551] to [Up]
+[03:33:22] ... Leader is moving node [akka://WordsCluster@127.0.0.1:28555] to [Up]
+[03:33:22] ... Leader is moving node [akka://WordsCluster@127.0.0.1:28556] to [Up]
+[03:33:22] ... Leader is moving node [akka://WordsCluster@127.0.0.1:28557] to [Up]`;
+
+const masterCode = `package example.countwords
+
+import scala.concurrent.duration._
+import scala.util.{ Failure, Success }
+import akka.actor.typed.{ ActorRef, Behavior }
+import akka.actor.typed.scaladsl.Behaviors
+import akka.util.Timeout
+
+object Master {
+
+  sealed trait Event
+  final case object Tick extends Event                          // ถึงเวลาสร้างข้อความใหม่
+  final case class CountedWords(aggregation: Map[String, Int])  // ผลนับจาก worker
+      extends Event
+      with CborSerializable
+  final case class FailedJob(text: String) extends Event        // งานที่ไม่ได้คำตอบ
+
+  def apply(workerRouter: ActorRef[Worker.Command]): Behavior[Event] =
+    Behaviors.withTimers { timers =>
+      timers.startTimerWithFixedDelay(Tick, Tick, 1.second)    // (key, ข้อความ, ระยะห่าง)
+      working(workerRouter)
+    }
+
+  final def working(
+      workersRouter: ActorRef[Worker.Command],
+      countedWords: Map[String, Int] = Map(),   // ผลรวมจนถึงตอนนี้
+      lag: Vector[String] = Vector()             // ข้อความที่รอส่ง
+  ): Behavior[Event] =
+    Behaviors.setup[Event] { context =>
+      implicit val timeout: Timeout = 3.seconds
+      val parallelism =                          // เล่มพิมพ์ "..." ผมอ่านจากค่าตั้ง
+        context.system.settings.config.getInt("example.countwords.delegation-parallelism")
+
+      Behaviors.receiveMessage[Event] {
+        case Tick =>
+          context.log.debug(s"receiving, current lag \${lag.size} ")
+          val text = "this simulates a stream, a very simple stream"
+          val allTexts = lag :+ text
+          val (firstPart, secondPart) = allTexts.splitAt(parallelism)
+          firstPart.map { text =>
+            context.ask(workersRouter, Worker.Process(text, _)) {
+              case Success(CountedWords(map)) => CountedWords(map)
+              case Failure(ex)                => FailedJob(text)
+            }
+          }
+          working(workersRouter, countedWords, secondPart)
+
+        case CountedWords(map) =>
+          val merged = merge(countedWords, map)
+          context.log.debug(s"current count \${merged.toString} ")
+          working(workersRouter, merged, lag)
+
+        case FailedJob(text) =>
+          context.log.debug(s"failed, adding text to lag \${lag.size} ")
+          working(workersRouter, countedWords, lag :+ text)
+      }
+    }
+
+  // เล่มพิมพ์ "..." ผมเติม: บวกจำนวนของแต่ละคำเข้ากับผลรวมเดิม
+  private def merge(currentCount: Map[String, Int], newCount2Add: Map[String, Int]): Map[String, Int] =
+    newCount2Add.foldLeft(currentCount) { case (acc, (w, n)) => acc.updated(w, acc.getOrElse(w, 0) + n) }
+}`;
+
+const workerCode = `package example.countwords
+
+import akka.actor.typed.{ ActorRef, Behavior }
+import akka.actor.typed.scaladsl.Behaviors
+import akka.actor.typed.receptionist.{ Receptionist, ServiceKey }
+
+object Worker {
+
+  val RegistrationKey = ServiceKey[Worker.Command]("Worker")
+
+  sealed trait Command
+  final case class Process(text: String, replyTo: ActorRef[Master.Event])
+      extends Command
+      with CborSerializable
+
+  def apply() = Behaviors.setup[Command] { context =>
+    context.log.debug(s"\${context.self} subscribing to $RegistrationKey")
+    context.system.receptionist ! Receptionist.Register(RegistrationKey, context.self)
+
+    Behaviors.receiveMessage {
+      case Process(text, replyTo) =>
+        context.log.debug(s"processing $text")
+        replyTo ! Master.CountedWords(processTask(text))
+        Behaviors.same
+    }
+  }
+
+  // เล่มพิมพ์ "..." ผมเติม: ตัดตรงที่ไม่ใช่ตัวอักษร แล้วนับแต่ละคำ
+  private def processTask(text: String): Map[String, Int] =
+    text.split("[^A-Za-z]+").filter(_.nonEmpty).groupBy(identity).map { case (w, ws) => w -> ws.length }
+}`;
+
+const practiceOut = `[03:33:25] [DEBUG] akka.actor.ActorCell - receiving, current lag 0
+[03:33:25] [DEBUG] akka.actor.ActorCell - current count HashMap(this -> 1, a -> 2, very -> 1, simulates -> 1, simple -> 1, stream -> 2)
+[03:33:26] [DEBUG] akka.actor.ActorCell - receiving, current lag 0
+[03:33:26] [DEBUG] akka.actor.ActorCell - current count HashMap(this -> 2, a -> 4, very -> 2, simulates -> 2, simple -> 2, stream -> 4)
+[03:33:27] [DEBUG] akka.actor.ActorCell - receiving, current lag 0
+[03:33:27] [DEBUG] akka.actor.ActorCell - current count HashMap(this -> 3, a -> 6, very -> 3, simulates -> 3, simple -> 3, stream -> 6)`;
+
+const workerOut = `[DEBUG] example.countwords.Worker$ - Actor[akka://WordsCluster/user/worker-0#1816960413] subscribing to ServiceKey[example.countwords.Worker$Command](Worker)
+...  (worker-0 ถึง worker-5 รวมหกบรรทัด)
+[DEBUG] example.countwords.Worker$ - processing this simulates a stream, a very simple stream`;
+
+const droppedOut = `[03:33:24] [INFO] akka.actor.LocalActorRef - Message [example.countwords.Worker$Process] to Actor[akka://WordsCluster/user/$a#-1379221871]
+           was dropped. No routees in group router for [ServiceKey[example.countwords.Worker$Command](Worker)]. [1] dead letters encountered. ...
+[03:33:27] [DEBUG] akka.actor.ActorCell - failed, adding text to lag 0`;
+
+const pekkoDiff = `-import akka.cluster.typed.{ Cluster, SelfUp, Subscribe }
+-import akka.actor.typed.scaladsl.{ Behaviors, Routers }
++import org.apache.pekko.cluster.typed.{ Cluster, SelfUp, Subscribe }
++import org.apache.pekko.actor.typed.scaladsl.{ Behaviors, Routers }
+-      akka.remote.artery.canonical.port=$port
+-      akka.cluster.roles = [$role]
++      pekko.remote.artery.canonical.port=$port
++      pekko.cluster.roles = [$role]
+ # words.conf
+-akka { ... "akka://WordsCluster@127.0.0.1:28551", ... }
++pekko { ... "pekko://WordsCluster@127.0.0.1:28551", ... }
+ # logback.xml: logger ของบรรทัด master
+-<logger name="akka.actor.ActorCell" level="DEBUG"/>
++<logger name="org.apache.pekko.actor.ActorCell" level="DEBUG"/>`;
+
+const TERMS = {
+  director: {
+    term: 'Director',
+    say: 'ไดเรกเตอร์',
+    meaning: 'ชื่อ role ของโหนดที่มี master คอยสร้างงานและแจกงานในตัวอย่างนี้',
+    root: 'ละติน <i>dirigere</i> แปลว่าชี้ทาง คำเดียวกับผู้กำกับภาพยนตร์',
+  },
+  role: {
+    term: 'Role',
+    say: 'โรล',
+    meaning: 'ป้ายบอกหน้าที่ของโหนด ตั้งในค่า akka.cluster.roles โค้ดถามได้ว่าโหนดนี้มี role อะไรแล้วเลือกสร้างแอคเตอร์ให้ตรงหน้าที่',
+    root: 'มาจากฝรั่งเศส <i>rôle</i> ม้วนกระดาษที่เขียนบทของนักแสดงแต่ละคน',
+  },
+  lag: {
+    term: 'Lag',
+    say: 'แลก',
+    meaning: 'ในตัวอย่างนี้คือคิวของข้อความที่ยังไม่ได้ผลนับ รอส่งให้ worker อีกรอบ',
+    root: 'แปลว่าล้าหลัง ตามไม่ทัน',
+  },
+  divide: {
+    term: 'Divide and conquer',
+    say: 'ดิไวด์ แอนด์ คองเคอร์',
+    meaning: 'แบ่งงานใหญ่เป็นชิ้นเล็ก ให้หลายคนทำพร้อมกัน แล้วรวมผล',
+    root: 'แปลว่าแบ่งแยกแล้วพิชิต สำนวนเก่าของการปกครอง',
+  },
+  selfUp: {
+    term: 'SelfUp',
+    say: 'เซลฟ์อัป',
+    meaning: 'เหตุการณ์ของคลัสเตอร์ที่บอกว่าโหนดที่เราอยู่เพิ่งเป็น Up',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  สามตอนที่ผ่านมาคลัสเตอร์ยังไม่มีงานทำ มีแต่ ActorSystem เปล่า ๆ เข้าออก ตอนนี้ใส่งานจริงลงไป โจทย์คือนับว่าคำแต่ละคำโผล่กี่ครั้งในข้อความที่เข้ามาเรื่อย ๆ
+  งานนับแยกไปทำบนหลายโหนด แล้วตอนที่ 8.5 จะฆ่าโหนดที่นับทิ้งกลางทางเพื่อดูว่างานหายไหม
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่มที่ผมแก้ให้คอมไพล์ผ่านและเติมส่วนที่เล่มพิมพ์ "..." (บอกไว้ในโค้ดและในกล่องท้ายตอน) ผลรันทั้งหมดรันจริง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>master แจก worker นับ</h2>
+<p class="ak-where">Section 8.4 · p.157-159 · Figures 8.10-8.12</p>
+<p>
+  แอปมีแอคเตอร์สองชนิด master กับ worker แต่ละชนิดอยู่บนโหนดคนละ<ReadsTerm t={TERMS.role} text="role" /> master อยู่บนโหนด role <ReadsTerm t={TERMS.director} text="director" /> ส่วน worker อยู่บนโหนด role aggregator
+  ชื่อ aggregator (ตัวรวบรวม) มาจากเล่ม แต่โหนดนี้มีหน้าที่นับ ตัวที่รวมผลจริงคือ master
+  นี่คือการแบ่งแอคเตอร์ไปวางคนละโหนดตาม role ที่ตอนที่ 8.1 บอกว่าจะได้เห็น แอปนี้ใช้ ActorSystem ชื่อ WordsCluster คนละตัวกับ words ของสามตอนแรก
+</p>
+<p>
+  master สร้างข้อความหนึ่งข้อความทุกวินาที (แอปจริงจะดึงจาก topic หรือ queue แต่เล่มทำให้ง่าย) แล้วส่งให้ worker ตัวที่สุ่มได้ผ่าน <a href="/reads/akka-in-action/chapter-6-2/">group router</a>
+  worker ตัดข้อความเป็นคำ นับแต่ละคำ แล้วส่งผลเป็น <code>Map[String, Int]</code> กลับ master เอาไปบวกเข้ากับผลรวม เล่มเรียกแนวคิดนี้ว่า<ReadsTerm t={TERMS.divide} text="divide and conquer" />
+</p>
+
+<ZoomableDiagram caption="master ส่งแต่ละข้อความผ่าน router ไปหา worker ตัวที่สุ่มได้ ผลนับกลับตรงหา master (ปรับจากรูป 8.10)">
+  <svg viewBox="0 0 740 344" role="img" aria-label="ซ้ายคือโหนด director พอร์ต 28555 มี Master ที่ได้ Tick ทุกหนึ่งวินาที ถือ lag กับผลรวม Master ส่งต่อให้ group router ขวาคือโหนด aggregator สองโหนด พอร์ต 28556 และ 28557 แต่ละโหนดมี worker-0 ถึง worker-5 router ส่ง Process(text) ไปหา worker ทั้งสองโหนด เส้นด้านล่างพาผล CountedWords จาก worker กลับไปหา Master" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:888px">
+    <defs>
+      <marker id="ak84-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+      <marker id="ak84-arr-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-good)" />
+      </marker>
+    </defs>
+    <rect x="20" y="30" width="280" height="220" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="160" y="54" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">director · 28555</text>
+    <rect x="180" y="70" width="104" height="50" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="232" y="91" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">group</text>
+    <text x="232" y="110" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">router</text>
+    <rect x="36" y="170" width="130" height="50" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="101" y="191" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Master</text>
+    <text x="101" y="211" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">Tick ทุก 1 วินาที</text>
+    <text x="178" y="192" font-size="14" style="fill:var(--rd-ink)">lag (รอส่ง)</text>
+    <text x="178" y="214" font-size="14" style="fill:var(--rd-ink)">ผลรวมของทุกคำ</text>
+    <line x1="140" y1="168" x2="196" y2="124" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak84-arr)" />
+
+    {[30, 150].map((y, i) => (
+      <g>
+        <rect x="460" y={y} width="260" height="100" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="590" y={y + 24} text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{`aggregator · ${28556 + i}`}</text>
+        <rect x="480" y={y + 40} width="220" height="40" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="590" y={y + 65} text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">worker-0 … worker-5</text>
+      </g>
+    ))}
+    <line x1="284" y1="90" x2="476" y2="90" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak84-arr)" />
+    <text x="380" y="80" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-accent-text)">Process(text)</text>
+    <line x1="284" y1="106" x2="476" y2="206" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak84-arr)" />
+    <path d="M590 230 L590 266 L101 266 L101 222" style="fill:none;stroke:var(--rd-good)" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ak84-arr-g)" />
+    <text x="345" y="288" text-anchor="middle" font-size="14" style="fill:var(--rd-good)"><tspan font-family="'JetBrains Mono', 'Fira Code', monospace">CountedWords(map)</tspan> กลับหา Master ตรง ๆ</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ชื่อในรูป: Tick คือข้อความที่ master ส่งให้ตัวเองทุกวินาทีเพื่อสร้างงานใหม่ Process(text) คืองานนับหนึ่งข้อความ และ CountedWords คือผลนับที่ worker ตอบกลับ
+</p>
+<p>
+  ฝั่ง master มีสองทาง ถ้า worker ตอบภายในสามวินาที ผลนับของข้อความนั้นถูกบวกเข้ากับผลรวม ถ้าไม่ตอบ ข้อความนั้นกลับไปต่อคิวที่เล่มเรียกว่า<ReadsTerm t={TERMS.lag} text="lag" /> รอส่งใหม่รอบหน้า
+</p>
+<p>
+  ฝั่ง aggregator เมื่อโหนดเริ่ม มันสร้าง worker ตามจำนวนในค่าตั้ง worker แต่ละตัวลงชื่อกับ <a href="/reads/akka-in-action/chapter-6-1/">receptionist</a> ด้วย key ชื่อ Worker ซึ่ง router ของ master เฝ้าดูอยู่ จึงหาเจอและแจกงานได้
+</p>
+<p>
+  ในบทที่ 6 ทุกอย่างอยู่ JVM เดียว ที่นี่ worker อยู่คนละ JVM กับ router ผลรันยืนยันว่า router บน director แจกงานถึง worker บน aggregator ทั้งสองตัวได้ (เมื่อ provider เป็น cluster รายชื่อใน receptionist ถูกแชร์ทั่วคลัสเตอร์)
+</p>
+
+<details class="expander">
+  <summary>ข้อตกลงของตัวอย่างนี้ (sidebar p.159)</summary>
+  <p>เล่มตั้งข้อตกลงว่างานล้มเพราะติดต่อกันไม่ได้ ไม่ใช่เพราะเนื้อข้อความ ถ้า worker ทำงานไม่ได้เพราะเนื้อข้อความ เรื่องนั้นเป็นของ <a href="/reads/akka-in-action/chapter-5-1/">supervision</a> ซึ่งไม่ใช่สิ่งที่บทนี้อยากโชว์ บทนี้สนใจความทนทานที่ได้จากคลัสเตอร์</p>
+</details>
+
+<h2>หน้าตาตอนทำงาน</h2>
+<p class="ak-where">Section 8.4.1 · p.159-160 · Listing 8.6</p>
+<p>
+  ก่อนดูโค้ด ดูผลก่อน นี่คือ log ของ master บน director ไม่กี่วินาทีหลังทุกโหนด Up บรรทัด receiving คือ master สร้างข้อความใหม่ บรรทัด current count คือผลนับกลับมาแล้วรวมเข้าไป
+</p>
+<CodeBlock lang="text" title="ลองรันจริง log ของ director (Akka 2.6.20 เวลาเป็น UTC)" code={practiceOut} />
+<p>
+  ข้อความทุกข้อความเหมือนกันคือ "this simulates a stream, a very simple stream" แต่ละรอบ this, very, simulates, simple จึงบวกหนึ่ง ส่วน a กับ stream บวกสอง
+  Listing 8.6 ในเล่มโชว์ log ช่วงหลังกว่านี้ (this ถึง 16 ถึง 20 แล้ว) หน้าตาเดียวกัน lag เป็น 0 เพราะ worker ว่างและตอบทันทุกข้อความ
+</p>
+<p>
+  ฝั่ง aggregator แต่ละ worker บอกตอนลงชื่อ แล้วพิมพ์ทุกข้อความที่ได้รับ ในราว 20 วินาทีแรก (03:33:24 ถึง 03:33:43 บรรทัดสุดท้ายก่อนโปรเซสดับ เพราะคำสั่งฆ่าในตอนถัดไปเริ่ม 03:33:41 แล้วใช้เวลาราวสองวินาที) master สร้าง 20 ข้อความ
+  aggregator 28556 ได้ไป 14 ข้อความ 28557 ได้ 6 ข้อความ router สุ่มให้ จึงไม่จำเป็นต้องได้เท่ากัน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง log ของ aggregator 28556 (Akka 2.6.20)" code={workerOut} />
+
+<h2>จุดเริ่ม: role กับพอร์ตมาจากบรรทัดคำสั่ง</h2>
+<p class="ak-where">Section 8.4.2 · p.160-161 · Listing 8.7</p>
+<p>
+  โปรแกรมเดียวใช้เป็นได้ทุก role เลือกตอนสั่งรันด้วยสองพารามิเตอร์ role กับพอร์ต (<code>require</code> ตรวจว่าได้ครบสองตัว ไม่งั้นหยุดพร้อมข้อความ)
+  ถ้าไม่ส่งอะไรเลย จะเป็น aggregator ที่พอร์ต 0 คือให้ระบบปฏิบัติการเลือกพอร์ตว่างให้ โหนดแบบนี้ไม่ต้องอยู่ในรายการ seed เพราะมันเป็นฝ่ายติดต่อ seed เพื่อขอเข้า
+  ค่าทั้งสองถูกเขียนเป็นข้อความด้วย <code>parseString</code> แล้ววางทับไฟล์ words.conf ด้วย <code>withFallback</code> แบบเดียวกับที่<a href="/reads/akka-in-action/chapter-7-2/">ตอนที่ 7.2</a>ทับค่าในเทสต์
+</p>
+<CodeBlock lang="scala" title="CounterApp.scala (Listing 8.7 + 8.9 แก้ให้คอมไพล์ผ่าน)" code={appCode} />
+<p>
+  เล่มสั่งรันสี่โหนดจาก sbt สี่หน้าต่าง (<code>runMain</code> คือคำสั่งของ sbt ที่รัน main ของคลาสที่ระบุ) seed หนึ่ง director หนึ่ง aggregator สอง
+  เล่มทวนสี่คำสั่งนี้อีกครั้งใน Section 8.4.4 (p.166) โดยเรียก object ว่า App ผมรันชุดเดียวกันด้วยพอร์ต 28551, 28555, 28556, 28557 เริ่มห่างกันตัวละราวสิบวินาที
+</p>
+<CodeBlock lang="text" title="สี่โหนด (p.161, 166)" code={runCmds} />
+
+<h2>รอให้ครบก่อนค่อย Up: min-nr-of-members</h2>
+<p class="ak-where">Section 8.4.2 · p.161 · Listing 8.8</p>
+<p>
+  master ทำอะไรไม่ได้ถ้ายังไม่มี worker เล่มจึงตั้งค่าให้คลัสเตอร์รอจนมีโหนด role หนึ่งครบจำนวนก่อน ค่าอยู่ใต้ <code>akka.cluster.role</code> ตามชื่อ role
+</p>
+<CodeBlock lang="hcl" title="words.conf (Listing 8.8 + ส่วนที่เล่มละไว้ พอร์ตของผม)" code={wordsConf} />
+<p>
+  ผมลองหยุดตอนที่รันไปแล้วสามโหนด คือ seed, director และ aggregator ตัวแรก แล้วดู log ของ seed ทุกตัวขอเข้าแล้ว แต่ยังไม่มีใครเป็น Up แม้แต่ตัว seed เอง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง log ของ seed 28551 (Akka 2.6.20 ตัดข้อความยาว)" code={minNrOut} />
+<p>
+  พอ aggregator ตัวที่สองเข้ามา ทั้งสี่ตัวถูกย้ายเป็น Up ในวินาทีเดียวกัน แปลว่า <code>aggregator.min-nr-of-members = 2</code> ไม่ได้กันแค่ aggregator แต่กันทุกโหนดที่ Joining อยู่ ตรงกับคำในเล่มว่าเป็นเงื่อนไขก่อนจะย้ายโหนดใดก็ตามเป็น Up
+  ฝั่ง Pekko ได้สี่บรรทัดในวินาทีเดียวกันเหมือนกัน
+</p>
+<p>
+  ส่วน <code>seed.min-nr-of-members = 1</code> ผมคงไว้ตามเล่ม ค่านี้ไม่ได้กันอะไรเพิ่ม เพราะคลัสเตอร์ต้องมี seed ตัวแรกอยู่แล้วถึงจะเกิดได้
+</p>
+
+<h2>guardian: role ไหนสร้างอะไร</h2>
+<p class="ak-where">Section 8.4.2 · p.161-162 · Listing 8.9</p>
+<p>
+  guardian ในโค้ดข้างบนถามว่าโหนดตัวเองมี role อะไร ถ้าเป็น director มันสมัครรับเหตุการณ์ <ReadsTerm t={TERMS.selfUp} text="SelfUp" /> (วิธีเดียวกับที่ตอนที่แล้วสมัครรับเหตุการณ์คลัสเตอร์) และยังไม่สร้าง master
+  พอได้ SelfUp ซึ่งมาหลังเงื่อนไข min-nr-of-members ผ่านแล้ว มันจึงสร้าง group router (ชื่อสุ่ม ด้วย <code>spawnAnonymous</code>) กับ master ที่ถือ router ตัวนั้น
+  guardian รับข้อความชนิด SelfUp ได้ เพราะมันสมัครให้ส่งเหตุการณ์นี้มาหาตัวเอง (<code>context.self</code>) ระบบจึงต้องประกาศเป็น <code>ActorSystem[SelfUp]</code> ส่วน seed กับ aggregator ไม่ได้สมัคร จึงไม่เคยได้ SelfUp และไม่สร้าง master
+</p>
+<p>
+  ถ้าเป็น aggregator มันสร้าง worker ทันทีตามค่า workers-per-node จุดที่ควรรู้คือ <code>0 to numberOfWorkers</code> ใน Scala นับรวมตัวท้าย ค่า 5 จึงได้ worker-0 ถึง worker-5 รวมหกตัว
+  ผลรันมีบรรทัดลงชื่อหกบรรทัดต่อ aggregator ทั้งในแอปและในเทสต์ ถ้าอยากได้ห้าตัวตามค่าตั้ง ต้องเขียน <code>0 until numberOfWorkers</code>
+</p>
+
+<h2>master: ทุกวินาทีสร้างงาน ส่งเป็นชุด รวมผล</h2>
+<p class="ak-where">Section 8.4.3 · p.162-165 · Listings 8.10, 8.11 · Figure 8.13</p>
+<p>
+  protocol ของ master มีสามข้อความ <code>Tick</code> บอกว่าถึงเวลาสร้างข้อความใหม่, <code>CountedWords</code> คือผลนับ และ <code>FailedJob</code> คืองานที่ไม่ได้คำตอบ
+  CountedWords เดินทางข้าม JVM จาก aggregator มา director จึงต้องแปลงเป็นไบต์ได้ เล่มติด trait <code>CborSerializable</code> ไว้ และอธิบายในตอนถัดไป
+</p>
+<CodeBlock lang="scala" title="Master.scala (Listings 8.10, 8.11 เติมส่วนที่เป็น ...)" code={masterCode} />
+<p>
+  ตอนเริ่ม master ตั้ง<a href="/reads/akka-in-action/chapter-2-3/">timer</a>ส่ง Tick ให้ตัวเองทุกวินาที แล้วเปลี่ยนไปใช้ behavior <code>working</code> ซึ่งถือสถานะสองอย่างเป็นพารามิเตอร์ ผลรวมของทุกคำ กับ lag
+  ทุกครั้งที่สถานะเปลี่ยน มันคืน <code>working(...)</code> ตัวใหม่ที่มีค่าใหม่ (วิธีเก็บสถานะด้วย behavior จากบทที่ 2)
+</p>
+<p>
+  เมื่อได้ Tick ข้อความใหม่ไปต่อท้าย lag แล้วตัดมาไม่เกิน 20 ข้อความ (delegation-parallelism) ส่งไปพร้อมกัน ที่เหลือเก็บไว้รอบหน้า แต่ละข้อความส่งด้วย <a href="/reads/akka-in-action/chapter-3-3/">ask</a> ที่รอได้สามวินาที
+  เล่มคำนวณว่าถ้ามี aggregator สี่ตัว ตัวละห้า worker ก็ใช้ 20 ได้เต็มพอดี
+</p>
+<p>
+  คำตอบของ ask แปลงเป็นข้อความถึงตัวเอง ได้ผลก็เป็น CountedWords ซึ่งถูก merge เข้ากับผลรวม หมดเวลาก็เป็น FailedJob ซึ่งเอาข้อความกลับไปต่อท้าย lag ข้อความที่ ask หมดเวลาจึงไม่ถูกทิ้ง ตราบที่ master ยังอยู่
+</p>
+<p>
+  ระหว่างรอคำตอบ ข้อความที่ส่งออกไปแล้วไม่ได้อยู่ใน lag มันอยู่กับ ask ที่รอ lag มีแค่ข้อความที่ยังไม่ได้ส่งกับที่ล้มกลับมาแล้ว (ตอนถัดไปเรื่องนี้ทำให้กราฟของ lag ดูแปลก)
+  แล้วถ้า worker ตอบช้ากว่าสามวินาทีจะนับซ้ำไหม ตามกลไกของ ask คำตอบที่มาหลังหมดเวลาไม่มีใครรอรับแล้ว จึงตกไปเป็น dead letter ไม่ถูกนับ ข้อความนั้นถูกนับครั้งเดียวตอนส่งใหม่ (ข้อนี้ผมอธิบายจากกลไก ไม่ได้ลองทำให้ worker ช้า)
+</p>
+
+<h3>worker</h3>
+<p class="ak-where">Listing 8.12 · p.165</p>
+<p>
+  worker มีข้อความเดียวคือ <code>Process</code> ที่ถือข้อความกับ ActorRef ของ master ไว้ตอบ ตอนเกิดมันลงชื่อกับ receptionist ทุกครั้งที่ได้งาน มันตัดเป็นคำ นับ แล้วตอบกลับ
+</p>
+<CodeBlock lang="scala" title="Worker.scala (Listing 8.12 เติม processTask)" code={workerCode} />
+
+<h3>ข้อความแรกที่ไม่มีใครรับ</h3>
+<p>
+  ทุกรอบที่ผมรัน log ของ director มีบรรทัดนี้หนึ่งครั้งตอนเริ่ม ซึ่งเล่มไม่ได้โชว์
+</p>
+<CodeBlock lang="text" title="ลองรันจริง log ของ director (Akka 2.6.20)" code={droppedOut} />
+<p>
+  master กับ router เกิดก่อนที่ receptionist จะส่งรายชื่อ worker มาให้ router เพียงเสี้ยววินาที ข้อความแรกจึงไม่มี routee (ตัวรับงานของ router) รับ เป็นบรรทัดเดียวกับที่<a href="/reads/akka-in-action/chapter-6-2/">ตอนที่ 6.2</a>เคยเจอ
+  ในบทที่ 6 ข้อความนั้นหล่นแล้วจบ แต่ที่นี่ master ส่งด้วย ask สามวินาทีต่อมา ask หมดเวลา ข้อความนั้นกลายเป็น FailedJob แล้วกลับเข้า lag รอบถัดไปก็ถูกนับ ตอนถัดไปจะทดสอบเรื่องนี้แรงกว่านี้
+</p>
+
+<h2>ฝั่ง Pekko</h2>
+<p>
+  ผมรันชุดเดียวกันบน Pekko 1.7.1 ได้ผลเหมือนกันทุกขั้น ตั้งแต่ min-nr-of-members จนถึง count ที่โตทีละรอบ ต่างแค่ชื่อ package รากของค่าตั้ง และชื่อ logger ที่ต้องเปิด DEBUG (ดูกล่องท้ายตอน)
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม</summary>
+  <ul>
+    <li>Listing 8.7 และ 8.9 import <code>akka.cluster.Cluster</code> (ตัวที่ไม่มี <code>subscriptions</code>) และไม่ได้ import <code>SelfUp</code> เลย ถ้าลองหยิบจาก <code>akka.cluster.ClusterEvent._</code> คอมไพเลอร์บอก <code>value SelfUp is not a member of object akka.cluster.ClusterEvent</code> ทั้ง <code>SelfUp</code> และ <code>Cluster</code> ที่มี <code>subscriptions</code> อยู่ใน <code>akka.cluster.typed</code> (Pekko: <code>org.apache.pekko.cluster.typed</code>)</li>
+    <li>Listing 8.7 เขียน <code>ActorSystem[ClusterDomainEvent](ClusteredGuardian(), ...)</code> แต่ guardian เป็น <code>Behavior[SelfUp]</code> คอมไพเลอร์บอก type mismatch ผมเปลี่ยนเป็น <code>ActorSystem[SelfUp]</code></li>
+    <li>ชื่อ object หลักในเล่มมีสี่ชื่อ CounterWordsApp (8.7), CounterApp (p.161), CountWordsApp (8.9) และ App (8.4.4) ผมใช้ <code>CounterApp</code> ตาม p.161 ซึ่งยังมีตัวอย่าง <code>App worker 2556</code> ทั้งที่ role ในโค้ดคือ aggregator</li>
+    <li><code>0 to numberOfWorkers</code> ได้ worker หกตัว ไม่ใช่ห้าตามคอมเมนต์ในค่าตั้ง (ผมไม่ได้แก้ เพื่อให้ผลรันตรงกับโค้ดของเล่ม)</li>
+    <li><code>context.ask</code> ใน Listing 8.10 คอมไพล์ผ่านแต่มีคำเตือนว่า match ไม่ครบ (<code>Success(FailedJob(_))</code>, <code>Success(Tick)</code>) ทั้งสองฝั่ง ไม่มีผลในตัวอย่างนี้เพราะ worker ตอบแต่ CountedWords</li>
+    <li>log ของ master ออกใต้ชื่อ logger <code>akka.actor.ActorCell</code> (Pekko: <code>org.apache.pekko.actor.ActorCell</code>) ไม่ใช่ <code>example.countwords</code> ถ้าเปิด DEBUG แค่ example.countwords จะไม่เห็นบรรทัดของ master เลย ผมจึงเติม logger ตัวนี้ใน logback.xml (ไฟล์ตั้งค่า log) ผมไม่ได้ขุดสาเหตุ เดาว่าเกี่ยวกับที่ <code>working</code> เป็น <code>Behaviors.setup</code> ที่ถูกสร้างใหม่ทุกครั้งที่ได้ข้อความ</li>
+    <li>เล่มพิมพ์ <code>...</code> แทนสามจุด คือค่า parallelism, merge และ processTask ผมเติมตามที่ข้อความในเล่มบรรยาย (ทำเครื่องหมายไว้ในโค้ด)</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'รัน seed, director และ aggregator ตัวแรกแล้ว โดยตั้ง aggregator.min-nr-of-members = 2 ตอนนี้โหนดไหนเป็น Up บ้าง',
+      choices: ['seed กับ director เพราะเงื่อนไขกันแค่ aggregator', 'ยังไม่มีใคร Up เลย แม้แต่ seed', 'ทุกตัวเป็น Up แต่ master ยังไม่เกิด'],
+      answer: 1,
+      why: 'ผลรันไม่มีบรรทัด Leader is moving ... to [Up] จนกว่า aggregator ตัวที่สองเข้ามา แล้วทั้งสี่ตัว Up ในวินาทีเดียวกัน',
+    },
+    {
+      q: 'ทำไม guardian บน director ต้องรอ SelfUp ก่อนสร้าง master',
+      choices: ['เพราะตอนนั้นมี aggregator ครบตามที่ตั้งไว้แล้ว', 'เพราะ master ต้องรู้พอร์ตของตัวเองก่อนจะสร้างได้', 'เพราะ group router สร้างได้หลังโหนดเป็น Up เท่านั้น'],
+      answer: 0,
+      why: 'master ทำอะไรไม่ได้ถ้าไม่มี worker การรอ SelfUp คือรอให้คลัสเตอร์มี aggregator ครบตามที่ตั้งไว้ก่อนเริ่มแจกงาน',
+    },
+    {
+      q: 'workers-per-node = 5 แต่ log ของ aggregator มีบรรทัดลงชื่อหกบรรทัด เพราะอะไร',
+      choices: ['receptionist ลงชื่อ worker ตัวหนึ่งซ้ำสองครั้ง', 'guardian ถูกนับเป็น worker อีกหนึ่งตัวด้วย', '0 to numberOfWorkers นับรวมตัวท้าย'],
+      answer: 2,
+      why: 'ใน Scala to รวมหัวท้าย until ไม่รวมตัวท้าย ได้ worker-0 ถึง worker-5 หกตัว',
+    },
+    {
+      q: 'worker ไม่ตอบภายในสามวินาที ข้อความนั้นเป็นยังไงต่อ',
+      choices: ['หายไป เพราะ ask หมดเวลาแล้วไม่มีใครรอ', 'กลายเป็น FailedJob แล้วกลับไปท้าย lag', 'master ส่งซ้ำไปที่ worker ตัวเดิมทันทีหนึ่งครั้ง'],
+      answer: 1,
+      why: 'Failure ของ ask ถูกแปลงเป็น FailedJob(text) และกรณีนี้ใน working ต่อข้อความนั้นท้าย lag ให้ส่งใหม่รอบหน้า',
+    },
+    {
+      q: 'ข้อความแรกหลังเริ่มระบบ log บอก No routees in group router ข้อความนั้นถูกนับในที่สุดไหม',
+      choices: ['ไม่ เพราะกลายเป็น dead letter แบบในบทที่ 6', 'ไม่ เพราะ master ไม่รู้ว่ามันหล่น', 'ถูกนับ เพราะ ask หมดเวลาแล้วข้อความกลับเข้า lag'],
+      answer: 2,
+      why: 'Process ตัวนั้นหล่นจริง แต่ ask ของ master หมดเวลาหลังสามวินาที (failed, adding text to lag 0) แล้วถูกส่งใหม่รอบถัดไป ผลรันมี worker ได้งานสองข้อความในวินาทีเดียวกันตอน 03:33:28',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

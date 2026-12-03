@@ -1,0 +1,369 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 8.2 ของ Akka in Action (2nd ed.) · บทที่ 8 รูป 8.7 ถึงก่อนหัวข้อ 8.3 หน้า 148-153 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 (Scala 2.13.16) และ Pekko 1.7.1 (Scala 2.13.18), Java 22, Windows 11
+//   สามโหนดบนเครื่องเดียว พอร์ต 28551-28553 (เล่มใช้ 2551-2553) บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch08-run.md
+//   ค่า failure detector และชื่อคลาส SBR อ่านจาก reference.conf และไฟล์ JAR ของ akka-cluster 2.6.20 กับ pekko-cluster 1.7.1
+
+const leaveCode = `import akka.cluster.typed.{ Cluster, Leave }
+
+val address = Cluster(guardian).selfMember.uniqueAddress.address
+// address: akka.actor.Address = akka://words@127.0.0.1:2551
+Cluster(guardian).manager ! Leave(address)`;
+
+const leaveOutN1 = `10:29:15.180 Cluster Node [akka://words@127.0.0.1:28551] - Marked address [akka://words@127.0.0.1:28551] as [Leaving]
+10:29:16.241 ... - Exiting (leader), starting coordinated shutdown
+10:29:16.243 ... - Leader is moving node [akka://words@127.0.0.1:28551] to [Exiting]
+10:29:16.258 ... - Exiting completed
+10:29:16.262 ... - Shutting down...
+10:29:16.263 ... - Successfully shut down`;
+
+const leaveOutN2 = `10:29:16.267 Cluster Node [akka://words@127.0.0.1:28552] - Exiting confirmed [akka://words@127.0.0.1:28551]
+10:29:17.062 ... - is the new leader among reachable nodes (more leaders may exist)
+10:29:17.080 ... - Leader is removing confirmed Exiting node [akka://words@127.0.0.1:28551]`;
+
+const killOut = `10:29:40      (ผมสั่ง taskkill /F /T กับ JVM ของ 28551)
+10:29:46.649  WARN Cluster Node [akka://words@127.0.0.1:28552] - Marking node as UNREACHABLE [Member(akka://words@127.0.0.1:28551, Up)].
+10:29:47.577  INFO ... - is the new leader among reachable nodes (more leaders may exist)`;
+
+const downCode = `import akka.actor.Address
+import akka.cluster.typed.{ Cluster, Down }
+
+val address = Address("akka", "words", "127.0.0.1", 2551)
+Cluster(guardian).manager ! Down(address)`;
+
+const downOut = `10:29:57.841 Cluster Node [akka://words@127.0.0.1:28552] - Marking unreachable node [akka://words@127.0.0.1:28551] as [Down]
+10:29:58.728 ... - Leader is removing unreachable node [akka://words@127.0.0.1:28551]
+10:29:58.730 WARN Association - Association to [akka://words@127.0.0.1:28551] with UID [5115906369444943316] is irrecoverably failed.
+             UID is now quarantined and all messages to this UID will be delivered to dead letters.
+             Remote ActorSystem must be restarted to recover from this situation. Reason: Cluster member removed, previous status [Down]`;
+
+const sbrConf = `# Akka
+akka.cluster.downing-provider-class = "akka.cluster.sbr.SplitBrainResolverProvider"
+# Pekko
+pekko.cluster.downing-provider-class = "org.apache.pekko.cluster.sbr.SplitBrainResolverProvider"`;
+
+const fdConf = `akka.cluster.failure-detector {
+  heartbeat-interval = 1 s            # ส่งสัญญาณ "ยังอยู่" ทุกวินาที
+  threshold = 8.0                     # ค่า phi ที่เกินแล้วถือว่าติดต่อไม่ได้
+  acceptable-heartbeat-pause = 3 s    # ช่วงเงียบที่ยังยอมรับได้
+}`;
+
+const TERMS = {
+  lifecycle: {
+    term: 'Lifecycle',
+    say: 'ไลฟ์ไซเคิล',
+    meaning: 'วงจรชีวิต ลำดับสถานะที่สิ่งหนึ่งผ่านตั้งแต่เกิดจนจบ',
+  },
+  coordinated: {
+    term: 'Coordinated shutdown',
+    say: 'โคออร์ดิเนเต็ด ชัตดาวน์',
+    meaning: 'ขั้นตอนปิดระบบที่ Akka ทำให้ตามลำดับ ปิดส่วนที่ขึ้นกับคนอื่นก่อน แล้วค่อยปิด ActorSystem',
+    root: '<i>coordinate</i> แปลว่าประสานให้ทำงานเข้าจังหวะกัน',
+  },
+  gossip: {
+    term: 'Gossip protocol',
+    say: 'ก็อสซิป โพรโทคอล',
+    meaning: 'วิธีที่โหนดเล่าสถานะที่ตัวเองเห็นต่อให้โหนดอื่นเรื่อย ๆ จนทุกโหนดรู้ทั่วกัน',
+    root: '<i>gossip</i> แปลว่าการซุบซิบ ข่าวที่ส่งต่อปากต่อปากจนรู้กันทั้งหมู่บ้าน',
+  },
+  convergence: {
+    term: 'Convergence',
+    say: 'คอนเวอร์เจนซ์',
+    meaning: 'ช่วงที่ทุกโหนดเห็นสถานะของคลัสเตอร์ตรงกันแล้ว',
+    root: 'ละติน <i>convergere</i> แปลว่าเอนเข้าหากัน เส้นหลายเส้นวิ่งมาบรรจบจุดเดียว',
+  },
+  unreachable: {
+    term: 'Unreachable',
+    say: 'อันรีชเชเบิล',
+    meaning: 'ติดต่อไม่ได้ โหนดที่คนอื่นสงสัยว่าพังหรือหลุดเครือข่าย แต่ยังไม่ได้ถูกเอาออกจากรายชื่อ',
+    root: '<i>un-</i> (ไม่) กับ <i>reach</i> (เอื้อมถึง)',
+  },
+  partition: {
+    term: 'Network partition',
+    say: 'เน็ตเวิร์ก พาร์ทิชัน',
+    meaning: 'เครือข่ายขาดเป็นสองฝั่ง เครื่องทั้งสองฝั่งยังรันอยู่ แต่คุยข้ามฝั่งไม่ได้',
+  },
+  gc: {
+    term: 'GC (garbage collector)',
+    say: 'จีซี, การ์บิจ คอลเลกเตอร์',
+    meaning: 'ส่วนของ JVM ที่เก็บกวาดหน่วยความจำที่ไม่มีใครใช้แล้ว บางจังหวะต้องหยุดโปรแกรมไว้ชั่วครู่ระหว่างเก็บ',
+    root: '<i>garbage</i> แปลว่าขยะ <i>collector</i> แปลว่าคนเก็บ',
+  },
+  quarantine: {
+    term: 'Quarantine',
+    say: 'ควอรันทีน',
+    meaning: 'กักไว้ ในที่นี้คือ Akka จำ UID ของ ActorSystem ตัวนั้นไว้แล้วไม่คุยด้วยอีก ข้อความที่ส่งไปหาจะกลายเป็น dead letter',
+    root: 'อิตาลี <i>quaranta giorni</i> สี่สิบวัน ระยะที่เรือจากเมืองที่มีโรคระบาดต้องจอดรอก่อนขึ้นฝั่ง',
+  },
+  sbr: {
+    term: 'Split Brain Resolver (SBR)',
+    say: 'สปลิต เบรน รีซอลฟ์เวอร์',
+    meaning: 'โมดูลที่ตัดสินเองว่าเมื่อมีโหนดติดต่อไม่ได้ ฝั่งไหนอยู่ต่อ ฝั่งไหนต้อง Down',
+    root: '<i>split brain</i> คือสมองแยกสองซีก คลัสเตอร์ที่ขาดเป็นสองฝั่งแล้วแต่ละฝั่งคิดว่าตัวเองคือคลัสเตอร์ตัวจริง',
+  },
+  phi: {
+    term: 'φ (phi)',
+    say: 'ฟาย',
+    meaning: 'ตัวเลขระดับความสงสัยว่าโหนดหนึ่งพังไปแล้ว ยิ่งเงียบนานยิ่งสูง',
+    root: 'อักษรกรีกตัวที่ 21',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  คลัสเตอร์จากตอนที่แล้วมีสามโหนด Up ครบ ทีนี้โหนดหนึ่งจะไป ซึ่งไปได้สองแบบ บอกลาก่อนแล้วค่อยออก หรือหายไปเฉย ๆ เพราะเครื่องดับ
+  ตอนนี้ลองทั้งสองแบบกับโหนด 28551 แล้วดูว่าโหนดที่เหลือรู้ได้ยังไง และต้องทำอะไรต่อ
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่ม ผลรันทั้งหมดรันจริง ภาพวาดใหม่ ที่เหลือเล่าตามเล่ม</p>
+
+<h2>สถานะของโหนด ตั้งแต่เข้าจนถูกลบ</h2>
+<p class="ak-where">Section 8.2.3 · p.148 · Figure 8.7</p>
+<p>
+  ตอนที่แล้วเห็นสองสถานะแรกไปแล้ว คือ Joining กับ Up เล่มเรียกลำดับสถานะทั้งหมดว่า<ReadsTerm t={TERMS.lifecycle} text="วงจรชีวิต" /> (<i>lifecycle</i>) ของโหนด และวาดเป็น<a href="/reads/akka-in-action/chapter-2-3/">state machine</a>
+  สถานะเปลี่ยนได้สองทาง ทางแรกคือคำสั่งที่ส่งให้คลัสเตอร์ (ClusterCommand ส่งผ่านช่องสั่งงานที่ดูในหัวข้อ Leave) อย่าง Join, Leave และ Down ทางที่สองคือ leader ย้ายเองตามจังหวะ
+</p>
+
+<ZoomableDiagram caption="ลูกศรมีป้ายคือคำสั่ง ลูกศรเปล่าคือ leader ย้ายเอง (ปรับจากรูป 8.7)">
+  <svg viewBox="0 0 760 340" role="img" aria-label="แถวบนเรียงจากซ้าย Joining ไป Up ไป Leaving ไป Exiting ลูกศรจาก Up ไป Leaving มีป้าย Leave ลูกศรอื่นในแถวบน leader ย้ายเอง ใต้ Joining มี WeaklyUp ลูกศรจาก Joining ลงไป WeaklyUp แล้วจาก WeaklyUp ขึ้นไป Up Exiting มีลูกศรลงไป Removed ด้านล่าง ทุกสถานะในแถวบนและ WeaklyUp มีเส้นประลงมารวมกัน แล้วลูกศรป้าย Down ชี้ไปที่กล่อง Down จาก Down มีลูกศรไป Removed" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:912px">
+    <defs>
+      <marker id="ak82-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+      <marker id="ak82-arr-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-muted)" />
+      </marker>
+    </defs>
+    <rect x="20" y="60" width="110" height="44" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="75" y="88" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Joining</text>
+    <rect x="220" y="60" width="100" height="44" rx="10" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="270" y="88" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Up</text>
+    <rect x="410" y="60" width="110" height="44" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="465" y="88" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Leaving</text>
+    <rect x="600" y="60" width="120" height="44" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="660" y="88" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Exiting</text>
+    <rect x="110" y="150" width="130" height="44" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="175" y="178" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">WeaklyUp</text>
+    <rect x="300" y="250" width="120" height="44" rx="10" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="360" y="278" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Down</text>
+    <rect x="620" y="250" width="120" height="44" rx="10" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="680" y="278" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Removed</text>
+
+    <text x="75" y="40" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">Join</text>
+    <line x1="75" y1="44" x2="75" y2="58" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak82-arr)" />
+    <line x1="130" y1="82" x2="218" y2="82" style="stroke:var(--rd-muted)" stroke-width="2" marker-end="url(#ak82-arr-m)" />
+    <line x1="95" y1="104" x2="142" y2="148" style="stroke:var(--rd-muted)" stroke-width="2" marker-end="url(#ak82-arr-m)" />
+    <line x1="205" y1="150" x2="246" y2="106" style="stroke:var(--rd-muted)" stroke-width="2" marker-end="url(#ak82-arr-m)" />
+    <line x1="320" y1="82" x2="408" y2="82" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak82-arr)" />
+    <text x="364" y="72" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">Leave</text>
+    <line x1="520" y1="82" x2="598" y2="82" style="stroke:var(--rd-muted)" stroke-width="2" marker-end="url(#ak82-arr-m)" />
+    <line x1="700" y1="104" x2="700" y2="248" style="stroke:var(--rd-muted)" stroke-width="2" marker-end="url(#ak82-arr-m)" />
+
+    <line x1="40" y1="104" x2="40" y2="215" style="stroke:var(--rd-bad)" stroke-width="1.5" stroke-dasharray="4 4" />
+    <line x1="175" y1="194" x2="175" y2="215" style="stroke:var(--rd-bad)" stroke-width="1.5" stroke-dasharray="4 4" />
+    <line x1="290" y1="104" x2="290" y2="215" style="stroke:var(--rd-bad)" stroke-width="1.5" stroke-dasharray="4 4" />
+    <line x1="465" y1="104" x2="465" y2="215" style="stroke:var(--rd-bad)" stroke-width="1.5" stroke-dasharray="4 4" />
+    <line x1="630" y1="104" x2="630" y2="215" style="stroke:var(--rd-bad)" stroke-width="1.5" stroke-dasharray="4 4" />
+    <line x1="40" y1="215" x2="630" y2="215" style="stroke:var(--rd-bad)" stroke-width="1.5" stroke-dasharray="4 4" />
+    <line x1="360" y1="215" x2="360" y2="248" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak82-arr)" />
+    <text x="372" y="238" font-size="14" style="fill:var(--rd-accent-text)">Down</text>
+    <text x="40" y="240" font-size="14" style="fill:var(--rd-ink)">สั่ง Down ได้จากทุกสถานะ</text>
+    <line x1="420" y1="272" x2="618" y2="272" style="stroke:var(--rd-muted)" stroke-width="2" marker-end="url(#ak82-arr-m)" />
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ทางปกติคือแถวบน Joining ไป Up แล้วถ้าจะออกก็ Leaving (ประกาศว่ากำลังจะออก) แล้ว Exiting (พร้อมถูกลบ) จนถูกลบ (Removed)
+  WeaklyUp คือรับเข้ามาเป็นสมาชิกชั่วคราวตอนคลัสเตอร์มีปัญหา ซึ่งจะเห็นของจริงในตอนที่ 8.5 ส่วน Down คือถูกสั่งให้ลง เป็นทางลัดที่ใช้กับโหนดที่หายไป ทั้ง Leave และ Down มีให้ดูข้างล่าง
+</p>
+
+<h2>ออกแบบบอกลา: Leave</h2>
+<p class="ak-where">Section 8.2.4 · p.148-150 · Figures 8.8, 8.9</p>
+<p>
+  เล่มสั่งให้ 28551 ซึ่งเป็น leader ออกเอง โดยหาที่อยู่ของตัวเอง แล้วส่ง Leave ให้ตัวจัดการคลัสเตอร์ (<code>manager</code>) ซึ่งเป็นช่องที่ใช้สั่งคลัสเตอร์ ผมส่งคำสั่งเดียวกันจากในโปรแกรม
+  <code>Cluster(guardian).manager</code> เป็น ActorRef ที่ Akka เตรียมไว้ให้ จึงส่งคำสั่งด้วย <code>!</code> เหมือนส่งข้อความหาแอคเตอร์ทั่วไป (คนละตัวกับ manager ที่เราเขียนเองในบทที่ 3)
+</p>
+<CodeBlock lang="scala" title="ใน REPL ของโหนด 1 (p.148-149)" code={leaveCode} />
+<CodeBlock lang="text" title="ลองรันจริง log ของ 28551 (Akka 2.6.20 ตัดชื่อ logger ออก)" code={leaveOutN1} />
+<p>
+  28551 ประกาศตัวเองเป็น Leaving แล้วในฐานะ leader ก็ย้ายตัวเองเป็น Exiting ต่อ ผ่านไปราวหนึ่งวินาที
+  บรรทัด starting coordinated shutdown คือ Akka เริ่ม<ReadsTerm t={TERMS.coordinated} text="ปิดระบบตามลำดับ" /> (<i>coordinated shutdown</i>)
+</p>
+<p>
+  เล่มเขียนว่าโหนดหยุดเป็นสมาชิกขณะที่ ActorSystem ยังรันต่อ ในการรันของผม ActorSystem ปิดตัวไปด้วย และ JVM จบเพราะไม่มีอะไรรันค้าง
+  ใน REPL ของเล่ม หน้าจอ console ยังอยู่ เพราะตัว REPL ทำให้ JVM ไม่จบ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง log ของ 28552 ต่อจากนั้น" code={leaveOutN2} />
+<p>
+  28552 ยืนยันว่าเห็น 28551 อยู่ในสถานะ Exiting ราว 0.8 วินาทีต่อมาก็กลายเป็น leader คนใหม่ แล้วลบ 28551 ออก (Exiting ไป Removed) ตรงตามที่เล่มเล่า
+  คลัสเตอร์เหลือสอง seed และยังทำงานได้ปกติ
+</p>
+<p>
+  ผมลองต่ออีกขั้นที่เล่มไม่ได้ทำ คือรัน 28551 ขึ้นมาใหม่ (ครั้งที่ 2) มันเป็น seed ตัวแรกในรายการ แต่ไม่ได้ตั้งคลัสเตอร์ใหม่ log บอก <code>Welcome from [akka://words@127.0.0.1:28552]</code>
+  เพราะตอนเริ่ม มันถาม seed ตัวอื่นก่อน (ช่วงห้าวินาทีของตอนที่แล้ว) และ 28552 ตอบ มันจึงเข้าคลัสเตอร์เดิมแบบโหนดธรรมดา
+</p>
+
+<h3>โหนดอื่นรู้ได้ยังไง: gossip</h3>
+<p>
+  28553 ไม่ได้คุยกับ 28551 ตอนออกเลย แต่รู้ว่า 28551 Leaving, Exiting แล้วถูกลบ เพราะ Akka ใช้<ReadsTerm t={TERMS.gossip} text="gossip protocol" />
+  ทุกโหนดเล่าสถานะของตัวเองและสถานะที่เคยได้ยินมาให้โหนดอื่นฟังเรื่อย ๆ ไม่นานทุกโหนดก็เห็นตรงกัน ช่วงที่เห็นตรงกันนี้เรียกว่า<ReadsTerm t={TERMS.convergence} text="convergence" />
+  เล่มบอกด้วยว่า SBR (ท้ายหัวข้อ Down) สร้างมาเพื่อช่วยให้เกิด convergence ได้ในกรณีที่มีโหนดติดต่อไม่ได้
+</p>
+<p>
+  leader ไม่ได้มาจากการเลือกตั้ง ทุกโหนดคำนวณเองได้จากรายชื่อที่เห็นตรงกันหลัง convergence เล่มบอกว่า leader คือโหนดแรกตามลำดับที่อยู่ (เรียงด้วยที่อยู่เต็ม เช่น <code>akka://words@127.0.0.1:28551</code>) ที่อยู่ในสถานะ Up หรือ Leaving
+  ตรงกับผลรัน พอ 28551 ออก ตัวถัดไปตามลำดับคือ 28552 ซึ่งก็กลายเป็น leader
+</p>
+
+<h2>หายไปเฉย ๆ: unreachable</h2>
+<p class="ak-where">Section 8.2.5 · p.150-151</p>
+<p>
+  โหนดหนึ่ง<ReadsTerm t={TERMS.unreachable} text="ติดต่อไม่ได้" /> (<i>unreachable</i>) ได้หลายสาเหตุ เช่น<ReadsTerm t={TERMS.partition} text="เครือข่ายขาด" /> (<i>network partition</i>)
+  JVM หยุดนานเพราะ<ReadsTerm t={TERMS.gc} text="GC" /> หรือเครื่องดับไปโดยไม่ได้ปิดดี ๆ เล่มจำลองแบบสุดท้ายด้วยการฆ่า process ทิ้ง (บน Windows คือ <code>taskkill /F /PID</code>)
+</p>
+<p>
+  ผมฆ่า 28551 ตัวที่เริ่มใหม่ครั้งที่ 2 ในหัวข้อ Leave ตอน 10:29:40 ด้วย <code>taskkill /F /T</code> (<code>/F</code> บังคับปิด <code>/T</code> ปิด process ลูกด้วย) ซึ่งปิดทันทีโดยไม่มีขั้นตอนปิดระบบ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง log ของ 28552 (Akka 2.6.20)" code={killOut} />
+<p>
+  6.6 วินาทีหลังฆ่า 28552 จึงประกาศว่า 28551 ติดต่อไม่ได้ (รอบอื่นได้ 4.5 วินาที ฝั่ง Pekko 7.3 วินาที) อีกเกือบวินาทีก็ขึ้นเป็น leader แทน
+  ช่วงเวลานี้มาจากตัวตรวจจับความล้มเหลว (<i>failure detector</i>) ซึ่งมีหัวข้อของมันท้ายตอน
+</p>
+<p>
+  สังเกตในบรรทัด WARN ว่า 28551 ยังเป็น <code>Up</code> ในรายชื่อ คลัสเตอร์แค่ติดป้ายว่าติดต่อไม่ได้ ไม่ได้เอาออก ผมรอดู 11 วินาทีก่อนสั่งขั้นต่อไป ไม่มีอะไรเปลี่ยนเอง
+  เพราะตอนเริ่มระบบ log บอกไว้แล้วว่าไม่มี downing provider (ตัวที่ตัดสินใจ Down โหนดที่หายไปให้อัตโนมัติ) ต้องจัดการโหนดที่หายเอง
+</p>
+<p>
+  เล่มบอกผลที่ตามมาว่า ระหว่างที่ยังมีโหนดติดต่อไม่ได้ leader ทำหน้าที่ไม่ได้ ย้ายใครเป็น Up หรือ Leaving ไม่ได้ สถานะเดียวที่ให้ได้คือ WeaklyUp
+  leader ยังมีอยู่ (log ข้างบนบอกว่า 28552 ขึ้นเป็น leader คนใหม่) แต่ติดงานย้ายสถานะไว้จนกว่าโหนดที่หายจะถูกจัดการ
+</p>
+<p>
+  เล่มบอกด้วยว่าโหนดในสถานการณ์นี้ต้องปิดทิ้ง กลับเข้าคลัสเตอร์เดิมไม่ได้ เพื่อความปลอดภัย ต้องเริ่มใหม่เท่านั้น
+  ข้อนี้ผมขยายเพิ่ม: ถ้าโหนดที่ติดป้ายแค่ช้า (เช่นติด GC) แล้วกลับมาตอบ มันถูกนับว่าติดต่อได้อีกครั้ง (เหตุการณ์ REACHABLE ในตอนที่ 8.3) สิ่งที่กลับไม่ได้จริงคือโหนดที่ถูก Down และลบไปแล้ว ซึ่งหัวข้อถัดไปลองให้เห็น
+</p>
+
+<h2>สั่งให้ลง: Down</h2>
+<p class="ak-where">Section 8.2.6 · p.151-152 · Listing 8.3</p>
+<p>
+  โหนดที่ยังอยู่โหนดไหนก็สั่ง Down ได้ เล่มสร้างที่อยู่ของ 28551 เอง เพราะถามจากโหนดที่ตายไปแล้วไม่ได้ แล้วส่ง Down ให้ manager ผมส่งจาก 28552
+</p>
+<CodeBlock lang="scala" title="Listing 8.3 (p.152)" code={downCode} />
+<CodeBlock lang="text" title="ลองรันจริง log ของ 28552 (Akka 2.6.20)" code={downOut} />
+<p>
+  28551 ถูกติดป้าย Down แล้วไม่ถึงวินาที leader ก็ลบออก บรรทัด WARN สุดท้ายคือ<ReadsTerm t={TERMS.quarantine} text="การกักตัว" /> (<i>quarantine</i>)
+  UID ในบรรทัดนั้นคือเลขประจำตัวของ ActorSystem ตัวที่ตายไป (สุ่มใหม่ทุกครั้งที่ ActorSystem เริ่ม) ข้อความที่ส่งหา UID นี้กลายเป็น <a href="/reads/akka-in-action/chapter-2-2/">dead letter</a> และต้องเริ่ม ActorSystem ใหม่ถึงจะกลับมาได้
+</p>
+<p>
+  ผมเลยลองเริ่ม 28551 ใหม่ด้วยพอร์ตเดิม มันเข้าคลัสเตอร์ได้ปกติ (<code>Welcome from [akka://words@127.0.0.1:28553]</code>) เพราะ process ใหม่ได้ UID ใหม่
+  คำว่ากลับไม่ได้จึงหมายถึงตัวเดิมตัวนั้น ตัวที่เริ่มใหม่กลับได้
+</p>
+<p>
+  ในแอปจริงไม่มีใครนั่งพิมพ์ Down เล่มบอกว่าตั้งให้ปิดโหนดที่ติดต่อไม่ได้อัตโนมัติตามเวลาได้ แต่ไม่แนะนำ ให้ใช้<ReadsTerm t={TERMS.sbr} text="Split Brain Resolver" /> ที่ตัดสินให้ตามกติกาที่ตั้ง (บทที่ 13)
+  ทำไมต้องมีกติกา ลองนึกว่าเครือข่ายขาดเป็นสองฝั่ง แต่ละฝั่งเห็นอีกฝั่งติดต่อไม่ได้ ถ้าต่างฝั่งต่าง Down อีกฝั่งพร้อมกัน จะได้สองคลัสเตอร์ที่ต่างคิดว่าตัวเองคือตัวจริง SBR ตัดสินว่าฝั่งไหนอยู่ต่อ
+</p>
+<p>
+  เปิด SBR ด้วยบรรทัดเดียว ผมเปิดไฟล์ JAR ของทั้งสองตัวแล้วเจอคลาสนี้ ส่วนการใช้งานจริงยังไม่ได้รันในบทนี้
+</p>
+<CodeBlock lang="hcl" title="เปิด SBR (p.152 ฝั่ง Pekko ชื่อคลาสจากไฟล์ JAR ของ pekko-cluster 1.7.1)" code={sbrConf} />
+
+<h2>รู้ได้ยังไงว่าพัง: failure detector</h2>
+<p class="ak-where">Sidebar "Failure detector" · p.152-153</p>
+<p>
+  ทุกโหนดส่ง heartbeat (ข้อความสั้น ๆ บอกว่ายังอยู่ เหมือนชีพจร) หากันเป็นระยะ แล้วถ้าโหนดหนึ่งเงียบไปสองวินาที มันพังแล้วหรือแค่ช้า?
+  ตัวตรวจจับความล้มเหลวของคลัสเตอร์ไม่ตอบว่าใช่หรือไม่ใช่ทันที มันคำนวณตัวเลข<ReadsTerm t={TERMS.phi} text="φ" /> ที่บอกระดับความสงสัย
+  ยิ่งเงียบนานกว่าที่เคยเป็น φ ยิ่งสูง ถ้าโหนดพังจริง φ จะโตขึ้นเรื่อย ๆ ไม่มีที่สิ้นสุด แล้วพอเกินเกณฑ์ที่ตั้งไว้ก็ถือว่าติดต่อไม่ได้
+</p>
+<p>
+  วิธีนี้เรียกว่า φ accrual failure detector (<i>accrual</i> แปลว่าสะสมเพิ่มขึ้นเรื่อย ๆ) มาจากงานวิจัยของ Naohiro Hayashibara (อ่านว่า "นาโอฮิโระ ฮายาชิบาระ") กับผู้ร่วมวิจัยอีกสามคน ที่เล่มอ้างไว้
+  ข้อดีที่เล่มชี้คือปรับได้ และแยกสิ่งที่แอปต้องการออกจากงานเฝ้าดูเครือข่าย พูดง่าย ๆ ในแบบของผมคือ แอปเลือกเกณฑ์เองได้ว่ายอมสงสัยผิดบ่อยเพื่อจับได้เร็ว หรือยอมช้าเพื่อสงสัยผิดน้อย
+</p>
+<p>
+  ค่าที่ปรับได้อยู่ใต้ <code>akka.cluster.failure-detector</code> ค่าเริ่มต้นใน reference.conf ของ akka-cluster 2.6.20 เป็นแบบนี้ (pekko-cluster 1.7.1 ค่าเท่ากัน ใต้ pekko.*)
+</p>
+<CodeBlock lang="hcl" title="ค่าเริ่มต้นบางตัว (คัดจาก reference.conf คำอธิบายเป็นของผม)" code={fdConf} />
+<p>
+  เลยเข้าใจได้ว่าทำไมผลรันได้ 4.5, 6.6 และ 7.3 วินาที: เวลาขึ้นกับว่าสัญญาณก่อนหน้ามาถี่แค่ไหนและเกณฑ์เท่าไร
+  ที่เกินสามวินาทีทุกรอบ ผมเข้าใจจากคำอธิบายใน reference.conf ว่า acceptable-heartbeat-pause คือช่วงเงียบที่นับว่ายังปกติ φ จึงเริ่มพุ่งหลังเลยช่วงนั้นไป แล้วยังต้องโตจนเกิน 8.0 อีก
+</p>
+<p>
+  เล่มเตือนว่าโหนดถูกตัดสินว่าติดต่อไม่ได้บ่อยตอน JVM ติด GC นาน เพราะระหว่างนั้นทำอย่างอื่นไม่ได้เลย รวมถึงส่ง heartbeat
+</p>
+<p>
+  ทั้งหมดนี้ดูจาก log และสั่งด้วยมือ ตอนถัดไปมีทางที่สะดวกกว่า คือดูและสั่งคลัสเตอร์ผ่าน HTTP
+</p>
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>ผมไม่ได้พิมพ์ใน REPL โปรแกรมของผมสร้าง ActorSystem แบบเดียวกันแล้วรันสองบรรทัดของเล่ม (Leave และ Down) เป๊ะ เมื่อเจอคำสั่งในไฟล์ ความต่างที่เห็นคือหลัง Leave แล้ว JVM จบ ส่วน REPL ยังอยู่</li>
+    <li>p.151 เขียนชื่อคลาสว่า <code>akka.cluster.type.Down</code> ชื่อที่ถูกคือ <code>akka.cluster.typed.Down</code> ตามที่ Listing 8.3 import</li>
+    <li>ลำดับใน p.151 วางบรรทัด is the new leader ต่อจาก UNREACHABLE ทันที ของจริงตามมาราว 0.9 วินาที</li>
+    <li>log ในเล่มมีบรรทัด Leader can perform its duties again ระหว่าง Down กับลบ บรรทัดนี้ไม่โผล่เลยทั้งบน Akka 2.6.20 และ Pekko 1.7.1 ที่ผมรัน บรรทัดตรงข้าม (Leader can currently not perform its duties) โผล่ในตอนที่ 8.5</li>
+    <li>เล่มเริ่มโหนดใหม่ด้วย <code>sbt -DPORT=2552 chapter08a/run</code> ที่รันคลาส Main ซึ่งมีโค้ดเดียวกับที่วางใน REPL ผมใช้โปรแกรมของผมแทน</li>
+    <li>ไม่ได้รัน SBR ไม่ได้ลองปรับค่า failure detector และไม่ได้ลองตั้งให้ปิดโหนดอัตโนมัติตามเวลา</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'หลังส่ง Leave ให้ 28551 ซึ่งเป็น leader ใครเป็นคนย้าย 28551 จาก Exiting ไป Removed',
+      choices: ['28551 ย้ายตัวเองก่อนปิด', '28552 ในฐานะ leader คนใหม่', 'seed ทุกตัวช่วยกันโหวต'],
+      answer: 1,
+      why: 'log ของ 28552 บอก is the new leader แล้วตามด้วย Leader is removing confirmed Exiting node ส่วน leader มาจากลำดับที่อยู่ ไม่มีการโหวต',
+    },
+    {
+      q: 'ฆ่า 28551 ทิ้งแล้วรอ 11 วินาที โดยไม่ได้ตั้ง downing provider รายชื่อสมาชิกเป็นยังไง',
+      choices: ['ยังเป็น Up แต่ติดป้ายว่าติดต่อไม่ได้', 'ถูกลบออกทันทีที่ติดต่อไม่ได้', '28551 กลายเป็น Down เองหลัง 10 วินาที'],
+      answer: 0,
+      why: 'log บอก Marking node as UNREACHABLE [Member(..., Up)] แล้วไม่มีอะไรเปลี่ยนจนกว่าจะมีคนสั่ง Down เพราะไม่มี downing provider',
+    },
+    {
+      q: 'เวลาตั้งแต่ฆ่าโหนดจนถูกติดป้าย unreachable ได้ 4.5, 6.6 และ 7.3 วินาทีในสามรอบ เพราะอะไร',
+      choices: ['เพราะ taskkill ใช้เวลาปิด process ไม่เท่ากันในแต่ละรอบ', 'เพราะ Pekko ตั้งเวลารอไว้นานกว่า Akka ทุกครั้ง', 'ระดับความสงสัยขึ้นกับจังหวะสัญญาณ ไม่ใช่เวลาตายตัว'],
+      answer: 2,
+      why: 'φ accrual failure detector คำนวณความสงสัยจากประวัติสัญญาณแล้วเทียบกับเกณฑ์ (ค่าเริ่มต้น 8.0) เวลาที่ได้จึงต่างกันแต่ละรอบ',
+    },
+    {
+      q: 'หลังสั่ง Down แล้ว log บอกว่า UID ถูก quarantine ถ้ารัน 28551 ใหม่ด้วยพอร์ตเดิม จะเกิดอะไรในการรันจริง',
+      choices: ['เข้าคลัสเตอร์ไม่ได้อีกเลย เพราะที่อยู่นี้ถูกกักตัว', 'เข้าได้ เพราะ process ใหม่ได้ UID ใหม่', 'เข้าได้ แต่เป็นได้แค่ WeaklyUp'],
+      answer: 1,
+      why: 'สิ่งที่ถูกกักคือ UID ของ ActorSystem ตัวเก่า ตัวที่เริ่มใหม่ได้ UID ใหม่ log บอก Welcome from [...28553]',
+    },
+    {
+      q: 'เล่มแนะนำให้แอปจริงจัดการโหนดที่ติดต่อไม่ได้ยังไง',
+      choices: ['เปิด Split Brain Resolver', 'ให้ผู้ดูแลพิมพ์ Down ใน REPL', 'ตั้งให้ปิดโหนดอัตโนมัติเมื่อครบเวลาที่กำหนด'],
+      answer: 0,
+      why: 'เล่มบอกว่าการปิดตามเวลาทำได้แต่ไม่แนะนำ ให้ใช้ SBR ที่ตัดสินตามกติกาที่ตั้ง รายละเอียดอยู่บทที่ 13',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

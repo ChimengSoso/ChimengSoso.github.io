@@ -678,6 +678,36 @@ splitChapter(akkaInAction, 7, [
 written(akkaInAction, 'chapter-7-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
 written(akkaInAction, 'chapter-7-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
 
+// บทที่ 8 (p.138-170) แตกห้าตอน: เปิดบท-8.2.3 ตั้งคลัสเตอร์, รูป 8.7-8.2.6 วงจรชีวิตของโหนด, 8.3-8.3.1 HTTP กับ subscriptions, 8.4 แอปนับคำ, 8.5-Summary โหนดตาย serialization เทสต์
+// รันจริงหลาย JVM บนเครื่องเดียวทั้ง Akka 2.6.20 และ Pekko 1.7.1 (พอร์ต 28xxx) ดู ch08-run.md
+splitChapter(akkaInAction, 8, [
+  [
+    'รวมหลาย JVM เป็นคลัสเตอร์: seed node',
+    'คลัสเตอร์คือ ActorSystem ชื่อเดียวกันหลายตัว seed ตัวแรกตั้งคลัสเตอร์ยังไง ค่าตั้งสามส่วนที่ทำให้เป็นโหนด และโหนดใหม่ขอเข้าแล้วกลายเป็น Up',
+  ],
+  [
+    'ออก หาย และถูกสั่งลง: วงจรชีวิตของโหนด',
+    'Leave แบบบอกลา โหนดที่ถูกฆ่ากลายเป็น unreachable สั่ง Down แล้วถูกกักตัว gossip กับการเลือก leader และ failure detector ที่ใช้ระดับความสงสัย',
+  ],
+  [
+    'ดูและสั่งคลัสเตอร์ผ่าน HTTP และรับข่าวสมาชิก',
+    'Akka Management Cluster HTTP ถามสถานะเป็น JSON สั่ง leave และ down เมื่อเปิดให้เขียน แล้วให้แอคเตอร์สมัครรับเหตุการณ์ของคลัสเตอร์',
+  ],
+  [
+    'นับคำบนคลัสเตอร์: master, worker และ role',
+    'master บน director แจกข้อความให้ worker บน aggregator ผ่าน group router รอ aggregator ครบด้วย min-nr-of-members แล้วงานที่ไม่ได้คำตอบกลับเข้า lag',
+  ],
+  [
+    'ฆ่าโหนดทิ้งแล้วงานไม่หาย, serialization และเทสต์',
+    'ฆ่า aggregator ทั้งหมดแล้วดู lag โตและหาย โหนดใหม่เข้ามาแบบ WeaklyUp ข้อความข้าม JVM ต้องแปลงเป็นไบต์ และเทสต์ logic โดยไม่ต้องมีคลัสเตอร์',
+  ],
+]);
+written(akkaInAction, 'chapter-8-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(akkaInAction, 'chapter-8-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-8-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-8-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-8-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+
 const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
 written(quietEngine, 'chapter-1/', {
   dateISO: '2026-11-28',
