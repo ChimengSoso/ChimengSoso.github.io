@@ -526,6 +526,44 @@ written(grokkingBitcoin, 'chapter-9-3/', { draft: true, dateISO: '2026-12-03', r
 written(grokkingBitcoin, 'chapter-9-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 written(grokkingBitcoin, 'chapter-9-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
 
+splitChapter(grokkingBitcoin, 10, [
+  [
+    'transaction malleability: มรดกที่พังเพราะ txid เปลี่ยน',
+    'Qi ดัด Tx2 ระหว่างทางจน txid เปลี่ยน มรดกใน Tx3 จึงใช้ไม่ได้ตลอดไป ดัดได้สามแบบ BIP66 ปิดได้แบบเดียว ส่วน relay policy ทำได้แค่ทำให้ยากขึ้น',
+  ],
+  [
+    'ตรวจลายเซ็นช้าแบบกำลังสอง และเปลืองข้อมูล',
+    'ทำไม input เพิ่มสองเท่าแล้วเวลาตรวจลายเซ็นเพิ่มสี่เท่า จน 1,024 input ใช้เวลาเกินสี่นาที และทำไม lightweight wallet ต้องโหลดลายเซ็นที่ตัวเองตรวจไม่ได้',
+  ],
+  [
+    'อัปเกรด Script ด้วย OP_NOP และ soft fork',
+    'OP_CHECKLOCKTIMEVERIFY ถูกเพิ่มเข้ามาโดยยืมไบต์ของ OP_NOP2 node เก่ากับ node ใหม่ยังเห็นตรงกันได้ยังไง OP_DROP มีไว้ทำไม และทำไมวิธีนี้ไปได้อีกไม่ไกล',
+  ],
+  [
+    'segwit: ย้ายลายเซ็นออกจากธุรกรรม',
+    'witness คืออะไร แอดเดรส bc1q ถอดเป็น version กับ witness program ยังไง จ่ายค่าเครื่องทำป๊อปคอร์นด้วย p2wpkh และ node ใหม่กับ node เก่าตรวจธุรกรรมนี้ต่างกันยังไง',
+  ],
+  [
+    'witness commitment และ p2wsh',
+    'บล็อกผูกตัวเองกับ witness ทุกอันผ่าน output OP_RETURN ใน coinbase แล้วกองการกุศลของ John, Ellen และ Faiza รับและจ่ายเงินแบบ pay-to-witness-script-hash',
+  ],
+  [
+    'hash แบบใหม่ ประหยัดข้อมูล อัปเกรดง่าย และใช้กับวอลเล็ตเก่า',
+    'intermediate hash ทำให้เวลาตรวจโตแบบเส้นตรง ลายเซ็นผูกกับจำนวนเงินจนหลอกวอลเล็ตออฟไลน์ไม่ได้ version byte เปิดทางอัปเกรด และ Nina จ่ายเข้าวอลเล็ต segwit ผ่านแอดเดรส p2sh',
+  ],
+  [
+    'ขีดจำกัดของบล็อก block weight และทวนทั้งบท',
+    'ทำไมบล็อกจำกัดที่ 1,000,000 ไบต์และ 20,000 signature operation segwit ขยายทั้งสองอย่างโดยไม่ต้อง hard fork ด้วยการนับ witness แบบลดราคา แล้วทวนทั้งบท',
+  ],
+]);
+written(grokkingBitcoin, 'chapter-10-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-10-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-10-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-10-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-10-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-10-6/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-10-7/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+
 
 const bootstrappingMicroservices = chapterEpisodes('bootstrapping-microservices', BOOTSTRAPPING_MICROSERVICES_CHAPTERS);
 // บทที่ 1 ยาวราว 17 นาที จึงแตกเป็นสองตอนที่หัวข้อ 1.9 (ไฟล์ chapter-1-1.astro, chapter-1-2.astro)
