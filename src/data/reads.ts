@@ -397,6 +397,45 @@ written(grokkingBitcoin, 'chapter-5-2/', { draft: true, dateISO: '2026-12-03', r
 written(grokkingBitcoin, 'chapter-5-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
 written(grokkingBitcoin, 'chapter-5-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
 written(grokkingBitcoin, 'chapter-5-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+// บทที่ 6 (Section 6.1-6.9) แตกเจ็ดตอน: 6.1-6.2 บล็อกกับหัวบล็อก, 6.2.1 Lisa สร้างบล็อก, 6.2.2-6.2.3 ลบแล้วโดนจับ, 6.3-6.3.1 วอลเล็ตแบบเบากับ bloom filter, ช่วงยากของ 6.3.1 กับ 6.4, 6.5 merkle tree, 6.6-6.9 ความปลอดภัยและสรุป
+splitChapter(grokkingBitcoin, 6, [
+  [
+    'บล็อกเชน: Lisa ลบธุรกรรมแล้วไม่มีใครพิสูจน์ได้',
+    'Lisa กินคุกกี้แล้วลบธุรกรรมจนกลายเป็นคำต่อคำ ทางแก้คือบล็อกที่ต่อกันเป็นสาย ความสูงกับ chain tip และหัวบล็อกสี่ช่อง: prev ID, merkle root, เวลา และลายเซ็นของ Lisa',
+  ],
+  [
+    'Lisa สร้างบล็อก: template เซ็น แล้ววางในโฟลเดอร์กลาง',
+    'ประกอบ block template รางวัลบล็อกละ 50 CT ลายเซ็นรับรองอะไรบ้าง จุดอ่อนสองข้อของการเซ็นด้วยกุญแจ และกติกาข้อเดียวเรื่องลำดับธุรกรรมในบล็อก',
+  ],
+  [
+    'ลบธุรกรรมในบล็อกแล้วโดนจับ และทำไมต้องเป็นสายบล็อก',
+    'ร้านตรวจบล็อกห้าข้อ Lisa ทำบล็อก 21 ฉบับใหม่แล้วลายเซ็นสองอันมัดตัวเธอ แก้บล็อกหนึ่งต้องเซ็นใหม่ทุกบล็อกหลังจากนั้น และทำไมไม่เซ็นทุกธุรกรรมเป็นก้อนเดียว',
+  ],
+  [
+    'วอลเล็ตแบบเบากับ bloom filter',
+    'full node กับวอลเล็ตบนมือถือที่ไม่อยากโหลดทุกบล็อก John ขอธุรกรรมของตัวเองโดยไม่บอกแอดเดรส สร้างตัวกรอง 8 บิต และ false positive ที่ตั้งใจให้เกิด',
+  ],
+  [
+    'bloom filter ลงลึก: ทดสอบอะไร ใหญ่แค่ไหน และปัญหาของมัน',
+    'ทำไมธุรกรรมที่จ่ายออกก็ต้องส่งมา ของสี่กลุ่มที่ถูกทดสอบ คิดเลขว่าตัวกรองควรยาวเท่าไร ความเป็นส่วนตัวที่รั่ว การโจมตีแบบ DoS และ BIP157/158',
+  ],
+  [
+    'merkle tree: พิสูจน์ว่าธุรกรรมอยู่ในบล็อก',
+    'Lisa สร้าง merkle root ด้วยการ hash ทีละคู่ full node ส่ง hash แค่สามค่าเพื่อพิสูจน์ Tx2 partial merkle tree ที่ใช้ flag กับลำดับ depth first และทำไม proof แทบไม่โตเมื่อบล็อกใหญ่ขึ้น',
+  ],
+  [
+    'วอลเล็ตแบบเบาแลกกับอะไร และสรุปบทบล็อกเชน',
+    'สิ่งที่วอลเล็ตแบบเบาตรวจเองไม่ได้ ร้านกับ Lisa ร่วมกันหลอก John ต่อ full node หลายตัวหรือรันเอง Lisa ยังเซ็นเซอร์ได้ และ release 6.0',
+  ],
+]);
+written(grokkingBitcoin, 'chapter-6-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-6-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-6-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-6-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-6-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-6-6/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-6-7/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+
 
 const bootstrappingMicroservices = chapterEpisodes('bootstrapping-microservices', BOOTSTRAPPING_MICROSERVICES_CHAPTERS);
 // บทที่ 1 ยาวราว 17 นาที จึงแตกเป็นสองตอนที่หัวข้อ 1.9 (ไฟล์ chapter-1-1.astro, chapter-1-2.astro)
