@@ -1,0 +1,399 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 9.1 ของ Akka in Action (2nd ed.) · บทที่ 9 ตั้งแต่เปิดบทถึงหัวข้อ 9.1.3 หน้า 171-178 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 (Scala 2.13.16) และ Pekko 1.7.1 (Scala 2.13.18), Java 22, Windows 11
+//   คลัสเตอร์โหนดเดียวในเทสต์ พอร์ต 19552 (เล่มใช้ 2552) บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch09-run.md
+// เลข shard ในภาพคำนวณจากสูตรของ Akka 2.6.20 (ShardRegion.HashCodeMessageExtractor: abs(id.hashCode) % จำนวน shard)
+//   ด้วยจำนวน shard 20 แบบในการรันของตอนถัดไป e1 กับ e21 ได้ shard 0, e13 กับ e31 ได้ shard 11 ตรงกับคู่ที่ย้ายพร้อมกันใน log
+
+const depLine = `val AkkaVersion = "2.6.20"
+libraryDependencies += "com.typesafe.akka" %% "akka-cluster-sharding-typed" % AkkaVersion`;
+
+const containerCode = `object Container {
+  // key บอกชนิดของ entity ต้องไม่ซ้ำกันในคลัสเตอร์
+  val typeKey = EntityTypeKey[Container.Command]("container-type-key")
+
+  final case class Cargo(id: String, kind: String, size: Int)
+
+  sealed trait Command
+  final case class AddCargo(cargo: Cargo) extends Command with CborSerializable
+  final case class GetCargos(replyTo: ActorRef[List[Cargo]]) extends Command with CborSerializable
+
+  // containerId คือ id ของ entity ตัวนี้
+  def apply(containerId: String): Behavior[Command] = ready(List())
+
+  def ready(cargos: List[Cargo]): Behavior[Command] =
+    Behaviors.receiveMessage[Command] {
+      case AddCargo(cargo) =>
+        ready(cargo +: cargos)
+      case GetCargos(replyTo) =>
+        replyTo ! cargos
+        Behaviors.same
+    }
+}`;
+
+const specCode = `import akka.cluster.sharding.typed.scaladsl.{ ClusterSharding, Entity, EntityRef }
+import akka.cluster.sharding.typed.ShardingEnvelope
+
+val sharding = ClusterSharding(system)
+val entityDefinition =
+  Entity(Container.typeKey)(createBehavior = entityContext =>
+    Container(entityContext.entityId))
+val shardRegion: ActorRef[ShardingEnvelope[Container.Command]] =
+  sharding.init(entityDefinition)            // ได้ shard region ของชนิดนี้บนโหนดนี้
+
+val containerId = "id-1"
+val cargo = Container.Cargo("id-c", "sack", 3)
+// ทางที่ 1: ห่อใส่ซองพร้อม id แล้วส่งให้ shard region
+shardRegion ! ShardingEnvelope(containerId, Container.AddCargo(cargo))
+
+// ทางที่ 2: ขอ EntityRef ด้วย id แล้วส่งตรง ๆ
+val probe = createTestProbe[List[Container.Cargo]]()
+val container: EntityRef[Container.Command] =
+  sharding.entityRefFor(Container.typeKey, containerId)
+container ! Container.GetCargos(probe.ref)
+probe.expectMessage(List(cargo))`;
+
+const runOut = `REGION ref: Actor[akka://ContainerSpec/system/sharding/container-type-key#-1272900308]
+ENTITYREF: EntityRef(EntityTypeKey[example.persistence.Container$Command](container-type-key), id-1)
+INFO  e.p.Container$ - container id-1 started on akka://ContainerSpec@127.0.0.1:19552
+[info] - should be able to add a cargo
+INFO  e.p.Container$ - container id-2 started on akka://ContainerSpec@127.0.0.1:19552
+[info] - should keep two ids separate and give each its own entity
+INFO  e.p.Container$ - container brand-new started on akka://ContainerSpec@127.0.0.1:19552
+[info] - should reach the entity with a message sent to a never-seen id (created on first message)`;
+
+const configCode = `akka {
+  actor {
+    provider = cluster
+    serialization-bindings {
+      "example.persistence.CborSerializable" = jackson-cbor
+    }
+  }
+  remote {
+    artery {
+      canonical.hostname = 127.0.0.1
+      canonical.port = 2552                  # ผมใช้ 19552
+    }
+  }
+  cluster {
+    seed-nodes = ["akka://ContainerSpec@127.0.0.1:2552"]
+  }
+}`;
+
+const pekkoDiff = `-"com.typesafe.akka" %% "akka-cluster-sharding-typed" % "2.6.20"
++"org.apache.pekko" %% "pekko-cluster-sharding-typed" % "1.7.1"
+-import akka.cluster.sharding.typed.scaladsl.{ ClusterSharding, Entity, EntityRef }
++import org.apache.pekko.cluster.sharding.typed.scaladsl.{ ClusterSharding, Entity, EntityRef }
+-    seed-nodes = ["akka://ContainerSpec@127.0.0.1:2552"]
++    seed-nodes = ["pekko://ContainerSpec@127.0.0.1:2552"]
+-REGION ref: Actor[akka://ContainerSpec/system/sharding/container-type-key#-1272900308]
++REGION ref: Actor[pekko://ContainerSpec/system/sharding/container-type-key#1653840960]`;
+
+const TERMS = {
+  stateful: {
+    term: 'Stateful',
+    say: 'สเตตฟูล',
+    meaning: 'เก็บสถานะไว้กับตัว เช่นแอคเตอร์ที่จำรายการของในตู้ไว้ในหน่วยความจำ ตรงข้ามกับ stateless ที่ไม่จำอะไรไว้ระหว่างข้อความ เช่นแอคเตอร์ที่รับตัวเลขแล้วตอบผลบวกกลับเลย',
+    root: '<i>state</i> แปลว่าสถานะ <i>-ful</i> แปลว่าเต็มไปด้วย',
+  },
+  entity: {
+    term: 'Entity',
+    say: 'เอนทิตี',
+    meaning: 'แอคเตอร์ที่ sharding ดูแล เรียกหาด้วยชนิดกับ id แทน ActorRef และมีได้ไม่เกินหนึ่งตัวต่อ id ทั้งคลัสเตอร์',
+    root: 'ละติน <i>entitas</i> แปลว่าสิ่งที่มีอยู่จริงหนึ่งสิ่ง',
+  },
+  shard: {
+    term: 'Shard',
+    say: 'ชาร์ด',
+    meaning: 'กล่องที่จับ entity หลายตัวไว้ด้วยกัน เป็นหน่วยที่ถูกวางไว้บนโหนดและถูกย้ายทั้งก้อน',
+    root: 'ชิ้นแตกของแก้วหรือเครื่องปั้นดินเผา (คำเดียวกับ sharding)',
+  },
+  region: {
+    term: 'Shard region',
+    say: 'ชาร์ด รีเจียน',
+    meaning: 'แอคเตอร์บนแต่ละโหนด หนึ่งตัวต่อหนึ่งชนิดของ entity ถือ shard ที่อยู่บนโหนดนั้น และส่งข้อความต่อให้ entity ไม่ว่าอยู่โหนดไหน',
+    root: '<i>region</i> แปลว่าเขต',
+  },
+  coordinator: {
+    term: 'Shard coordinator',
+    say: 'ชาร์ด โคออร์ดิเนเตอร์',
+    meaning: 'แอคเตอร์ตัวเดียวทั้งคลัสเตอร์ที่ตัดสินว่า shard ไหนอยู่ region ไหน และย้าย shard เมื่อโหนดเข้าหรือออก',
+    root: '<i>coordinate</i> แปลว่าประสานให้เข้ากัน',
+  },
+  envelope: {
+    term: 'Envelope',
+    say: 'เอนเวโลป',
+    meaning: 'ซองที่ห่อข้อความไว้พร้อมข้อมูลกำกับ ในที่นี้คือ id ของ entity ปลายทาง',
+    root: 'แปลตรงตัวว่าซองจดหมาย',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  สมมุติมีแอคเตอร์พันตัว แต่ละตัวจำของของตัวเอง กระจายอยู่บนคลัสเตอร์หลายโหนด ใครตัดสินว่าตัวไหนอยู่โหนดไหน และคนส่งข้อความหามันเจอได้ยังไงโดยไม่ต้องจำ ActorRef ทุกตัวไว้เอง
+</p>
+<p class="ak-tone">ส่วนของผม: แก้โค้ดของเล่มให้คอมไพล์ผ่าน คำนวณว่า id ไหนตก shard ไหน รันทุกผลรันเอง และวาดภาพใหม่ ที่เหลือเล่าตามเล่ม</p>
+
+<h2>สองเครื่องมือของบทนี้</h2>
+<p class="ak-where">Chapter 9 opener · p.171</p>
+<p>
+  บทที่ 9 เปิดเครื่องมือสองชิ้นแรกจากเจ็ดชิ้นที่เล่มใช้สร้างไมโครเซอร์วิส อีกห้าชิ้นอยู่บทที่ 10 และ 11
+  Akka Sharding ตอบครึ่งแรกของคำถามข้างบน (ใครอยู่โหนดไหน หาเจอยังไง) ส่วน Akka Persistence ตอบปัญหาที่ sharding ทิ้งไว้ คือของในแอคเตอร์หายเมื่อมันย้ายโหนด
+</p>
+<p>
+  เล่มบอกว่าเครื่องมือเจ็ดชิ้นนี้ใช้แยกกันได้ แต่ระยะหลังคนใช้เป็นชุดเดียวกันมากขึ้น โค้ดของบทแยกเป็นสองโปรเจกต์ chapter09a สำหรับ sharding และ chapter09b สำหรับ persistence
+</p>
+
+<h2>entity กับ shard</h2>
+<p class="ak-where">Section 9.1 · p.172</p>
+<p>
+  <a href="/reads/akka-in-action/chapter-1-3/">Sharding</a> ที่ตอนที่ 1.3 เกริ่นไว้ ใน Akka คือโมดูล cluster sharding มันตัดสินแทนเราว่าแอคเตอร์แต่ละตัวอยู่โหนดไหน
+  แอคเตอร์ที่อยู่ใต้การดูแลของมันมีชื่อเรียกใหม่ว่า<ReadsTerm t={TERMS.entity} text="entity" /> และ Akka รับประกันว่าแต่ละ entity มีไม่เกินหนึ่งตัวในคลัสเตอร์ ณ เวลาหนึ่ง
+</p>
+<p>
+  entity ถูกจัดเป็นกลุ่มอยู่ใน<ReadsTerm t={TERMS.shard} text="shard" /> ซึ่งเล่มนิยามว่าเป็นกล่องทางตรรกะ ส่วนจะตกกล่องไหน คิดจาก id ที่ผ่านการแฮชแล้วหารเอาเศษด้วยจำนวน shard (เล่มเขียนตรงนี้ว่าได้โหนด แต่ที่ได้จริงคือเลข shard)
+</p>
+<p>
+  แฮช (hash ที่เจอในตอนที่ 6.3) เปลี่ยน id ที่เป็นข้อความให้เป็นตัวเลข สูตรค่าเริ่มต้น (จากโค้ด Akka 2.6.20) คือ <code>abs(id.hashCode) % จำนวน shard</code>
+  <code>hashCode</code> ของ String ใน Java คิดจากรหัสตัวอักษรทีละตัว เอาผลเดิมคูณ 31 แล้วบวกตัวถัดไป <code>e1</code> จึงได้ 101 × 31 + 49 = 3180
+</p>
+<p>
+  ถ้ามี 20 shard e1 ได้ 3180 หาร 20 เหลือเศษ 0 อยู่ shard 0 ส่วน <code>e21</code> ได้ 98660 เหลือเศษ 0 ด้วย สองตัวนี้จึงอยู่กล่องเดียวกันเสมอ
+</p>
+<p>
+  เมื่อโหนดเข้าหรือออก shard ถูกย้ายไปมาเองโดยอัตโนมัติ และย้ายทั้งกล่อง ในการรันของตอนถัดไป ทุกครั้งที่ e1 ย้ายโหนด e21 ก็ย้ายตามในวินาทีเดียวกัน
+  เล่มบอกประโยชน์สองข้อ ข้อแรกคือแบ่งหน่วยความจำที่แอคเตอร์ใช้ไปทั่วหลายโหนด
+  ข้อสองคือเรื่องความล้มเหลว โหนดพังแล้ว entity ของมันย้ายไปอยู่โหนดที่ยังดี และ entity บนโหนดดีไม่โดนลูกหลงจากโหนดที่พัง
+</p>
+<p>
+  แต่มีราคา entity ที่ถูกย้ายคือแอคเตอร์ที่เริ่มใหม่บนโหนดใหม่ ของที่มันเก็บไว้ในหน่วยความจำหายหมด แอคเตอร์ที่เก็บสถานะแบบนี้เรียกว่า<ReadsTerm t={TERMS.stateful} text="stateful" />
+  ถ้าอยากให้ของไม่หายต้องมีที่เก็บถาวร ซึ่งคือ Akka Persistence ครึ่งหลังของบท
+</p>
+
+<h2>ใครถือ shard และใครรู้ว่า shard อยู่ไหน</h2>
+<p class="ak-where">Section 9.1.1 · p.172-174 · Figures 9.1, 9.2</p>
+<p>
+  บนแต่ละโหนดมี<ReadsTerm t={TERMS.region} text="shard region" /> เป็นตัวถือ shard และ shard ถือ entity อีกที จำนวน shard มาจากค่าตั้ง ส่วนของในแต่ละ shard มาจากสูตรข้างบน
+  shard region ยังเป็นตัวส่งข้อความต่อให้ entity ด้วย ในการรันของผม มันคือแอคเตอร์ธรรมดาตัวหนึ่งที่อยู่ใต้ <code>/system/sharding/</code> ตามด้วยชื่อของชนิด entity
+</p>
+<p>
+  เหนือ region ทั้งหมดมี<ReadsTerm t={TERMS.coordinator} text="shard coordinator" /> ตัวเดียวทั้งคลัสเตอร์ ทำสองงาน
+  งานแรก ตัดสินว่า shard ไหนอยู่ region ไหน และย้าย shard เมื่อ region ไหนแน่นเกินหรือใช้ไม่ได้
+  งานที่สอง บอก region ว่า shard ที่มันยังไม่รู้จักอยู่ที่ไหน ส่วนการส่งข้อความต่อให้ entity เป็นงานของ region เสมอ
+</p>
+<p>
+  region ถาม coordinator เฉพาะ shard ที่ยังไม่รู้ แล้วจำคำตอบไว้ใช้เอง coordinator จึงไม่โดนถามทุกข้อความ
+  เล่มเขียนว่า coordinator ส่งคำตอบนี้ไปให้ทุก region แต่ในโค้ด Akka 2.6.20 มันตอบเฉพาะ region ที่ถาม (region อื่นถามเองครั้งเดียวเมื่อต้องใช้) ข้อสรุปเดิมไม่เปลี่ยน
+</p>
+<p>
+  ถ้าโหนดที่ coordinator อยู่พังล่ะ coordinator เป็น <a href="/reads/akka-in-action/chapter-8-1/">cluster singleton</a> จากโค้ดของ Akka ตัวใหม่จะขึ้นบนโหนดอื่นหลังโหนดเดิมถูกเอาออก แล้วอ่านตำแหน่ง shard ที่จดไว้กลับมา
+  ระหว่างนั้น shard ที่ region รู้ตำแหน่งแล้วยังใช้ได้ (เล่มไม่ได้เล่าเรื่องนี้)
+</p>
+<p>
+  แล้วถ้าโหนดหนึ่งเงียบไป ย้าย shard ของมันไปโหนดอื่นเลยได้ไหม ยังไม่ได้ โหนดที่<a href="/reads/akka-in-action/chapter-8-2/">ติดต่อไม่ได้</a> (unreachable) ต้องถูกเอาออกจากคลัสเตอร์ก่อน
+  ไม่อย่างนั้นถ้าโหนดนั้นกลับมาหลังย้ายเสร็จ คลัสเตอร์จะมี entity ตัวเดียวกันสองตัว ตัวที่ตัดสินเอาโหนดแบบนี้ออกให้คือ <a href="/reads/akka-in-action/chapter-8-2/">Split Brain Resolver</a> (เล่มเล่าในบทที่ 13)
+</p>
+<p>
+  ภาพข้างล่างเริ่มอ่านจากลูกศรล่างสุด ข้อความถึง e13 เข้าที่ region ของโหนด A ซึ่งไม่ได้ถือ e13 ตัวเลขในกล่องคือเลข shard จากสูตรข้างบน (e13 กับ e31 ได้ shard 11 ทั้งคู่)
+  region ของ A ยังไม่รู้ว่า shard 11 อยู่ไหน จึงถาม coordinator (ขั้น 1) แล้วส่งต่อไปที่ B (ขั้น 2) ข้อความถัดไปถึง e13 ข้ามขั้น 1 ไปเลย
+</p>
+
+<ZoomableDiagram caption="การส่งข้อความถึง e13 ข้ามโหนด (ปรับจากรูป 9.1 และ 9.2)">
+  <svg viewBox="0 0 720 476" role="img" aria-label="ด้านบนคือกล่อง shard coordinator ตัวเดียวทั้งคลัสเตอร์ ด้านล่างมีโหนด A กับโหนด B แต่ละโหนดมี shard region หนึ่งตัว region ของโหนด A ถือ shard 0 ที่มี e1 กับ e21 และ shard 1 ที่มี e2 กับ e22 region ของโหนด B ถือ shard 11 ที่มี e31 กับ e13 และ shard 10 ที่มี e12 กับ e30 ข้อความถึง e13 เข้ามาที่ region ของโหนด A จากด้านล่าง เส้นประจากโหนด A ขึ้นไปที่ coordinator คือขั้นที่ 1 ถามว่า shard 11 อยู่ไหน ซึ่งถามครั้งแรกครั้งเดียว เส้นประอีกเส้นบอกว่า coordinator รู้ว่า shard 11 อยู่ที่โหนด B แล้วลูกศรขั้นที่ 2 จาก region ของโหนด A ไปที่ e13 บนโหนด B" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <defs>
+      <marker id="ak91-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="240" y="16" width="240" height="60" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="360" y="42" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">shard coordinator</text>
+    <text x="360" y="64" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ตัวเดียวทั้งคลัสเตอร์</text>
+
+    {[
+      { x: 20, name: 'โหนด A', shards: [['shard 0', 'e1', 'e21'], ['shard 1', 'e2', 'e22']] },
+      { x: 400, name: 'โหนด B', shards: [['shard 11', 'e31', 'e13'], ['shard 10', 'e12', 'e30']] },
+    ].map((n) => (
+      <g>
+        <rect x={n.x} y="120" width="300" height="256" rx="12" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={n.x + 150} y="144" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{n.name}</text>
+        <rect x={n.x + 16} y="156" width="268" height="204" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line)" stroke-width="1.5" />
+        <text x={n.x + 150} y="178" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">shard region</text>
+        {n.shards.map((s, j) => (
+          <g>
+            <rect x={n.x + 30 + j * 124} y="190" width="116" height="156" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line)" stroke-width="1.2" />
+            <text x={n.x + 88 + j * 124} y="212" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{s[0]}</text>
+            {[s[1], s[2]].map((e, k) => (
+              <g>
+                <rect x={n.x + 48 + j * 124} y={228 + k * 52} width="80" height="36" rx="18" style={e === 'e13' ? 'fill:var(--rd-surface-2);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width={e === 'e13' ? 2.5 : 1.2} />
+                <text x={n.x + 88 + j * 124} y={251 + k * 52} text-anchor="middle" font-size="15" font-family="'JetBrains Mono', 'Fira Code', monospace" style={e === 'e13' ? 'fill:var(--rd-accent-text)' : 'fill:var(--rd-ink)'}>{e}</text>
+              </g>
+            ))}
+          </g>
+        ))}
+      </g>
+    ))}
+
+    <line x1="210" y1="120" x2="300" y2="78" style="stroke:var(--rd-accent)" stroke-width="2" stroke-dasharray="5 4" />
+    <text x="196" y="93" text-anchor="end" font-size="14" style="fill:var(--rd-ink)">1 ถามว่า shard 11 อยู่ไหน</text>
+    <text x="196" y="116" text-anchor="end" font-size="14" style="fill:var(--rd-muted)">(ครั้งแรกครั้งเดียว)</text>
+    <line x1="420" y1="78" x2="510" y2="120" style="stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="5 4" />
+    <text x="526" y="104" font-size="14" style="fill:var(--rd-muted)">รู้ว่า shard 11 อยู่ที่ B</text>
+
+    <line x1="304" y1="306" x2="444" y2="306" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#ak91-arr)" />
+    <text x="360" y="296" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">2 ส่งต่อ</text>
+
+    <line x1="170" y1="424" x2="170" y2="361" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#ak91-arr)" />
+    <text x="186" y="420" font-size="14" style="fill:var(--rd-ink)">ข้อความถึง e13 เข้าที่ region ของโหนดที่ส่ง</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ฝั่งคนส่ง เล่มบอกว่ามีสองทาง ทางแรกส่งให้ shard region ในโหนดเดียวกัน ถ้า entity อยู่อีกโหนด region นี้ส่งต่อให้ region ที่ถือมัน แล้ว region นั้นส่งให้ entity
+  ทางที่สองคือขอ <code>EntityRef</code> (ตัวอ้างอิงของ entity) ด้วย <code>entityRefFor</code> แล้วส่งด้วย <code>!</code> (tell) ตามปกติ EntityRef ก็ส่งผ่าน region ของโหนดนี้เหมือนกัน แค่เรามีตัวแปรไว้ส่งหา id เดิมซ้ำ ๆ โค้ดในหัวข้อถัดไปใช้ทั้งสองทาง
+</p>
+<p>
+  เรื่องข้อความหายมีสองกรณี ตอนย้าย shard ตามปกติ (ไม่ใช่เพราะโหนดพัง) ข้อความที่มาระหว่างย้ายถูกพักไว้จน entity ขึ้นที่ใหม่
+</p>
+<p>
+  แต่ถ้าโหนดพัง ข้อความที่ส่งไปที่โหนดนั้นก่อนที่ region ทุกตัวจะรู้ว่ามันใช้ไม่ได้ อาจหายไปกับโหนด เพราะ region เริ่มพักข้อความหลังโหนดถูกตัดสินว่าใช้ไม่ได้แล้วเท่านั้น
+</p>
+
+<h2>ตู้คอนเทนเนอร์เป็น entity</h2>
+<p class="ak-where">Section 9.1.2 · p.174-176 · Listing 9.1</p>
+<p>
+  ตัวอย่างของเล่มคือบริษัทขนส่งตู้คอนเทนเนอร์ที่อยากให้ลูกค้าเลือกต้นทาง ปลายทาง ชนิดสินค้า (ถุงใหญ่ กระสอบ ถัง) และชนิดตู้ แล้วกระจายงานให้เท่า ๆ กันทั่วคลัสเตอร์ จึงใช้ sharding
+  ตู้หนึ่งใบคือ entity หนึ่งตัว ใส่สินค้าด้วย <code>AddCargo</code> และถามว่ามีอะไรในตู้ด้วย <code>GetCargos</code> ต้องเพิ่ม dependency นี้
+</p>
+<CodeBlock lang="scala" title="build.sbt (p.174)" code={depLine} />
+<p>
+  แอคเตอร์จะเป็น entity ได้ต้องมีสองอย่าง คือ key ชนิด <code>EntityTypeKey</code> กับ id ที่เป็น String สองอย่างรวมกันต้องไม่ซ้ำในคลัสเตอร์
+  key บอกชนิดของ entity จึงมี entity สองชนิดที่ใช้ id เดียวกันได้โดยไม่ชนกัน ตู้ใบใหม่เริ่มด้วยรายการว่าง แล้วอยู่ในพฤติกรรม <code>ready</code> ที่รับสองข้อความนี้
+</p>
+<CodeBlock lang="scala" title="Container.scala (Listing 9.1)" code={containerCode} />
+<p>
+  <code>cargo +: cargos</code> คือรายการใหม่ที่มี cargo ต่อหน้ารายการเดิม แล้วกลายเป็นพฤติกรรม <code>ready</code> รอบถัดไป
+  <code>CborSerializable</code> คือ trait ว่างแบบเดียวกับใน<a href="/reads/akka-in-action/chapter-8-5/">ตอนที่ 8.5</a> ที่ผูกข้อความกับ serializer ของ Jackson ไว้ ข้อความของ entity ต้องข้าม JVM ได้ เพราะ entity อาจอยู่โหนดไหนก็ได้
+</p>
+<p>
+  จะส่งข้อความหา entity ต้องเปิดใช้ sharding ของคลัสเตอร์ (<code>ClusterSharding</code>) แล้วเรียก <code>init</code> เพื่อได้ shard region ของ entity ชนิดนี้บนโหนดนี้ หนึ่งชนิดได้หนึ่ง region โหนดที่มีหลายชนิดก็มีหลาย region
+  ได้ region แล้ว ก็ห่อข้อความใส่<ReadsTerm t={TERMS.envelope} text="ShardingEnvelope" /> (ซองที่ห่อข้อความพร้อม id ปลายทาง) แล้วส่ง
+</p>
+
+<h2>ลองส่งให้ตู้ที่ยังไม่มีใครสร้าง</h2>
+<p class="ak-where">Sections 9.1.2-9.1.3 · p.175-177 · Listing 9.2</p>
+<p>
+  โค้ดนี้คือเทสต์ของเล่ม ส่ง <code>AddCargo</code> ผ่านซองให้ region แล้วถามด้วย <code>GetCargos</code> ผ่าน <code>EntityRef</code> (probe คือตัวรับคำตอบที่ test kit สร้างให้ในเทสต์) ผมพิมพ์ region กับ EntityRef ออกมาดู และเติมบรรทัด log ตอนตู้เริ่มทำงาน
+</p>
+<CodeBlock lang="scala" title="ContainerSpec.scala (Listing 9.2 ส่วนในเทสต์)" code={specCode} />
+<CodeBlock lang="text" title="ลองรันจริง sbt test (Akka 2.6.20)" code={runOut} />
+<p>
+  ไม่มีบรรทัดไหน spawn ตู้ id-1 เลย แต่บรรทัด <code>container id-1 started</code> โผล่ทันทีที่ข้อความแรกถึง เล่มบอกว่าส่งหา entity ที่ยังไม่มี ระบบสร้างให้เอง
+  ผมเติมเทสต์อีกสองข้อ (ผ่านทั้งสามข้อ) ส่งให้ <code>id-2</code> ได้ตู้ใบใหม่ที่มีของของตัวเองแยกจาก id-1 และถาม <code>brand-new</code> ที่ไม่เคยได้ข้อความเลย ก็ได้ตู้ใบใหม่ที่ตอบรายการว่างกลับมา
+</p>
+<p>
+  <code>EntityRef</code> ไม่ใช่ ActorRef ตอนพิมพ์ออกมามีแค่ key กับ id ไม่มีที่อยู่ของโหนดเลย แต่ใช้ส่งข้อความได้แบบเดียวกัน
+  ส่วน region เป็น ActorRef ปกติ ข้อความทางซองกับทาง EntityRef ไปถึงตู้ใบเดียวกัน เทสต์จึงได้ <code>List(cargo)</code> กลับมา
+</p>
+
+<h3>entity มีเครื่องมือน้อยกว่าแอคเตอร์ทั่วไป</h3>
+<p>
+  region ถูกสร้างจาก key ของตู้ กับฟังก์ชันที่รับ <code>EntityContext</code> แล้วหยิบ <code>entityId</code> ไปเป็น id ของตู้ เล่มบอกว่า EntityContext แทบไม่เหมือน ActorContext เลย มีแค่ key กับ id
+  ไม่มี watch ไม่มี log ไม่มี spawn ไม่มีตั้งเวลา
+</p>
+<p>
+  เหตุผลคือ sharding เป็นคนสร้าง หยุด และย้าย entity ถ้าให้ watch ได้จากตรงนี้ เราอาจไปแทรกวงจรชีวิตที่ระบบดูแลอยู่
+  ตัว entity เองยังเป็นแอคเตอร์ธรรมดา ข้างในได้ ActorContext ผ่าน <code>Behaviors.setup</code> เหมือนแอคเตอร์ทั่วไป (บรรทัด log ของผมมาจากทางนี้) และขอ ActorRef ของตัวเองจาก <code>self</code> ได้ แต่เล่มเตือนว่าทำแบบนั้นแล้วอาจได้ผลที่ไม่คาด ตอนถัดไปมีตัวอย่าง
+</p>
+
+<h2>ค่าตั้งของคลัสเตอร์ที่ต้องมี</h2>
+<p class="ak-where">Section 9.1.3 · p.177-178 · Listing 9.3</p>
+<p>
+  sharding เป็นความสามารถของคลัสเตอร์ เทสต์ข้างบนจึงต้องมีค่าตั้งของคลัสเตอร์ด้วย แม้จะมีโหนดเดียว หน้าตาเหมือนที่ <a href="/reads/akka-in-action/chapter-8-1/">ตอนที่ 8.1</a> ใช้ เติมการผูก serializer
+  บรรทัดที่ต้องมีคือ <code>provider = cluster</code> (เปิดคลัสเตอร์) <code>seed-nodes</code> (โหนดที่ต้องเข้าร่วม ในที่นี้คือตัวเอง) และ <code>serialization-bindings</code> (ให้ข้อความของตู้ข้าม JVM ได้)
+</p>
+<CodeBlock lang="hcl" title="ค่าตั้งของเทสต์ (Listing 9.3)" code={configCode} />
+<p>
+  ชื่อใน seed node คือ <code>ContainerSpec</code> เพราะเทสต์ใช้ <code>ScalaTestWithActorTestKit</code> ซึ่งตั้งชื่อ ActorSystem ตามชื่อคลาสของเทสต์ โหนดเดียวนี้จึงเป็น seed ของตัวเอง ค่าตั้งนี้ใช้ได้ตามที่พิมพ์ (ผมเปลี่ยนแค่พอร์ต)
+</p>
+<p>
+  ฝั่ง Pekko เปลี่ยนแค่ชื่อโมดูล import และ <code>akka://</code> เป็น <code>pekko://</code> เทสต์ทั้งสามข้อผ่านเหมือนกัน
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>Listing 9.1 เขียน key ว่า <code>typeKey</code> แต่เทสต์ใน Listing 9.2 เรียก <code>Container.TypeKey</code> ผมใช้ <code>typeKey</code> ทั้งสองที่</li>
+    <li>บรรทัด <code>Entity(...)(createBehavior = entityContext =&gt; Container(entityContext.entityId)))</code> มีวงเล็บปิดเกินหนึ่งตัว</li>
+    <li>เทสต์ของเล่มผสม <code>LogCapturing</code> ซึ่งต้องมีค่าตั้ง logback แบบในบทที่ 4 ผมใช้ logback ธรรมดา และเติมบรรทัด log ตอนตู้เริ่ม (ใน <code>Behaviors.setup</code>)</li>
+    <li>ในการรันทั้งบท <code>Cargo</code> อยู่นอก object Container (ระดับ package) เพื่อให้ตู้แบบ persistent ในตอนหลังใช้ร่วมกัน</li>
+    <li>เครื่องมืออีกห้าชิ้นของเล่มคือ Akka Streams, Persistence Query, Projections, HTTP และ gRPC เล่มเรียกการใช้ทั้งเจ็ดชิ้นเป็นชุดว่า Akka microservices (appendix B ของเล่ม)</li>
+    <li>ไม่ได้ลอง: coordinator ตัวเดียวกับการจำคำตอบของ region (เล่าตามเล่มและโค้ด Akka), coordinator ย้ายโหนด, ข้อความหายตอนโหนดพัง, Split Brain Resolver</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'ส่ง AddCargo ให้ตู้ id-1 ที่ยังไม่เคยมีใคร spawn เกิดอะไรในการรันจริง',
+      choices: ['ข้อความไปตกที่ dead letters เพราะยังไม่มีแอคเตอร์ตัวไหนรับข้อความของ id นี้', 'sharding สร้างตู้ id-1 ขึ้นมาเองตอนข้อความแรกถึง', 'เทสต์ล้ม เพราะต้องเรียก spawn ด้วย id นี้ก่อนส่งข้อความแรกเสมอ'],
+      answer: 1,
+      why: 'log มีบรรทัด container id-1 started ทันทีที่ข้อความแรกถึง และ GetCargos ได้ List(cargo) กลับมา entity ถูกสร้างเมื่อมีข้อความถึง id ของมัน',
+    },
+    {
+      q: 'ทำไม e1 กับ e21 ย้ายโหนดพร้อมกันทุกครั้ง เมื่อมี 20 shard',
+      choices: ['เพราะแฮชของทั้งคู่หาร 20 เหลือเศษเท่ากัน', 'เพราะชื่อขึ้นต้นด้วย e เหมือนกัน', 'เพราะถูกสร้างในวินาทีเดียวกัน'],
+      answer: 0,
+      why: 'shard คือหน่วยที่ถูกย้ายทั้งก้อน สูตรค่าเริ่มต้นคือ abs(id.hashCode) % จำนวน shard e1 ได้ 3180 และ e21 ได้ 98660 หาร 20 เหลือ 0 ทั้งคู่',
+    },
+    {
+      q: 'shard coordinator ถูกถามทุกครั้งที่มีข้อความถึง entity ไหม',
+      choices: ['ถูกถามทุกครั้ง คลัสเตอร์ใหญ่จึงต้องมี coordinator หลายตัวช่วยกันตอบ', 'ไม่ถูกถามเลย เพราะ region คำนวณโหนดของ entity เองได้จากสูตรแฮช', 'ถามเฉพาะตอน region นั้นยังไม่รู้ว่า shard อยู่ไหน แล้ว region จำคำตอบไว้'],
+      answer: 2,
+      why: 'region ถามครั้งแรกครั้งเดียวต่อ shard แล้วส่งต่อเองหลังจากนั้น coordinator จึงไม่เป็นคอขวด (เล่มบอกว่าคำตอบถูกส่งให้ทุก region แต่โค้ด Akka 2.6.20 ตอบเฉพาะ region ที่ถาม)',
+    },
+    {
+      q: 'ข้อไหนพูดถึง EntityRef ถูก',
+      choices: ['เป็น ActorRef ที่ชี้ไปที่โหนดของ entity ตรง ๆ', 'ได้จาก entityRefFor และส่งข้อความได้แบบ ActorRef', 'ใช้ได้เฉพาะในโหนดที่ entity ตัวนั้นอยู่เท่านั้น'],
+      answer: 1,
+      why: 'ผลรันพิมพ์ EntityRef ออกมาเป็น key กับ id ไม่มีที่อยู่ของโหนด และ GetCargos ที่ส่งผ่านมันถึงตู้เดียวกับข้อความที่ส่งผ่านซอง',
+    },
+    {
+      q: 'ทำไม shard ของโหนดที่ติดต่อไม่ได้ยังย้ายไปไหนไม่ได้ จนกว่าโหนดนั้นจะถูกเอาออกจากคลัสเตอร์',
+      choices: ['ถ้าโหนดนั้นกลับมา จะมี entity ซ้ำสองตัว', 'เพราะ coordinator อยู่บนโหนดนั้นเสมอ', 'เพราะ entity ต้องรอให้ข้อความในซองหมดก่อน'],
+      answer: 0,
+      why: 'Akka รับประกันว่า entity หนึ่ง id มีไม่เกินหนึ่งตัว การเอาโหนดออกก่อน (เช่นด้วย Split Brain Resolver บทที่ 13) กันไม่ให้มีสองตัว',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

@@ -1,0 +1,333 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 9.2 ของ Akka in Action (2nd ed.) · บทที่ 9 หัวข้อ 9.1.4 ถึง 9.1.6 หน้า 178-179 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 (Scala 2.13.16) และ Pekko 1.7.1 (Scala 2.13.18), Java 22, Windows 11
+//   สอง ActorSystem ใน JVM เดียว พอร์ต 19555 และ 19556 บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch09-run.md
+// ค่าเริ่มต้น (number-of-shards 1000, idle-entity.timeout 120s, rebalance-interval 10 s, rebalance-absolute-limit 0)
+//   ผมอ่านจาก reference.conf ใน JAR ของ akka-cluster-sharding(-typed) 2.6.20
+// absolute-limit 0 แปลว่าใช้อัลกอริทึมเดิม LeastShardAllocationStrategy(rebalance-threshold 1, max-simultaneous-rebalance 3)
+//   ย้ายรอบละหนึ่ง shard (ClusterShardingImpl.defaultShardAllocationStrategy, ShardCoordinator.scala) relative-limit 0.1 ไม่ถูกใช้
+// เลข shard ของตัวที่ย้ายในแต่ละรอบคำนวณจาก abs(id.hashCode) % 20 (สูตรใน ShardRegion.scala ของ 2.6.20)
+
+// จำนวน entity บนแต่ละโหนด จาก log บรรทัด REBALANCE ของ Akka รอบสุดท้าย
+const samples: [string, number, number][] = [
+  ['ก่อน join', 40, 0],
+  ['5 วินาที', 38, 2],
+  ['7 วินาที', 34, 6],
+  ['10 วินาที', 32, 8],
+  ['12 วินาที', 30, 10],
+  ['15 วินาที', 28, 12],
+  ['18 วินาที', 24, 16],
+  ['20 วินาที', 22, 18],
+];
+const unit = 12.5;
+
+// ภาพเลขคณิตของรูป 9.3 และ 9.4: เพิ่มโหนดที่ 6
+const few = [2, 2, 2, 2, 1, 1];
+const many = [9, 9, 8, 8, 8, 8];
+
+const rebalanceConf = `akka.cluster.sharding {
+  number-of-shards = 20                                    # ค่าเริ่มต้นคือ 1000
+  rebalance-interval = 2s                                  # ค่าเริ่มต้นคือ 10 s ผมย่อให้เห็นเร็ว
+  least-shard-allocation-strategy.rebalance-relative-limit = 0.1   # ค่าเริ่มต้น แต่ไม่ถูกใช้ (ดูข้างล่าง)
+}`;
+
+const rebalanceOut = `before join: {19555 -> 40}             entities with state=40
+after  5s:   {19555 -> 38, 19556 -> 2}  entities with state=38
+after  7s:   {19555 -> 34, 19556 -> 6}  entities with state=34
+after 10s:   {19555 -> 32, 19556 -> 8}  entities with state=32
+   ...
+after 20s:   {19555 -> 22, 19556 -> 18} entities with state=22
+
+INFO  e.p.Container$ - container e21 stopped
+INFO  e.p.Container$ - container e1 stopped
+INFO  e.p.Container$ - container e1 started on akka://RebalanceSpec@127.0.0.1:19556
+INFO  e.p.Container$ - container e21 started on akka://RebalanceSpec@127.0.0.1:19556`;
+
+const passivationOut = `WARN  a.c.s.ShardRegion - The \`akka.cluster.sharding.passivate-idle-entity-after\` setting and associated methods
+      are deprecated. Use the \`akka.cluster.sharding.passivation.default-idle-strategy.idle-entity.timeout\` setting instead. ...
+INFO  e.p.Container$ - container p1 started on akka://PassivationSpec@127.0.0.1:19553
+PASSIVATION: waiting 4s idle
+INFO  e.p.Container$ - container p1 stopped
+INFO  e.p.Container$ - container p1 started on akka://PassivationSpec@127.0.0.1:19553
+PASSIVATION: answer after idle = List()`;
+
+const passivationConf = `# แบบในเล่ม (p.179) ยังใช้ได้ แต่ขึ้นคำเตือนว่าเลิกแนะนำแล้ว
+akka.cluster.sharding.passivate-idle-entity-after = 120s
+
+# ชื่อใหม่ที่คำเตือนบอกให้ใช้
+akka.cluster.sharding.passivation.default-idle-strategy.idle-entity.timeout = 120s`;
+
+const rememberConf = `akka.cluster.sharding {
+  passivate-idle-entity-after = 2s
+  remember-entities = on                # ค่าเริ่มต้นคือ off
+  remember-entities-store = ddata       # หรือ eventsourced
+  distributed-data.durable.keys = []    # ผมเติม ดูกล่องท้ายตอน
+}`;
+
+const rememberOut = `INFO  e.p.Container$ - container r1 started on akka://RememberSpec@127.0.0.1:19554
+REMEMBER: waiting 4s idle
+REMEMBER: answer after idle = List(Cargo(c1,sack,3))`;
+
+const pekkoDiff = `-akka.cluster.sharding.passivate-idle-entity-after = 2s
++pekko.cluster.sharding.passivate-idle-entity-after = 2s
+-WARN  a.c.s.ShardRegion - The \`akka.cluster.sharding.passivate-idle-entity-after\` setting ... deprecated.
++WARN  o.a.p.c.s.ShardRegion - The \`pekko.cluster.sharding.passivate-idle-entity-after\` setting ... deprecated.
+-     Use the \`akka.cluster.sharding.passivation.default-idle-strategy.idle-entity.timeout\` setting instead.
++     Use the \`pekko.cluster.sharding.passivation.default-idle-strategy.idle-entity.timeout\` setting instead.`;
+
+const TERMS = {
+  rebalance: {
+    term: 'Rebalance',
+    say: 'รีบาลานซ์',
+    meaning: 'การย้าย shard จากโหนดที่ถือเยอะไปโหนดที่ถือน้อย ให้แต่ละโหนดรับงานพอ ๆ กัน',
+    root: '<i>re-</i> คือทำอีกครั้ง <i>balance</i> คือทำให้สมดุล',
+  },
+  passivation: {
+    term: 'Passivation',
+    say: 'แพสซิเวชัน',
+    meaning: 'การหยุด entity ที่ไม่ได้รับข้อความนานเกินกำหนด เพื่อคืนหน่วยความจำ ข้อความถัดไปที่มาถึง id นั้นจะสร้างมันขึ้นมาใหม่',
+    root: 'มาจาก <i>passive</i> ที่แปลว่าอยู่เฉย ๆ ไม่ทำอะไร',
+  },
+  deprecated: {
+    term: 'Deprecated',
+    say: 'เดพริเคตเท็ด',
+    meaning: 'ยังใช้ได้ แต่ผู้สร้างเลิกแนะนำแล้ว และอาจถอดออกในรุ่นหลัง ควรย้ายไปใช้ตัวใหม่',
+    root: 'ละติน <i>deprecari</i> แปลว่าขอให้พ้นไป',
+  },
+  remember: {
+    term: 'Remember entities',
+    say: 'รีเมมเบอร์ เอนทิตีส์',
+    meaning: 'โหมดที่ sharding จดไว้ว่ามี entity id ไหนบ้าง แล้วปลุก id เหล่านั้นขึ้นมาเองหลังย้าย shard หรือหลัง entity พัง โดยไม่ต้องรอข้อความ',
+  },
+  ddata: {
+    term: 'Distributed Data (ddata)',
+    say: 'ดิสทริบิวเต็ด เดตา',
+    meaning: 'โมดูลของ Akka ที่ให้ทุกโหนดถือสำเนาของข้อมูลชุดเดียวกัน แก้ที่โหนดไหนก็ได้โดยไม่ต้องรอกัน แล้วสำเนาของโหนดอื่นจะตามมาตรงกันภายในไม่นาน',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่แล้วมีโหนดเดียว ทุกตู้จึงอยู่บ้านเดียวกัน ทีนี้ถ้ามีโหนดที่สองเข้ามา ตู้ไหนต้องย้าย ย้ายเร็วแค่ไหน และย้ายแล้วของในตู้ไปด้วยไหม
+</p>
+<p class="ak-tone">ส่วนของผม: คำสั่งถามโหนดและถามจำนวนของที่เติมให้ตู้ของเล่ม การทดลองย้าย shard ตัวเลขในภาพเลขคณิต และผลรันทุกชุด ที่เหลือเล่าตามเล่ม</p>
+
+<h2>โหนดที่สองเข้ามา แล้วตู้ก็ย้าย</h2>
+<p class="ak-where">Section 9.1.4 · p.178-179 · run</p>
+<p>
+  เล่มไม่ได้ให้ลองย้ายจริง ผมจึงลองเอง โหนดสองตัวแยกกันด้วยพอร์ต ผมเรียกโหนดแรกว่า 19555 และโหนดที่สองว่า 19556
+  เริ่มโหนด 19555 ตัวเดียว ตั้ง 20 shard สร้างตู้ 40 ใบชื่อ e0 ถึง e39 ใส่ของใบละหนึ่งชิ้น แล้วให้โหนด 19556 join
+  ทุกราว 2.5 วินาที ผมถามทุกใบว่าอยู่โหนดไหน (คำสั่ง <code>Where</code>) และมีของกี่ชิ้น (คำสั่ง <code>Count</code>) สองคำสั่งนี้ผมเติมเข้าไปในตู้ของเล่ม
+</p>
+<CodeBlock lang="hcl" title="ค่าตั้งของการทดลอง (ของผม)" code={rebalanceConf} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 ตัดที่อยู่ให้เหลือแค่พอร์ต)" code={rebalanceOut} />
+
+<ZoomableDiagram caption="จำนวนตู้บนแต่ละโหนดหลัง 19556 เข้ามา ทุกใบที่ย้ายไปตอบว่าไม่มีของ (ลองรันจริง Akka 2.6.20)">
+  <svg viewBox="10 0 720 396" role="img" aria-label="แท่งแนวนอนแปดแถวจากบนลงล่าง ก่อน join ตู้ 40 ใบอยู่บน 19555 ทั้งหมด ที่ 5 วินาที 38 กับ 2 ที่ 7 วินาที 34 กับ 6 ที่ 10 วินาที 32 กับ 8 ที่ 12 วินาที 30 กับ 10 ที่ 15 วินาที 28 กับ 12 ที่ 18 วินาที 24 กับ 16 และที่ 20 วินาที 22 กับ 18 ส่วนที่อยู่บน 19555 ยังมีของครบ ส่วนที่ย้ายไป 19556 ไม่มีของเลย" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <rect x="130" y="16" width="18" height="18" style="fill:var(--rd-accent)" />
+    <text x="156" y="31" font-size="14" style="fill:var(--rd-ink)">อยู่บน 19555 ยังมีของ</text>
+    <rect x="360" y="16" width="18" height="18" style="fill:var(--rd-surface-3);stroke:var(--rd-bad)" stroke-width="2" />
+    <text x="386" y="31" font-size="14" style="fill:var(--rd-ink)">ย้ายไป 19556 ไม่มีของแล้ว</text>
+    {samples.map(([label, a, b], i) => (
+      <g>
+        <text x="120" y={76 + i * 38} text-anchor="end" font-size="14" style="fill:var(--rd-muted)">{label}</text>
+        <rect x="130" y={58 + i * 38} width={a * unit} height="26" style="fill:var(--rd-accent)" />
+        {b > 0 && <rect x={130 + a * unit} y={58 + i * 38} width={b * unit} height="26" style="fill:var(--rd-surface-3);stroke:var(--rd-bad)" stroke-width="2" />}
+        <text x={136 + 40 * unit} y={76 + i * 38} font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">{`${a}/${b}`}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  แต่ละแถวในภาพคือเวลาหลัง 19556 เข้ามา ตัวเลขอย่าง 34/6 คือตู้บน 19555 / ตู้บน 19556
+  ตู้ย้ายทีละไม่กี่ใบ ไม่ได้ย้ายครึ่งหนึ่งในทีเดียว และทุกใบที่ย้ายไป 19556 ตอบว่ามีของ 0 ชิ้น
+  จำนวนตู้ที่ยังมีของ (entities with state ใน log) จึงลดลงเท่าจำนวนที่ย้ายพอดี ตรงกับที่ตอนที่ 9.1 บอกว่า entity ที่ย้ายจะเริ่มใหม่และของหาย (p.172)
+</p>
+<p>
+  log ให้ภาพละเอียดกว่านั้น e1 กับ e21 ถูกหยุดบน 19555 พร้อมกัน แล้วเริ่มใหม่บน 19556 ตอนคำถามรอบถัดไปของผมไปถึง สองตัวนี้อยู่ shard 0 ด้วยกัน (ตามสูตรในตอนที่แล้ว)
+</p>
+<p>
+  ผมเอาชื่อตู้ที่ย้ายในแต่ละช่วงมาคำนวณ shard ทุกครั้งย้ายเป็น shard เต็มก้อน ช่วงที่ 7 วินาทีคือ shard 1 กับ 10 (e2, e22, e12, e30) ช่วงอื่นได้หนึ่งหรือสอง shard ไม่เคยเกินสอง
+  ฝั่ง Pekko ได้รูปทรงเดียวกัน ย้ายทีละสองถึงสี่ใบ (หนึ่งถึงสอง shard) และใบที่ย้ายไม่มีของ
+</p>
+
+<h3>ทำไมย้ายทีละน้อย</h3>
+<p>
+  การ<ReadsTerm t={TERMS.rebalance} text="rebalance" /> (ย้าย shard ให้สมดุล) ค่าเริ่มต้นทำด้วย <code>LeastShardAllocationStrategy</code> ย้ายจาก region ที่ถือ shard มากที่สุดไปหา region ที่ถือน้อยที่สุด ทุก <code>rebalance-interval</code> (ผมตั้ง 2 วินาที)
+</p>
+<p>
+  เล่มบอกว่าค่า <code>rebalance-relative-limit = 0.1</code> ทำให้แต่ละรอบย้ายได้ไม่เกิน 10% ของ shard ทั้งหมด แต่ใน reference.conf ของ Akka 2.6.20 ค่านี้ใช้กับอัลกอริทึมใหม่เท่านั้น ซึ่งเปิดเมื่อตั้ง <code>rebalance-absolute-limit</code> มากกว่า 0 และค่าเริ่มต้นของมันคือ 0
+  ค่าเริ่มต้นจึงเป็นอัลกอริทึมเดิม ซึ่งจากโค้ดย้ายได้รอบละหนึ่ง shard (Pekko 1.7.1 ตั้งค่าเริ่มต้นแบบเดียวกัน)
+</p>
+<p>
+  ตัวเลขนี้อธิบายผลรันได้ รอบ rebalance ห่างกัน 2 วินาที แต่ผมถามทุกราว 2.5 วินาที ในหนึ่งช่วงที่ผมถามจึงมีรอบ rebalance หนึ่งหรือสองรอบ ได้หนึ่งหรือสอง shard
+  การย้ายทีละน้อยแบบนี้ทำให้ไม่มีช่วงที่ entity ครึ่งคลัสเตอร์หยุดพร้อมกัน
+</p>
+
+<h2>ควรมีกี่ shard</h2>
+<p class="ak-where">Section 9.1.4 · p.178 · Figures 9.3, 9.4</p>
+<p>
+  shard ย้ายได้ทั้งก้อนเท่านั้น สมมุติห้าโหนด โหนดละสอง shard รวมสิบ shard แล้วเพิ่มโหนดที่หก โหนดใหม่ได้หนึ่ง shard จากโหนดหนึ่ง แล้วระบบก็หยุดย้าย เพราะโหนดที่ถือมากสุดกับน้อยสุดต่างกันแค่หนึ่ง
+  ก่อน 2, 2, 2, 2, 2 หลัง 2, 2, 2, 2, 1, 1 โหนดที่ห้าและหกถือแค่ครึ่งเดียวของโหนดอื่น
+</p>
+<p>
+  ถ้าโหนดละสิบ shard รวม 50 เพิ่มโหนดที่หกแล้วได้ 9, 9, 8, 8, 8, 8 ต่างกันแค่หนึ่ง shard เล่มบอกว่าต่างกันราว 10% (ในเลขของเรา 9 กับ 8 ต่างกันราวหนึ่งในแปด) และตอนโหนดหายก็เป็นแบบเดียวกัน
+  เล่มจึงแนะนำให้ตั้ง <code>akka.cluster.sharding.number-of-shards</code> ราว 10 เท่าของจำนวนโหนด (ค่าเริ่มต้นใน reference.conf คือ 1000)
+</p>
+
+<ZoomableDiagram caption="เพิ่มโหนดที่หก · สอง shard ต่อโหนดได้งานไม่เท่ากันครึ่งต่อครึ่ง สิบ shard ต่อโหนดเกือบเท่ากัน (ผมคิดเลขตามรูป 9.3 และ 9.4)">
+  <svg viewBox="0 0 720 326" role="img" aria-label="สองกราฟแท่งเทียบกัน ซ้ายคือห้าโหนดที่มีโหนดละสอง shard แล้วเพิ่มโหนดที่หก ได้ 2 2 2 2 1 1 สองแท่งสุดท้ายเตี้ยกว่าครึ่ง ขวาคือโหนดละสิบ shard รวม 50 แล้วเพิ่มโหนดที่หก ได้ 9 9 8 8 8 8 สูงเกือบเท่ากันทุกแท่ง แท่งของโหนดที่หกมีกรอบสีเน้น" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    {[
+      { x0: 32, title: 'โหนดละ 2 shard (รวม 10)', vals: few },
+      { x0: 400, title: 'โหนดละ 10 shard (รวม 50)', vals: many },
+    ].map((p) => {
+      const max = Math.max(...p.vals);
+      return (
+        <g>
+          <text x={p.x0 + 143} y="30" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{p.title}</text>
+          <line x1={p.x0} y1="226" x2={p.x0 + 286} y2="226" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+          {p.vals.map((v, i) => (
+            <g>
+              <rect x={p.x0 + i * 50} y={226 - (v / max) * 150} width="36" height={(v / max) * 150} style={i === 5 ? 'fill:var(--rd-surface-3);stroke:var(--rd-accent)' : 'fill:var(--rd-accent)'} stroke-width={i === 5 ? 2.5 : 0} />
+              <text x={p.x0 + 18 + i * 50} y={218 - (v / max) * 150} text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-ink)">{v}</text>
+              <text x={p.x0 + 18 + i * 50} y="248" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{`${i + 1}`}</text>
+            </g>
+          ))}
+          <text x={p.x0 + 143} y="272" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">โหนดที่ (6 คือโหนดใหม่)</text>
+        </g>
+      );
+    })}
+  </svg>
+</ZoomableDiagram>
+
+<h2>พักตู้ที่ไม่มีใครใช้</h2>
+<p class="ak-where">Section 9.1.5 · p.179</p>
+<p>
+  ผมตั้งให้ตู้ที่ไม่ได้ข้อความเกิน 2 วินาทีถูกปลดออกจากหน่วยความจำ (เรียกว่าถูก "พัก") ใส่ของหนึ่งชิ้นให้ตู้ p1 แล้วเงียบไป 4 วินาที ก่อนถามว่ามีอะไรในตู้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 ตั้ง passivate-idle-entity-after = 2s)" code={passivationOut} />
+<p>
+  ระหว่างเงียบ ตู้ p1 ถูกหยุด (stopped) พอคำถามมาถึง sharding สร้างตู้ใหม่ให้ id เดิม ตู้ใหม่ว่างเปล่า จึงตอบ <code>List()</code>
+  กลไกนี้ชื่อ<ReadsTerm t={TERMS.passivation} text="passivation" /> เล่มบอกว่ามีไว้เพราะหน่วยความจำ แอคเตอร์ตัวหนึ่งถูกมาก แต่ถ้าแต่ละตัวถือ object ใหญ่ หน่วยความจำก็หมดเร็วกว่าที่คิด
+</p>
+<p>
+  ประเด็นของเล่มคือตัวแอคเตอร์เองไม่ใช่ปัญหา ของที่มันถือต่างหาก (ตัวเลขขนาดแอคเตอร์ในเล่มกับในเอกสารของ Akka ต่างกันมาก ดูกล่องท้ายตอน)
+</p>
+<p>
+  ค่าที่เล่มให้คือ <code>passivate-idle-entity-after</code> ค่าเริ่มต้น 120 วินาที แต่ทั้ง Akka 2.6.20 และ Pekko 1.7.1 ขึ้นคำเตือนว่าค่านี้<ReadsTerm t={TERMS.deprecated} text="deprecated" /> แล้ว และบอกชื่อใหม่ไว้ในข้อความ ค่าเดิมยังทำงานตามที่เห็นในผลรัน
+</p>
+<CodeBlock lang="hcl" title="ชื่อเดิมกับชื่อใหม่ (ค่าเริ่มต้น 120s จาก reference.conf)" code={passivationConf} />
+<p>
+  ระหว่างที่ entity กำลังถูกหยุด ข้อความที่มาถึงยังเข้า mailbox (กล่องรับข้อความของแอคเตอร์) ไม่ได้ ระบบเก็บข้อความไว้ในบัฟเฟอร์ (ที่พักข้อความชั่วคราว) จนตู้ขึ้นมาใหม่
+  บัฟเฟอร์นี้มีขีดจำกัด ใน reference.conf ของ 2.6.20 คือ <code>buffer-size = 100000</code> ต่อ region
+</p>
+<p>
+  นี่คือผลที่ไม่คาดที่ตอนที่แล้วเตือนไว้ การใช้งานที่นับคือข้อความที่ผ่าน region เท่านั้น (EntityRef ก็ส่งผ่าน region) ข้อความที่ส่งตรงหา ActorRef ของ entity ที่ได้จาก <code>self</code> ไม่นับ ตู้ที่มีคนคุยด้วยทางนั้นตลอดจึงยังถูกพักได้
+</p>
+
+<h2>จำตู้ไว้แล้วปลุกขึ้นมาเอง</h2>
+<p class="ak-where">Section 9.1.6 · p.179</p>
+<p>
+  passivation กับตู้ที่หายตอนย้ายมีจุดร่วมกัน คือตู้กลับมาก็ต่อเมื่อมีข้อความถึง id นั้น ถ้าอยากให้ sharding ปลุกตู้เองหลังย้ายหรือหลังพัง ต้องเปิด<ReadsTerm t={TERMS.remember} text="remember entities" /> ซึ่งปกติปิดอยู่
+</p>
+<p>
+  sharding ต้องจดรายชื่อ id ไว้ที่ไหนสักแห่ง ค่า <code>remember-entities-store</code> มีสองที่ให้เลือก
+  <code>ddata</code> (ค่าเริ่มต้น) จดไว้ในหน่วยความจำที่ทุกโหนดช่วยกันถือด้วย<ReadsTerm t={TERMS.ddata} text="Akka Distributed Data" /> หรือ <code>eventsourced</code> จดลงที่เก็บถาวรแบบเดียวกับ persistence (ใช้ในตอนที่ 9.3)
+</p>
+<p>
+  เล่มบอกว่าเปิดโหมดนี้แล้ว passivation ถูกปิดไปด้วย ผมลองแบบเดียวกับหัวข้อที่แล้วทุกอย่าง แค่เปิด remember entities
+</p>
+<CodeBlock lang="hcl" title="ค่าตั้ง (ของผม)" code={rememberConf} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 เงียบ 4 วินาทีเหมือนเดิม)" code={rememberOut} />
+<p>
+  คราวนี้ไม่มีบรรทัด stopped และตู้ r1 ยังมีของอยู่ ทั้งที่ตั้งให้พักหลัง 2 วินาที ตรงกับที่เล่มบอก ฝั่ง Pekko ได้ผลเดียวกัน
+  แปลว่าตู้ที่เคยสร้างจะค้างอยู่ในหน่วยความจำต่อไป reference.conf ของ Akka 2.6.20 เขียนไว้ว่าการพักอัตโนมัติถูกปิดเสมอเมื่อเปิดโหมดนี้ จึงเป็นราคาที่ต้องจ่าย
+</p>
+<p>
+  จุดสำคัญคือ remember entities ปลุกได้แค่ตัวตู้ ไม่ได้คืนของในตู้ ตู้ที่ถูกปลุกหลังย้ายหรือหลังพังจึงยังว่างเปล่า เหมือนตู้ที่ย้ายในการทดลองแรก
+  ถ้าอยากได้ของคืนด้วย ต้องมีอะไรมากกว่า sharding ซึ่งคือ Akka Persistence ในตอนถัดไป (ผมไม่ได้รันตู้ธรรมดาที่พังแล้วถูกปลุก ตอนถัดไปรันแบบที่มี persistence ให้ดู)
+</p>
+<p>
+  ฝั่ง Pekko ค่าตั้งทุกตัวในตอนนี้เหมือนเดิมแค่เปลี่ยนราก <code>akka</code> เป็น <code>pekko</code> คำเตือนเรื่องชื่อที่เลิกแนะนำก็มาเหมือนกัน
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม เจออะไรระหว่างรัน และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>ผมเติมคำสั่ง <code>Where</code> (ตอบที่อยู่ของโหนด) และ <code>Count</code> (ตอบจำนวนของ) ให้ตู้ พร้อมบรรทัด log ตอนเริ่มและตอนหยุด (สัญญาณ PostStop) ไว้ดูการย้ายและการพัก</li>
+    <li>คำตอบที่ข้ามโหนดต้อง serialize ได้ รอบแรกผมให้ตู้ตอบเป็น <code>List[Cargo]</code> ตู้ที่ย้ายแล้วว่างตอบ <code>List()</code> แล้วส่งไม่ออก: <code>Failed to serialize message [scala.collection.immutable.Nil$]</code> เพราะ <code>Nil</code> ไม่ได้ผูกกับ jackson-cbor (List ที่มีของส่งได้) ผมจึงเปลี่ยนคำตอบข้ามโหนดเป็น Int กับ String</li>
+    <li>ขนาดแอคเตอร์: เล่มเขียนว่าราว 300 KB ต่อตัว จึงสร้างได้หลายพันตัวใน 1 GB แต่<a href="https://doc.akka.io/docs/akka/2.6/general/actor-systems.html">เอกสารของ Akka 2.6</a>บอกว่าราว 300 ไบต์ต่อตัว ได้เป็นล้านตัวต่อ GB ผมใช้ตัวเลขของเอกสาร (ไม่ได้วัดเอง)</li>
+    <li>เล่มหมายเหตุว่าข้อความส่งแบบ<a href="/reads/akka-in-action/chapter-3-3/">ส่งได้มากสุดหนึ่งครั้ง</a> (at-most-once) เป็นค่าปกติ และข้อความที่ส่งผ่าน region เดียวกันถึงปลายทางตามลำดับที่ส่ง</li>
+    <li>สองโหนดใน JVM เดียวขึ้นคำเตือนเรื่อง JMX (ช่องทางที่ Java ใช้เปิดค่าภายในให้เครื่องมือดู) จนกว่าจะตั้ง <code>akka.cluster.jmx.multi-mbeans-in-same-jvm = on</code></li>
+    <li>remember entities แบบ ddata เก็บรายชื่อลงดิสก์ด้วย LMDB (ฐานข้อมูลเล็กแบบไฟล์) เป็นค่าเริ่มต้น บน Java 22 ของผมมันล้มด้วย <code>ExceptionInInitializerError</code> (ใน <code>org.lmdbjava.ByteBufferProxy</code>) และเทสต์หยุดไม่ได้ ผมจึงตั้ง <code>distributed-data.durable.keys = []</code> ให้เก็บแค่ในหน่วยความจำ เป็นเรื่องของรุ่น Java ไม่ใช่ความผิดของเล่ม ปัญหานี้เห็นบน Akka ส่วนฝั่ง Pekko ผมรันเฉพาะแบบที่ตั้งค่านี้แล้ว</li>
+    <li>ไม่ได้ลอง: คลัสเตอร์ห้าโหนดตามรูป 9.3 และ 9.4 (คิดเลขอย่างเดียว), ค่าเริ่มต้น 120 วินาที, บัฟเฟอร์เต็มระหว่างพัก, ลำดับข้อความและ at-most-once</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'หลังโหนด 19556 เข้ามา ตู้ที่ย้ายไปตอบว่ามีของกี่ชิ้น',
+      choices: ['หนึ่งชิ้นเท่าเดิม เพราะ sharding ย้ายของไปพร้อมตู้', '0 ชิ้น เพราะตู้เริ่มใหม่บนโหนดใหม่', 'ไม่ตอบเลย เพราะตู้ที่ย้ายแล้วรับข้อความไม่ได้อีกจนกว่าจะรีสตาร์ตคลัสเตอร์'],
+      answer: 1,
+      why: 'จำนวนตู้ที่มีของลดลงเท่ากับจำนวนที่ย้ายทุกช่วง (ที่ 5 วินาที ตู้ 2 ใบย้ายไป เหลือ 38 ใบที่ยังมีของ) ตู้ธรรมดาไม่มีที่เก็บถาวร ย้ายแล้วจึงว่าง',
+    },
+    {
+      q: 'ห้าโหนด โหนดละสอง shard แล้วเพิ่มโหนดที่หก งานกระจายออกมาเป็นแบบไหน',
+      choices: ['2, 2, 2, 2, 1, 1', 'ทุกโหนดได้ 1.67 shard เท่ากันพอดี เพราะ shard แบ่งย่อยได้', 'โหนดใหม่ดึงมาโหนดละสอง shard จากทุกโหนด'],
+      answer: 0,
+      why: 'shard ย้ายได้ทั้งก้อนเท่านั้น สิบก้อนแบ่งหกโหนดให้เท่ากันไม่ได้ ถ้าโหนดละสิบก้อน (รวม 50) จะได้ 9, 9, 8, 8, 8, 8 ใกล้กันกว่ามาก',
+    },
+    {
+      q: 'ในการทดลองที่มี 20 shard ทำไมแต่ละช่วงที่ผมถาม (ราว 2.5 วินาที) เห็นย้ายไม่เกินสอง shard',
+      choices: ['เพราะ rebalance-relative-limit 0.1 ให้ย้ายได้ 10% ของ 20 คือ 2', 'เพราะผมถามตู้บ่อยจนการย้ายช้าลง', 'เพราะค่าเริ่มต้นย้ายรอบละหนึ่ง shard ทุก 2 วินาที'],
+      answer: 2,
+      why: 'ค่าเริ่มต้นของ rebalance-absolute-limit คือ 0 Akka 2.6.20 จึงใช้อัลกอริทึมเดิมที่ย้ายรอบละหนึ่ง shard ส่วน relative-limit 0.1 ที่เล่มพูดถึงถูกใช้เมื่อเปิดอัลกอริทึมใหม่เท่านั้น',
+    },
+    {
+      q: 'ตั้งพัก entity หลัง 2 วินาที เงียบไป 4 วินาที แล้วถามตู้ p1 ได้อะไร',
+      choices: ['ได้ของชิ้นเดิม เพราะถูกพักไว้เฉย ๆ ไม่ได้หยุด', 'List() จากตู้ใบใหม่ที่ถูกสร้างตอนคำถามมาถึง', 'คำถามหายไป เพราะส่งหาตู้ที่ถูกหยุดแล้ว'],
+      answer: 1,
+      why: 'log มี container p1 stopped ระหว่างเงียบ แล้ว container p1 started ตอนคำถามมาถึง ตู้ใหม่ว่างจึงตอบ List()',
+    },
+    {
+      q: 'เปิด remember entities แล้ว ข้อไหนจริง',
+      choices: ['ตู้ไม่ถูกพัก และถูกปลุกเองหลังย้าย แต่ของไม่กลับมา', 'ตู้ถูกพักเร็วขึ้นกว่าค่าที่ตั้ง เพื่อประหยัดหน่วยความจำของโหนด', 'ตู้ที่ถูกปลุกกลับมาได้ของคืนครบ เพราะ sharding จดของในตู้ไว้ด้วย'],
+      answer: 0,
+      why: 'ในการรันตู้ r1 ไม่ถูกหยุดหลังเงียบ 4 วินาที (passivation ถูกปิด) ส่วนของในตู้ เล่มบอกว่าไม่ถูกคืน ต้องใช้ persistence',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

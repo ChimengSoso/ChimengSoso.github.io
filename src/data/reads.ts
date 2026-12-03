@@ -708,6 +708,31 @@ written(akkaInAction, 'chapter-8-3/', { draft: true, dateISO: '2026-12-03', read
 written(akkaInAction, 'chapter-8-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
 written(akkaInAction, 'chapter-8-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
 
+// บทที่ 9 (p.171-191) แตกสี่ตอน: เปิดบท-9.1.3 entity shard region coordinator, 9.1.4-9.1.6 ย้าย shard พัก จำ, 9.2-9.2.3 persistence, 9.3-Summary ล้ม ฟื้น snapshot tag schema ตัวอย่างประกอบ
+// รันจริงบน Akka 2.6.20 และ Pekko 1.7.1 ด้วย journal ในหน่วยความจำของ test kit (ไม่ได้รัน Postgres ของเล่ม) ดู ch09-run.md
+splitChapter(akkaInAction, 9, [
+  [
+    'Sharding: ส่งข้อความหาแอคเตอร์ด้วย id',
+    'entity อยู่ใน shard ที่คิดจากแฮชของ id shard region ส่งต่อข้อความ shard coordinator รู้ว่า shard อยู่ไหน และตู้คอนเทนเนอร์ที่ถูกสร้างเองเมื่อข้อความแรกมาถึง',
+  ],
+  [
+    'ย้าย shard พักตู้ และจำตู้ไว้',
+    'โหนดที่สองเข้ามาแล้ว shard ย้ายทีละไม่กี่ก้อน ตู้ที่ย้ายกลับมาว่าง ควรมีกี่ shard passivation หยุดตู้ที่ว่าง และ remember entities ที่ปลุกตู้ได้แต่ไม่คืนของ',
+  ],
+  [
+    'Persistence: เก็บสถานะเป็นประวัติเหตุการณ์',
+    'command ผ่านการตรวจแล้วเป็น event ใน journal เล่นซ้ำตอนฟื้น command handler กับ event handler side effect อยู่ตรงไหน persistent entity บนคลัสเตอร์ และ effect ที่มีให้ใช้',
+  ],
+  [
+    'ล้ม ฟื้น snapshot tag และ event รุ่นเก่า',
+    'persist ล้มแล้วรีสตาร์ตแบบถอยรอ สัญญาณตอนฟื้นเสร็จ snapshot ที่ย่นเวลาฟื้น tag ให้คนอ่าน journal อ่าน event เก่าด้วยคลาสใหม่ และตัวอย่างที่ประกอบทุกอย่างเข้าด้วยกัน',
+  ],
+]);
+written(akkaInAction, 'chapter-9-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-9-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-9-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-9-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 9, videos: [] });
+
 const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
 written(quietEngine, 'chapter-1/', {
   dateISO: '2026-11-28',
