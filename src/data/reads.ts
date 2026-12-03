@@ -1176,6 +1176,36 @@ written(akkaInAction, 'chapter-13-2/', { draft: true, dateISO: '2026-12-03', rea
 written(akkaInAction, 'chapter-13-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 9, videos: [] });
 written(akkaInAction, 'chapter-13-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 
+// บทที่ 14 (p.284-305) แตกห้าตอน: เปิดบท-14.1.2 plainSource กับศัพท์ของ Kafka, 14.1.3-14.1.4 auto-commit กับ committable source, 14.2 เขียนลง Kafka, 14.3 effectively-once, 14.4-Summary CSV
+// รันจริงกับ Kafka 3.7.0 เครื่องเดียวใน Docker บน Akka 2.6.20 + akka-stream-kafka 3.0.1 + alpakka-csv 4.0.0 และ Pekko 1.7.1 + pekko-connectors 1.1.0 (ฝั่ง Akka จากสามรอบที่รันไม่ครบ) ดู ch14-run.md
+splitChapter(akkaInAction, 14, [
+  [
+    'Alpakka Kafka: อ่าน topic ด้วย plainSource',
+    'connector ของ Alpakka ค่าตั้งของผู้อ่าน อ่านแล้วปิดแล้วเปิดใหม่จน record สองตัวหายเพราะไม่มีใคร commit offset กับตำแหน่งที่ commit การแบ่ง partition ใน consumer group และเมื่อ consumer หายไป',
+  ],
+  [
+    'auto-commit และ committable source: จำว่าอ่านถึงไหน',
+    'auto-commit ที่จำเองทุก 5 วินาทีแต่ commit ก่อนงานเสร็จ committable source ที่ commit หลังทำเสร็จเป็นชุด DrainingControl ที่รอของค้างก่อนปิด และการปิด stream ที่รอ 30 วินาทีทุกครั้ง',
+  ],
+  [
+    'เขียนลง Kafka: plainSink และ committableSink',
+    'ProducerRecord ที่บอก topic เอง ซองกับ passThrough ข้างใน plainSink และ committableSink ที่เขียนก่อนแล้วค่อย commit จึงไม่หายแต่ซ้ำได้',
+  ],
+  [
+    'Effectively-once ด้วย transaction ของ Kafka',
+    'ทำไมไม่มี exactly-once จริง สามชิ้นที่เปลี่ยนจากแบบ committable isolation.level ที่เล่มใส่ผิดที่ สองตัวที่ใช้ transactional ID เดียวกันจนตัวเก่าโดนกัน และการตัดตัวซ้ำที่ปลายทาง',
+  ],
+  [
+    'Alpakka CSV: อ่าน กรอง แล้วเขียนไฟล์',
+    'ByteString กับ lineScanner การรอ Future ในเทสต์ เรียกช่องด้วยชื่อคอลัมน์ อ่านไฟล์ กรองตามอายุ แล้วเขียนกลับเป็นไฟล์ที่จบบรรทัดด้วย CRLF',
+  ],
+]);
+written(akkaInAction, 'chapter-14-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-14-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-14-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(akkaInAction, 'chapter-14-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-14-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+
 const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
 written(quietEngine, 'chapter-1/', {
   dateISO: '2026-11-28',

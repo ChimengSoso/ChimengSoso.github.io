@@ -1,0 +1,368 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 14.3 ของ Akka in Action (2nd ed.) · บทที่ 14 หัวข้อ 14.2 ถึง 14.2.2 หน้า 293-298 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 + akka-stream-kafka 3.0.1 และ Pekko 1.7.1 + pekko-connectors-kafka 1.1.0
+//   Java 22, Windows 11, Kafka = apache/kafka:3.7.0 เครื่องเดียวใน Docker
+//   ฝั่ง Akka ได้ผลจากสามรอบที่รันไม่ครบ (หัวข้อนี้มาจากรอบที่สอง) ฝั่ง Pekko รันครบรอบเดียว · ดู .reads-src/akka-in-action/ch14-run.md
+
+const plainSnippet = `Source(1 to 10)
+  .map(_.toString)
+  .map(elem => new ProducerRecord[String, String]("test", elem))   // record + ชื่อ topic ปลายทาง
+  .runWith(Producer.plainSink(producerSettings))`;
+
+const producerSettings = `val producerSettings =
+  ProducerSettings(
+    config,                      // system.settings.config.getConfig("akka.kafka.producer")
+    new StringSerializer(),      // key
+    new StringSerializer())      // value
+    .withBootstrapServers("127.0.0.1:9092")`;
+
+const plainSig = `package akka.kafka.scaladsl
+
+object Producer {                // เล่มพิมพ์ว่า object Consumer
+  def plainSink[K, V](settings: ProducerSettings[K, V])
+      : Sink[ProducerRecord[K, V], Future[Done]]
+}`;
+
+const listing142 = `"a producer" should "write to Kafka" in {
+  val config = system.settings.config.getConfig("akka.kafka.producer")
+  val topicDest = system.settings.config.getString("kafka.test.topic")   // มาจาก -Dkafka.test.topic
+
+  val producerSettings = ProducerSettings(
+    config, new StringSerializer(), new StringSerializer())
+    .withBootstrapServers("127.0.0.1:9092")
+
+  val done: Future[Done] = Source(1 to 10)
+    .map(_.toString)
+    .map(elem => new ProducerRecord[String, String](topicDest, elem))
+    .runWith(Producer.plainSink(producerSettings))
+  Await.ready(done, 3.second)                                            // รอ stream จบ ไม่เกิน 3 วินาที
+}`;
+
+const plainRun = `# ทั้งสองฝั่ง · เขียน 1 ถึง 10 ลง topic ใหม่ แล้วอ่านกลับจากต้นสาย
+PLAINSINK topic content = Vector(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)`;
+
+const plainImpl = `def plainSink[K, V](settings: ProducerSettings[K, V])
+    : Sink[ProducerRecord[K, V], Future[Done]] =
+  Flow[ProducerRecord[K, V]]
+    .map(Message(_, NotUsed))           // ห่อ record เป็น Message โดยไม่มีของติดไปด้วย
+    .via(flexiFlow(settings))           // ตัวที่เขียนลง Kafka จริง
+    .toMat(Sink.ignore)(Keep.right)     // ทิ้งผลของ flexiFlow เก็บแค่ Future[Done]`;
+
+const messageCode = `package akka.kafka
+
+object ProducerMessage {
+  final case class Message[K, V, +PassThrough](
+      record: ProducerRecord[K, V],
+      passThrough: PassThrough
+  ) extends Envelope[K, V, PassThrough]
+}`;
+
+const committableSig = `def committableSink[K, V](
+    producerSettings: ProducerSettings[K, V],
+    committerSettings: CommitterSettings
+): Sink[Envelope[K, V, ConsumerMessage.Committable], Future[Done]]`;
+
+const listing143 = `object ConsumerProducerAtLeastOnce {        // เล่มสะกดชื่อนี้สามแบบ
+  implicit val system = ActorSystem(Behaviors.empty, "producerOne")
+  implicit val ec = ExecutionContext.Implicits.global
+
+  def main(args: Array[String]) = {
+    val bootstrapServers = "127.0.0.1:9092"
+
+    val consumerSettings: ConsumerSettings[String, String] =   // เล่มพิมพ์ "consumerSettings: ="
+      ConsumerSettings(system.settings.config.getConfig("akka.kafka.consumer"),
+          new StringDeserializer(), new StringDeserializer())
+        .withBootstrapServers(bootstrapServers)
+        .withGroupId("group01")
+        .withProperty(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest")  // เริ่มที่ตัวแรก
+
+    val producerSettings =
+      ProducerSettings(system.settings.config.getConfig("akka.kafka.producer"),
+          new StringSerializer(), new StringSerializer())
+        .withBootstrapServers(bootstrapServers)
+    val committerSettings = CommitterSettings(system)
+
+    val drainingControl: Consumer.DrainingControl[_] =
+      Consumer
+        .committableSource(consumerSettings, Subscriptions.topics("test3"))
+        .map { msg: CommittableMessage[String, String] =>
+          ProducerMessage.single(
+            new ProducerRecord[String, String]("test4", msg.record.key, msg.record.value),
+            msg.committableOffset)                                  // passThrough
+        }
+        .toMat(Producer.committableSink(producerSettings, committerSettings))(
+          Consumer.DrainingControl.apply)
+        .run()
+
+    StdIn.readLine("Consumer started \\n Press Enter to stop")
+    val future = drainingControl.drainAndShutdown()(ec)
+    future.onComplete(_ => system.terminate())
+  }
+}`;
+
+const aloRun = `# Pekko 1.7.1 · test3 มี v1 ถึง v5 · อ่าน test4 กลับจากต้นสาย
+ATLEASTONCE out topic = Vector(v1, v2, v3, v4, v5)
+GROUP  TOPIC  PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG
+g-alo  test3  0          5               5               0`;
+
+const multiRun = `# ทั้งสองฝั่ง · input x กับ y · แต่ละตัวเขียนสอง record ด้วย ProducerMessage.multi
+MULTI out topic = Vector(x-1, x-2, y-1, y-2)`;
+
+const pekkoDiff = `-import akka.kafka.{ ProducerMessage, ProducerSettings }
+-import akka.kafka.scaladsl.Producer
++import org.apache.pekko.kafka.{ ProducerMessage, ProducerSettings }
++import org.apache.pekko.kafka.scaladsl.Producer
+-system.settings.config.getConfig("akka.kafka.producer")
++system.settings.config.getConfig("pekko.kafka.producer")`;
+
+const TERMS = {
+  producer: {
+    term: 'Producer',
+    say: 'โปรดิวเซอร์',
+    meaning: 'ฝั่งที่เขียน record ลง topic ของ Kafka คู่กับ consumer ที่เป็นฝั่งอ่าน',
+    root: 'แปลว่าผู้ผลิต',
+  },
+  serializer: {
+    term: 'Serializer',
+    say: 'ซีเรียลไลเซอร์',
+    meaning: 'ตัวแปลงค่าในโปรแกรมเป็นไบต์ก่อนส่งออก consumer ต้องใช้ deserializer ที่ตรงกันแปลงกลับ',
+  },
+  fanOut: {
+    term: 'Fan-out',
+    say: 'แฟน เอาต์',
+    meaning: 'กระจายของจากที่เดียวออกไปหลายปลายทาง',
+    root: 'มาจากรูปพัด (fan) ที่กางจากจุดเดียวออกไปหลายซี่',
+  },
+  passThrough: {
+    term: 'passThrough',
+    say: 'พาส ทรู',
+    meaning: 'ค่าที่ติดไปกับ record ในซองโดยไม่ถูกเขียนลง Kafka แล้วออกมาอีกฝั่งหลังเขียนเสร็จ ให้ขั้นถัดไปใช้ต่อ',
+    root: 'แปลว่าผ่านทะลุไป',
+  },
+  flexiFlow: {
+    term: 'flexiFlow',
+    say: 'เฟล็กซี่ โฟลว์',
+    meaning: 'Flow ของ Alpakka ที่รับซอง เขียน record ลง Kafka แล้วปล่อยผลพร้อม passThrough ออกมาให้ทำอะไรต่อได้',
+    root: 'flexi ย่อจาก flexible ยืดหยุ่น',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  สองตอนที่แล้วอ่านจาก Kafka อย่างเดียว แต่งานส่วนใหญ่ต้องเขียนกลับด้วย เล่มยกงานแบบ ETL (ที่เจอใน<a href="/reads/akka-in-action/chapter-10-2/">ตอนที่ 10.2</a>) ที่ดึงข้อมูลออกมา แปลง แล้วบรรจุลงที่ใหม่ ซึ่งที่ใหม่ก็มักเป็น topic อีกตัว
+  ตอนนี้ดูสองทางเขียน ทางแรกเขียนเฉย ๆ ทางที่สองผูกการเขียนเข้ากับการ commit ของฝั่งอ่าน
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่ม ผมแก้ให้คอมไพล์ได้และรันกับ Kafka ในเครื่องผม ส่วนชื่อ topic และข้อความที่ใช้ทดสอบ ตัวอย่างที่ขึ้นต้นว่า "สมมุติ" ภาพวาด และผลรันเป็นของผม ที่เหลือเล่าตามเล่ม</p>
+
+<h2>plainSink: เขียนลง Kafka</h2>
+<p class="ak-where">Section 14.2.1 · p.293-294</p>
+<p>
+  ฝั่ง<ReadsTerm t={TERMS.producer} text="producer" />มีสองชิ้น <code>ProducerRecord</code> คือ record ที่จะเขียน บอกทั้ง value และชื่อ topic ปลายทาง ส่วน <code>Producer.plainSink</code> คือ Sink ที่รับ record ไปเขียน
+</p>
+<p>
+  เล่มตั้งชื่อหัวข้อนี้ว่า <a href="/reads/akka-in-action/chapter-3-3/">at-most-once</a> คำที่เจอในตอนที่ 3.3 แปลว่าไม่ซ้ำแต่อาจหาย เล่มไม่ได้อธิบายว่าทำไม ผมตีความไว้ท้ายหัวข้อ หลังเห็นโค้ดแล้ว
+</p>
+<CodeBlock lang="scala" title="plainSink (p.293)" code={plainSnippet} />
+<p>
+  plainSink ต้องมี <code>ProducerSettings</code> หน้าตาคล้ายฝั่งอ่าน ต่างที่ใช้ <ReadsTerm t={TERMS.serializer} text="serializer" />แทน deserializer เพราะครั้งนี้เราเป็นคนเขียน มีที่อยู่ bootstrap server เหมือนเดิม ค่าที่เหลือใน reference.conf ใต้ <code>akka.kafka.producer</code> ใช้ได้เลย
+</p>
+<CodeBlock lang="scala" title="ProducerSettings (p.293)" code={producerSettings} />
+<p>
+  signature ของ plainSink บอกว่ารับ <code>ProducerRecord[K, V]</code> (K กับ V คือชนิดของ key และ value) และให้ <code>Future[Done]</code> ที่เสร็จเมื่อ stream จบ
+</p>
+<CodeBlock lang="scala" title="signature ของ plainSink (p.294)" code={plainSig} />
+<p>
+  เพราะชื่อ topic อยู่ใน record แต่ละตัว ไม่ได้อยู่ใน sink record แต่ละตัวจึงไปคนละ topic ได้ เล่มยกตัวอย่างการ<ReadsTerm t={TERMS.fanOut} text="fan-out" /> เช่นตัวที่ผ่านการตรวจไป topic หนึ่ง ตัวที่ไม่ผ่านไปอีก topic หรือเขียนตัวเดียวกันลงหลาย topic ก็ได้
+</p>
+
+<h3>ลองเขียน 1 ถึง 10</h3>
+<p class="ak-where">ลองรันจริง · Listing 14.2 · p.294-295</p>
+<p>
+  Listing 14.2 ของเล่มเป็นเทสต์ที่อ่านชื่อ topic จากค่าตั้ง <code>kafka.test.topic</code> ซึ่งส่งมาทางบรรทัดคำสั่ง <code>sbt -Dkafka.test.topic="test" ...</code>
+</p>
+<CodeBlock lang="scala" title="Listing 14.2 (p.294 แก้ให้คอมไพล์ผ่าน)" code={listing142} />
+<p>
+  เล่มให้เปิด kcat ในโหมดอ่าน (<code>-C</code>) ดู topic test แล้วรันเทสต์ ผลในเล่มมี hello กับ hi จากตัวอย่างก่อนหน้า ตามด้วย 1 ถึง 10 และ kcat บอกว่าถึงปลายสายที่ offset 12
+  ผมไม่มี kcat จึงเขียนลง topic ใหม่ แล้วอ่านกลับด้วย plainSource ที่ตั้ง earliest
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 และ Pekko 1.7.1 ได้เหมือนกัน)" code={plainRun} />
+<p>
+  ทำไมเป็น at-most-once ผมตีความว่า plainSink เขียนอย่างเดียว ไม่มีอะไรผูกการเขียนเข้ากับการ commit ของฝั่งอ่าน
+  สมมุติต่อ plainSink หลัง source ที่ใช้ auto-commit แบบใน<a href="/reads/akka-in-action/chapter-14-2/">ตอนที่แล้ว</a> offset ถูก commit ไปก่อนเขียน ถ้าแอปล้มตรงนั้น ข้อความนั้นไม่ถูกเขียนเลยและไม่ถูกอ่านซ้ำ คือหาย แต่ไม่ซ้ำ เหตุผลนี้เป็นของผม เล่มไม่ได้ให้ไว้
+</p>
+
+<h2>ข้างใน plainSink: ซองกับของที่ติดไปด้วย</h2>
+<p class="ak-where">Section 14.2.2 · p.295-296</p>
+<p>
+  ก่อนจะต่อการอ่านเข้ากับการเขียน เล่มให้ดูว่า plainSink สร้างจากอะไร เพราะ sink ที่ใช้ต่อไปสร้างจากชิ้นเดียวกัน
+</p>
+<CodeBlock lang="scala" title="plainSink ข้างใน (p.295)" code={plainImpl} />
+<p>
+  ขั้นแรกห่อ record แต่ละตัวเป็น <code>ProducerMessage.Message</code> ซึ่งเป็น <code>Envelope</code> แบบหนึ่ง คำเดียวกับ<a href="/reads/akka-in-action/chapter-9-1/">ซองของ sharding</a>ในตอนที่ 9.1 คือซองที่ห่อของพร้อมข้อมูลกำกับ ซองนี้มีสองช่อง (เครื่องหมาย + หน้า PassThrough เป็นรายละเอียดของระบบชนิดใน Scala ข้ามได้)
+</p>
+<CodeBlock lang="scala" title="Message (p.295-296)" code={messageCode} />
+<p>
+  ช่องแรกคือ record ที่จะเขียน ช่องที่สองคือ <ReadsTerm t={TERMS.passThrough} text="passThrough" /> ของที่ติดไปกับซองแต่ไม่ถูกเขียน พอ <ReadsTerm t={TERMS.flexiFlow} text="flexiFlow" /> เขียน record เสร็จ มันปล่อยผลออกมาพร้อม passThrough ตัวเดิม
+  เล่มสรุปว่าใช้ flexiFlow เมื่อต้องทำอะไรต่อหลังเขียนลง Kafka แล้ว และ passThrough คือสิ่งที่เหลือส่งให้ขั้นถัดไป
+</p>
+<p>
+  สมมุติใส่เลขใบสั่งซื้อติดไปกับซองที่มี record ของใบสั่งนั้น พอเขียนลง Kafka เสร็จ เลขใบสั่งก็ออกมาอีกฝั่ง เอาไปทำต่อได้ เช่นบันทึกว่าใบสั่งนี้ส่งแล้ว หัวข้อถัดไปจะเห็นของที่ติดไปจริง ๆ คือ offset
+</p>
+<p>
+  plainSink ไม่ต้องการของติดไป จึงใส่ <code>NotUsed</code> (ค่าที่แปลว่าไม่มีอะไร ตัวเดียวกับใน<a href="/reads/akka-in-action/chapter-10-1/">ตอนที่ 10.1</a>) ผลที่ flexiFlow ปล่อยออกมาไหลไปทิ้งที่ <code>Sink.ignore</code> และ <code>Keep.right</code> เก็บไว้แค่ Future[Done] ของ Sink ที่บอกว่า stream จบ
+  โค้ดข้างในนี้ผมคัดตามเล่ม ไม่ได้เทียบกับซอร์สของไลบรารี
+</p>
+
+<h2>committableSink: เขียนแล้วค่อย commit</h2>
+<p class="ak-where">Section 14.2.2 · p.296-298 · Listing 14.3</p>
+<p>
+  ทีนี้ถ้า passThrough เป็น offset ของ record ที่อ่านมาล่ะ นั่นคือสิ่งที่ <code>committableSink</code> ทำ ดูจาก signature
+</p>
+<CodeBlock lang="scala" title="signature ของ committableSink (p.296)" code={committableSig} />
+<p>
+  committableSink เขียน record ลง Kafka ก่อน แล้วเอา offset ที่ติดมากับซองไป commit ต่อ จึงรับทั้ง ProducerSettings (ไว้เขียน) และ CommitterSettings (ไว้ commit แบบ Committer ในตอนที่แล้ว)
+  ใน signature จึงเห็นว่าซองที่รับต้องมี passThrough เป็น <code>ConsumerMessage.Committable</code> แทน NotUsed
+</p>
+<p>
+  ซองแบบนี้สร้างด้วย <code>ProducerMessage.single(record, passThrough)</code> ตัวอย่างของเล่มอ่านจาก test3 ด้วย committableSource สร้าง record ใหม่ไป test4 ด้วย key และ value เดิม แล้วใส่ committableOffset ของตัวที่อ่านมาเป็น passThrough
+</p>
+<CodeBlock lang="scala" title="Listing 14.3 (p.297-298 แก้ให้คอมไพล์ผ่าน)" code={listing143} />
+
+<ZoomableDiagram caption="เขียน test4 ก่อน แล้ว commit offset ของ test3 (ลองรันจริง)">
+  <svg viewBox="0 0 760 380" role="img" aria-label="กล่องเรียงลงล่างสี่กล่อง topic test3 ลูกศรลงไป committableSource ได้ record กับ committableOffset ลูกศรลงไป ProducerMessage.single ได้ record ใหม่กับ offset ที่ติดไปด้วย ลูกศรลงไป committableSink จาก committableSink ลูกศรซ้ายหมายเลข 1 เขียน record ไปที่กล่อง topic test4 ลูกศรขวาหมายเลข 2 commit ไปที่กล่อง offset ของ group บน test3" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:912px">
+    <defs>
+      <marker id="ak143-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="270" y="20" width="220" height="44" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="380" y="48" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">topic test3</text>
+    <line x1="380" y1="64" x2="380" y2="98" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak143-arr)" />
+
+    <rect x="240" y="100" width="280" height="56" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="380" y="124" text-anchor="middle" font-size="15" font-weight="700" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">committableSource</text>
+    <text x="380" y="146" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">record + committableOffset</text>
+    <line x1="380" y1="156" x2="380" y2="188" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak143-arr)" />
+
+    <rect x="240" y="190" width="280" height="56" rx="10" style="fill:var(--rd-surface-3);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="380" y="214" text-anchor="middle" font-size="15" font-weight="700" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">ProducerMessage.single</text>
+    <text x="380" y="236" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">record ใหม่ + offset ติดไปด้วย</text>
+    <line x1="380" y1="246" x2="380" y2="278" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak143-arr)" />
+
+    <rect x="290" y="280" width="180" height="50" rx="10" style="fill:var(--rd-accent)" />
+    <text x="380" y="310" text-anchor="middle" font-size="15" font-weight="700" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-surface)">committableSink</text>
+
+    <line x1="290" y1="305" x2="192" y2="305" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak143-arr)" />
+    <text x="241" y="295" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">1 เขียน</text>
+    <rect x="20" y="282" width="170" height="46" rx="10" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="2" />
+    <text x="105" y="311" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">topic test4</text>
+
+    <line x1="470" y1="305" x2="568" y2="305" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak143-arr)" />
+    <text x="519" y="295" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">2 commit</text>
+    <rect x="570" y="282" width="170" height="46" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="655" y="302" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">offset ของ group</text>
+    <text x="655" y="320" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">บน test3</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ผมใส่ v1 ถึง v5 ลง test3 รันโค้ดนี้ แล้วอ่าน test4 กลับ และถาม Kafka ว่า group ของฝั่งอ่าน commit ถึงไหน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Pekko 1.7.1 ตัดเลขท้าย ตัดคอลัมน์ท้าย ฝั่ง Akka ได้เหมือนกัน)" code={aloRun} />
+<p>
+  ห้าตัวถูกคัดลอกไป test4 ครบ และ offset ของฝั่งอ่านขยับเป็น 5 เท่าปลายสาย
+  ลำดับเขียนก่อน commit ทีหลังนี่เองที่ทำให้เป็น at-least-once ถ้าแอปล้มหลังเขียนลง test4 แต่ก่อน commit เปิดใหม่ก็อ่านตัวนั้นซ้ำแล้วเขียนลง test4 อีกรอบ ได้ record ซ้ำ แต่ไม่มีตัวไหนหาย ตอนนี้ผมยังไม่ได้ทำให้ล้มตรงกลาง ตอนถัดไปจะฆ่าแอปจริงแล้วนับตัวซ้ำ
+</p>
+<p>
+  เล่มให้รันด้วย <code>sbt "chapter14/runMain ConsumerProducerAtleastOnce"</code> แล้วปิดท้ายว่าต่อไปคือสิ่งที่คนมักเรียกว่า exactly-once ซึ่ง<a href="/reads/akka-in-action/chapter-14-4/">ตอนถัดไป</a>จะเห็นว่าเกี่ยวกับตัวซ้ำนี้ตรง ๆ
+</p>
+
+<h3>ซองแบบอื่น: multi กับ passThrough</h3>
+<p class="ak-where">Section 14.2.2 "Other ProducerMessage methods" · p.297</p>
+<p>
+  นอกจาก single ยังมีอีกสองแบบที่ใช้กับ committableSink ได้ <code>ProducerMessage.multi</code> เขียนหลาย record จาก input ตัวเดียว ส่วน <code>ProducerMessage.passThrough</code> เป็นซองชนิดหนึ่งที่มีแต่ของติดไป ไม่มี record จึงไม่เขียนอะไรลง Kafka มีไว้ commit offset อย่างเดียว เหมือน Committer.flow หรือ Committer.sink ในตอนที่แล้ว
+  ชื่อซ้ำกับช่อง passThrough ในซองข้างบน แต่อันนี้คือชื่อของซองทั้งใบ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 และ Pekko 1.7.1)" code={multiRun} />
+<p>
+  multi ได้สอง record ต่อ input ตามลำดับ ส่วน passThrough ผมไม่ได้รันแยก เพราะงานของมันคืองานเดียวกับ Committer.flow ที่รันไปแล้ว
+</p>
+
+<h3>ฝั่ง Pekko</h3>
+<p>
+  ProducerRecord เป็นของ Kafka จึงเหมือนเดิมทุกตัวอักษร ส่วน Producer, ProducerSettings, ProducerMessage และ committableSink ชื่อเดิม เปลี่ยนแค่ package และรากของค่าตั้ง ฝั่ง Pekko มี committableSink แบบรับอาร์กิวเมนต์ตัวเดียวเหมือนกัน
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>p.294 signature ของ plainSink อยู่ใต้ <code>object Consumer</code> ที่ถูกคือ <code>object Producer</code></li>
+    <li>Listing 14.2 อ่าน topic จาก <code>kafka.test.topic</code> ซึ่งต้องส่งมาด้วย <code>-D</code> ไม่อย่างนั้นหาค่าไม่เจอ ผมอ่านจาก system property ในโปรแกรมของผม</li>
+    <li>Listing 14.3 ชื่อ object พิมพ์เป็น <code>ConsumerProducerAtLeastOnceConsumerProducerAtleastOnce</code> คำสั่งรันใช้ <code>ConsumerProducerAtleastOnce</code> (l ตัวเล็ก) และย่อหน้าก่อนใช้ <code>ConsumerProducerAtLeastOnce</code> ชื่อเดียวสามแบบ ผมใช้แบบหลัง</li>
+    <li>Listing 14.3 พิมพ์ <code>val consumerSettings: = ConsumerSettings(</code> มีโคลอนเกินโดยไม่มีชนิด</li>
+    <li>Listing 14.3 เรียก <code>Producer.committableSink(producerSettings)</code> อาร์กิวเมนต์เดียว ทั้งที่ signature ใน p.296 และโค้ดย่อใน p.297 ส่งสองตัว แบบตัวเดียวมีอยู่จริงและรันผ่านทั้ง akka-stream-kafka 3.0.1 และ Pekko Connectors 1.1.0 แต่เป็นแบบเก่า ผมใช้แบบสองตัวให้ตรงกับเนื้อหา</li>
+    <li>Listing 14.3 พิมพ์ <code>drainingControl.drainAndShutdown</code> ไม่มีวงเล็บ และพึ่ง <code>implicit val ec</code> ที่ประกาศไว้ ผมเขียน <code>drainAndShutdown()(ec)</code> ให้ชัด ไม่ได้ลองคอมไพล์แบบที่เล่มพิมพ์</li>
+    <li>ไม่ได้รัน: kcat <code>-C</code> (อ่านด้วย plainSource แทน) การทำให้ล้มระหว่างเขียนกับ commit และ ProducerMessage.passThrough แบบแยก</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'อยากให้ record ที่ผ่านการตรวจไป topic หนึ่ง และที่ไม่ผ่านไปอีก topic ด้วย plainSink ตัวเดียว ทำได้ไหม',
+      choices: ['ไม่ได้ ต้องมี plainSink หนึ่งตัวต่อหนึ่ง topic', 'ได้ เพราะชื่อ topic อยู่ใน ProducerRecord แต่ละตัว', 'ได้ ถ้าตั้งชื่อ topic หลายตัวใน ProducerSettings'],
+      answer: 1,
+      why: 'ProducerRecord บอกทั้ง value และ topic ปลายทาง record แต่ละตัวจึงไปคนละ topic ได้ เล่มเรียกการกระจายแบบนี้ว่า fan-out',
+    },
+    {
+      q: 'ใน committableSink ค่าที่ใส่เป็น passThrough ของซองคืออะไร และถูกใช้ตอนไหน',
+      choices: ['committableOffset ของ record ที่อ่านมา ถูก commit หลังเขียนเสร็จ', 'value ของ record ถูกเขียนลง topic ปลายทาง', 'NotUsed เพราะ committableSink ทิ้ง passThrough ทุกตัวไปเหมือนที่ plainSink ทำ'],
+      answer: 0,
+      why: 'ProducerMessage.single(record, msg.committableOffset) ใส่ offset เป็น passThrough sink เขียน record ก่อน แล้ว commit offset นั้น ผลรัน offset ของ group จึงเป็น 5 หลังเขียนครบ',
+    },
+    {
+      q: 'ทำไม committableSink ยังได้ record ซ้ำใน topic ปลายทางได้',
+      choices: ['ล้มหลังเขียนแต่ก่อน commit แล้วเปิดใหม่', 'เพราะมันเขียนทุก record สองครั้งเสมอเผื่อครั้งแรกไม่ถึง', 'เพราะ multi ถูกใช้แทน single โดยอัตโนมัติ'],
+      answer: 0,
+      why: 'ลำดับคือเขียนก่อน commit ทีหลัง ช่องว่างระหว่างสองขั้นทำให้ได้ at-least-once ไม่หายแต่ซ้ำได้ (ผมไม่ได้ลองทำให้ล้มตรงกลาง)',
+    },
+    {
+      q: 'ProducerMessage.passThrough ต่างจาก single อย่างไร',
+      choices: ['เขียน record เดียวกันลงทุก topic ที่ตั้งไว้', 'ไม่เขียน record มีไว้ commit offset อย่างเดียว', 'เขียน record โดยไม่ต้องมี ProducerSettings'],
+      answer: 1,
+      why: 'เล่มบอกว่า passThrough มีแค่ของที่ติดไป ไม่มี record งานของมันจึงเหมือน Committer.flow หรือ Committer.sink',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

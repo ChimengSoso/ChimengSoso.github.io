@@ -1,0 +1,364 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 14.4 ของ Akka in Action (2nd ed.) · บทที่ 14 หัวข้อ 14.3 หน้า 298-300 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 + akka-stream-kafka 3.0.1 และ Pekko 1.7.1 + pekko-connectors-kafka 1.1.0
+//   Java 22, Windows 11, Kafka = apache/kafka:3.7.0 เครื่องเดียวใน Docker
+//   ฝั่ง Akka หัวข้อนี้มาจากรอบที่สามซึ่งรันเทสต์นี้อย่างเดียว ฝั่ง Pekko รันครบรอบเดียว · ดู .reads-src/akka-in-action/ch14-run.md
+//   การฆ่าแอปกลาง transaction (200 เลข at-least-once เทียบ transaction ทั้ง Akka และ Pekko) ดู .reads-src/batch-2026-12-03/akka14/crash/crash-run.md
+
+const listing144 = `object ConsumerProducerEffectivelyOnce {
+  def main(args: Array[String]): Unit = {
+    implicit val system = ActorSystem(Behaviors.empty, "producerTwo")
+    val transactionalId = args(0)                       // ส่งมาตอนรัน เช่น 12345
+
+    val consumerSettings: ConsumerSettings[String, String] =
+      ConsumerSettings(system.settings.config.getConfig("akka.kafka.consumer"),
+          new StringDeserializer(), new StringDeserializer())
+        .withBootstrapServers("127.0.0.1:9092")
+        .withGroupId("group01")
+        .withProperty(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest")
+        .withProperty(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed")   // ค่าของ consumer ไม่ใช่ producer
+
+    val producerSettings = ProducerSettings(...)        // เหมือน Listing 14.3
+
+    val drainingControl: Consumer.DrainingControl[_] =
+      Transactional
+        .source(consumerSettings, Subscriptions.topics("test5"))      // แทน committableSource
+        .map { msg: TransactionalMessage[String, String] =>          // แทน CommittableMessage
+          ProducerMessage.single(
+            new ProducerRecord[String, String]("test6", msg.record.key, msg.record.value),
+            msg.partitionOffset)                                      // แทน committableOffset
+        }
+        .toMat(Transactional.sink(producerSettings, transactionalId))( // sink ที่มี transactional ID
+          Consumer.DrainingControl.apply)
+        .run()
+    ...
+  }
+}`;
+
+const eosRun = `# Pekko 1.7.1 · test5 มี t1 ถึง t5 · อ่าน test6 กลับด้วย consumer ที่ตั้ง read_committed
+EOS out topic (read_committed) = Vector(t1, t2, t3, t4, t5)
+GROUP  TOPIC  PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG
+g-eos  test5  0          5               5               0`;
+
+const crashRun = `# ใส่เลข 1 ถึง 200 ทำทีละตัว ตัวละ 50 ms · ฆ่า JVM (taskkill /F) หลังผ่านไปร้อยกว่าตัว · เปิดใหม่ด้วยคำสั่งเดิม
+
+# แบบ at-least-once (committableSink) · offset ที่ commit ไว้ตอนตาย: ไม่มี
+read_committed:   total records = 316, distinct numbers = 200, numbers with duplicates = 116
+read_uncommitted: total records = 316 (same)
+
+# แบบ transaction (Transactional.sink, ID 12345) · offset ที่ commit ไว้ตอนตาย: 96
+read_committed:   total records = 200, distinct numbers = 200, numbers with duplicates = 0
+read_uncommitted: total records = 218, distinct numbers = 200, numbers with duplicates = 18
+  duplicated numbers = 97 x2, 98 x2, ... 114 x2`;
+
+const fenceRun = `# stream ที่สอง group อื่น topic อื่น แต่ transactional ID "12345" เดียวกัน เริ่มขณะตัวแรกยังรัน
+# 8 วินาทีต่อมา (None = ยังรันอยู่ ไม่มี error)
+EOS second same-id stream: None
+EOS first stream: None
+# ส่ง record เพิ่มหนึ่งตัวให้ stream ตัวแรก แล้วรอ 5 วินาที
+EOS first stream after more input: Some(Failure(org.apache.kafka.common.errors.ProducerFencedException:
+  There is a newer producer with the same transactionalId which fences the current one.))`;
+
+const composeSnippet = `services:
+  kafka:
+    image: apache/kafka:3.7.0
+    ports:
+      - "34092:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,INTERNAL://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:34092,INTERNAL://localhost:19092
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL      # ไม่มีบรรทัดนี้ transaction ไม่ทำงาน
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,INTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0`;
+
+const pekkoDiff = `-import akka.kafka.ConsumerMessage.TransactionalMessage
+-import akka.kafka.scaladsl.Transactional
++import org.apache.pekko.kafka.ConsumerMessage.TransactionalMessage
++import org.apache.pekko.kafka.scaladsl.Transactional
+-akka.kafka.producer.eos-commit-interval = 100ms
++pekko.kafka.producer.eos-commit-interval = 100ms`;
+
+const TERMS = {
+  dedup: {
+    term: 'Deduplication',
+    say: 'ดีดูพลิเคชัน',
+    meaning: 'การตัดของซ้ำออก ให้เหลือชิ้นละหนึ่ง',
+    root: '<i>de-</i> เอาออก กับ <i>duplicate</i> ของซ้ำ',
+  },
+  transactionalId: {
+    term: 'Transactional ID',
+    say: 'ทรานแซกชันนัล ไอดี',
+    meaning: 'ชื่อที่ producer แบบ transaction ใช้บอก Kafka ว่าเป็นใคร Kafka ใช้ชื่อนี้แยกว่า transaction ไหนเป็นของใคร สองตัวที่รันพร้อมกันจึงใช้ชื่อซ้ำไม่ได้',
+  },
+  isolation: {
+    term: 'Isolation level',
+    say: 'ไอโซเลชัน เลเวล',
+    meaning: 'ค่าตั้งของ consumer ว่าจะเห็น record ของ transaction ที่ยังไม่ commit ไหม read_committed คือเห็นเฉพาะที่ commit แล้ว',
+    root: 'isolation แปลว่าการแยกออกจากกัน',
+  },
+  fence: {
+    term: 'Fence',
+    say: 'เฟนซ์',
+    meaning: 'การที่ Kafka กัน producer ตัวเก่าที่ใช้ transactional ID ซ้ำไม่ให้เขียนต่อ เหลือแค่ตัวใหม่ที่เขียนได้',
+    root: 'แปลว่ารั้ว กั้นรั้วไม่ให้เข้า',
+  },
+  listener: {
+    term: 'Listener',
+    say: 'ลิสเซนเนอร์',
+    meaning: 'ช่องทางที่ broker เปิดรอการเชื่อมต่อ หนึ่งชื่อต่อหนึ่ง port broker บอก client ด้วยว่าให้กลับมาต่อที่ที่อยู่ไหน (advertised)',
+    root: 'แปลว่าผู้ฟัง',
+  },
+} satisfies Record<string, ReadTerm>;
+
+// ภาพสิ่งที่ C ได้รับ
+const sq = (i: number) => 190 + i * 34;
+const row1 = [1, 2, 3, 4, 5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+---
+<p>
+  committableSink ใน<a href="/reads/akka-in-action/chapter-14-3/">ตอนที่แล้ว</a>ไม่ทำข้อความหาย แต่ถ้าแอปล้มระหว่างเขียนกับ commit topic ปลายทางจะได้ record ซ้ำ
+  เล่มบอกว่า Alpakka ใช้ transaction ของ Kafka แก้เรื่องนี้ได้ ซึ่งคนมักเรียกว่า exactly-once แล้วเล่มก็เริ่มด้วยการบอกว่าชื่อนี้ไม่ถูก
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่ม ผมแก้ให้คอมไพล์ได้และรันกับ Kafka ในเครื่องผม ส่วนการลองฆ่าแอปกลางทาง การลองเปิด stream ที่สองด้วย ID เดียวกัน ค่าตั้ง Docker ของ Kafka ตัวอย่างที่ขึ้นต้นว่า "สมมุติ" ภาพวาด และผลรันเป็นของผม ที่เหลือเล่าตามเล่ม</p>
+
+<h2>เล่มบอกว่า exactly-once ไม่มีจริง</h2>
+<p class="ak-where">Section 14.3 · p.298-299</p>
+<p>
+  เล่มยกตัวอย่างงานที่ย้ายของจาก A ไป B แล้วไป C A ส่งของชุดละ 10 ชิ้นไปให้ B ส่งไปได้ 5 ชิ้นก็ล้ม ห้าชิ้นนั้นอยู่ใน B แล้วและส่งต่อไป C ได้ แต่ A ยังไม่ถือว่าชุดนี้จบ
+  พอเริ่มใหม่ A ส่งชุดเดิมตั้งแต่ชิ้นแรก B ได้ครบ 10 ชิ้น และ C ก็ได้ 10 ชิ้นเหมือนกัน
+</p>
+<p>
+  ถ้าห้าชิ้นแรกไปถึง C ตั้งแต่รอบแรกแล้ว C จะได้ 1 ถึง 5 สองรอบ (ภาพข้างล่างวาดกรณีนี้) นี่คือ at-least-once
+  แต่ถ้า B จดไว้ว่าได้รับอะไรและส่งอะไรไป C แล้ว พอรอบใหม่มาถึง มันเห็นว่าห้าชิ้นแรกส่งไปแล้ว ไม่ต้องส่งซ้ำ C ก็ได้แต่ละชิ้นครั้งเดียว เล่มเรียกแบบนี้ว่า effectively-once
+</p>
+
+<ZoomableDiagram caption="ส่งซ้ำเหมือนเดิม ต่างที่ B ตัดตัวซ้ำก่อนถึง C (วาดจากตัวอย่าง p.298-299)">
+  <svg viewBox="-22 0 760 284" role="img" aria-label="สองแถว แถวบนชื่อ B ไม่จำ at-least-once C ได้รับ 1 2 3 4 5 แล้ว 1 2 3 4 5 6 7 8 9 10 รวม 15 ชิ้น ชิ้นที่ 1 ถึง 5 รอบที่สองเป็นสีแดงจาง เขียนว่า 1 ถึง 5 ซ้ำ แถวล่างชื่อ B จำว่าส่งอะไรแล้ว effectively-once C ได้รับ 1 ถึง 10 ชิ้นละครั้ง" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:912px">
+    <text x="358" y="32" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">สิ่งที่ C ได้รับ เมื่อ A ล้มที่ชิ้นที่ 5 แล้วเริ่มชุดใหม่</text>
+    <text x="20" y="84" font-size="15" font-weight="700" style="fill:var(--rd-strong)">B ไม่จำ</text>
+    <text x="20" y="104" font-size="14" style="fill:var(--rd-muted)">at-least-once</text>
+    {row1.map((n, i) => (
+      <g>
+        <rect x={sq(i)} y="74" width="30" height="34" rx="5" style={i >= 5 && i < 10 ? 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width="1.5" />
+        <text x={sq(i) + 15} y="96" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{n}</text>
+      </g>
+    ))}
+    <text x={sq(5) + 83} y="132" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">1 ถึง 5 ซ้ำ</text>
+    <text x="20" y="184" font-size="15" font-weight="700" style="fill:var(--rd-strong)">B จำว่าส่งอะไรแล้ว</text>
+    <text x="20" y="204" font-size="14" style="fill:var(--rd-muted)">effectively-once</text>
+    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n, i) => (
+      <g>
+        <rect x={sq(i)} y="174" width="30" height="34" rx="5" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+        <text x={sq(i) + 15} y="196" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{n}</text>
+      </g>
+    ))}
+    <text x={sq(0) + 168} y="232" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">แต่ละชิ้นครั้งเดียว</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มจึงสรุปว่าการส่งแบบ exactly-once ไม่มีจริง ไม่ว่าใน Kafka หรือที่ไหน คำที่ถูกกว่าคือ <a href="/reads/akka-in-action/chapter-10-3/">effectively-once</a> (คำเดียวกับที่ projection ในตอนที่ 10.3 ใช้) คือ at-least-once บวกการ<ReadsTerm t={TERMS.dedup} text="ตัดตัวซ้ำ" />ทิ้งเมื่อมันโผล่มา
+</p>
+
+<h2>สามชิ้นที่เปลี่ยน กับ ID หนึ่งตัว</h2>
+<p class="ak-where">Section 14.3 · p.299</p>
+<p>
+  เล่มบอกว่า API แบบ transaction หน้าตาเหมือนแบบ committable แทบทุกอย่าง เปลี่ยนแค่สามชิ้น
+</p>
+<ul>
+  <li><code>Transactional.source</code> แทน <code>Consumer.committableSource</code></li>
+  <li><code>TransactionalMessage</code> แทน <code>CommittableMessage</code> (และใช้ <code>msg.partitionOffset</code> แทน committableOffset)</li>
+  <li><code>Transactional.sink</code> แทน <code>Producer.committableSink</code></li>
+</ul>
+<p>
+  ข้อที่ต่างจริงมีข้อเดียวคือ <ReadsTerm t={TERMS.transactionalId} text="transactional ID" /> ที่ต้องส่งให้ sink เล่มบอกว่า ID นี้ต้องไม่ซ้ำขณะรัน สองแอปใช้ ID เดียวกันพร้อมกันไม่ได้ ถ้าเปิดแอปเดียวกันหลายตัว ต้องให้แต่ละตัวมี ID ของตัวเอง
+</p>
+
+<h3>transaction ทำให้ตัวซ้ำไม่โผล่ได้ยังไง</h3>
+<p>
+  เล่มไม่ได้อธิบายกลไกนี้ ย่อหน้านี้ผมเล่าจากเอกสารของ Kafka เรื่อง transaction ใจความคือการเขียน record ลงปลายทางกับการ commit offset ของฝั่งอ่าน ถูกรวมไว้ใน transaction เดียวกัน สำเร็จพร้อมกันหรือไม่เกิดเลย แบบ<a href="/reads/akka-in-action/chapter-10-3/">transaction ของฐานข้อมูล</a>ในตอนที่ 10.3
+</p>
+<p>
+  อีกชิ้นที่ต้องมีคือ <ReadsTerm t={TERMS.isolation} text="isolation level" /> ของ consumer ฝั่งปลายทาง ค่าเริ่มต้นของ Kafka คือเห็นทุก record (read_uncommitted) ถ้าตั้ง read_committed จะเห็นเฉพาะ record ของ transaction ที่ commit แล้ว
+</p>
+<p>
+  สมมุติ stream อ่าน t1 ถึง t5 จาก test5 เขียน t1, t2, t3 ลง test6 แล้วล้มก่อน commit transaction offset ของ group จึงยังไม่ขยับ
+  สาม record นั้นอยู่ใน test6 จริง แต่เป็นของ transaction ที่ไม่จบ พอเปิดแอปใหม่ด้วย transactional ID เดิม Kafka ยกเลิก transaction ค้างของตัวเก่าให้ stream อ่าน t1 ถึง t5 ใหม่ เขียนครบห้าตัวแล้ว commit
+</p>
+<p>
+  consumer ที่ตั้ง read_committed จะเห็นห้าตัว ข้ามสามตัวของรอบที่ถูกยกเลิก ส่วน consumer ที่ไม่ได้ตั้งจะเห็นแปดตัว
+  การส่งซ้ำยังเกิดจริงเหมือนในตัวอย่าง A B C ต่างที่แทนที่ B จะจดแล้วตัดทิ้ง Kafka ทำเครื่องหมายว่าสามตัวแรกอยู่ในรอบที่ถูกยกเลิก ปลายทางที่อ่านแบบ read_committed จึงเห็นแต่ละตัวครั้งเดียว
+</p>
+
+<h3>โค้ดแบบ transaction</h3>
+<p class="ak-where">Section 14.3 · p.299-300 · Listing 14.4</p>
+<CodeBlock lang="scala" title="Listing 14.4 (p.299 แก้ให้คอมไพล์ได้และย้าย isolation.level)" code={listing144} />
+<p>
+  isolation.level ต้องตั้งที่ consumerSettings และค่าเขียนด้วยขีดล่าง <code>read_committed</code> หมายเหตุใต้ listing ของเล่มบอกให้ใส่ใน producerSettings ซึ่งไม่ถูก (ดูกล่องท้ายตอน) ส่วนที่เหลือที่พิมพ์ไว้ใช้ได้ตามเดิม หลังเติมส่วนที่เล่มตัดไว้
+</p>
+<p>
+  ส่วนจังหวะ commit เล่มเทียบกับ auto-commit คือ commit เป็นรอบตามเวลา แต่ตั้งด้วย <code>eos-commit-interval</code> ใต้ <code>akka.kafka.producer</code> ค่าเริ่มต้น 100 มิลลิวินาที ผมพิมพ์ค่าเริ่มต้นดูแล้วได้ 100ms ตรงกับเล่ม (eos ย่อจาก exactly-once semantics)
+</p>
+
+<h3>ลองคัดลอก t1 ถึง t5</h3>
+<p class="ak-where">ลองรันจริง · Listing 14.4</p>
+<p>
+  ผมใส่ t1 ถึง t5 ลง test5 รันด้วย ID 12345 แบบในเล่ม (<code>sbt "chapter14/runMain ConsumerProducerEffectivelyOnce 12345"</code>) แล้วอ่าน test6 กลับด้วย consumer ที่ตั้ง read_committed
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Pekko 1.7.1 ตัดเลขท้าย ตัดคอลัมน์ท้าย ฝั่ง Akka ได้เหมือนกัน)" code={eosRun} />
+<p>
+  ห้าตัวไปถึง test6 ครบ และ offset ของฝั่งอ่านเป็น 5 รอบนี้ไม่มีอะไรล้ม ผลจึงดูเหมือน at-least-once ในตอนที่แล้ว
+  ความต่างอยู่ที่รอบที่ล้มกลาง transaction แบบในตัวอย่างสมมุติข้างบน
+</p>
+
+<h3>ลองฆ่าแอปกลาง transaction</h3>
+<p class="ak-where">ลองรันจริง · Listing 14.4 เทียบกับ committableSink</p>
+<p>
+  ผมจึงลองทำให้ล้มจริง ใส่เลข 1 ถึง 200 ลง topic ต้นทาง ให้ stream ทำทีละตัว ตัวละ 50 มิลลิวินาที พอผ่านไปได้ร้อยกว่าตัวก็ฆ่า JVM ทิ้งทันทีด้วย <code>taskkill /F</code> แล้วเปิดใหม่ด้วยคำสั่งเดิม
+  ทำสองแบบ คือ committableSink ของตอนที่แล้ว กับแบบ transaction ตาม Listing 14.4 จากนั้นอ่าน topic ปลายทางทั้งแบบ read_committed และ read_uncommitted
+  แบบ transaction ผมตั้ง <code>eos-commit-interval</code> เป็น 2 วินาทีแทน 100 มิลลิวินาที ให้แต่ละ transaction เปิดค้างนานพอจะฆ่าโดนกลางทาง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Pekko 1.7.1 ตัดชื่อ topic ออก)" code={crashRun} />
+<p>
+  แบบ at-least-once ตอนตายยังไม่มี offset ไหนถูก commit เลย พอเปิดใหม่ stream จึงอ่านตั้งแต่เลข 1 และเขียน 116 ตัวแรกซ้ำอีกรอบ ปลายทางได้ 316 record และอ่านแบบไหนก็เห็นตัวซ้ำ เพราะไม่มี transaction ให้ยกเลิก
+  ทำไมรอบนี้ยังไม่ commit เลยผมไม่ได้ตามดู ถ้า commit ไปบ้างแล้ว ตัวซ้ำจะน้อยลง แต่ไม่หมด
+</p>
+<p>
+  แบบ transaction offset ที่ commit ไว้คือ 96 พอเปิดใหม่ด้วย ID 12345 เดิม Kafka ยกเลิก transaction ที่ค้างอยู่ แล้ว stream อ่านต่อจาก 96
+  consumer ที่ตั้ง read_committed เห็น 200 ตัวพอดี ไม่มีซ้ำ ส่วน read_uncommitted เห็น 218 ตัว 18 ตัวที่เกินคือเลข 97 ถึง 114 ของรอบที่ถูกยกเลิก ซึ่งยังอยู่ใน topic จริง แค่ถูกซ่อนจาก read_committed ตรงกับตัวอย่างสมมุติข้างบน
+</p>
+<p>
+  ฝั่ง Akka ได้ผลแบบเดียวกัน ตัวเลขต่างไปนิดตามจังหวะที่ฆ่า (at-least-once ซ้ำ 112 ตัว แบบ transaction commit ไว้ที่ 80 read_committed ได้ 200 ไม่ซ้ำ read_uncommitted ได้ 232) ไม่มีเลขไหนหายในทั้งสี่รอบ
+  ผมฆ่าแบบละครั้งเดียว ถ้ารันซ้ำ ตัวเลขจะขยับได้ตามจังหวะที่ฆ่า
+</p>
+
+<h2>สองตัวใช้ ID เดียวกัน: ตัวเก่าโดนกัน</h2>
+<p class="ak-where">ลองรันจริง · Section 14.3 · p.299</p>
+<p>
+  เล่มบอกว่าถ้า Kafka เจอโปรเซสอื่นที่รันด้วย transactional ID เดียวกัน จะโยน <code>ProducerFencedException</code> ซึ่งเป็น error ร้ายแรง ผมลองเปิด stream ที่สองขณะที่ตัวแรกยังรันอยู่ ใช้ group และ topic ต้นทางอื่น แต่ ID 12345 เหมือนกัน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Pekko 1.7.1 ฝั่ง Akka ได้เหมือนกัน)" code={fenceRun} />
+<p>
+  ชนกันจริงตามเล่ม แต่มีรายละเอียดที่เล่มไม่ได้บอก ตัวที่ได้ error คือตัว<strong>เก่า</strong> และได้ตอนที่มันจะเขียนครั้งถัดไป ไม่ใช่ทันทีที่ตัวใหม่เปิด ตัวใหม่รันต่อได้ตามปกติ
+  Kafka <ReadsTerm t={TERMS.fence} text="fence" /> ตัวเก่า คือกันไม่ให้เขียนต่อ ถ้าเราเผลอเปิดแอปสองตัวด้วย ID เดียวกัน ตัวที่เปิดก่อนจะล้มเมื่อมีงานเข้า
+</p>
+<p>
+  นี่คือกลไกเดียวกับในตัวอย่างสมมุติข้างบน ตัวที่มาทีหลังด้วย ID เดิมได้สิทธิ์เขียนแทน ถ้าตัวเก่าตายไปแล้วแบบแอปที่ล้มแล้วเปิดใหม่ ก็ไม่มีใครเสียอะไร ถ้าตัวเก่ายังรันอยู่ มันจะล้มแบบที่เห็นในผลรัน
+</p>
+
+<h2>ราคาที่จ่าย และทางเลือกอื่น</h2>
+<p class="ak-where">Section 14.3 · p.300</p>
+<p>
+  เล่มบอกว่าสิ่งที่แลกระหว่าง at-least-once กับ effectively-once คือความเร็ว เพราะทุกครั้งที่ commit transaction stream ต้องหยุดรับ record ใหม่จนกว่าจะ commit เสร็จ ข้อนี้ผมไม่ได้วัด จึงไม่มีตัวเลขให้
+</p>
+<p>
+  ถ้าไม่อยากจ่ายราคานี้แต่ยังอยากได้ effectively-once เล่มเสนอให้เลื่อนการตัดตัวซ้ำไปไว้ที่ปลายทาง ให้ส่วนสุดท้ายของระบบเป็นคนตัด เหมือน B ในตัวอย่างที่จดว่าส่งอะไรไปแล้ว
+  สมมุติปลายทางเป็นตารางในฐานข้อมูลที่ใช้เลขใบสั่งซื้อเป็นกุญแจหลัก record ซ้ำที่มาถึงก็แค่เขียนทับแถวเดิม แบบ<a href="/reads/akka-in-action/chapter-10-2/">upsert</a>ในตอนที่ 10.2
+</p>
+<p>
+  เล่มบอกว่าบทที่ 15 ซึ่งเป็นภาคสองของ<a href="/reads/akka-in-action/chapter-12-1/">แอปรับพนัน</a>จะใช้ Alpakka Kafka อีก ส่วน connector ตัวที่สองของบทนี้คือ CSV ใน<a href="/reads/akka-in-action/chapter-14-5/">ตอนถัดไป</a>
+</p>
+
+<h3>ฝั่ง Pekko</h3>
+<p>
+  Transactional.source, Transactional.sink, TransactionalMessage และ partitionOffset ชื่อเดิม ProducerFencedException เป็นของ Kafka จึงข้อความเดียวกันทุกตัวอักษร ค่าเริ่มต้นของ eos-commit-interval ก็ 100ms เหมือนกัน
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+
+<details class="expander">
+  <summary>ถ้ารัน Kafka ใน Docker เอง (ข้ามได้): สองบรรทัดที่ transaction ต้องการ</summary>
+  <p>
+    Kafka เครื่องเดียวของผมเป็นทั้ง broker และตัวคุมคลัสเตอร์ในตัว ผมต้องใช้มันทั้งจากโปรแกรมบนเครื่อง และจากเครื่องมือที่รันข้างใน container (kafka-topics.sh, kafka-consumer-groups.sh) จึงต้องมี<ReadsTerm t={TERMS.listener} text="listener" />สองช่อง
+  </p>
+  <CodeBlock lang="yaml" title="docker-compose.yml (ของผม)" code={composeSnippet} />
+  <ul>
+    <li>ถ้าบอก client ไว้แค่ <code>localhost:34092</code> เครื่องมือที่รันข้างใน container จะถูกส่งไปต่อที่อยู่นั้น ซึ่งข้างในเข้าไม่ถึง ผมจึงเพิ่มช่อง INTERNAL ที่ 19092</li>
+    <li>แค่นั้นยังไม่พอสำหรับ transaction broker คุยกับตัวเองผ่านช่องแรกที่ประกาศไว้ (localhost:34092 ซึ่งข้างใน container เข้าไม่ถึง) log ขึ้น <code>AddPartitionsToTxnRequest failed</code> วนไป และ producer แบบ transaction ลองใหม่ไม่รู้จบ พอเพิ่ม <code>KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL</code> ก็หาย plainSink กับ committableSink ไม่เจอปัญหานี้ มีแค่หัวข้อ transaction</li>
+    <li>มีครั้งหนึ่ง broker 3.7.0 ปิดตัวเองด้วย <code>TxnMarkerSenderThread</code> โยน RuntimeException ราว 10 นาทีหลังเทสต์ที่ทิ้ง transaction ค้างไว้ สร้าง broker ใหม่แล้วไม่เกิดอีก ครั้งนั้นคือเหตุที่ฝั่ง Akka ได้ผลจากสามรอบที่รันไม่ครบ</li>
+  </ul>
+</details>
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>หมายเหตุใต้ Listing 14.4 (p.299) ให้ใส่ <code>isolation.level</code> = read-committed ใน producerSettings ที่ถูกคือใส่ใน consumerSettings และค่าเป็น <code>read_committed</code></li>
+    <li>รายการสามชิ้นใน p.299 สะกด <code>commitableSource</code> กับ <code>commitableSink</code> (m ตัวเดียว) ชื่อจริงมี mm</li>
+    <li>Listing 14.4 ตัดส่วน producerSettings และการปิดไว้ ผมเติมจาก Listing 14.3 และส่ง ExecutionContext ให้ drainAndShutdown</li>
+    <li>p.300 บอกว่าสอง connector ถัดไปคือ CSV กับ S3 แต่บทนี้มีหัวข้อ CSV อย่างเดียว ไม่มี S3</li>
+    <li>ตอนเก็บกวาดหลังลอง fence ฝั่ง Akka คำสั่ง drainAndShutdown ของ stream ตัวแรกที่ล้มไปแล้วค้างเกิน 90 วินาที ผมไม่ได้หาสาเหตุ ฝั่ง Pekko ผมให้รอไม่เกิน 20 วินาทีแล้วไปต่อ เทสต์ผ่านครบ</li>
+    <li>ไม่ได้รัน: การวัดความเร็วเทียบกับ at-least-once และการตัดตัวซ้ำที่ปลายทาง</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'ในตัวอย่าง A ไป B ไป C ที่ A ล้มที่ชิ้นที่ 5 แล้วเริ่มชุดใหม่ อะไรทำให้ C ได้แต่ละชิ้นครั้งเดียว',
+      choices: ['A จำได้ว่าส่งถึงชิ้นไหน จึงเริ่มต่อจากชิ้นที่ 6', 'B จดว่าส่งอะไรไปแล้ว จึงตัดตัวซ้ำทิ้งก่อนส่งต่อ', 'C ได้ของเร็วขึ้นจนไม่มีอะไรค้างตอน A ล้ม'],
+      answer: 1,
+      why: 'A เริ่มชุดเดิมตั้งแต่ชิ้นแรกเสมอ (at-least-once) ต่างกันแค่ B ตัดตัวซ้ำออก เล่มจึงเรียกว่า effectively-once คือ at-least-once บวกการตัดตัวซ้ำ',
+    },
+    {
+      q: 'สมมุติ stream แบบ transaction เขียนไปสามตัวแล้วล้มก่อน commit transaction เปิดใหม่ด้วย ID เดิมแล้วเขียนครบห้าตัว consumer ที่ตั้ง read_committed เห็นกี่ตัว',
+      choices: ['แปดตัว เพราะสามตัวแรกถูกเขียนลง topic ไปแล้ว', 'ห้าตัว เพราะสามตัวแรกอยู่ใน transaction ที่ถูกยกเลิก', 'สามตัว เพราะ stream หยุดอ่านหลังล้ม'],
+      answer: 1,
+      why: 'การเขียนกับการ commit offset อยู่ใน transaction เดียวกัน รอบที่ล้มถูกยกเลิก read_committed จึงข้ามสามตัวนั้น consumer ที่ไม่ได้ตั้งจะเห็นแปดตัว (เล่าตามเอกสารของ Kafka เล่มไม่ได้อธิบาย)',
+    },
+    {
+      q: 'isolation.level = read_committed ต้องใส่ที่ไหน',
+      choices: ['consumerSettings เพราะเป็นค่าของ consumer', 'producerSettings ตามหมายเหตุในเล่ม', 'CommitterSettings'],
+      answer: 0,
+      why: 'ใน Kafka isolation.level เป็นค่าของ consumer บอกว่าจะเห็น record ของ transaction ที่ยังไม่ commit ไหม ค่าที่ถูกเขียนด้วยขีดล่าง',
+    },
+    {
+      q: 'เปิด stream ที่สองด้วย transactional ID เดียวกับตัวแรกที่ยังรัน ผลรันเป็นอย่างไร',
+      choices: ['ตัวที่สองล้มด้วย ProducerFencedException ทันทีที่เปิด', 'ตัวแรกล้มตอนเขียนครั้งถัดไป ตัวที่สองรันต่อ', 'ทั้งสองตัวเขียนสลับกันไปเรื่อย ๆ ไม่มีใครล้ม'],
+      answer: 1,
+      why: 'ทั้งสองตัวยังรันอยู่ 8 วินาทีหลังเปิดตัวที่สอง พอส่ง record เพิ่มให้ตัวแรก มันล้มด้วย ProducerFencedException ตัวที่ถูกกันคือตัวเก่า',
+    },
+    {
+      q: 'ถ้าไม่อยากใช้ transaction เพราะช้า เล่มเสนอทางไหน',
+      choices: ['ปิด commit ทั้งหมดแล้วใช้ plainSource', 'ให้ส่วนสุดท้ายของระบบเป็นคนตัดตัวซ้ำ', 'ตั้ง eos-commit-interval เป็น 0'],
+      answer: 1,
+      why: 'เล่มให้เลื่อนการตัดตัวซ้ำไปที่ปลายทาง เช่นตารางที่เขียนทับแถวเดิมเมื่อเจอกุญแจซ้ำ ส่วน plainSource ทำข้อความหายได้',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>
