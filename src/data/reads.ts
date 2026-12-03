@@ -369,6 +369,34 @@ written(grokkingBitcoin, 'chapter-4-3/', { draft: true, dateISO: '2026-12-03', r
 written(grokkingBitcoin, 'chapter-4-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
 written(grokkingBitcoin, 'chapter-4-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 written(grokkingBitcoin, 'chapter-4-6/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+// บทที่ 5 (Section 5.1-5.11) แตกห้าตอน: 5.1-5.2.1 สร้างธุรกรรม, 5.2.2-5.2.4 ยืนยันกับตรวจ, 5.3-5.4 Script, 5.5 multisig กับ p2sh, 5.6-5.11 coinbase สิ่งที่ยังต้องไว้ใจ Lisa และสรุป
+splitChapter(grokkingBitcoin, 5, [
+  [
+    'ธุรกรรม: John จ่ายค่าคุกกี้ด้วย input กับ output',
+    'ทำไม Lisa ขโมยเงินได้ในระบบเดิม ธุรกรรมชี้เงินก้อนเก่าด้วย txid จ่ายเงินทอนกลับตัวเอง เซ็นทีละ input จากฉบับที่ล้างลายเซ็น และทำไมต้องแนบ public key',
+  ],
+  [
+    'UTXO set และใครก็ตรวจซ้ำได้',
+    'Lisa จับการใช้เงินซ้ำด้วยสมุดเงินที่ยังไม่ถูกใช้ ใครก็สร้างสมุดเดียวกันได้ Lisa แก้ธุรกรรมแล้วลายเซ็นพัง public key โผล่ตอนใช้เงิน อย่าใช้แอดเดรสซ้ำ และนับยอดกับนับเหรียญต่างกันยังไง',
+  ],
+  [
+    'Script: โปรแกรมเล็ก ๆ ในธุรกรรม',
+    'pubkey script ใน output กับ signature script ใน input ต่อกันเป็นโปรแกรม รัน stack ทีละบรรทัดจนได้ OK จ่ายเข้า hash ของ Hello! และชื่อแปลก ๆ ที่ตกทอดจากยุคแรก',
+  ],
+  [
+    'multisig 2 ใน 3 และ p2sh แอดเดรสที่ขึ้นต้นด้วย 3',
+    'เงินกองการกุศลที่ไม่ฝากไว้กับคนเดียว OP_CHECKMULTISIG กับตัวหลอก จ่ายเข้า hash ของโปรแกรม ซอฟต์แวร์เก่ากับใหม่เห็นต่างกันยังไง และทำไมเลขรุ่น 05 ให้แอดเดรสขึ้นต้นด้วย 3',
+  ],
+  [
+    'coinbase, Lisa ลบธุรกรรม และสรุปบทธุรกรรม',
+    'version, sequence number, lock time เงินใหม่เกิดจาก coinbase เท่านั้น transaction graph ย้ายจากรุ่น 4.0 ยังไง Lisa ยังกั๊กและลบธุรกรรมได้ และ release 5.0',
+  ],
+]);
+written(grokkingBitcoin, 'chapter-5-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-5-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-5-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-5-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(grokkingBitcoin, 'chapter-5-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
 
 const bootstrappingMicroservices = chapterEpisodes('bootstrapping-microservices', BOOTSTRAPPING_MICROSERVICES_CHAPTERS);
 // บทที่ 1 ยาวราว 17 นาที จึงแตกเป็นสองตอนที่หัวข้อ 1.9 (ไฟล์ chapter-1-1.astro, chapter-1-2.astro)
