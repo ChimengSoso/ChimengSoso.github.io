@@ -1206,6 +1206,26 @@ written(akkaInAction, 'chapter-14-3/', { draft: true, dateISO: '2026-12-03', rea
 written(akkaInAction, 'chapter-14-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
 written(akkaInAction, 'chapter-14-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 
+// บทที่ 15 (p.306-324) แตกสามตอน: เปิดบท-15.1.1 projection ลงฐานข้อมูลกับ gRPC, 15.1.2-15.1.3 projection ลง Kafka กับ Main, 15.2-Summary ค่าตั้งสองชุดกับการ deploy (15.3.2 Kubernetes ยังไม่ได้รัน รอเครื่อง GPU)
+// รันจริงกับ Postgres 18.6 และ Kafka 3.7.0 ใน Docker บน Akka 2.6.20 + akka-projection 1.2.5 + akka-stream-kafka 3.0.1 และ Pekko 1.7.1 + pekko-projection 1.1.0 + pekko-connectors-kafka 1.1.0 ดู ch15-run.md
+splitChapter(akkaInAction, 15, [
+  [
+    'projection ลงฐานข้อมูล: ต้องจ่ายคืนเท่าไรต่อผล',
+    'ภาพรวมของสอง projection ตารางที่ผูก bet กับ wallet และ market journal 27 แถวที่กลายเป็นสี่แถว offset ที่จด event ที่ทิ้งไปด้วย การเปิดใหม่ที่อ่านต่อ และ gRPC ที่ตอบยอด 204, 100, 60',
+  ],
+  [
+    'projection ลง Kafka และ Main ของแอป',
+    'SendProducer ที่ต้องปิดผ่าน CoordinatedShutdown สิบสองช่วงของการปิด event ที่บอกว่าทิ้งแต่ก็ส่งเข้า topic ลำดับที่พึ่งได้แค่ใน market เดียว หนึ่ง projection ต่อหนึ่งป้าย และ Main ที่เปิดครั้งแรกแล้วปิดตัวเอง',
+  ],
+  [
+    'ค่าตั้งสองชุด และการ deploy',
+    'local.conf กับ application.conf ต่างกันตรงไหน seed node บนเครื่องเดียวกับ Bootstrap บน Kubernetes management ที่ฟังทั้งเครือข่าย รันบนเครื่องเรา และขั้นตอนขึ้น Kubernetes ด้วย Strimzi กับพอร์ต 2552 ที่ไม่ตรงกับ 25520',
+  ],
+]);
+written(akkaInAction, 'chapter-15-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-15-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-15-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+
 const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
 written(quietEngine, 'chapter-1/', {
   dateISO: '2026-11-28',

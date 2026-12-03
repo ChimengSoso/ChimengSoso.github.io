@@ -1,0 +1,513 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 15.3 ของ Akka in Action (2nd ed.) · บทที่ 15 หัวข้อ 15.2 ถึง Summary หน้า 317-324 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 + akka-management 1.1.4 (Scala 2.13.16) และ Pekko 1.7.1 + pekko-management 1.1.0 (Scala 2.13.18)
+//   Java 22, Windows 11, Postgres 18.6 กับ Kafka 3.7.0 ใน Docker · บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch15-run.md
+// หัวข้อ 15.3.2 (Kubernetes) ยังไม่ได้รัน: เครื่องนี้ไม่มีคลัสเตอร์ Kubernetes คำสั่งในส่วนนั้นยกมาจากเล่ม
+
+const k8sOnLaptop = `# ลองรันจริง: Main ตัวเดิม แต่ไม่ใส่ -Dconfig.resource จึงอ่าน application.conf (ไฟล์ของ Kubernetes) บนแล็ปท็อป
+# 192.0.2.10 แทนที่อยู่จริงของเครื่องผมในเครือข่าย
+16:51:04.354 INFO  Cluster - Cluster Node [akka://betting-house@192.0.2.10:25520] - No seed nodes found in configuration,
+        relying on Cluster Bootstrap for joining
+16:51:06.429 INFO  ClusterBootstrap - Initiating bootstrap procedure using kubernetes-api method...
+16:51:06.456 ERROR Main - Terminating Betting App. Reason [\\var\\run\\secrets\\kubernetes.io\\serviceaccount\\ca.crt]
+# บรรทัดแรกถึงบรรทัดสุดท้ายห่างกัน 2.1 วินาที ตั้งแต่ Bootstrap เริ่มจนล้มแค่ 27 มิลลิวินาที`;
+
+const listing158 = `akka.persistence {
+  journal.plugin = "jdbc-journal"
+  auto-start-journals = ["jdbc-journal"]
+  snapshot-store.plugin = "jdbc-snapshot-store"
+  auto-start-snapshot-stores = ["jdbc-snapshot-store"]
+}
+
+jdbc-connection-settings {
+  driver = "org.postgresql.Driver"
+  url = "jdbc:postgresql://127.0.0.1:5432/betting"     # application.conf: postgres-betting-db
+  user = betting
+  password = betting
+}
+
+akka-persistence-jdbc.shared-databases.default {
+  profile = "slick.jdbc.PostgresProfile$"
+  db {
+    url = \${jdbc-connection-settings.url}             # อ้างค่าจากข้างบน
+    user = \${jdbc-connection-settings.user}
+    ...                                               # password, driver, จำนวน connection
+  }
+}
+
+jdbc-journal        { use-shared-db = "default" }     # เขียน event
+jdbc-snapshot-store { use-shared-db = "default" }     # เขียน snapshot
+jdbc-read-journal   { use-shared-db = "default" }     # อ่าน event (projection ใช้ตัวนี้)`;
+
+const listing159 = `akka {
+  actor {
+    provider = cluster
+    serialization-bindings {
+      "example.betting.CborSerializable" = jackson-cbor   # ของผม: betting.CborSerializable
+    }
+  }
+  remote.artery {                                       # มีแค่ใน local.conf
+    canonical.hostname = "127.0.0.1"
+    canonical.port = 25525
+  }
+  cluster {
+    seed-nodes = ["akka://betting-house@127.0.0.1:25525"]   # พอร์ตต้องตรงกับ canonical.port
+    downing-provider-class = "akka.cluster.sbr.SplitBrainResolverProvider"
+  }
+  http.server.preview.enable-http2 = on
+}`;
+
+const sbrLog = `# ลองรันจริง (local.conf ของผมใช้พอร์ต 35525 ทั้งสองที่)
+INFO  SplitBrainResolver - SBR started. Config: strategy [KeepMajority], stable-after [20 seconds], ...
+INFO  Cluster - Node [akka://betting-house@127.0.0.1:35525] is JOINING itself ... and forming new cluster`;
+
+const listing1510 = `akka {
+  actor { ... }                                 # เหมือน local.conf
+  discovery.kubernetes-api {
+    pod-label-selector = "app=%s"               # %s คือชื่อ ActorSystem: app=betting-house
+  }
+  management {
+    cluster.bootstrap.contact-point-discovery {
+      discovery-method = kubernetes-api         # ถาม Kubernetes API ว่ามี pod ไหนบ้าง
+    }
+    http {
+      port = 8558
+      bind-hostname = "0.0.0.0"                 # ฟังทุกการ์ดเครือข่ายของ pod
+    }
+  }
+  persistence { ... }                           # เหมือน local.conf
+}`;
+
+const mgmtLan = `# ลองรันจริง: รอบแรกของผม ใน local.conf ยังไม่ได้ตั้ง management.http.hostname
+# 192.0.2.10 แทนที่อยู่จริงของเครื่องผมในเครือข่าย
+INFO  AkkaManagement - Binding Akka Management (HTTP) endpoint to: 192.0.2.10:8558
+
+# หลังเติมสองบรรทัดนี้ (ของผม)
+akka.management.http.hostname = "127.0.0.1"
+akka.management.http.port = 35558
+INFO  AkkaManagement - Binding Akka Management (HTTP) endpoint to: 127.0.0.1:35558`;
+
+const listing1511 = `services {
+  host = "0.0.0.0"
+  bet.port = 9000
+  wallet.port = 9001
+  market.port = 9002
+  bet-projection.port = 9003
+}
+
+sharding {
+  bet.tags.size = 3                              # จำนวนป้าย = จำนวน projection
+  market.tags.size = 3
+}
+
+kafka {
+  market-projection.topic = "market-projection"
+}
+kafka-connection-settings {
+  bootstrap.servers = "127.0.0.1:9092"           # Kubernetes: my-cluster-kafka-bootstrap (เล่มไม่ได้บอกพอร์ต)
+}
+akka.kafka.producer {
+  kafka-clients = \${kafka-connection-settings}   # ทุกคีย์ในนี้ส่งต่อให้ ProducerConfig ของ Kafka
+}`;
+
+const localRun = `# ตามเล่ม (p.321-322)
+docker compose up                                        # ในโฟลเดอร์ betting-house/local-deployment
+psql -h 127.0.0.1 -d betting -U betting -f bet-projection.sql
+psql -h 127.0.0.1 -d betting -U betting -f akka-persistence.sql
+psql -h 127.0.0.1 -d betting -U betting -f akka-projection.sql
+sbt "-Dconfig.resource=local.conf"
+sbt:code> betting-house/run
+
+# ที่ผมรันจริง (compose และ SQL ทั้งสามไฟล์เป็นของผม)
+docker compose -p akka15 up -d
+docker exec -i akka15-postgres-1 psql -U betting -d betting < sql/bet-projection.sql   # และอีกสองไฟล์
+java -cp <classpath จาก sbt> -Dconfig.resource=local.conf betting.Main`;
+
+const sbtDocker = `lazy val \`betting-house\` = project
+  .in(file("betting-house"))
+  .enablePlugins(AkkaGrpcPlugin, JavaAppPackaging, DockerPlugin)
+  .settings(
+    version := "0.1.1-SNAPSHOT",                              // กลายเป็น tag ของ image
+    Compile / mainClass := Some("example.betting.Main"),
+    dockerExposedPorts := Seq(8558, 2552, 9000, 9001, 9002, 9003),
+    dockerBaseImage := "adoptopenjdk:11-jre-hotspot",
+    dockerUsername := "yourusername",                         // ชื่อบัญชีบน docker.io
+    libraryDependencies ++= Seq(...))
+
+// แล้วสั่ง
+// sbt betting-house/docker:publish`;
+
+const k8sSteps = `# ตามเล่ม (p.323-324) ยังไม่ได้รัน
+cd betting-house/k8s-deployment
+kubectl create ns akka-cluster
+kubectl apply -f postgres-containers-db-deployment.yml -n akka-cluster
+kubectl apply -f postgres-containers-db-service.yml -n akka-cluster
+
+kubectl get pod -n akka-cluster                          # หาชื่อ pod ของ Postgres
+kubectl port-forward pods/<ชื่อ pod ของ Postgres> 5432:5432 -n akka-cluster
+psql -h 127.0.0.1 -d betting -U betting -f bet-projection.sql     # อีกหน้าต่าง และอีกสองไฟล์
+
+kubectl create -f 'https://strimzi.io/install/latest?namespace=akka-cluster' -n akka-cluster
+kubectl apply -f https://raw.githubusercontent.com/strimzi/strimzi-kafka-operator/main/examples/kafka/kafka-persistent-single.yaml -n akka-cluster
+kubectl apply -f topic.yml -n akka-cluster
+
+kubectl apply -f role.yml -n akka-cluster
+kubectl apply -f deployment.yml -n akka-cluster
+kubectl get deploy -n akka-cluster`;
+
+const pekkoDiff = `# ไฟล์ของ Kubernetes ไม่ได้ตั้ง canonical.port จึงได้ค่าเริ่มต้น ซึ่งต่างกัน
+-akka.remote.artery.canonical.port = 25520
++pekko.remote.artery.canonical.port = 17355
+# Listing 15.10 ตั้ง management.http.port = 8558 เอง แปลงชื่อแล้วยังเป็น 8558
+# ค่าเริ่มต้นจะมีผลก็ต่อเมื่อลบบรรทัดนั้นออก: Akka 8558, Pekko 7626
+ pekko.management.http.port = 8558
+-akka-persistence-jdbc { shared-databases { default { ... } } }
++pekko-persistence-jdbc { shared-databases { default { ... } } }
+-"com.lightbend.akka.discovery" %% "akka-discovery-kubernetes-api" % "1.1.4"
++"org.apache.pekko" %% "pekko-discovery-kubernetes-api" % "1.1.0"`;
+
+const TERMS = {
+  anyAddr: {
+    term: '0.0.0.0',
+    say: 'ศูนย์ ศูนย์ ศูนย์ ศูนย์',
+    meaning: 'เมื่อใช้เป็นที่อยู่ให้ server ฟัง แปลว่าฟังทุกการ์ดเครือข่ายของเครื่อง ใครที่เข้าถึงเครื่องนี้ทางเครือข่ายได้ก็เรียกเข้ามาได้ ต่างจาก 127.0.0.1 ที่เรียกได้จากในเครื่องเองเท่านั้น',
+  },
+  k8sService: {
+    term: 'Service (Kubernetes)',
+    say: 'เซอร์วิส',
+    meaning: 'ชื่อกลางที่ Kubernetes ตั้งให้กลุ่ม pod pod ตัวอื่นใน namespace เดียวกันเรียกชื่อนี้แทน IP ได้ แม้ pod ข้างหลังจะตายแล้วเกิดใหม่ได้ IP ใหม่ ชื่อก็ยังเดิม',
+  },
+  portForward: {
+    term: 'Port-forward',
+    say: 'พอร์ต ฟอร์เวิร์ด',
+    meaning: 'การเปิดพอร์ตบนเครื่องเราแล้วส่งทุกอย่างที่เข้าพอร์ตนั้นต่อไปที่พอร์ตของ pod ในคลัสเตอร์ ใช้เข้าไปจัดการของข้างในชั่วคราว',
+    root: '<i>forward</i> แปลว่าส่งต่อ',
+  },
+  strimzi: {
+    term: 'Strimzi',
+    say: 'สตริมซี',
+    meaning: 'โครงการโอเพนซอร์สที่ติดตั้งตัวคุม (operator คือโปรแกรมที่รันใน Kubernetes คอยอ่านไฟล์ YAML ที่เราส่งเข้าไปแล้วสร้างและดูแลของให้ตรงตามนั้น) ทำให้สร้างคลัสเตอร์ Kafka และ topic ได้ด้วยไฟล์ YAML',
+  },
+  baseImage: {
+    term: 'Base image',
+    say: 'เบส อิมเมจ',
+    meaning: 'image ตั้งต้นที่ image ของเราสร้างทับลงไป เช่น image ที่มี Java ติดตั้งไว้แล้ว เราแค่วาง JAR ของแอปเพิ่ม',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  Main ตัวเดียวกันกับตอนที่แล้ว บนแล็ปท็อปขึ้นคลัสเตอร์ได้ (ลองรันจริง) แต่พอผมลบอาร์กิวเมนต์ออกหนึ่งตัว มันเปิดได้ราวสองวินาทีแล้วปิดตัวเอง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka)" code={k8sOnLaptop} />
+<p>
+  มันไปหาไฟล์ใบรับรองที่มีแต่ใน pod ของ Kubernetes เพราะไฟล์ค่าตั้งที่อ่านเป็นไฟล์ของ Kubernetes ตอนนี้เล่าว่าค่าตั้งสองชุดของบ้านพนันต่างกันตรงไหน แล้วพาแอปไปรันทั้งบนเครื่องเราและบน Kubernetes
+</p>
+<p class="ak-tone">ค่าตั้งเป็นของเล่มที่ผมเปลี่ยนพอร์ต ไฟล์ docker compose, SQL ทั้งสามไฟล์ และการลองรันไฟล์ของ Kubernetes บนแล็ปท็อปเป็นของผม ผลรันทั้งหมดรันจริง ยกเว้นหัวข้อ "รันบน Kubernetes" ที่เล่าตามเล่ม ภาพวาดใหม่</p>
+
+<h2>สองไฟล์ ไฟล์ไหนถูกอ่าน</h2>
+<p class="ak-where">Section 15.2 · p.317</p>
+<p>
+  โปรเจกต์ betting-house มีไฟล์ค่าตั้งสองไฟล์ local.conf สำหรับเครื่องเรา และ application.conf สำหรับ Kubernetes ตามที่<a href="/reads/akka-in-action/chapter-7-1/">บทที่ 7</a> เล่า Typesafe Config อ่าน application.conf เองถ้าไม่สั่งอะไร ไฟล์ของ Kubernetes จึงเป็นค่าเริ่มต้น
+  ตอนรันบนเครื่องเรา เล่มสั่งด้วย <code>-Dconfig.resource=local.conf</code> ให้ใช้ local.conf แทน application.conf ทั้งไฟล์ (ผมรันแล้วเป็นแบบนั้น)
+</p>
+<p>
+  ลืมใส่ตัวนี้ตัวเดียว ก็คือ log ข้างบน แอปไม่มี seed node ให้ไปหา จึงให้ Bootstrap หาโหนดผ่าน Kubernetes API ซึ่งต้องใช้ใบรับรองของ <a href="/reads/akka-in-action/chapter-13-2/">ServiceAccount</a> ที่ Kubernetes ใส่ไว้ใน pod แอปใช้ใบรับรองนี้ตรวจว่ากำลังคุยกับ Kubernetes API ตัวจริง
+  บนแล็ปท็อปไม่มีไฟล์นั้น การเปิดจึงล้ม และ catch ของ Main ก็ปิด ActorSystem ข้อความ error เหลือแค่ path ของไฟล์ที่หาไม่เจอ (ca.crt คือไฟล์ใบรับรอง) ถ้าเจอ path ที่ขึ้นต้นด้วย /var/run/secrets/kubernetes.io ให้นึกถึงไฟล์ค่าตั้งของ Kubernetes ก่อน
+</p>
+
+<h2>persistence: สองไฟล์แทบเหมือนกัน</h2>
+<p class="ak-where">Section 15.2.1 · p.317-318 · Listing 15.8</p>
+<CodeBlock lang="hcl" title="Listing 15.8 (p.317-318 ย่อ)" code={listing158} />
+<p>
+  สองบรรทัดแรกบอกว่า entity เก็บ event และ snapshot ด้วย <a href="/reads/akka-in-action/chapter-10-2/">plugin</a> ของ JDBC และให้เปิด plugin ทันทีที่ระบบเริ่ม ข้างล่างเป็นที่อยู่ของฐานข้อมูล ซึ่งประกาศไว้ที่เดียวใน <code>jdbc-connection-settings</code> แล้วที่อื่น<a href="/reads/akka-in-action/chapter-7-1/">อ้างค่า</a>ไปใช้ ทั้ง ScalikeJDBC ของ projection และ akka-persistence-jdbc ของ entity จึงต่อฐานข้อมูลเดียวกัน
+</p>
+<p>
+  สามบล็อกท้ายชี้ให้ตัวเขียน event ตัวเขียน snapshot และตัวอ่าน event ใช้ฐานข้อมูลชุด default ชุดเดียว (<code>use-shared-db</code> คือให้ใช้ชุดที่ประกาศไว้ร่วมกัน) ไฟล์ของ Kubernetes แทบเหมือนกัน เล่มชี้ข้อต่างไว้ที่เดียวคือ host ใน url ที่ 127.0.0.1 กลายเป็น postgres-betting-db ชื่อที่ตั้งไว้ในไฟล์ yml ของ Postgres (เล่าในหัวข้อ Kubernetes ข้างล่าง)
+</p>
+<p>
+  ฐานข้อมูลต้องมีตารางก่อน เล่มให้รัน akka-persistence.sql ซึ่งสร้างสามตาราง ชื่อจริงใน akka-persistence-jdbc 5.0.4 ที่ผมรันคือ <code>event_journal</code>, <code>event_tag</code> และ <code>snapshot</code> (เล่มเขียน event_tags กับ snapshots) ถ้าเขียน SQL เองตามเล่ม ให้ใช้ชื่อจริงชุดนี้
+  ตาราง event_tag จับคู่ event กับป้าย ให้ projection อ่านตามป้ายได้ (ที่มาของรายการ event ของป้าย bet-tag-0 ใน<a href="/reads/akka-in-action/chapter-15-1/">ตอนที่ 15.1</a>)
+</p>
+
+<h2>คลัสเตอร์บนเครื่องเดียว</h2>
+<p class="ak-where">Section 15.2.2 · p.319 · Listing 15.9</p>
+<CodeBlock lang="hcl" title="Listing 15.9 (p.319 แก้เครื่องหมายคำพูด)" code={listing159} />
+<p>
+  บนเครื่องเราต้องบอกเองว่าโหนดฟังที่ไหน (<a href="/reads/akka-in-action/chapter-8-1/">canonical</a> hostname กับ port ของ Artery ตัวส่งข้อความข้ามโหนด) และใครเป็น <a href="/reads/akka-in-action/chapter-8-1/">seed node</a> เล่มเตือนว่าพอร์ตใน seed-nodes ต้องตรงกับ canonical.port อย่างน้อยในหนึ่งโหนด ไม่อย่างนั้นไม่มีโหนดไหนตั้งคลัสเตอร์ได้ ของผมตั้ง 35525 ทั้งสองที่ แล้วโหนดก็ join ตัวเองตั้งคลัสเตอร์ใหม่
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka Pekko ขึ้นข้อความเดียวกัน)" code={sbrLog} />
+<p>
+  สามอย่างที่เหลือใช้เหมือนกันทั้งสองไฟล์ <code>serialization-bindings</code> บอกว่าทุกอย่างที่ extends CborSerializable ใช้ <a href="/reads/akka-in-action/chapter-8-5/">Jackson แบบ CBOR</a> (CBOR คือรูปแบบไบต์ที่เก็บข้อมูลแบบ JSON แต่กะทัดรัดกว่า) เล่มย้ำว่า command, event และ state ต้องเป็นชนิดนี้ ไม่อย่างนั้นเก็บ event ลง journal ไม่ได้ และพอมีหลายโหนด command ที่ข้ามโหนดก็ต้องแปลงเป็นไบต์ด้วย
+  <code>downing-provider-class</code> เปิด <a href="/reads/akka-in-action/chapter-13-3/">Split Brain Resolver</a> ส่วน HTTP/2 คือสวิตช์ที่ทำให้ server คุย gRPC ได้ ถ้าไม่เปิด grpcurl ก็เรียกไม่ติด แบบที่<a href="/reads/akka-in-action/chapter-11-3/">ตอนที่ 11.3</a> เจอ
+</p>
+
+<h2>คลัสเตอร์บน Kubernetes</h2>
+<p class="ak-where">Section 15.2.3 · p.319-320 · Listing 15.10</p>
+<p>
+  บน Kubernetes pod ได้ IP ใหม่ทุกครั้งที่เกิด เขียน seed node ไว้ล่วงหน้าไม่ได้ ไฟล์นี้จึงไม่มีทั้ง remote.artery และ seed-nodes ปล่อยให้ <a href="/reads/akka-in-action/chapter-13-1/">Cluster Bootstrap</a> ถาม Kubernetes API ว่ามี pod ไหนบ้าง แบบที่<a href="/reads/akka-in-action/chapter-13-2/">ตอนที่ 13.2</a> เล่า
+</p>
+<CodeBlock lang="hcl" title="Listing 15.10 (p.320)" code={listing1510} />
+<p>
+  <code>pod-label-selector</code> บอกว่าให้หา pod ที่ติด label app=ชื่อระบบ ซึ่งคือ app=betting-house ส่วน management ฟังที่พอร์ต 8558 บน <ReadsTerm t={TERMS.anyAddr} text="0.0.0.0" /> (bind-hostname คือที่อยู่ที่ server ผูกตัวเข้าไปฟัง) เพราะ pod อื่นต้องเรียกเข้ามาถามได้
+  และตามที่<a href="/reads/akka-in-action/chapter-13-2/">ตอนที่ 13.2</a> เล่า Kubernetes ก็เรียกเข้ามาถามว่าแอปพร้อมไหมผ่านพอร์ตนี้ (เรียกว่า probe) ข้อนี้เล่มไม่ได้พูดถึงในหัวข้อนี้ ผมเติมเอง
+</p>
+<p>
+  เมื่อไม่มี canonical.port Artery จะใช้ค่าเริ่มต้น log ต้นตอนนี้แสดงให้เห็นว่าเป็น <strong>25520</strong> (ตรงกับ reference.conf ของ Akka 2.6.20) เลขนี้จะกลับมาอีกตอน build image ข้างล่าง
+</p>
+<p>
+  บนแล็ปท็อปเจอเรื่องใกล้กัน รอบแรกของผม local.conf ไม่ได้ตั้ง hostname ของ management เลย ค่าเริ่มต้นจึงเป็นที่อยู่ของเครื่องในเครือข่าย ไม่ใช่ 127.0.0.1
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka)" code={mgmtLan} />
+<p>
+  ค่าเริ่มต้นของ hostname ใน reference.conf ของ akka-management คือ <code>"&lt;hostname&gt;"</code> ซึ่งแปลว่าที่อยู่ของเครื่อง (Pekko ก็เหมือนกัน) management จึงฟังอยู่บนที่อยู่ที่เครื่องอื่นในเครือข่ายเรียกถึงได้ ผมไม่ได้ลองเรียกจากเครื่องอื่น ถ้าใช้เครื่องที่ต่อเครือข่ายที่ใช้ร่วมกับคนอื่น ควรตั้ง hostname เป็น 127.0.0.1 เองแบบนี้
+</p>
+<p>
+  บน Kubernetes การฟังที่ 0.0.0.0 ใน pod เป็นเรื่องปกติ ส่วนใครเรียกถึง pod ได้บ้าง เป็นงานของการตั้งค่าเครือข่ายใน Kubernetes ซึ่งเล่มไม่ได้พูดถึง
+</p>
+
+<h2>service, sharding และ Kafka</h2>
+<p class="ak-where">Section 15.2.4 · p.320-321 · Listing 15.11</p>
+<CodeBlock lang="hcl" title="Listing 15.11 (p.320)" code={listing1511} />
+<p>
+  ส่วนนี้เหมือนกันทั้งสองไฟล์ ยกเว้น bootstrap.servers บนเครื่องเราเป็นที่อยู่ตายตัว บน Kubernetes เป็นชื่อ my-cluster-kafka-bootstrap (bootstrap คือจุดแรกที่ client ถาม แล้วได้รายชื่อ broker ที่เหลือกลับมา)
+  จำนวนป้ายใน sharding ไม่ได้มีไว้แค่ entity เล่มย้ำว่ามันกำหนดจำนวน projection ที่ ShardedDaemonProcess เปิดด้วย (หกบรรทัด Starting projection ใน<a href="/reads/akka-in-action/chapter-15-2/">ตอนที่ 15.2</a>)
+</p>
+<p>
+  <code>akka.kafka.producer</code> อ้างถึง kafka-connection-settings คีย์ไหนที่ใส่ในนี้จะถูกส่งต่อให้ ProducerConfig ของ Kafka และ <code>ProducerSettings(system, ...)</code> ใน Listing 15.5 อ่านจากที่นี่ ในการรันของผมใส่แค่ bootstrap.servers แล้ว producer ก็ต่อ 127.0.0.1:35092 ได้
+</p>
+<div class="ak-scroll">
+  <table class="ak-table">
+    <thead>
+      <tr><th>เรื่อง</th><th>local.conf</th><th>application.conf (Kubernetes)</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>หาโหนดอื่น</td><td>seed-nodes กับ canonical host/port</td><td>Bootstrap ถาม Kubernetes API (label app=betting-house)</td></tr>
+      <tr><td>management</td><td>ไม่อยู่ในเล่ม (ผมตั้ง 127.0.0.1)</td><td>0.0.0.0 พอร์ต 8558</td></tr>
+      <tr><td>Postgres</td><td>127.0.0.1:5432</td><td>postgres-betting-db:5432</td></tr>
+      <tr><td>Kafka</td><td>127.0.0.1:9092</td><td>my-cluster-kafka-bootstrap (เล่มไม่ได้บอกพอร์ต)</td></tr>
+      <tr><td>host ของ gRPC/HTTP server</td><td>0.0.0.0 ตามเล่ม (ผมใช้ 127.0.0.1)</td><td>0.0.0.0</td></tr>
+      <tr><td>persistence, serialization, SBR, HTTP/2, ป้าย, topic</td><td colspan="2">เหมือนกัน</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>รันบนเครื่องเรา</h2>
+<p class="ak-where">Section 15.3.1 · p.321-322</p>
+<p>
+  ขั้นตอนของเล่มมีสามอย่าง เปิด Postgres กับ Kafka ด้วย docker compose สร้างตารางจาก SQL สามไฟล์ แล้วเปิดแอปด้วย local.conf ไฟล์ compose และ SQL อยู่ใน repository ของเล่ม ไม่ได้พิมพ์ในบท ผมจึงเขียนเทียบเท่าขึ้นเอง
+</p>
+<CodeBlock lang="bash" title="ตามเล่มเทียบกับที่ผมรัน" code={localRun} />
+<p>
+  <code>psql</code> คือโปรแกรมบรรทัดคำสั่งของ Postgres ที่ส่ง SQL เข้าฐานข้อมูล (เล่มบอกว่ารหัสผ่านคือ betting) ผมสั่ง psql ที่อยู่ใน container ผ่าน <code>docker exec</code> (รันคำสั่งใน container ที่เปิดอยู่) และเปิดแอปด้วย java ตรง ๆ แทน sbt run จะได้เห็นว่าปิดยังไงและได้ exit code อะไร
+  ผู้อ่านที่ไม่มี repository ของเล่ม ใช้ SQL ของตารางจากตอนที่ 15.1 กับชื่อตารางจริงข้างบนได้ และตั้ง Postgres กับ Kafka ด้วย docker compose แบบ<a href="/reads/akka-in-action/chapter-14-1/">บทที่ 14</a>
+</p>
+<p>
+  ผลคือสองตอนที่แล้วทั้งหมด entity รับคำสั่ง projection เขียนตารางและ topic และทั้งสองรอบปิดด้วย CoordinatedShutdown แล้วจบด้วย exit code 0
+</p>
+<p>
+  เล่มให้ไปลองเรียก service ต่าง ๆ ตามตัวอย่างใน README ของโปรเจกต์ ส่วนนี้ผมไม่ได้รัน เพราะไม่ได้สร้าง server ของ bet กับ wallet
+</p>
+
+<h2>รันบน Kubernetes</h2>
+<p class="ak-where">Section 15.3.2 · p.322-324</p>
+<!-- RUN-PENDING: 15.3.2 Kubernetes run (GPU computer, see akka15 gpu-rows.md) -->
+<p>
+  หัวข้อนี้ผมยังไม่ได้รัน เครื่องที่ใช้ไม่มีคลัสเตอร์ Kubernetes คำสั่งทั้งหมดยกมาจากเล่ม
+</p>
+<p>
+  เล่มบอกว่าต้องมีสี่อย่าง คลัสเตอร์ Kubernetes (ใช้ <a href="/reads/akka-in-action/chapter-13-2/">minikube</a> ก็ได้) ServiceAccount ที่ deployment ใช้ (ไฟล์ role.yml) ตัว deployment (ไฟล์ deployment.yml) และ Docker image ที่ห่อ JAR ของแอป
+  เนื้อในของ role.yml กับ deployment.yml เล่มไม่พิมพ์ซ้ำ เพราะเป็นแบบเดียวกับ<a href="/reads/akka-in-action/chapter-13-2/">บทที่ 13</a> (ในตอนที่ 13.2 ไฟล์สิทธิ์ชื่อ roles.yml บทนี้เล่มเขียน role.yml)
+</p>
+<p>
+  สองชื่อที่ต้องตรงกัน: ชื่อ deployment คือ my-deployment-name ซึ่งจะเป็นคำนำหน้าชื่อ pod ทุกตัว และชื่อ image ใน deployment.yml ต้องตรงกับ image ที่สร้างในหัวข้อถัดไป ไม่อย่างนั้น Kubernetes ดึง image ไม่เจอ
+</p>
+
+<h3>สร้าง image</h3>
+<CodeBlock lang="scala" title="build.sbt ส่วนของ image (p.322 ตามเล่ม ยังไม่ได้รัน)" code={sbtDocker} />
+<p>
+  plugin JavaAppPackaging ห่อแอปพร้อม JAR และสคริปต์เปิดแอป ส่วน DockerPlugin เอาผลนั้นใส่ image โดยมี <ReadsTerm t={TERMS.baseImage} text="base image" /> ที่มี Java 11 เป็นฐาน version กลายเป็น tag ของ image และ dockerUsername คือบัญชีที่ใช้ push ขึ้น docker.io
+</p>
+<p>
+  พอร์ตที่เปิดคือ 8558 management, 2552 Akka Remote ให้แอคเตอร์ต่างโหนดคุยกัน แล้ว 9000 bet, 9001 wallet, 9002 market (ตามค่าตั้งใน Listing 15.11) และ 9003 ของการถามยอด รายการใน p.323 เรียง bet, market, wallet ซึ่งไม่ตรงกับค่าตั้งของเล่มเอง
+</p>
+<p>
+  อีกจุดที่ไม่ตรงกันคือ 2552 (จุดเดียวกับที่เจอใน<a href="/reads/akka-in-action/chapter-13-2/">ตอนที่ 13.2</a>) เป็นพอร์ตของ remoting แบบเก่า (classic) ส่วน Artery ที่คลัสเตอร์นี้ใช้ ฟังที่ 25520 ตามที่เห็นใน log ต้นตอน การประกาศพอร์ตของ image เป็นแค่เอกสาร จึงยังไม่พังทันที แต่ถ้า Service หรือ firewall ตัวไหนอ้างพอร์ตตามรายการนี้ จะเปิดพอร์ตผิด
+</p>
+
+<h3>ฐานข้อมูล ตาราง และ Kafka</h3>
+<CodeBlock lang="bash" title="ตามเล่ม (p.323-324) ยังไม่ได้รัน" code={k8sSteps} />
+<p>
+  สร้าง <a href="/reads/akka-in-action/chapter-13-2/">namespace</a> akka-cluster แล้วสร้าง Postgres สองไฟล์ ไฟล์แรกเป็น deployment ของ Postgres ไฟล์ที่สองเป็น <ReadsTerm t={TERMS.k8sService} text="Service" /> ชื่อ postgres-betting-db ชื่อนี้เองที่อยู่ใน JDBC url ของ application.conf แอปจึงหาฐานข้อมูลเจอโดยไม่ต้องรู้ IP
+</p>
+<p>
+  ตารางยังต้องสร้างเหมือนบนเครื่องเรา แต่ฐานข้อมูลอยู่ในคลัสเตอร์ เล่มจึงใช้ <ReadsTerm t={TERMS.portForward} text="port-forward" /> ส่งพอร์ต 5432 ของเครื่องเราไปที่ pod ของ Postgres แล้วรัน psql สามไฟล์เดิมจากอีกหน้าต่าง
+</p>
+<p>
+  Kafka ใช้ <ReadsTerm t={TERMS.strimzi} text="Strimzi" /> คำสั่งแรกติดตั้ง Strimzi ลง namespace คำสั่งที่สองสร้าง Kafka หนึ่ง broker จากไฟล์ตัวอย่างของ Strimzi ชื่อ my-cluster-kafka-bootstrap ใน application.conf คือ Service ที่ Strimzi สร้างให้ แล้ว topic.yml (ไฟล์ใน repository ของเล่ม ไม่ได้พิมพ์ในบท) สร้าง topic ของ market
+</p>
+<p>
+  ลิงก์ทั้งสองชี้ไปที่ latest และ main ซึ่งเปลี่ยนไปตามเวลา วันที่รันจริงอาจได้คนละรุ่นกับในเล่ม
+</p>
+<ZoomableDiagram caption="ชื่อ host ใน application.conf คือชื่อ Service ใน namespace เดียวกัน (ตามเล่ม ยังไม่ได้รัน)">
+  <svg viewBox="0 0 760 396" role="img" aria-label="กรอบ namespace akka-cluster ข้างในซ้ายคือ Deployment ที่มี pod แอปสามตัว มีลูกศรไปที่ Service postgres-betting-db ซึ่งส่งต่อไป pod ของ Postgres และลูกศรไปที่ Service my-cluster-kafka-bootstrap ซึ่งส่งต่อไป Kafka ที่ Strimzi สร้าง ใต้กรอบมีกล่อง Kubernetes API ที่ pod แอปถามรายชื่อ pod ผ่าน Bootstrap" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:912px">
+    <defs>
+      <marker id="ak153-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="20" y="14" width="720" height="270" rx="14" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="6 5" />
+    <text x="36" y="38" font-size="14" font-weight="700" style="fill:var(--rd-muted)">namespace akka-cluster</text>
+
+    <rect x="40" y="52" width="220" height="222" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="150" y="74" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">Deployment · 3 pod</text>
+    <rect x="60" y="86" width="180" height="46" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="150" y="114" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">pod แอป 1</text>
+    <rect x="60" y="151" width="180" height="46" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="150" y="179" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">pod แอป 2</text>
+    <rect x="60" y="216" width="180" height="46" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="150" y="244" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">pod แอป 3</text>
+
+    <line x1="260" y1="111" x2="316" y2="111" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#ak153-arr)" />
+    <line x1="260" y1="223" x2="316" y2="223" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#ak153-arr)" />
+
+    <rect x="320" y="84" width="240" height="54" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="440" y="105" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">Service</text>
+    <text x="440" y="126" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">postgres-betting-db</text>
+    <rect x="320" y="196" width="240" height="54" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="440" y="217" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">Service</text>
+    <text x="440" y="238" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">my-cluster-kafka-bootstrap</text>
+
+    <line x1="550" y1="111" x2="586" y2="111" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#ak153-arr)" />
+    <line x1="550" y1="223" x2="586" y2="223" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#ak153-arr)" />
+
+    <rect x="590" y="88" width="140" height="46" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="660" y="116" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">pod Postgres</text>
+    <rect x="590" y="200" width="140" height="46" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="660" y="228" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">Kafka (Strimzi)</text>
+
+    <path d="M150 274 V323 H316" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#ak153-arr)" />
+    <text x="40" y="345" text-anchor="start" font-size="14" style="fill:var(--rd-ink)">ถามรายชื่อ pod (Bootstrap)</text>
+    <rect x="320" y="300" width="240" height="46" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="440" y="328" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">Kubernetes API</text>
+  </svg>
+</ZoomableDiagram>
+
+<h3>เปิดแอป</h3>
+<p>
+  สุดท้าย apply role.yml (สิทธิ์อ่านรายชื่อ pod ที่ Bootstrap ต้องใช้) แล้ว deployment.yml เล่มบอกว่ารอสักสองสามนาทีก็มีแอปที่รันอยู่ ผลที่พิมพ์ใน p.324 เป็น pod สามตัวชื่อขึ้นต้นด้วย my-deployment-name สถานะ Running ทั้งหมด จากนั้นลองสร้าง wallet, market และ bet แล้วดูว่าตารางกับ topic มีข้อมูลเข้ามา ตามตัวอย่างใน README
+</p>
+<p>
+  ผลที่เล่มพิมพ์ใต้ <code>kubectl get deploy</code> ดูเป็นของ <code>kubectl get pod</code> (ชื่อ pod มีรหัสต่อท้าย มีคอลัมน์ STATUS กับ RESTARTS) ผมยังไม่ได้เทียบกับเครื่องจริง
+</p>
+
+<h3>ฝั่ง Pekko</h3>
+<p>
+  ค่าตั้งทุกบล็อกมีคู่ใน Pekko แค่เปลี่ยน akka เป็น pekko ในชื่อคีย์ ผมโหลดไฟล์ของ Kubernetes ฝั่ง Pekko ด้วย Typesafe Config แล้วทุกคีย์ได้ค่าเหมือนฝั่ง Akka (ผมไม่ได้เปิดแอปด้วยไฟล์นั้น) จุดที่ต่างคือพอร์ตเริ่มต้นของคีย์ที่ไม่ได้ตั้ง ตัวเลขข้างล่างผมอ่านจาก reference.conf ใน JAR ของทั้งสองฝั่ง
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ค่าเริ่มต้นจาก reference.conf ไม่ได้รันบน Kubernetes)" code={pekkoDiff} />
+<p>
+  พอร์ตของ management ไม่ต้องกังวล Listing 15.10 ตั้ง 8558 ไว้เอง แปลงชื่อคีย์แล้วก็ยังเป็น 8558 ส่วนที่เปลี่ยนจริงคือพอร์ตของ Artery ไฟล์ของ Kubernetes ไม่ได้ตั้ง canonical.port ฝั่ง Pekko จึงฟังที่ 17355 แทน 25520
+  ถ้าย้ายไป Pekko แล้วจะแก้ dockerExposedPorts (ที่ใส่ 2552 ผิดไว้แล้ว) ให้ใส่ 17355 หรือตั้ง canonical.port เองให้ตรงกับรายการ
+</p>
+
+<details class="expander">
+  <summary>บทนี้ทั้งบทในสองประโยค (สรุปของผม เทียบ Summary p.324)</summary>
+  <p>
+    บ้านพนันได้สองทางออกจาก journal คือตารางยอดเงินที่ต้องคืนซึ่งถามได้ผ่าน gRPC กับข่าวของ market ใน Kafka ที่รอให้ใครสักคนมาอ่านแล้วตัดสินผล
+    Main ตัวเดียวกันรันได้ทั้งบนเครื่องเราและบน Kubernetes โดยเปลี่ยนแค่ไฟล์ค่าตั้ง (seed node หรือ Bootstrap, ที่อยู่ของฐานข้อมูลและ Kafka) ส่วนการขึ้น Kubernetes ต้องเตรียม image, สิทธิ์, namespace, ฐานข้อมูล และ Kafka ไว้ก่อน
+  </p>
+</details>
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>Listing 15.9 seed-nodes ขาดเครื่องหมายคำพูดปิด และ serialization-bindings ชื่อ example.betting.CborSerializable ของผมเป็น betting.CborSerializable ตาม package ของผม</li>
+    <li>local.conf ของผมเติม management.http.hostname กับ port (ไม่อย่างนั้นฟังที่ที่อยู่ในเครือข่าย) และค่าตั้งของ projection สามอย่างที่เล่มไม่ได้พิมพ์ (ตอนที่ 15.1) พอร์ตทั้งหมดเป็นช่วง 35xxx</li>
+    <li>ไฟล์ docker compose, akka-persistence.sql, akka-projection.sql และ bet-projection.sql อยู่ใน repository ของเล่ม ไม่ได้พิมพ์ในบท ของผมเขียนเอง (Postgres หนึ่งตัวกับ Kafka หนึ่ง broker แบบ KRaft คือโหมดที่ Kafka เก็บข้อมูลของคลัสเตอร์เองในตัว ไม่ต้องรันโปรแกรมคุมแยก)</li>
+    <li>log สองชุดที่ขึ้นที่อยู่ของเครื่องในเครือข่าย ผมเปลี่ยนเป็น 192.0.2.10 (ที่อยู่ที่สงวนไว้ใช้ในเอกสาร) ส่วนอื่นของ log ตามที่รันจริง</li>
+    <li>ชื่อ base image adoptopenjdk ถูกประกาศเลิกใช้บน Docker Hub และย้ายไปเป็น eclipse-temurin ผมไม่ได้ลอง pull ทั้งสองชื่อ</li>
+    <li>ไม่ได้รัน: ทั้งหัวข้อ 15.3.2 (image, kubectl ทุกคำสั่ง, Strimzi, pod สามตัว), sbt betting-house/run, การเรียก service ตาม README, application.conf ใน pod จริง</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'รัน Main บนแล็ปท็อปโดยไม่ใส่ -Dconfig.resource=local.conf แล้วแอปปิดตัวเองเพราะหา ca.crt ไม่เจอ ทำไม',
+      choices: ['local.conf มี seed node ผิดพอร์ต จึงต่อคลัสเตอร์ไม่ได้', 'Postgres ยังไม่เปิด แอปจึงหาใบรับรองของฐานข้อมูลไม่เจอ', 'แอปอ่าน application.conf จึงถาม Kubernetes API ที่ต้องใช้ใบรับรองใน pod'],
+      answer: 2,
+      why: 'ถ้าไม่สั่ง Typesafe Config อ่าน application.conf ซึ่งไม่มี seed node Bootstrap จึงเริ่มหาโหนดด้วย kubernetes-api และต้องใช้ใบรับรองของ ServiceAccount ใน pod',
+    },
+    {
+      q: 'บนเครื่องเดียว อะไรต้องตรงกันถึงจะตั้งคลัสเตอร์ได้',
+      choices: ['พอร์ตของ management กับพอร์ตของ Postgres', 'พอร์ตใน seed-nodes กับ canonical.port', 'จำนวนป้ายของ bet กับของ market'],
+      answer: 1,
+      why: 'โหนดต้อง join seed node ที่อยู่ตามรายชื่อ ถ้าไม่มีโหนดไหนฟังที่พอร์ตนั้น ก็ไม่มีใครตั้งคลัสเตอร์ ของผมตั้ง 35525 ทั้งสองที่',
+    },
+    {
+      q: 'บน Kubernetes แอปรู้ได้ยังไงว่า Postgres อยู่ที่ไหน',
+      choices: ['Bootstrap ถาม Kubernetes API แล้วเขียน IP ลงไฟล์ค่าตั้ง', 'port-forward ส่งพอร์ต 5432 จาก pod แอปไปให้', 'JDBC url ใช้ชื่อ Service ของ Postgres แทน IP'],
+      answer: 2,
+      why: 'ไฟล์ Service ของ Postgres ตั้งชื่อ postgres-betting-db ไว้ pod อื่นเรียกชื่อนี้แทน IP ได้ port-forward ในเล่มใช้แค่ตอนสร้างตารางจากเครื่องเรา',
+    },
+    {
+      q: 'dockerExposedPorts ของเล่มมี 2552 มีอะไรไม่ตรง',
+      choices: ['2552 เป็นพอร์ตของ Kafka ไม่ใช่ของคลัสเตอร์', 'Artery ฟังที่ 25520 ส่วน 2552 เป็นของ remoting รุ่นเก่า', 'Kubernetes ห้ามใช้พอร์ตต่ำกว่า 9000'],
+      answer: 1,
+      why: 'ไฟล์ของ Kubernetes ไม่ได้ตั้ง canonical.port Artery จึงใช้ค่าเริ่มต้น 25520 ซึ่งเห็นใน log ต้นตอน 2552 เป็นพอร์ตของ classic remoting',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+  .ak-scroll{
+    overflow-x:auto;
+    margin:1rem 0 0.4rem;
+  }
+  .ak-table{
+    border-collapse:collapse;
+    font-size:0.92rem;
+    color:var(--rd-ink);
+    min-width:34rem;
+  }
+  .ak-table th,
+  .ak-table td{
+    padding:0.5rem 0.9rem 0.5rem 0;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+  }
+  .ak-table th{
+    color:var(--rd-strong);
+    border-bottom-color:var(--rd-line-strong);
+  }
+</style>
