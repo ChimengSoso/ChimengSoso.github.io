@@ -121,6 +121,17 @@ export const readBooks: ReadBook[] = [
     desc: 'อ่านคู่กับเล่ม Akka in Action ทีละบท ตั้งแต่แนวคิดแอคเตอร์ที่คุยกันด้วยข้อความ ไปจนถึงคลัสเตอร์ sharding persistence และ stream บน JVM',
   },
   {
+    id: 'grokking-bitcoin',
+    kind: 'book',
+    license: 'open',
+    theme: 'ledger',
+    title: 'บิตคอยน์จากศูนย์',
+    originalTitle: 'Grokking Bitcoin (Manning)',
+    author: 'Kalle Rosenbaum',
+    year: 2019,
+    desc: 'อ่านคู่กับเล่ม Grokking Bitcoin ทีละบท เริ่มจากสมุดบัญชีคุกกี้ในออฟฟิศ แล้วค่อย ๆ แก้ปัญหาทีละข้อจนกลายเป็นบิตคอยน์ทั้งระบบ ทั้ง hash ลายเซ็น ธุรกรรม บล็อกเชน และการขุด',
+  },
+  {
     id: 'quiet-engine',
     kind: 'book',
     license: 'copyrighted',
@@ -144,6 +155,20 @@ export const readBooks: ReadBook[] = [
     year: 2023,
     desc: `${DEMO_DESC_PREFIX} ใช้ทดสอบตอนที่มีวิดีโอสองคลิป และลิงก์ก่อนหน้ากับถัดไปภายในเล่ม`,
   },
+];
+
+const GROKKING_BITCOIN_CHAPTERS: [string, string][] = [
+  ['รู้จักบิตคอยน์', 'บิตคอยน์คืออะไร ภาพรวมสี่ขั้น ปัญหาของเงินทุกวันนี้ และใช้บิตคอยน์ทำอะไรได้บ้าง'],
+  ['hash และลายเซ็นดิจิทัล', 'ลายนิ้วมือของข้อมูล กับการเซ็นชื่อที่ปลอมไม่ได้ ผ่านสมุดบัญชีคุกกี้ในออฟฟิศ'],
+  ['แอดเดรส', 'เลิกใช้ชื่อคน หันมาใช้แอดเดรสที่ได้จากกุญแจสาธารณะ'],
+  ['วอลเล็ต', 'เก็บและสำรองกุญแจยังไงให้ไม่หาย'],
+  ['ธุรกรรม', 'ธุรกรรมคืออะไร เงินไหลจาก output ไป input ยังไง'],
+  ['บล็อกเชน', 'มัดธุรกรรมเป็นบล็อกต่อกันเป็นสาย ใครแก้ย้อนหลังก็เห็น'],
+  ['proof of work', 'ทำให้การสร้างบล็อกต้องลงแรง และตกลงกันได้ว่าสายไหนคือของจริง'],
+  ['เครือข่ายแบบ peer-to-peer', 'ไม่มีศูนย์กลาง เครื่องทุกเครื่องคุยกันเองและส่งต่อข้อมูล'],
+  ['ทวนธุรกรรมอีกรอบ', 'สคริปต์ multisig และ timelock ในธุรกรรม'],
+  ['segregated witness', 'แยกลายเซ็นออกจากธุรกรรมเพื่อแก้ปัญหาเก่า'],
+  ['การอัปเกรดบิตคอยน์', 'เปลี่ยนกติกาของระบบที่ไม่มีเจ้าของได้ยังไง soft fork กับ hard fork'],
 ];
 
 const BOOTSTRAPPING_MICROSERVICES_CHAPTERS: [string, string][] = [
@@ -244,6 +269,329 @@ function written(list: ReadEpisode[], href: string, patch: Partial<ReadEpisode>)
   if (i === -1) throw new Error(`reads.ts: ไม่มีตอน "${href}" ให้เติมข้อมูล`);
   list[i] = { ...list[i], soon: false, ...patch };
 }
+
+const grokkingBitcoin = chapterEpisodes('grokking-bitcoin', GROKKING_BITCOIN_CHAPTERS);
+// บทที่ 1 (Section 1.1-1.7) แตกสามตอน: 1.1-1.2 Bitcoin คืออะไรกับภาพใหญ่สี่ขั้น, 1.3-1.4 ปัญหาของเงินกับทางของ Bitcoin, 1.5-1.7 ใช้ทำอะไร ไม่ควรใช้ตอนไหน และเหรียญอื่น
+splitChapter(grokkingBitcoin, 1, [
+  [
+    'บิตคอยน์คืออะไร: ตามเงิน 1 BTC จาก Alice ถึง Bob',
+    'เงินสดดิจิทัลที่ไม่มีใครเป็นเจ้าของ ใครอยู่ในระบบนิเวศบ้าง และการจ่ายหนึ่งครั้งเดินผ่านสี่ขั้น: ธุรกรรม เครือข่าย บล็อกเชน และวอลเล็ต',
+  ],
+  [
+    'เงินทุกวันนี้มีปัญหาอะไร และบิตคอยน์ตอบยังไง',
+    'คนไม่มีบัญชีถูกกันออก เงินถูกอายัดได้ เงินเฟ้อ และค่าโอนข้ามประเทศ กับคำตอบสามข้อ: กระจายศูนย์ จำนวนจำกัด 21 ล้าน และไร้พรมแดน',
+  ],
+  [
+    'ใช้บิตคอยน์ทำอะไร และตอนไหนที่ยังไม่ควรใช้',
+    'ออม ส่งเงินข้ามประเทศ ซื้อของ เก็งกำไร โอนกรรมสิทธิ์ ราคามาจากไหน ข้อจำกัดเรื่องเงินจิ๋วกับเวลารอ และทำไมเหรียญใหม่ถึงแจ้งเกิดยาก',
+  ],
+]);
+// ร่าง ยังไม่มีวิดีโอ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz) หาร 1050
+written(grokkingBitcoin, 'chapter-1-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(grokkingBitcoin, 'chapter-1-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(grokkingBitcoin, 'chapter-1-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 10, videos: [] });
+// บทที่ 2 (Section 2.1-2.6) แตกสี่ตอน: 2.1-2.2.2 ตารางคุกกี้กับ hash, 2.2.3-2.2.7 คุณสมบัติของ hash, 2.3-2.3.4 ลายเซ็นกับคู่กุญแจ, 2.3.5-2.6 เซ็น ตรวจ และเก็บกุญแจ
+splitChapter(grokkingBitcoin, 2, [
+  [
+    'ตารางเหรียญคุกกี้ของ Lisa กับ hash ลายนิ้วมือของข้อมูล',
+    'ระบบเงินในออฟฟิศที่จะค่อย ๆ กลายเป็นบิตคอยน์ เงินใหม่มาจากไหน แล้ว hash คืออะไร ใช้จับไฟล์ที่ถูกแก้ยังไง และลองทำ hash ของเล่นด้วยการบวกไบต์',
+  ],
+  [
+    'hash ที่ดีต้องมีอะไร และ "ยาก" แค่ไหน',
+    'สี่คุณสมบัติของ cryptographic hash, collision กับ pre-image ต่างกันยังไง, ทำไมต้องลองสุ่มนานกว่าอายุเอกภพ และทำไม SHA-1 กับ MD5 ถึงถูกเลิกเชื่อ',
+  ],
+  [
+    'ลายเซ็นดิจิทัลกับคู่กุญแจ',
+    'Mallory แอบอ้างเป็น Anne ลายเซ็นมาแก้ยังไง เซ็นและตรวจมีสามช่วง John สร้าง private key กับ public key และคู่กุญแจล็อกได้สองทิศ',
+  ],
+  [
+    'เซ็น ตรวจ และเก็บ private key ไม่ให้โดนขโมย',
+    'ลายเซ็นคือ hash ที่เข้ารหัสด้วย private key Lisa ตรวจยังไง Mallory ขโมยเงิน John ไปได้ยังไง และเลือกวิธีเก็บกุญแจระหว่างปลอดภัยกับสะดวก',
+  ],
+]);
+written(grokkingBitcoin, 'chapter-2-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(grokkingBitcoin, 'chapter-2-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-2-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(grokkingBitcoin, 'chapter-2-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+// บทที่ 3 (Section 3.1-3.8) แตกสี่ตอน: 3.1-3.2.1 เปลี่ยนชื่อเป็น public key, 3.3-3.3.2 PKH, 3.4-3.4.2 พิมพ์ผิดกับ base58check, ถอดรหัสถึง 3.8 checksum ความเป็นส่วนตัวและสรุป
+splitChapter(grokkingBitcoin, 3, [
+  [
+    'ตารางที่ใครก็เปิดดูได้: เปลี่ยนชื่อเป็น public key',
+    'บริษัทประกันได้สำเนาตารางไปแล้วเห็นว่าใครกินคุกกี้เท่าไร Lisa จึงเขียน public key แทนชื่อ และ Faiza รับเงินต้อนรับโดยไม่ต้องลงทะเบียนกับใคร',
+  ],
+  [
+    'ย่อ public key ด้วย hash สองชั้น: PKH',
+    'public key ยาว 33 ไบต์ ย่อเหลือ 20 ด้วย SHA256 ต่อ RIPEMD160 การจ่ายเงินเปลี่ยนตรงไหน ทำไมต้องสองตัว และทำไมความเป็นส่วนตัวไม่ได้ดีขึ้น',
+  ],
+  [
+    'พิมพ์ผิดตัวเดียวเงินหาย: แอดเดรสกับ base58check',
+    'John พิมพ์ PKH ของร้านผิดตัวเดียว เงินถูกเผาทิ้ง แอดเดรสเติมเลขรุ่นกับ checksum แล้วเขียนด้วยตัวอักษร 58 ตัวที่ตัดตัวหน้าตาคล้ายกันออก',
+  ],
+  [
+    'checksum จับคำผิด และแอดเดรสใหม่ทุกครั้ง',
+    'แปลงแอดเดรสกลับแล้วเทียบ checksum พลาดได้แค่ 1 ใน 4,300 ล้าน Acme ยังสืบเจอ John จากยอด 10 CT ทางแก้คือแอดเดรสใหม่ทุกการรับเงิน และ release 3.0',
+  ],
+]);
+written(grokkingBitcoin, 'chapter-3-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-3-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-3-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-3-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+// บทที่ 4 (Section 4.1-4.11) แตกหกตอน: 4.1 แอปวอลเล็ต, 4.2 สำรองด้วยรหัสผ่าน, 4.3-4.4 HD wallet กับ xprv, 4.5 mnemonic sentence, 4.6-4.7 xpub กับ hardened, 4.8-4.11 คณิตของ public key และสรุป
+splitChapter(grokkingBitcoin, 4, [
+  [
+    'แอปวอลเล็ต: สแกน QR แล้วจ่ายให้เอง',
+    'หกงานที่วอลเล็ตทำแทนคนใช้ John จ่ายค่าคุกกี้ด้วยการสแกน payment URI วอลเล็ตเลือกกุญแจที่มีเงินพอแล้วเซ็นให้ และทำไมยอดเงินยังไม่เปลี่ยนจนกว่ารายการจะขึ้นตาราง',
+  ],
+  [
+    'สำรองกุญแจด้วยรหัสผ่าน: entropy กับปัญหาที่ตามมา',
+    'ส่งกุญแจเข้าอีเมลเสี่ยงยังไง ล็อกไฟล์ด้วยรหัสผ่านแล้ววัดความแข็งเป็นบิต ทำไม j0Hn4321 เดาได้ในวันเดียว และปัญหาสี่ข้อที่ยังเหลือ',
+  ],
+  [
+    'HD wallet: ต้นไม้กุญแจจาก seed เดียว',
+    'สร้างกุญแจทุกดอกจากเลขสุ่มก้อนเดียว จัดเป็นต้นไม้ m/1/0 xprv คือ private key กับ chain code สร้าง master ด้วย HMAC-SHA512 และสร้างลูกด้วยการบวก',
+  ],
+  [
+    'จด seed เป็นคำ 12 คำ: mnemonic sentence',
+    'seed ฐานสิบหกยังพิมพ์ผิดง่าย จึงแปลงเป็นคำจากรายการ 2,048 คำพร้อม checksum แล้วแปลงกลับเป็น seed ด้วยการ hash 2,048 รอบ และ Rita กู้วอลเล็ตหลังมือถือจมทะเล',
+  ],
+  [
+    'xpub บนเว็บ และ hardened key กันท่าลบของ Mallory',
+    'ร้านวาง xpub บนเว็บเพื่อสร้างแอดเดรสโดยไม่มี private key การบวกแบบ public key Mallory ลบย้อนจากกุญแจ 10 CT จนได้ทั้งบัญชี และ hardened derivation กันได้แค่ไหน',
+  ],
+  [
+    'คณิตของ public key และสรุปบทวอลเล็ต',
+    'public key คือจุดบนเส้นโค้ง y² = x³ + 7 บวกจุด คูณสอง ทำไมย้อนกลับไม่ได้ ทำไม xpub ใช้ได้ ทำไม public key ยาว 33 ไบต์ และ release 4.0',
+  ],
+]);
+written(grokkingBitcoin, 'chapter-4-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-4-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-4-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-4-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-4-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-4-6/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+// บทที่ 5 (Section 5.1-5.11) แตกห้าตอน: 5.1-5.2.1 สร้างธุรกรรม, 5.2.2-5.2.4 ยืนยันกับตรวจ, 5.3-5.4 Script, 5.5 multisig กับ p2sh, 5.6-5.11 coinbase สิ่งที่ยังต้องไว้ใจ Lisa และสรุป
+splitChapter(grokkingBitcoin, 5, [
+  [
+    'ธุรกรรม: John จ่ายค่าคุกกี้ด้วย input กับ output',
+    'ทำไม Lisa ขโมยเงินได้ในระบบเดิม ธุรกรรมชี้เงินก้อนเก่าด้วย txid จ่ายเงินทอนกลับตัวเอง เซ็นทีละ input จากฉบับที่ล้างลายเซ็น และทำไมต้องแนบ public key',
+  ],
+  [
+    'UTXO set และใครก็ตรวจซ้ำได้',
+    'Lisa จับการใช้เงินซ้ำด้วยสมุดเงินที่ยังไม่ถูกใช้ ใครก็สร้างสมุดเดียวกันได้ Lisa แก้ธุรกรรมแล้วลายเซ็นพัง public key โผล่ตอนใช้เงิน อย่าใช้แอดเดรสซ้ำ และนับยอดกับนับเหรียญต่างกันยังไง',
+  ],
+  [
+    'Script: โปรแกรมเล็ก ๆ ในธุรกรรม',
+    'pubkey script ใน output กับ signature script ใน input ต่อกันเป็นโปรแกรม รัน stack ทีละบรรทัดจนได้ OK จ่ายเข้า hash ของ Hello! และชื่อแปลก ๆ ที่ตกทอดจากยุคแรก',
+  ],
+  [
+    'multisig 2 ใน 3 และ p2sh แอดเดรสที่ขึ้นต้นด้วย 3',
+    'เงินกองการกุศลที่ไม่ฝากไว้กับคนเดียว OP_CHECKMULTISIG กับตัวหลอก จ่ายเข้า hash ของโปรแกรม ซอฟต์แวร์เก่ากับใหม่เห็นต่างกันยังไง และทำไมเลขรุ่น 05 ให้แอดเดรสขึ้นต้นด้วย 3',
+  ],
+  [
+    'coinbase, Lisa ลบธุรกรรม และสรุปบทธุรกรรม',
+    'version, sequence number, lock time เงินใหม่เกิดจาก coinbase เท่านั้น transaction graph ย้ายจากรุ่น 4.0 ยังไง Lisa ยังกั๊กและลบธุรกรรมได้ และ release 5.0',
+  ],
+]);
+written(grokkingBitcoin, 'chapter-5-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-5-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-5-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-5-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(grokkingBitcoin, 'chapter-5-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+// บทที่ 6 (Section 6.1-6.9) แตกเจ็ดตอน: 6.1-6.2 บล็อกกับหัวบล็อก, 6.2.1 Lisa สร้างบล็อก, 6.2.2-6.2.3 ลบแล้วโดนจับ, 6.3-6.3.1 วอลเล็ตแบบเบากับ bloom filter, ช่วงยากของ 6.3.1 กับ 6.4, 6.5 merkle tree, 6.6-6.9 ความปลอดภัยและสรุป
+splitChapter(grokkingBitcoin, 6, [
+  [
+    'บล็อกเชน: Lisa ลบธุรกรรมแล้วไม่มีใครพิสูจน์ได้',
+    'Lisa กินคุกกี้แล้วลบธุรกรรมจนกลายเป็นคำต่อคำ ทางแก้คือบล็อกที่ต่อกันเป็นสาย ความสูงกับ chain tip และหัวบล็อกสี่ช่อง: prev ID, merkle root, เวลา และลายเซ็นของ Lisa',
+  ],
+  [
+    'Lisa สร้างบล็อก: template เซ็น แล้ววางในโฟลเดอร์กลาง',
+    'ประกอบ block template รางวัลบล็อกละ 50 CT ลายเซ็นรับรองอะไรบ้าง จุดอ่อนสองข้อของการเซ็นด้วยกุญแจ และกติกาข้อเดียวเรื่องลำดับธุรกรรมในบล็อก',
+  ],
+  [
+    'ลบธุรกรรมในบล็อกแล้วโดนจับ และทำไมต้องเป็นสายบล็อก',
+    'ร้านตรวจบล็อกห้าข้อ Lisa ทำบล็อก 21 ฉบับใหม่แล้วลายเซ็นสองอันมัดตัวเธอ แก้บล็อกหนึ่งต้องเซ็นใหม่ทุกบล็อกหลังจากนั้น และทำไมไม่เซ็นทุกธุรกรรมเป็นก้อนเดียว',
+  ],
+  [
+    'วอลเล็ตแบบเบากับ bloom filter',
+    'full node กับวอลเล็ตบนมือถือที่ไม่อยากโหลดทุกบล็อก John ขอธุรกรรมของตัวเองโดยไม่บอกแอดเดรส สร้างตัวกรอง 8 บิต และ false positive ที่ตั้งใจให้เกิด',
+  ],
+  [
+    'bloom filter ลงลึก: ทดสอบอะไร ใหญ่แค่ไหน และปัญหาของมัน',
+    'ทำไมธุรกรรมที่จ่ายออกก็ต้องส่งมา ของสี่กลุ่มที่ถูกทดสอบ คิดเลขว่าตัวกรองควรยาวเท่าไร ความเป็นส่วนตัวที่รั่ว การโจมตีแบบ DoS และ BIP157/158',
+  ],
+  [
+    'merkle tree: พิสูจน์ว่าธุรกรรมอยู่ในบล็อก',
+    'Lisa สร้าง merkle root ด้วยการ hash ทีละคู่ full node ส่ง hash แค่สามค่าเพื่อพิสูจน์ Tx2 partial merkle tree ที่ใช้ flag กับลำดับ depth first และทำไม proof แทบไม่โตเมื่อบล็อกใหญ่ขึ้น',
+  ],
+  [
+    'วอลเล็ตแบบเบาแลกกับอะไร และสรุปบทบล็อกเชน',
+    'สิ่งที่วอลเล็ตแบบเบาตรวจเองไม่ได้ ร้านกับ Lisa ร่วมกันหลอก John ต่อ full node หลายตัวหรือรันเอง Lisa ยังเซ็นเซอร์ได้ และ release 6.0',
+  ],
+]);
+written(grokkingBitcoin, 'chapter-6-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-6-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-6-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-6-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-6-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-6-6/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-6-7/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+
+// บทที่ 7 (Section 7.1-7.10) แตกหกตอน: 7.1 โคลน Lisa กับเลขนำโชค, 7.2-7.3.1 proof of work กับ nonce, 7.3.2-7.4 ข้อดี chain ที่แข็งแรงที่สุด และ hashrate, 7.5 ปรับความยาก, 7.6 double spend, 7.7-7.10 ค่าธรรมเนียมและสรุป
+splitChapter(grokkingBitcoin, 7, [
+  [
+    'โคลน Lisa: หลายคนสร้างบล็อก แล้วใครได้สร้างก่อน',
+    'Lisa เซ็นเซอร์ธุรกรรมค่าคุกกี้ได้ ทางแก้คือให้ Tom กับ Qi สร้างบล็อกด้วย บล็อกชนกัน การจับเลขนำโชค chain แยกสองทางแล้วจบยังไง และทำไมเลขนำโชคยังโกงได้',
+  ],
+  [
+    'proof of work: บังคับให้เลขนำโชคซื่อสัตย์',
+    'แทนลายเซ็นในหัวบล็อกด้วย proof of work block ID ต้องไม่เกิน target และ Qi ลองเปลี่ยน nonce เป็นร้อยล้านครั้งจนเจอค่าที่ผ่าน',
+  ],
+  [
+    'บล็อกตรวจได้ในตัว chain ที่แข็งแรงที่สุด และนักขุดย้ายออกบ้าน',
+    'ไม่ต้องพึ่ง public key จากบอร์ดอีก เทียบกับเลขนำโชค difficulty กับ chain ที่แข็งแรงที่สุด nonce หมดทำยังไง hashrate และปัญหาเมื่อบล็อกออกเร็วเกิน',
+  ],
+  [
+    'ปรับความยากทุก 2,016 บล็อก',
+    'สูตรคิด target ใหม่จากเวลาที่ใช้จริง กติกาเวลาในหัวบล็อกที่กันคนโกงเวลา และทำไม chain ที่ยาวที่สุดอาจไม่ใช่ chain ที่แข็งแรงที่สุด',
+  ],
+  [
+    'นักขุดทำร้ายระบบได้แค่ไหน: double spend กับการรอ confirmation',
+    'Lisa ขุด branch ลับเพื่อเอาเงินค่าคุกกี้คืน ร้านขอหกการยืนยันตอนขายร้าน ตารางโอกาสไล่ทัน Tom กับ Lisa ร่วมมือกันเกินครึ่ง และทางลดการกระจุกตัวของนักขุด',
+  ],
+  [
+    'ค่าธรรมเนียมธุรกรรม และสรุปบท proof of work',
+    'บล็อกใหญ่แพ้การแข่ง John จ่ายค่าธรรมเนียมให้นักขุด คิดเป็นต่อไบต์ ขนาดบล็อกจำกัดจนเกิดตลาดค่าธรรมเนียม เมื่อ subsidy เหลือศูนย์ และ release 7.0',
+  ],
+]);
+written(grokkingBitcoin, 'chapter-7-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(grokkingBitcoin, 'chapter-7-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-7-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-7-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-7-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(grokkingBitcoin, 'chapter-7-6/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+// บทที่ 8 (Section 8.1-8.11) แตกห้าตอน: 8.1-8.3 เลิกโฟลเดอร์กลาง, 8.4-8.4.3 ส่งธุรกรรม, 8.4.4-8.5.1 ส่งบล็อกและบอกวอลเล็ต, 8.6-8.7.2 node ใหม่เริ่มและหาเพื่อน, 8.7.3-8.11 sync รัน node เองและสรุป
+splitChapter(grokkingBitcoin, 8, [
+  [
+    'ทิ้งโฟลเดอร์กลาง: เครือข่ายแบบ peer-to-peer',
+    'Luke ผู้ดูแลโฟลเดอร์กลางเซ็นเซอร์บล็อกได้และส่งบล็อกช้า ทางแก้คือให้ node คุยกันเองแบบปากต่อปาก แล้วดูว่าสอง node ต่อสายกันด้วย TCP ยังไง',
+  ],
+  [
+    'ธุรกรรมของ John เดินทางในเครือข่าย',
+    'ภาษากลางของ node ข้อความ inv getdata และ tx ธุรกรรมกระจายต่อจาก Tom ไปทั้งเครือข่าย และวอลเล็ตแบบเบาของร้านรู้ตัวว่ามีเงินกำลังเข้า',
+  ],
+  [
+    'บล็อกของ Rashid และวอลเล็ตได้ confirmation',
+    'ส่งบล็อกด้วย headers วอลเล็ตแบบเบาขอ merkleblock ตรวจว่าธุรกรรมอยู่ในบล็อก confirmation เพิ่มขึ้นทีละบล็อก และลาเหรียญคุกกี้',
+  ],
+  [
+    'node ใหม่ของ Selma: ตรวจโปรแกรมและหาเพื่อน',
+    'สี่ขั้นของการเริ่ม node ตรวจลายเซ็นของ Bitcoin Core หา peer แรกจากสามแหล่ง handshake และขอที่อยู่ peer เพิ่ม',
+  ],
+  [
+    'sync บล็อกเชน รัน node เอง และสรุปบท',
+    'โหลด header ก่อนแล้วโหลดบล็อกจากหลาย peer พร้อมกัน ข้ามการตรวจลายเซ็นบล็อกเก่า ขั้นตอนติดตั้ง Bitcoin Core ตามเล่ม และ release สุดท้ายของเหรียญคุกกี้',
+  ],
+]);
+written(grokkingBitcoin, 'chapter-8-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-8-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-8-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-8-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(grokkingBitcoin, 'chapter-8-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+
+splitChapter(grokkingBitcoin, 9, [
+  [
+    'ธุรกรรมที่ล็อกเวลาไว้: มรดกของลูกสาว',
+    'ธุรกรรมที่เซ็นแล้วแต่ยังลงบล็อกไม่ได้จนถึงวันที่กำหนด sequence number เปิดใช้ lock time ยังไง และนับเวลาเป็นวันที่หรือเป็นความสูงของบล็อก',
+  ],
+  [
+    'ล็อกแบบนับต่อจากเงินก้อนเดิม และล็อกที่ output',
+    'อ่าน sequence number เป็นล็อก 30 วันหรือ 1,000 บล็อก แล้วย้ายล็อกไปไว้ใน pubkey script ด้วย OP_CHECKLOCKTIMEVERIFY และ OP_CHECKSEQUENCEVERIFY',
+  ],
+  [
+    'atomic swap: John แลก bitcoin กับ namecoin ของ Fadime',
+    'คนแปลกหน้าสองคนแลกเหรียญข้ามบล็อกเชนโดยไม่มีคนกลาง ด้วยความลับ S กับล็อก 48 และ 24 ชั่วโมง และดูว่าถ้ามีคนไม่ทำตามจะเกิดอะไร',
+  ],
+  [
+    'เก็บข้อมูลในบล็อกเชน: OP_RETURN และ token รถของ Ampere',
+    'ข้อความไว้อาลัยที่ซ่อนใน PKH ปลอมทำให้ UTXO set บวม OP_RETURN แก้ยังไง แล้วใช้มันสร้าง token ติดตามเจ้าของรถจนสตาร์ตรถด้วยลายเซ็น',
+  ],
+  [
+    'ธุรกรรมค้าง ค่าธรรมเนียม และ SIGHASH',
+    'first-seen policy ทำไมการส่งธุรกรรมแทนถึงไม่ผ่าน opt-in RBF กับ child pays for parent ช่วยยังไง ลายเซ็นเลือกครอบส่วนไหนของธุรกรรมได้ และทวนทั้งบท',
+  ],
+]);
+written(grokkingBitcoin, 'chapter-9-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-9-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-9-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-9-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-9-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+
+splitChapter(grokkingBitcoin, 10, [
+  [
+    'transaction malleability: มรดกที่พังเพราะ txid เปลี่ยน',
+    'Qi ดัด Tx2 ระหว่างทางจน txid เปลี่ยน มรดกใน Tx3 จึงใช้ไม่ได้ตลอดไป ดัดได้สามแบบ BIP66 ปิดได้แบบเดียว ส่วน relay policy ทำได้แค่ทำให้ยากขึ้น',
+  ],
+  [
+    'ตรวจลายเซ็นช้าแบบกำลังสอง และเปลืองข้อมูล',
+    'ทำไม input เพิ่มสองเท่าแล้วเวลาตรวจลายเซ็นเพิ่มสี่เท่า จน 1,024 input ใช้เวลาเกินสี่นาที และทำไม lightweight wallet ต้องโหลดลายเซ็นที่ตัวเองตรวจไม่ได้',
+  ],
+  [
+    'อัปเกรด Script ด้วย OP_NOP และ soft fork',
+    'OP_CHECKLOCKTIMEVERIFY ถูกเพิ่มเข้ามาโดยยืมไบต์ของ OP_NOP2 node เก่ากับ node ใหม่ยังเห็นตรงกันได้ยังไง OP_DROP มีไว้ทำไม และทำไมวิธีนี้ไปได้อีกไม่ไกล',
+  ],
+  [
+    'segwit: ย้ายลายเซ็นออกจากธุรกรรม',
+    'witness คืออะไร แอดเดรส bc1q ถอดเป็น version กับ witness program ยังไง จ่ายค่าเครื่องทำป๊อปคอร์นด้วย p2wpkh และ node ใหม่กับ node เก่าตรวจธุรกรรมนี้ต่างกันยังไง',
+  ],
+  [
+    'witness commitment และ p2wsh',
+    'บล็อกผูกตัวเองกับ witness ทุกอันผ่าน output OP_RETURN ใน coinbase แล้วกองการกุศลของ John, Ellen และ Faiza รับและจ่ายเงินแบบ pay-to-witness-script-hash',
+  ],
+  [
+    'hash แบบใหม่ ประหยัดข้อมูล อัปเกรดง่าย และใช้กับวอลเล็ตเก่า',
+    'intermediate hash ทำให้เวลาตรวจโตแบบเส้นตรง ลายเซ็นผูกกับจำนวนเงินจนหลอกวอลเล็ตออฟไลน์ไม่ได้ version byte เปิดทางอัปเกรด และ Nina จ่ายเข้าวอลเล็ต segwit ผ่านแอดเดรส p2sh',
+  ],
+  [
+    'ขีดจำกัดของบล็อก block weight และทวนทั้งบท',
+    'ทำไมบล็อกจำกัดที่ 1,000,000 ไบต์และ 20,000 signature operation segwit ขยายทั้งสองอย่างโดยไม่ต้อง hard fork ด้วยการนับ witness แบบลดราคา แล้วทวนทั้งบท',
+  ],
+]);
+written(grokkingBitcoin, 'chapter-10-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-10-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-10-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-10-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-10-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-10-6/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-10-7/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+
+// บทที่ 11 (Section 11.1-11.6) แตกห้าตอน: 11.1-11.1.1 fork คืออะไร, 11.1.2-11.1.4 hard fork กับ soft fork, 11.2-11.3.2 replay และการอัปเกรดยุคแรก, 11.3.3-11.3.5 BIP9 กับ segwit, 11.3.6-11.6 user-activated soft fork และปิดเล่ม
+splitChapter(grokkingBitcoin, 11, [
+  [
+    'fork คืออะไร: ร้านมังสวิรัติกับ compact blocks',
+    'ในเล่มนี้ fork แปลว่าเปลี่ยน consensus rule ร้านมังสวิรัติที่เปลี่ยนเมนูช่วยแยก soft fork กับ hard fork และทำไมข้อความ kill ไม่มีใครใช้ แต่ compact blocks ทุกคนอยากได้',
+  ],
+  [
+    'hard fork กับ soft fork: ฝั่งไหนเสี่ยงโดนลบ',
+    'ขยายบล็อกเป็น 8,000,000 WU แล้วบล็อกเชนแยก ใครชนะขึ้นกับ hashrate reorg ลบ branch ทั้งสายได้ยังไง Bitcoin Cash กันไว้ยังไง และทำไม soft fork เสี่ยงอีกฝั่ง',
+  ],
+  [
+    'จ่ายซ้ำสองเชน และการอัปเกรดยุคแรก',
+    'หลังบล็อกเชนแยก ธุรกรรมเดียวถูกเล่นซ้ำบนอีกเชนได้ replay protection กันยังไง แล้ว p2sh กับ BIP34 ให้นักขุดส่งสัญญาณผ่าน coinbase และ block version จนเปิดใช้ได้โดยไม่แยก',
+  ],
+  [
+    'BIP9 และเส้นทางวุ่น ๆ ของ segwit',
+    'block version 29 บิตส่งสัญญาณได้หลายเรื่องพร้อมกัน ห้าสถานะของ BIP9 csv ผ่านฉลุย แต่ segwit ค้างที่ 30% จน BIP148, segwit2x และ BIP91 เข้ามาเกี่ยว และบทเรียนว่า 5% ของ hashrate ขวางได้',
+  ],
+  [
+    'user-activated soft fork: ผู้ใช้คือคนตั้งกติกา',
+    'ผู้ใช้ 99% ไม่รับบล็อกใหญ่ นักขุดที่ดื้อได้รางวัลที่ไม่มีใครรับ จนต้องย้ายมาฝั่งผู้ใช้ ทวนทั้งบท และปิดเล่มว่าตารางคุกกี้ของ Lisa กลายเป็นอะไร',
+  ],
+]);
+written(grokkingBitcoin, 'chapter-11-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-11-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-11-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-11-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-11-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 
 const bootstrappingMicroservices = chapterEpisodes('bootstrapping-microservices', BOOTSTRAPPING_MICROSERVICES_CHAPTERS);
 // บทที่ 1 ยาวราว 17 นาที จึงแตกเป็นสองตอนที่หัวข้อ 1.9 (ไฟล์ chapter-1-1.astro, chapter-1-2.astro)
@@ -804,6 +1152,7 @@ written(tinyBridges, 'chapter-2/', {
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
   ...akkaInAction,
+  ...grokkingBitcoin,
   ...quietEngine,
   ...tinyBridges,
 ];
