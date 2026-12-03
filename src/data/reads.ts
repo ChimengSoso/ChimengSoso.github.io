@@ -313,6 +313,29 @@ written(grokkingBitcoin, 'chapter-2-1/', { draft: true, dateISO: '2026-12-03', r
 written(grokkingBitcoin, 'chapter-2-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 written(grokkingBitcoin, 'chapter-2-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
 written(grokkingBitcoin, 'chapter-2-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+// บทที่ 3 (Section 3.1-3.8) แตกสี่ตอน: 3.1-3.2.1 เปลี่ยนชื่อเป็น public key, 3.3-3.3.2 PKH, 3.4-3.4.2 พิมพ์ผิดกับ base58check, ถอดรหัสถึง 3.8 checksum ความเป็นส่วนตัวและสรุป
+splitChapter(grokkingBitcoin, 3, [
+  [
+    'ตารางที่ใครก็เปิดดูได้: เปลี่ยนชื่อเป็น public key',
+    'บริษัทประกันได้สำเนาตารางไปแล้วเห็นว่าใครกินคุกกี้เท่าไร Lisa จึงเขียน public key แทนชื่อ และ Faiza รับเงินต้อนรับโดยไม่ต้องลงทะเบียนกับใคร',
+  ],
+  [
+    'ย่อ public key ด้วย hash สองชั้น: PKH',
+    'public key ยาว 33 ไบต์ ย่อเหลือ 20 ด้วย SHA256 ต่อ RIPEMD160 การจ่ายเงินเปลี่ยนตรงไหน ทำไมต้องสองตัว และทำไมความเป็นส่วนตัวไม่ได้ดีขึ้น',
+  ],
+  [
+    'พิมพ์ผิดตัวเดียวเงินหาย: แอดเดรสกับ base58check',
+    'John พิมพ์ PKH ของร้านผิดตัวเดียว เงินถูกเผาทิ้ง แอดเดรสเติมเลขรุ่นกับ checksum แล้วเขียนด้วยตัวอักษร 58 ตัวที่ตัดตัวหน้าตาคล้ายกันออก',
+  ],
+  [
+    'checksum จับคำผิด และแอดเดรสใหม่ทุกครั้ง',
+    'แปลงแอดเดรสกลับแล้วเทียบ checksum พลาดได้แค่ 1 ใน 4,300 ล้าน Acme ยังสืบเจอ John จากยอด 10 CT ทางแก้คือแอดเดรสใหม่ทุกการรับเงิน และ release 3.0',
+  ],
+]);
+written(grokkingBitcoin, 'chapter-3-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-3-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-3-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-3-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 
 const bootstrappingMicroservices = chapterEpisodes('bootstrapping-microservices', BOOTSTRAPPING_MICROSERVICES_CHAPTERS);
 // บทที่ 1 ยาวราว 17 นาที จึงแตกเป็นสองตอนที่หัวข้อ 1.9 (ไฟล์ chapter-1-1.astro, chapter-1-2.astro)
