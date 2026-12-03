@@ -1,0 +1,315 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 5 ของบทที่ 9 หัวข้อ 9.8 ถึง 9.8.3 หน้า 292-297 ของเล่ม (end-to-end test: ทำไม Playwright ติดตั้ง และ REST API สำหรับโหลด fixture)
+// ผลรันจริง 2026-12-03 (Windows 11, Node v22.17.1, Docker Desktop 29.6.2, @playwright/test 1.65.2 กับ chromium, mongo:7.0.0) บันทึกที่ .reads-src/bootstrapping-microservices/ch09-run.md
+// เล่มไม่พิมพ์ gateway, db-fixture-rest-api, fixture และ compose ฉบับเต็ม เราเขียนเอง ผลเรื่อง race ของ loadFixture เกิดกับ API ตัวแทนของเรา จึงติดป้ายไว้
+// ชื่อตอน คำโปรย วันที่ เวลาอ่าน อยู่ใน src/data/reads.ts ที่เดียว
+
+const treeCode = `example-4/
+├── docker-compose.yaml     build และรันแอป
+├── package.json
+├── playwright.config.js    ไฟล์ตั้งค่าของ Playwright
+├── db-fixture-rest-api/    REST API ไว้โหลด fixture
+├── fixtures/
+│   └── two-videos/
+│       └── videos.js       ข้อมูลวิดีโอสองตัว
+├── gateway/                เซอร์วิสหน้าเว็บ
+├── metadata/               เซอร์วิส metadata
+├── node_modules/           Playwright ลงอยู่ในนี้
+└── tests/
+    ├── frontend.test.js    เทสต์ของหน้าเว็บ FlixTube
+    └── lib/
+        └── db-fixture.js   ฟังก์ชันโหลดและล้าง fixture`;
+
+const configCode = `const config = {
+    testDir: './tests',
+    use: {
+        baseURL: 'http://localhost:4000',
+        // --snip--
+    },
+    // --snip--
+};
+
+module.exports = config;`;
+
+const composeCode = `db:
+    image: mongo:5.0.9
+    container_name: db
+    ports:
+        - "27017:27017"
+    expose:
+        - "27017"
+    restart: always
+
+db-fixture-rest-api:
+    image: db-fixture-rest-api
+    build:
+        context: ./db-fixture-rest-api
+        dockerfile: Dockerfile
+    container_name: db-fixture-rest-api
+    ports:
+        - "9000:80"
+    environment:
+        - PORT=80
+        - DBHOST=mongodb://db:27017
+        - FIXTURES_DIR=fixtures
+    volumes:
+        - ./fixtures:/usr/src/app/fixtures:z
+    depends_on:
+        - db
+    restart: always
+
+# --snip-- (gateway กับ metadata)`;
+
+const loadCode = `const axios = require("axios");
+const dbFixturesUrl = "http://localhost:9000";
+
+async function loadFixture(databaseName, fixtureName) {
+    unloadFixture(databaseName, fixtureName);
+
+    const url = dbFixturesUrl
+        + "/load-fixture?db=" + databaseName
+        + "&fix=" + fixtureName;
+    await axios.get(url);
+}`;
+
+const raceLog = `MongoBulkWriteError: E11000 duplicate key error collection: metadata.videos
+  ... dup key: { _id: ObjectId('5ea234a1c34230004592eb32') }
+unloaded two-videos from metadata`;
+
+const TERMS = {
+  playwright: {
+    term: 'Playwright',
+    say: 'เพลย์ไรต์',
+    meaning: 'เครื่องมือเทสต์หน้าเว็บของ Microsoft สั่งเบราว์เซอร์จริงให้เปิดหน้า คลิก พิมพ์ แล้วตรวจสิ่งที่เห็น ฟรีและเปิดโค้ด',
+    root: 'แปลว่าคนเขียนบทละคร เทสต์คือบทที่เขียนให้เบราว์เซอร์เล่นตาม',
+  },
+  headless: {
+    term: 'Headless browser',
+    say: 'เฮดเลส บราวเซอร์',
+    meaning: 'เบราว์เซอร์ที่รันโดยไม่เปิดหน้าต่างให้เห็น ทำงานได้ครบเหมือนปกติ เหมาะกับเครื่องที่ไม่มีจอ เช่นเครื่องที่รัน pipeline',
+    root: '<i>headless</i> แปลว่าไม่มีหัว ในที่นี้คือไม่มีหน้าจอ',
+  },
+  baseUrl: {
+    term: 'Base URL',
+    say: 'เบส ยูอาร์แอล',
+    meaning: 'ส่วนต้นของ URL ที่ตั้งไว้ครั้งเดียว ในเทสต์จึงเขียนแค่ทางที่เหลือ เช่น / แทน http://localhost:4000/',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  สมมุติวันหนึ่งมีคนแก้หน้าตาหน้าแรกของ FlixTube แล้วชื่อวิดีโอแต่ละตัวไม่เป็นลิงก์อีกต่อไป unit test ของ metadata ผ่าน และ integration test ก็ผ่าน เพราะ metadata ยังส่งรายการวิดีโอถูกเหมือนเดิม
+  แต่ลูกค้าเปิดหน้าแรกแล้วคลิกดูวิดีโอไม่ได้
+</p>
+<p>ตอนนี้กับตอนหน้าขึ้นไปยอดพีระมิด คือเทสต์ทั้งแอปผ่านหน้าเว็บ ตอนนี้เตรียมของ ตอนหน้าเขียนเทสต์และรันจริง</p>
+<p class="bm-tone">
+  ช่วงที่ขึ้นต้นว่า "สมมุติ" แต่งให้เห็นภาพ ช่วงที่บอกว่า "ลองรันจริง" เรารันบนเครื่องตัวเอง (Windows 11, Node v22.17.1, Docker Desktop 29.6.2, @playwright/test 1.65.2, อิมเมจ mongo:7.0.0) ที่เหลือเล่าตามเล่ม
+  เล่มไม่ได้พิมพ์โค้ดของสี่อย่าง คือ gateway, REST API ที่โหลด fixture, ไฟล์ fixture และไฟล์ Compose ส่วนที่เล่มตัดไว้ ในรันของเราสี่ส่วนนี้เราเขียนเองให้ทำงานตามที่เล่มบรรยาย
+</p>
+
+<h2>เทสต์จากมุมของลูกค้า</h2>
+<p class="bm-where">Section 9.8 · p.292-293</p>
+<p>
+  end-to-end test คล้าย integration test แต่ขอบเขตกว้างกว่า คือเทสต์ทั้งแอป หรืออย่างน้อยแอปรุ่นย่อส่วน ในสภาพที่ใกล้ production ที่สุดเท่าที่ทำได้ และเทสต์ผ่านหน้าเว็บ ซึ่งในที่นี้คือหน้าเว็บของ FlixTube
+  หน้าเว็บนี้มาจาก gateway (ประตูหน้าที่รับคำขอจากเบราว์เซอร์ จากตอน 1.2) ในบทนี้ gateway เป็นตัวสร้างหน้าเว็บส่งให้เบราว์เซอร์ด้วย
+  ไม่ต้อง mock อะไรแบบ unit test แต่ยังต้องมี database fixture แบบ integration test เพื่อให้มีข้อมูลที่รู้ค่าแน่นอน
+</p>
+<p>
+  สมัยก่อน end-to-end test กับแอปที่กระจายหลายเซอร์วิสทำยาก เพราะกว่าจะตั้งค่าและเปิดครบทุกตัวก็เหนื่อยแล้ว ตอนนี้เรามี Docker Compose จากบทที่ 4 และ 5 สั่งคำเดียวแอปก็ขึ้นครบ
+  บทนี้จึงใช้มันเปิดแอปให้เทสต์ และเปลี่ยนจาก Jest ไปใช้ <ReadsTerm t={TERMS.playwright} text="Playwright" /> ซึ่งเปิดหน้าเว็บในเบราว์เซอร์แล้วตรวจสิ่งที่อยู่บนหน้านั้น
+</p>
+<p>
+  เพราะต้องเปิดทั้งแอปรวมฐานข้อมูล และเปิดเบราว์เซอร์จริง end-to-end test จึงช้าที่สุดและอยู่ยอดพีระมิด แต่ Davis บอกว่าการมีสักกำมือหนึ่งเป็นส่วนสำคัญของการเทสต์
+  เทสต์ตัวเดียวครอบคลุมโค้ดได้มาก คุ้มเวลาที่เสียไป และมันมองแอปจากหน้าเว็บ ซึ่งคือมุมของลูกค้า มุมที่สำคัญที่สุด นี่คือเหตุผลหลักที่เขาให้ค่ามันสูง
+</p>
+
+<ZoomableDiagram caption="Playwright โหลดข้อมูลผ่าน REST API แล้วเปิดหน้าเว็บจาก gateway (ปรับจากรูป 9.9 และ 9.11)">
+  <svg viewBox="0 0 760 392" role="img" aria-label="ซ้ายคือ Playwright ขวาคือกรอบ Docker Compose ข้างในมี db-fixture-rest-api ที่ port 9000 ใส่และลบข้อมูลใน db และ gateway ที่ port 4000 ขอรายการจาก metadata ซึ่งค้นวิดีโอใน db ลูกศรแรกจาก Playwright ไปที่ db-fixture-rest-api เขียนว่า 1 โหลดข้อมูลทดสอบก่อน ลูกศรที่สองไปที่ gateway เขียนว่า 2 เปิดหน้าเว็บแล้วตรวจ" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:912px">
+    <defs>
+      <marker id="bm95-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="20" y="140" width="150" height="72" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="95" y="172" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">Playwright</text>
+    <text x="95" y="196" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">สคริปต์เทสต์</text>
+    <rect x="220" y="20" width="520" height="290" rx="12" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" stroke-dasharray="7 5" />
+    <text x="240" y="44" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">Docker Compose</text>
+    <rect x="260" y="58" width="210" height="62" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="365" y="85" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">db-fixture-rest-api</text>
+    <text x="365" y="107" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">port 9000</text>
+    <rect x="560" y="58" width="160" height="62" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-good)" stroke-width="2" />
+    <text x="640" y="95" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">db</text>
+    <rect x="260" y="200" width="210" height="62" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="365" y="227" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">gateway</text>
+    <text x="365" y="249" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">port 4000 หน้าเว็บ</text>
+    <rect x="560" y="200" width="160" height="62" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="640" y="237" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">metadata</text>
+    <line x1="172" y1="160" x2="258" y2="100" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm95-arr)" />
+    <line x1="172" y1="194" x2="258" y2="226" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm95-arr)" />
+    <line x1="472" y1="89" x2="558" y2="89" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm95-arr)" />
+    <text x="515" y="80" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ใส่/ลบ</text>
+    <line x1="472" y1="231" x2="558" y2="231" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm95-arr)" />
+    <text x="515" y="222" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">/videos</text>
+    <line x1="640" y1="198" x2="640" y2="122" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm95-arr)" />
+    <text x="650" y="165" font-size="14" style="fill:var(--rd-ink)">ค้นวิดีโอ</text>
+    <text x="365" y="146" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">1 โหลดข้อมูลทดสอบก่อน</text>
+    <text x="365" y="288" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">2 เปิดหน้าเว็บแล้วตรวจ</text>
+    <text x="380" y="342" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">Playwright คุยกับทุกอย่างผ่าน HTTP ไม่ต่อฐานข้อมูลเอง</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>ทำไม Playwright และติดตั้งยังไง</h2>
+<p class="bm-where">Section 9.8.1-9.8.2 · p.293-295</p>
+<p>
+  Davis เรียก Playwright ว่าเครื่องมือครบในตัวสำหรับเทสต์หน้าเว็บ ติดตั้งง่าย มีตัวสร้างไฟล์ตั้งค่าให้อัตโนมัติ รันเทสต์ได้หลายเบราว์เซอร์และโหลดเบราว์เซอร์มาให้เอง
+  ปกติรันแบบ <ReadsTerm t={TERMS.headless} text="headless" /> จึงใช้ใน pipeline ได้ง่าย และมีเครื่องมือดูรายงานกับดีบักที่ดี
+</p>
+<p>
+  ในเล่ม เทสต์ของ Playwright อยู่ repo เดียวกับเซอร์วิส แต่ Davis บอกว่าจะแยกเทสต์ไปไว้ repo ของมันเอง หรือรวมไว้กับหน้าเว็บแยกจากเซอร์วิสอื่นก็ได้ ที่รวมไว้ใน example-4 ก็เพื่อให้ลองง่าย
+  เข้าโฟลเดอร์ example-4 แล้วสั่ง <code>npm install</code> ได้เลย
+</p>
+<p>
+  ถ้าเริ่มโปรเจกต์ใหม่ คู่มือของ Playwright ให้สั่ง <code>npm init playwright@latest</code> ซึ่งต่างจากการลงแพ็กเกจทั่วไป มันตั้งค่าให้ครบ สร้างไฟล์ตั้งค่า สร้างเทสต์ตัวอย่าง และถามด้วยว่าจะสร้างไฟล์ workflow ของ GitHub Actions ให้ไหม
+  จะลงแบบปกติด้วย <code>npm install --save-dev @playwright/test</code> ก็ได้ แต่ต้องเขียนไฟล์ตั้งค่าเอง
+</p>
+<CodeBlock lang="text" title="โครงโปรเจกต์ example-4 (ปรับจากรูป 9.10)" code={treeCode} />
+<p>หน้าตาคล้ายโปรเจกต์ในบทก่อน ๆ มีไฟล์ Compose กับโฟลเดอร์ของแต่ละเซอร์วิส ที่เพิ่มมาคือไฟล์ตั้งค่าของ Playwright โฟลเดอร์เทสต์ และ REST API ตัวใหม่ไว้โหลด fixture</p>
+<CodeBlock lang="js" title="example-4/playwright.config.js (listing 9.10 ตัดย่อ ไฟล์จริงยาวกว่านี้มาก)" code={configCode} />
+<p>
+  <code>testDir</code> บอกว่าเทสต์อยู่โฟลเดอร์ไหน และ <code>baseURL</code> เป็น <ReadsTerm t={TERMS.baseUrl} text="base URL" /> ชี้ไปที่หน้าเว็บของ FlixTube ที่ <code>localhost:4000</code> เทสต์ทุกตัวจึงไม่ต้องพิมพ์ URL เต็ม
+  ในรันของเรา ไฟล์ตั้งค่ามีเบราว์เซอร์แค่ chromium (เบราว์เซอร์โอเพนซอร์สที่ Chrome ใช้เป็นฐาน) ตัวเดียว และสั่ง <code>npx playwright install chromium</code> ให้ Playwright เตรียมเบราว์เซอร์ตัวนั้น
+</p>
+
+<h2>โหลด fixture ผ่าน REST API อีกตัว</h2>
+<p class="bm-where">Section 9.8.3 · p.295-297</p>
+<p>
+  ก่อนเปิดแอป ต้องโหลด fixture ได้ก่อน ตอนใช้ Jest เราใส่ข้อมูลตรงจากโค้ดเทสต์ได้ เพราะยืมการเชื่อมต่อฐานข้อมูลที่เซอร์วิสเปิดไว้แล้วมาใช้
+  Davis ว่าทำจาก Playwright ก็น่าจะได้ แต่ Playwright ไม่มีการเชื่อมต่อของเซอร์วิสให้ยืม เทสต์จะต้องมีโค้ดและค่าตั้งสำหรับต่อฐานข้อมูลเองด้วย
+</p>
+<p>
+  Davis จึงยกงานนี้ให้ REST API อีกตัว เทสต์แค่ยิงคำขอ HTTP ไปสั่งโหลดหรือล้าง fixture โค้ดเทสต์จึงไม่มีรายละเอียดของฐานข้อมูลมารก และ API ตัวนี้หยิบไปใช้ซ้ำได้ทุกโปรเจกต์
+</p>
+<p>
+  เขามีตัวที่ใช้มานานแล้ว ชื่อ db-fixture-rest-api ใส่ไว้ใน example-4 และมีบน GitHub ของเขา แต่ไม่ได้อธิบายข้างในในเล่ม บอกแค่ว่าเป็น REST API บน Express ธรรมดาแบบเซอร์วิสที่เห็นมาตลอด
+</p>
+<p>
+  repo ของเล่มเราไม่ได้ใช้ จึงเขียนตัวแทนเล็ก ๆ เอง มีสอง route คือ <code>/load-fixture</code> ที่อ่านไฟล์ใน <code>fixtures/</code> แล้วใส่เอกสารลงฐานข้อมูล กับ <code>/unload-fixture</code> ที่ลบเอกสารชุดนั้นออก
+  API ตัวนี้อยู่ในแอปแบบเดียวกับเซอร์วิสอื่น เพิ่มเข้าไปในไฟล์ Compose ได้เลย
+</p>
+<CodeBlock lang="yaml" title="example-4/docker-compose.yaml ส่วนของ db และ API (listing 9.11)" code={composeCode} />
+<ul class="bm-steps">
+  <li><code>db</code> คือ MongoDB แบบตอน 4.3 <code>ports</code> เปิด port 27017 ให้เครื่องเรา ส่วน <code>expose</code> บอกว่าคอนเทนเนอร์อื่นในแอปเรียกถึง port นี้ได้</li>
+  <li>API ฟังที่ port 80 ข้างใน และเปิดออกมาที่ port 9000 ของเครื่องเรา เทสต์จึงเรียกมันที่ <code>localhost:9000</code></li>
+  <li><code>DBHOST</code> ชี้ไปที่ <code>db</code> ด้วยชื่อคอนเทนเนอร์ได้ตรง ๆ เพราะใน Compose ชื่อคอนเทนเนอร์ใช้เป็นชื่อเครื่องได้ แบบที่เห็นในตอน 5.2 ส่วน <code>FIXTURES_DIR</code> บอกว่าไฟล์ fixture อยู่โฟลเดอร์ไหน</li>
+  <li>volume แชร์โฟลเดอร์ <code>fixtures</code> บนเครื่องเราเข้าไปในคอนเทนเนอร์ แบบ bind mount ในตอน 5.1 แก้ไฟล์ fixture แล้วไม่ต้อง build ใหม่ (<code>:z</code> ท้ายบรรทัดมีผลเฉพาะ Linux ที่เปิด SELinux เหมือนในตอน 5.1)</li>
+</ul>
+<p>ฝั่งเทสต์มีฟังก์ชันช่วยเรียก API นี้ เล่มพิมพ์ไว้ตัวเดียวคือ <code>loadFixture</code></p>
+<CodeBlock lang="js" title="example-4/tests/lib/db-fixture.js (listing 9.12)" code={loadCode} />
+<p>
+  มันยิง GET ไปที่ API พร้อมชื่อฐานข้อมูลกับชื่อ fixture เช่น <code>metadata</code> กับ <code>two-videos</code> ให้ API อ่านไฟล์ <code>fixtures/two-videos/videos.js</code> แล้วใส่ลง collection <code>videos</code>
+  ก่อนโหลด มันเรียก <code>unloadFixture</code> ล้างชุดเก่าทิ้ง เพื่อให้รันซ้ำได้โดยข้อมูลไม่ซ้อนกัน
+</p>
+
+<details class="expander">
+  <summary>เกร็ด: loadFixture ไม่ได้รอ unloadFixture</summary>
+  <div class="expander-body">
+    <p>
+      สังเกตว่าบรรทัด <code>unloadFixture(...)</code> ใน listing 9.12 ไม่มี <code>await</code> คำขอล้างกับคำขอโหลดจึงออกไปเกือบพร้อมกัน ไม่มีอะไรรับประกันว่าล้างเสร็จก่อนโหลด
+    </p>
+    <p>
+      API ตัวแทนของเราแค่ใส่เอกสาร ไม่ลบของเก่าเอง ถ้าเอกสารเก่ายังอยู่ เอกสารใหม่จะมี <code>_id</code> ซ้ำกับมัน และ MongoDB ไม่ยอมให้สองเอกสารมี <code>_id</code> เดียวกัน การใส่จึงล้ม
+    </p>
+    <p>
+      ลองรันจริงซ้ำห้าครั้ง พังสองครั้ง API บันทึก log แบบนี้ คือคำขอโหลดไปถึงก่อนคำขอล้างทำเสร็จ เจอเอกสารเก่าแล้วใส่ไม่ได้ แล้วคำขอล้างก็ลบทุกอย่างทิ้งตามมา ฐานข้อมูลเหลือ 0 เอกสาร
+    </p>
+    <CodeBlock lang="text" title="ลองรันจริง (log ของ API ตัวแทนของเรา)" code={raceLog} />
+    <p>
+      พอเติม <code>await</code> หน้า <code>unloadFixture</code> รันซ้ำหกครั้ง ผ่านทั้งหก
+    </p>
+    <p>
+      ถ้า API ตัวจริงของ Davis ล้างก่อนใส่ในคำขอเดียวกัน ก็จะไม่พังแบบนี้ แต่เราไม่ได้เห็นโค้ดของมัน ยืนยันได้แค่ว่าโค้ดใน listing ปล่อยให้สองคำขอแข่งกัน
+    </p>
+  </div>
+</details>
+
+<p>
+  Davis เตือนเรื่องนี้หนักมาก (p.300) ห้ามเปิด REST API ตัวนี้บน production และห้ามต่อมันกับฐานข้อมูล production เด็ดขาด การโหลด fixture ล้างข้อมูลใน collection ทิ้งแล้วแทนด้วยข้อมูลทดสอบ ข้อมูลลูกค้าหายได้ทันที
+  และการเปิดมันไว้ ก็เท่ากับเปิดทางให้คนนอกเข้าถึงฐานข้อมูลได้ ใช้มันแค่ในเครื่องพัฒนาและเครื่องทดสอบเท่านั้น
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'สมมุติชื่อวิดีโอในหน้าแรกไม่เป็นลิงก์แล้ว แต่ metadata ยังส่งข้อมูลถูก เทสต์แบบไหนจับได้',
+      choices: [
+        'unit test ของ metadata เพราะเช็กข้อมูลที่ route /videos ส่งคืน',
+        'integration test ของ metadata เพราะใช้ฐานข้อมูลจริง',
+        'end-to-end test ที่เปิดหน้าเว็บแล้วตรวจลิงก์ของวิดีโอ',
+      ],
+      answer: 2,
+      why: 'ปัญหาอยู่ที่หน้าเว็บ สองแบบแรกเทสต์แค่ metadata ซึ่งยังทำงานถูก มีแต่เทสต์ที่มองจากหน้าเว็บแบบลูกค้าที่เห็นว่าลิงก์หายไป',
+    },
+    {
+      q: 'ทำไม Davis ให้ Playwright โหลด fixture ผ่าน REST API แทนการต่อฐานข้อมูลเอง',
+      choices: [
+        'เพราะ Playwright เปิดได้แค่หน้าเว็บ เรียก REST API อื่นไม่ได้',
+        'เพราะเทสต์จะได้ไม่ต้องมีรายละเอียดการต่อฐานข้อมูล และ API ใช้ซ้ำข้ามโปรเจกต์ได้',
+        'เพราะ MongoDB ห้ามให้โปรแกรมทดสอบต่อเข้ามาตรง ๆ',
+      ],
+      answer: 1,
+      why: 'Davis บอกว่าใส่ข้อมูลตรงจาก Playwright ก็น่าจะทำได้ แต่เทสต์จะรกด้วยโค้ดและค่าตั้งของฐานข้อมูล ส่วนใน Jest ไม่มีปัญหานี้เพราะยืมการเชื่อมต่อของเซอร์วิสมาใช้ได้',
+    },
+    {
+      q: 'ถ้าเปิด db-fixture-rest-api ไว้บน production จะเสี่ยงอะไร',
+      choices: [
+        'คนนอกเข้าถึงฐานข้อมูลได้ และการโหลด fixture ล้างข้อมูลลูกค้าทิ้ง',
+        'หน้าเว็บช้าลงเพราะ API นี้กินหน่วยความจำมาก',
+        'Playwright จะรันเทสต์บน production เองทุกครั้งที่ deploy',
+      ],
+      answer: 0,
+      why: 'API นี้มีไว้ใส่และลบข้อมูลได้ตามคำขอ Davis จึงห้ามเปิดบน production และห้ามต่อกับฐานข้อมูล production',
+    },
+    {
+      q: 'baseURL ในไฟล์ตั้งค่าของ Playwright มีไว้ทำอะไร',
+      choices: [
+        'บอก Playwright ว่าจะดาวน์โหลดเบราว์เซอร์มาจากที่ไหน',
+        'บอกว่า REST API สำหรับโหลด fixture อยู่ที่ port ไหน',
+        'ตั้งต้น URL ของหน้าเว็บไว้ เทสต์จึงเขียนแค่ / แทน URL เต็ม',
+      ],
+      answer: 2,
+      why: 'baseURL ชี้ไปที่ localhost:4000 ซึ่งคือ gateway ส่วนที่อยู่ของ REST API (localhost:9000) อยู่ในไฟล์ db-fixture.js',
+    },
+  ]}
+/>
+
+<style>
+  .bm-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bm-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  /* layout ให้พื้น expander เป็นสีตายตัวของ vault จึงชี้กลับมาที่ token ของเล่ม */
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  .bm-steps{
+    padding-left:1.375rem;
+    font-size:0.97rem;
+    color:var(--rd-ink);
+  }
+</style>

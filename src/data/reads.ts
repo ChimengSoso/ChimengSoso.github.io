@@ -451,6 +451,71 @@ written(bootstrappingMicroservices, 'chapter-5-5/', {
   videos: [],
 });
 
+// บทที่ 9 แตกหกตอน (เขียนล่วงหน้าก่อนบทที่ 6-8): 9.1 p.266-270 (ทำไม สามระดับ พีระมิด), 9.2 p.270-280 (Jest), 9.3 p.280-286 (unit test), 9.4 p.286-292 (integration test), 9.5 p.292-297 (end-to-end: Playwright กับ fixture API), 9.6 p.297-305 (เขียนและรัน end-to-end, pipeline, ทบทวน)
+splitChapter(bootstrappingMicroservices, 9, [
+  [
+    'เทสต์อัตโนมัติ: ทำไม และมีกี่แบบ',
+    'เมื่อไรการทดสอบด้วยมือเริ่มไม่พอ unit test, integration test และ end-to-end test ต่างกันยังไง และพีระมิดบอกว่าควรมีแต่ละแบบเท่าไร',
+  ],
+  [
+    'เทสต์อัตโนมัติ: เทสต์แรกกับ Jest',
+    'ตั้ง Jest เขียนเทสต์แรก ทำให้พังเองเพื่ออ่านผล ให้เทสต์รันใหม่เองทุกครั้งที่แก้ เรียกผ่าน npm test และใช้ mock แทนสิ่งที่โค้ดพึ่ง',
+  ],
+  [
+    'เทสต์อัตโนมัติ: unit test ของเซอร์วิส',
+    'เทสต์ route ของเซอร์วิส metadata โดยไม่มีเซิร์ฟเวอร์และฐานข้อมูลจริง ด้วย jest.fn กับ jest.doMock และปรับโค้ดให้เทสต์ได้',
+  ],
+  [
+    'เทสต์อัตโนมัติ: integration test กับฐานข้อมูลจริง',
+    'เปิดเซอร์วิสจริงกับ MongoDB จริง โหลด database fixture ยิง HTTP ด้วย Axios และเจอว่า listing ในเล่มขาด port',
+  ],
+  [
+    'เทสต์อัตโนมัติ: เตรียม end-to-end test',
+    'ทำไมต้องเทสต์จากหน้าเว็บ ทำไมเลือก Playwright ติดตั้งยังไง และโหลดข้อมูลทดสอบผ่าน REST API อีกตัวที่ห้ามขึ้น production',
+  ],
+  [
+    'เทสต์อัตโนมัติ: รัน end-to-end test และเข้า pipeline',
+    'เขียนเทสต์ที่เปิดหน้าแรกของ FlixTube รันแล้วทำหน้าเว็บพังดู ควรมีเทสต์แต่ละแบบเท่าไร และ npm test ไปเป็นด่านก่อน deploy ยังไง',
+  ],
+]);
+// ร่าง ยังไม่มีวิดีโอ (โค้ดพิมพ์ตาม listing ส่วนที่เล่มไม่พิมพ์เขียนเอง ดู ch09-run.md)
+written(bootstrappingMicroservices, 'chapter-9-1/', {
+  draft: true,
+  dateISO: '2026-12-03',
+  readingMinutes: 7,
+  videos: [],
+});
+written(bootstrappingMicroservices, 'chapter-9-2/', {
+  draft: true,
+  dateISO: '2026-12-03',
+  readingMinutes: 8,
+  videos: [],
+});
+written(bootstrappingMicroservices, 'chapter-9-3/', {
+  draft: true,
+  dateISO: '2026-12-03',
+  readingMinutes: 6,
+  videos: [],
+});
+written(bootstrappingMicroservices, 'chapter-9-4/', {
+  draft: true,
+  dateISO: '2026-12-03',
+  readingMinutes: 6,
+  videos: [],
+});
+written(bootstrappingMicroservices, 'chapter-9-5/', {
+  draft: true,
+  dateISO: '2026-12-03',
+  readingMinutes: 6,
+  videos: [],
+});
+written(bootstrappingMicroservices, 'chapter-9-6/', {
+  draft: true,
+  dateISO: '2026-12-03',
+  readingMinutes: 7,
+  videos: [],
+});
+
 const akkaInAction = chapterEpisodes('akka-in-action', AKKA_IN_ACTION_CHAPTERS);
 // บทที่ 1 (p.1-26) แตกห้าตอน: 1.1-1.3 ปัญหาและโจทย์, 1.4 ทางเดิม, 1.5 ทางของ Akka, 1.6 สี่อย่างที่แอคเตอร์ทำได้, 1.7 ข้างในของ Akka + โค้ดที่รันจริง
 // (แยกตามเกณฑ์ไม่เกินราวสิบนาทีต่อตอน)
