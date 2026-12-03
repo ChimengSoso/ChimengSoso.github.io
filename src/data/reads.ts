@@ -498,6 +498,34 @@ written(grokkingBitcoin, 'chapter-8-3/', { draft: true, dateISO: '2026-12-03', r
 written(grokkingBitcoin, 'chapter-8-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
 written(grokkingBitcoin, 'chapter-8-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
 
+splitChapter(grokkingBitcoin, 9, [
+  [
+    'ธุรกรรมที่ล็อกเวลาไว้: มรดกของลูกสาว',
+    'ธุรกรรมที่เซ็นแล้วแต่ยังลงบล็อกไม่ได้จนถึงวันที่กำหนด sequence number เปิดใช้ lock time ยังไง และนับเวลาเป็นวันที่หรือเป็นความสูงของบล็อก',
+  ],
+  [
+    'ล็อกแบบนับต่อจากเงินก้อนเดิม และล็อกที่ output',
+    'อ่าน sequence number เป็นล็อก 30 วันหรือ 1,000 บล็อก แล้วย้ายล็อกไปไว้ใน pubkey script ด้วย OP_CHECKLOCKTIMEVERIFY และ OP_CHECKSEQUENCEVERIFY',
+  ],
+  [
+    'atomic swap: John แลก bitcoin กับ namecoin ของ Fadime',
+    'คนแปลกหน้าสองคนแลกเหรียญข้ามบล็อกเชนโดยไม่มีคนกลาง ด้วยความลับ S กับล็อก 48 และ 24 ชั่วโมง และดูว่าถ้ามีคนไม่ทำตามจะเกิดอะไร',
+  ],
+  [
+    'เก็บข้อมูลในบล็อกเชน: OP_RETURN และ token รถของ Ampere',
+    'ข้อความไว้อาลัยที่ซ่อนใน PKH ปลอมทำให้ UTXO set บวม OP_RETURN แก้ยังไง แล้วใช้มันสร้าง token ติดตามเจ้าของรถจนสตาร์ตรถด้วยลายเซ็น',
+  ],
+  [
+    'ธุรกรรมค้าง ค่าธรรมเนียม และ SIGHASH',
+    'first-seen policy ทำไมการส่งธุรกรรมแทนถึงไม่ผ่าน opt-in RBF กับ child pays for parent ช่วยยังไง ลายเซ็นเลือกครอบส่วนไหนของธุรกรรมได้ และทวนทั้งบท',
+  ],
+]);
+written(grokkingBitcoin, 'chapter-9-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-9-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-9-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-9-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-9-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+
 
 const bootstrappingMicroservices = chapterEpisodes('bootstrapping-microservices', BOOTSTRAPPING_MICROSERVICES_CHAPTERS);
 // บทที่ 1 ยาวราว 17 นาที จึงแตกเป็นสองตอนที่หัวข้อ 1.9 (ไฟล์ chapter-1-1.astro, chapter-1-2.astro)
