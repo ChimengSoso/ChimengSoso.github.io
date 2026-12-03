@@ -121,6 +121,17 @@ export const readBooks: ReadBook[] = [
     desc: 'อ่านคู่กับเล่ม Akka in Action ทีละบท ตั้งแต่แนวคิดแอคเตอร์ที่คุยกันด้วยข้อความ ไปจนถึงคลัสเตอร์ sharding persistence และ stream บน JVM',
   },
   {
+    id: 'grokking-bitcoin',
+    kind: 'book',
+    license: 'open',
+    theme: 'ledger',
+    title: 'บิตคอยน์จากศูนย์',
+    originalTitle: 'Grokking Bitcoin (Manning)',
+    author: 'Kalle Rosenbaum',
+    year: 2019,
+    desc: 'อ่านคู่กับเล่ม Grokking Bitcoin ทีละบท เริ่มจากสมุดบัญชีคุกกี้ในออฟฟิศ แล้วค่อย ๆ แก้ปัญหาทีละข้อจนกลายเป็นบิตคอยน์ทั้งระบบ ทั้ง hash ลายเซ็น ธุรกรรม บล็อกเชน และการขุด',
+  },
+  {
     id: 'quiet-engine',
     kind: 'book',
     license: 'copyrighted',
@@ -144,6 +155,20 @@ export const readBooks: ReadBook[] = [
     year: 2023,
     desc: `${DEMO_DESC_PREFIX} ใช้ทดสอบตอนที่มีวิดีโอสองคลิป และลิงก์ก่อนหน้ากับถัดไปภายในเล่ม`,
   },
+];
+
+const GROKKING_BITCOIN_CHAPTERS: [string, string][] = [
+  ['รู้จักบิตคอยน์', 'บิตคอยน์คืออะไร ภาพรวมสี่ขั้น ปัญหาของเงินทุกวันนี้ และใช้บิตคอยน์ทำอะไรได้บ้าง'],
+  ['hash และลายเซ็นดิจิทัล', 'ลายนิ้วมือของข้อมูล กับการเซ็นชื่อที่ปลอมไม่ได้ ผ่านสมุดบัญชีคุกกี้ในออฟฟิศ'],
+  ['แอดเดรส', 'เลิกใช้ชื่อคน หันมาใช้แอดเดรสที่ได้จากกุญแจสาธารณะ'],
+  ['วอลเล็ต', 'เก็บและสำรองกุญแจยังไงให้ไม่หาย'],
+  ['ธุรกรรม', 'ธุรกรรมคืออะไร เงินไหลจาก output ไป input ยังไง'],
+  ['บล็อกเชน', 'มัดธุรกรรมเป็นบล็อกต่อกันเป็นสาย ใครแก้ย้อนหลังก็เห็น'],
+  ['proof of work', 'ทำให้การสร้างบล็อกต้องลงแรง และตกลงกันได้ว่าสายไหนคือของจริง'],
+  ['เครือข่ายแบบ peer-to-peer', 'ไม่มีศูนย์กลาง เครื่องทุกเครื่องคุยกันเองและส่งต่อข้อมูล'],
+  ['ทวนธุรกรรมอีกรอบ', 'สคริปต์ multisig และ timelock ในธุรกรรม'],
+  ['segregated witness', 'แยกลายเซ็นออกจากธุรกรรมเพื่อแก้ปัญหาเก่า'],
+  ['การอัปเกรดบิตคอยน์', 'เปลี่ยนกติกาของระบบที่ไม่มีเจ้าของได้ยังไง soft fork กับ hard fork'],
 ];
 
 const BOOTSTRAPPING_MICROSERVICES_CHAPTERS: [string, string][] = [
@@ -244,6 +269,27 @@ function written(list: ReadEpisode[], href: string, patch: Partial<ReadEpisode>)
   if (i === -1) throw new Error(`reads.ts: ไม่มีตอน "${href}" ให้เติมข้อมูล`);
   list[i] = { ...list[i], soon: false, ...patch };
 }
+
+const grokkingBitcoin = chapterEpisodes('grokking-bitcoin', GROKKING_BITCOIN_CHAPTERS);
+// บทที่ 1 (Section 1.1-1.7) แตกสามตอน: 1.1-1.2 Bitcoin คืออะไรกับภาพใหญ่สี่ขั้น, 1.3-1.4 ปัญหาของเงินกับทางของ Bitcoin, 1.5-1.7 ใช้ทำอะไร ไม่ควรใช้ตอนไหน และเหรียญอื่น
+splitChapter(grokkingBitcoin, 1, [
+  [
+    'บิตคอยน์คืออะไร: ตามเงิน 1 BTC จาก Alice ถึง Bob',
+    'เงินสดดิจิทัลที่ไม่มีใครเป็นเจ้าของ ใครอยู่ในระบบนิเวศบ้าง และการจ่ายหนึ่งครั้งเดินผ่านสี่ขั้น: ธุรกรรม เครือข่าย บล็อกเชน และวอลเล็ต',
+  ],
+  [
+    'เงินทุกวันนี้มีปัญหาอะไร และบิตคอยน์ตอบยังไง',
+    'คนไม่มีบัญชีถูกกันออก เงินถูกอายัดได้ เงินเฟ้อ และค่าโอนข้ามประเทศ กับคำตอบสามข้อ: กระจายศูนย์ จำนวนจำกัด 21 ล้าน และไร้พรมแดน',
+  ],
+  [
+    'ใช้บิตคอยน์ทำอะไร และตอนไหนที่ยังไม่ควรใช้',
+    'ออม ส่งเงินข้ามประเทศ ซื้อของ เก็งกำไร โอนกรรมสิทธิ์ ราคามาจากไหน ข้อจำกัดเรื่องเงินจิ๋วกับเวลารอ และทำไมเหรียญใหม่ถึงแจ้งเกิดยาก',
+  ],
+]);
+// ร่าง ยังไม่มีวิดีโอ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz) หาร 1050
+written(grokkingBitcoin, 'chapter-1-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(grokkingBitcoin, 'chapter-1-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(grokkingBitcoin, 'chapter-1-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 10, videos: [] });
 
 const bootstrappingMicroservices = chapterEpisodes('bootstrapping-microservices', BOOTSTRAPPING_MICROSERVICES_CHAPTERS);
 // บทที่ 1 ยาวราว 17 นาที จึงแตกเป็นสองตอนที่หัวข้อ 1.9 (ไฟล์ chapter-1-1.astro, chapter-1-2.astro)
@@ -624,6 +670,7 @@ written(tinyBridges, 'chapter-2/', {
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
   ...akkaInAction,
+  ...grokkingBitcoin,
   ...quietEngine,
   ...tinyBridges,
 ];
