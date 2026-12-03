@@ -436,6 +436,39 @@ written(grokkingBitcoin, 'chapter-6-5/', { draft: true, dateISO: '2026-12-03', r
 written(grokkingBitcoin, 'chapter-6-6/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
 written(grokkingBitcoin, 'chapter-6-7/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
 
+// บทที่ 7 (Section 7.1-7.10) แตกหกตอน: 7.1 โคลน Lisa กับเลขนำโชค, 7.2-7.3.1 proof of work กับ nonce, 7.3.2-7.4 ข้อดี chain ที่แข็งแรงที่สุด และ hashrate, 7.5 ปรับความยาก, 7.6 double spend, 7.7-7.10 ค่าธรรมเนียมและสรุป
+splitChapter(grokkingBitcoin, 7, [
+  [
+    'โคลน Lisa: หลายคนสร้างบล็อก แล้วใครได้สร้างก่อน',
+    'Lisa เซ็นเซอร์ธุรกรรมค่าคุกกี้ได้ ทางแก้คือให้ Tom กับ Qi สร้างบล็อกด้วย บล็อกชนกัน การจับเลขนำโชค chain แยกสองทางแล้วจบยังไง และทำไมเลขนำโชคยังโกงได้',
+  ],
+  [
+    'proof of work: บังคับให้เลขนำโชคซื่อสัตย์',
+    'แทนลายเซ็นในหัวบล็อกด้วย proof of work block ID ต้องไม่เกิน target และ Qi ลองเปลี่ยน nonce เป็นร้อยล้านครั้งจนเจอค่าที่ผ่าน',
+  ],
+  [
+    'บล็อกตรวจได้ในตัว chain ที่แข็งแรงที่สุด และนักขุดย้ายออกบ้าน',
+    'ไม่ต้องพึ่ง public key จากบอร์ดอีก เทียบกับเลขนำโชค difficulty กับ chain ที่แข็งแรงที่สุด nonce หมดทำยังไง hashrate และปัญหาเมื่อบล็อกออกเร็วเกิน',
+  ],
+  [
+    'ปรับความยากทุก 2,016 บล็อก',
+    'สูตรคิด target ใหม่จากเวลาที่ใช้จริง กติกาเวลาในหัวบล็อกที่กันคนโกงเวลา และทำไม chain ที่ยาวที่สุดอาจไม่ใช่ chain ที่แข็งแรงที่สุด',
+  ],
+  [
+    'นักขุดทำร้ายระบบได้แค่ไหน: double spend กับการรอ confirmation',
+    'Lisa ขุด branch ลับเพื่อเอาเงินค่าคุกกี้คืน ร้านขอหกการยืนยันตอนขายร้าน ตารางโอกาสไล่ทัน Tom กับ Lisa ร่วมมือกันเกินครึ่ง และทางลดการกระจุกตัวของนักขุด',
+  ],
+  [
+    'ค่าธรรมเนียมธุรกรรม และสรุปบท proof of work',
+    'บล็อกใหญ่แพ้การแข่ง John จ่ายค่าธรรมเนียมให้นักขุด คิดเป็นต่อไบต์ ขนาดบล็อกจำกัดจนเกิดตลาดค่าธรรมเนียม เมื่อ subsidy เหลือศูนย์ และ release 7.0',
+  ],
+]);
+written(grokkingBitcoin, 'chapter-7-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(grokkingBitcoin, 'chapter-7-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-7-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-7-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-7-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(grokkingBitcoin, 'chapter-7-6/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
 
 const bootstrappingMicroservices = chapterEpisodes('bootstrapping-microservices', BOOTSTRAPPING_MICROSERVICES_CHAPTERS);
 // บทที่ 1 ยาวราว 17 นาที จึงแตกเป็นสองตอนที่หัวข้อ 1.9 (ไฟล์ chapter-1-1.astro, chapter-1-2.astro)
