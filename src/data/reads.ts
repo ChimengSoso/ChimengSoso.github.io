@@ -758,6 +758,26 @@ written(akkaInAction, 'chapter-10-2/', { draft: true, dateISO: '2026-12-03', rea
 written(akkaInAction, 'chapter-10-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
 written(akkaInAction, 'chapter-10-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 
+// บทที่ 11 (p.217-237) แตกสามตอน: เปิดบท-11.1.4 เซิร์ฟเวอร์ route directive, 11.1.5-11.1.6 marshalling และ port HTTP ของตู้, 11.2-Summary gRPC
+// รันจริงบน Akka 2.6.20 + akka-http 10.2.9 + sbt-akka-grpc 2.1.6 และ Pekko 1.7.1 + pekko-http 1.1.0 + pekko-grpc 1.1.1 ด้วย curl และ grpcurl ดู ch11-run.md
+splitChapter(akkaInAction, 11, [
+  [
+    'Akka HTTP: route, directive และเมื่อ route พัง',
+    'port คือเซิร์ฟเวอร์ให้ข้างนอกเข้าหาแอคเตอร์ /ping ที่ตอบ pong request ที่ถูกปฏิเสธจนได้ 405 และ 404 ลืม ~ แล้วกิ่งหายเงียบ path ซ้อนในเล่มที่ไม่เคยตอบ และ ExceptionHandler',
+  ],
+  [
+    'Marshalling และตู้คอนเทนเนอร์ที่เรียกผ่าน HTTP',
+    'แปลง case class เป็น JSON ด้วย formatter ของ spray-json ดึง query parameter แล้ว tell ตู้ ask ตู้แล้วตอบเป็น JSON และค่าตั้งคลัสเตอร์ที่ listing ไม่ได้พิมพ์',
+  ],
+  [
+    'Akka gRPC: ไฟล์ .proto, HTTP/2 และตู้ที่เรียกผ่าน gRPC',
+    'Protocol Buffers กับ HTTP/2 การเรียกสี่แบบ ไฟล์ที่ plugin สร้างจริง สวิตช์ HTTP/2 ที่ต้องเปิดเองฝั่ง Akka reflection กับ grpcurl และแปลงชนิดของแอคเตอร์เป็นชนิดของ .proto',
+  ],
+]);
+written(akkaInAction, 'chapter-11-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-11-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(akkaInAction, 'chapter-11-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+
 const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
 written(quietEngine, 'chapter-1/', {
   dateISO: '2026-11-28',

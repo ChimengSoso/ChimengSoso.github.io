@@ -1,0 +1,405 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 11.2 ของ Akka in Action (2nd ed.) · บทที่ 11 หัวข้อ 11.1.5 ถึง 11.1.6 หน้า 224-228 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 + akka-http 10.2.9 + akka-http-spray-json 10.2.9 (Scala 2.13.16)
+//   และ Pekko 1.7.1 + pekko-http 1.1.0 + pekko-http-spray-json 1.1.0 (Scala 2.13.18), Java 22, Windows 11, curl
+//   HTTP พอร์ต 31080, คลัสเตอร์โหนดเดียวพอร์ต 31551 บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch11-run.md (หัวข้อ 11.1.5-11.1.6)
+
+const imports = `import akka.http.scaladsl.marshallers.sprayjson.SprayJsonSupport._
+import spray.json.DefaultJsonProtocol._`;
+
+const formatCode = `final case class Cargo(kind: String, size: Int)
+
+implicit val cargoFormat: RootJsonFormat[Cargo] =
+  jsonFormat2(Cargo)          // เล่มพิมพ์ jsonFormat2(Cargo("bigBag",1))`;
+
+const listing113 = `object Container {
+  val TypeKey = EntityTypeKey[Command]("container")
+
+  final case class Cargo(kind: String, size: Int)
+  final case class Cargos(cargos: List[Cargo])
+
+  sealed trait Command
+  final case class AddCargo(cargo: Cargo) extends Command
+  final case class GetCargos(replyTo: ActorRef[Cargos]) extends Command
+
+  def apply(entityId: String, cargos: List[Cargo] = Nil): Behavior[Command] =
+    Behaviors.receive { (context, message) =>
+      message match {
+        case AddCargo(cargo) =>                 // เล่มพิมพ์ AddCargo(cargo, replyTo)
+          println(s"adding cargo $cargo")
+          apply(entityId, cargo +: cargos)      // เล่มพิมพ์ apply(cargo +: cargos)
+        case GetCargos(replyTo) =>
+          replyTo ! Cargos(cargos)
+          Behaviors.same
+      }
+    }
+}`;
+
+const expected = `$ curl -XPOST "localhost:31080/cargo?entityId=1&kind=sack&size=12"
+Adding Cargo requested
+$ curl -XPOST "localhost:31080/cargo?entityId=1&kind=bigbag&size=4"
+Adding Cargo requested
+$ curl "localhost:31080/cargo?entityId=1"
+{"cargos":[{"kind":"bigbag","size":4},{"kind":"sack","size":12}]}`;
+
+const postCode = `post {
+  parameters("entityId".as[String], "kind".as[String], "size".as[Int]) {
+    (entityId, kind, size) =>
+      val cargo = Container.Cargo(kind, size)
+      shardingRegion ! ShardingEnvelope(entityId, Container.AddCargo(cargo))
+      complete("Adding Cargo requested")
+  }
+}`;
+
+const badOut = `$ curl -i -XPOST "localhost:31080/cargo?entityId=1&kind=sack&size=abc"
+HTTP/1.1 400 Bad Request
+The query parameter 'size' was malformed:
+'abc' is not a valid 32-bit signed integer value
+
+$ curl -i -XPOST "localhost:31080/cargo?entityId=1&size=12"
+HTTP/1.1 404 Not Found
+Request is missing required query parameter 'kind'`;
+
+const formatters = `implicit val cargoFormat: JsonFormat[Container.Cargo] =
+  jsonFormat2(Container.Cargo)
+implicit val cargosFormat: RootJsonFormat[Container.Cargos] =
+  jsonFormat1(Container.Cargos)`;
+
+const getCode = `get {
+  parameters("entityId".as[String]) { entityId =>
+    val container = sharding.entityRefFor(Container.TypeKey, entityId)
+    val response: Future[Container.Cargos] =
+      container
+        .ask(Container.GetCargos)
+        .mapTo[Container.Cargos]
+    complete(response)
+  }
+}`;
+
+const listing114 = `object HttpServerShardedContainer {
+  def main(args: Array[String]): Unit = {
+    implicit val system = ActorSystem(Behaviors.empty, "simple-api")
+    implicit val executionContext = system.executionContext   // ให้ Future ตอน bind
+    implicit val timeout: Timeout = 3.seconds                 // ให้ ask ใน get
+
+    implicit val cargoFormat: JsonFormat[Container.Cargo] = jsonFormat2(Container.Cargo)
+    implicit val cargosFormat: RootJsonFormat[Container.Cargos] = jsonFormat1(Container.Cargos)
+
+    val sharding = ClusterSharding(system)
+    val shardingRegion =
+      sharding.init(Entity(Container.TypeKey)(entityContext =>
+        Container(entityContext.entityId)))
+
+    val route: Route =
+      path("cargo") {
+        concat(
+          post { ... },   // ขาเข้าข้างบน
+          get { ... })    // ขาออกข้างบน
+      }
+
+    val bindingFuture: Future[ServerBinding] =
+      Http().newServerAt("localhost", 31080).bind(route)
+    // ... รอ Enter แล้ว unbind และ terminate เหมือน Listing 11.1
+  }
+}`;
+
+const clusterConf = `akka {
+  actor.provider = cluster
+  remote.artery.canonical {
+    hostname = "127.0.0.1"
+    port = 31551
+  }
+  cluster.seed-nodes = ["akka://simple-api@127.0.0.1:31551"]
+}`;
+
+const runOut = `$ curl -XPOST "localhost:31080/cargo?entityId=1&kind=sack&size=12"
+Adding Cargo requested
+$ curl -XPOST "localhost:31080/cargo?entityId=1&kind=bigbag&size=4"
+Adding Cargo requested
+$ curl -i "localhost:31080/cargo?entityId=1"
+HTTP/1.1 200 OK
+Content-Type: application/json
+{"cargos":[{"kind":"bigbag","size":4},{"kind":"sack","size":12}]}
+
+$ curl "localhost:31080/cargo?entityId=2"          # ตู้ที่ไม่เคยใส่ของ
+{"cargos":[]}
+
+console ของเซิร์ฟเวอร์:
+adding cargo Cargo(sack,12)
+adding cargo Cargo(bigbag,4)`;
+
+const pekkoDiff = `-"com.typesafe.akka" %% "akka-http-spray-json" % "10.2.9"
++"org.apache.pekko" %% "pekko-http-spray-json" % "1.1.0"
+-import akka.http.scaladsl.marshallers.sprayjson.SprayJsonSupport._
++import org.apache.pekko.http.scaladsl.marshallers.sprayjson.SprayJsonSupport._
+ import spray.json.DefaultJsonProtocol._             // spray-json ไม่เปลี่ยนชื่อ
+-cluster.seed-nodes = ["akka://simple-api@127.0.0.1:31551"]
++cluster.seed-nodes = ["pekko://simple-api@127.0.0.1:31551"]`;
+
+const TERMS = {
+  marshalling: {
+    term: 'Marshalling',
+    say: 'มาร์ชัลลิง',
+    meaning: 'การแปลง object ในโปรแกรมเป็นรูปที่ส่งข้ามเครือข่ายได้ เช่นข้อความ JSON ขากลับที่แปลงจากข้อความเป็น object เรียกว่า unmarshalling',
+    root: '<i>marshal</i> แปลว่าจัดแถวทหารให้เข้าที่ก่อนออกเดิน คือจัดของให้อยู่ในรูปที่พร้อมส่ง',
+  },
+  sprayJson: {
+    term: 'spray-json',
+    say: 'สเปรย์ เจสัน',
+    meaning: 'ไลบรารี JSON ของ Scala ที่ Akka HTTP ใช้ผ่านโมดูล akka-http-spray-json ชื่อมาจาก Spray ซึ่งเป็นไลบรารี HTTP รุ่นก่อนหน้าที่ Akka HTTP พัฒนาต่อมา',
+  },
+  formatter: {
+    term: 'Formatter (JsonFormat)',
+    say: 'ฟอร์แมตเตอร์',
+    meaning: 'ตัวที่บอก spray-json ว่าคลาสหนึ่งเขียนเป็น JSON และอ่านกลับยังไง ในโค้ดคือค่าชนิด JsonFormat หรือ RootJsonFormat',
+    root: '<i>format</i> แปลว่ารูปแบบ',
+  },
+  root: {
+    term: 'RootJsonFormat',
+    say: 'รูท เจสัน ฟอร์แมต',
+    meaning: 'formatter ของ object ชั้นนอกสุดในเอกสาร JSON ส่วน object ที่ซ้อนอยู่ข้างในใช้ JsonFormat ธรรมดาได้',
+    root: '<i>root</i> แปลว่าราก คือจุดเริ่มของต้นไม้',
+  },
+  query: {
+    term: 'Query parameter',
+    say: 'เควียรี พารามิเตอร์',
+    meaning: 'ค่าที่ต่อท้าย URL หลังเครื่องหมาย ? เขียนเป็น ชื่อ=ค่า คั่นด้วย & เช่น ?entityId=1&kind=sack',
+    root: '<i>query</i> แปลว่าคำถาม',
+  },
+} satisfies Record<string, ReadTerm>;
+
+// ภาพทางเดินของ request สองแบบ
+const rows = [
+  { y: 60, title: 'เพิ่มของ (POST)', fwd1: 'POST /cargo', fwd2: 'tell AddCargo', back2: '', back1: 'ตอบทันที: Adding Cargo requested' },
+  { y: 200, title: 'ถามของ (GET)', fwd1: 'GET /cargo', fwd2: 'ask GetCargos', back2: 'Cargos', back1: 'JSON ของ Cargos' },
+];
+---
+<p>
+  ตอนที่แล้วเซิร์ฟเวอร์ตอบแค่ข้อความสั้น ๆ อย่าง pong แต่ตู้คอนเทนเนอร์ของเรามีของเป็นลิสต์ <code>List[Cargo]</code> อยู่ในหน่วยความจำของแอคเตอร์ โปรแกรมข้างนอกที่เรียกผ่าน HTTP มองไม่เห็น object ใน Scala มันได้แค่ข้อความที่วิ่งมาตามสาย
+  ก่อนจะต่อ HTTP เข้ากับตู้ ต้องรู้วิธีแปลงของในโปรแกรมเป็นข้อความก่อน
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่มที่ผมแก้ให้คอมไพล์ผ่าน ค่าตั้งคลัสเตอร์และการเรียกที่ตั้งใจส่งผิดเป็นของผม ผลรันทั้งหมดรันจริง ภาพวาดใหม่ ที่เหลือเล่าตามเล่ม</p>
+
+<h2>marshalling: แปลงของในโปรแกรมเป็นข้อความที่ส่งได้</h2>
+<p class="ak-where">Section 11.1.5 · p.224</p>
+<p>
+  เล่มเรียกงานนี้ว่า<ReadsTerm t={TERMS.marshalling} text="marshalling" /> และบอกว่าใช้แทนคำว่า <a href="/reads/akka-in-action/chapter-8-5/">serialization</a> (แปลง object เป็นลำดับไบต์) ได้แบบหลวม ๆ คำว่า marshalling มักใช้กับการเรียกฟังก์ชันข้ามเครื่อง (<a href="/reads/akka-in-action/chapter-1-1/">RPC</a>) ที่มี client กับ server คุยกัน
+</p>
+<p>
+  สำหรับ HTTP ทุกวันนี้รูปที่ใช้กันเป็นค่าปกติคือข้อความ <a href="/reads/akka-in-action/chapter-7-1/">JSON</a> แบบ <code>{"{\"kind\":\"sack\",\"size\":12}"}</code> ที่เก็บเป็นตัวอักษรแบบ UTF-8 (วิธีเก็บตัวอักษรทุกภาษาเป็นไบต์ที่ใช้กันทั่วไป)
+  ใน Akka HTTP งานนี้ทำผ่านโมดูล akka-http-spray-json ซึ่งใช้<ReadsTerm t={TERMS.sprayJson} text="spray-json" />อยู่ข้างใน
+</p>
+<p>
+  สมมุติเขียน <code>complete(Cargo("sack", 12))</code> คอมไพเลอร์จะไปหาตัวแปลง (marshaller) ของ Cargo มาให้เอง ถ้าหาไม่เจอก็คอมไพล์ไม่ผ่าน กลไกที่ใช้หาคือ <a href="/reads/akka-in-action/chapter-3-3/">implicit</a>
+  กฎทั่วไปคือ ถ้าจะแปลงจากชนิด A เป็น B ต้องมี <code>Marshaller[A, B]</code> แบบ implicit อยู่ในขอบเขตที่โค้ดมองเห็น ผ่าน import ตัวแปร หรือเมธอดก็ได้ ตอน <code>complete</code> A คือชนิดของเรา B คือคำตอบ HTTP ที่ส่งได้ เล่มบอกว่าตัวแปลงพวกนี้ไส้ในเข้าใจยากแต่ใช้ง่าย
+</p>
+<p>สองบรรทัดนี้เปิดให้ใช้ตัวแปลงของชนิดพื้นฐาน (ขีดล่างท้าย import แปลว่าเอาทุกอย่างในนั้น)</p>
+<CodeBlock lang="scala" title="import ที่ต้องมี (p.224)" code={imports} />
+<p>
+  แค่นี้ชนิดพื้นฐานอย่าง String, Int, Byte, Option และ List ก็แปลงได้ทันที แต่คลาสที่เราเขียนเอง spray-json ไม่รู้จัก ต้องสอนมันก่อน
+</p>
+
+<h2>สอน spray-json ให้รู้จัก Cargo</h2>
+<p class="ak-where">Section 11.1.5 · p.224-225</p>
+<p>
+  <code>Cargo</code> ในบทนี้มีสองช่อง kind เป็น String กับ size เป็น Int (เล่มตัด id ที่มีในบทที่ 9 ออกแล้ว ไม่ใช่ผมพิมพ์ตกนะ) ซึ่ง spray-json รู้จักทั้งคู่ ที่เหลือคือบอกว่าคลาสนี้มีกี่ช่อง ด้วยเมธอดที่มีจำนวนอยู่ในชื่อ <code>jsonFormat2</code> สำหรับสองช่อง ถ้าสามช่องก็ <code>jsonFormat3</code> สี่ช่องก็ <code>jsonFormat4</code> ไปเรื่อย ๆ
+  ผลที่ได้คือ<ReadsTerm t={TERMS.formatter} text="formatter" /> ซึ่งต้องประกาศเป็น implicit ด้วย
+</p>
+<CodeBlock lang="scala" title="formatter ของ Cargo (p.224 แก้อาร์กิวเมนต์)" code={formatCode} />
+<p>
+  สิ่งที่ส่งให้ <code>jsonFormat2</code> คือ <code>Cargo</code> เฉย ๆ ซึ่งหมายถึง companion object (object ชื่อเดียวกับคลาสที่ Scala สร้างให้ และใช้สร้าง Cargo ได้เหมือนฟังก์ชัน) spray-json เรียกมันเพื่อสร้าง Cargo ตอนอ่าน JSON กลับ
+</p>
+<p>
+  ตรงนี้เล่มพิมพ์ <code>jsonFormat2(Cargo("bigBag",1))</code> ซึ่งส่ง Cargo หนึ่งชิ้นเข้าไปแทนตัวสร้าง ใช้ไม่ได้ โค้ดใน p.226 ของเล่มเองก็เขียนแบบไม่มีวงเล็บ
+  ช่องของคลาสไม่จำเป็นต้องเป็นชนิดพื้นฐาน ขอแค่ชนิดนั้นมี formatter ของตัวเอง
+</p>
+
+<h3>JsonFormat กับ RootJsonFormat</h3>
+<p>
+  formatter ซ้อนกันได้แบบเดียวกับคลาส อีกเดี๋ยวตู้จะตอบ <code>Cargos</code> ที่ข้างในมีลิสต์ของ Cargo เป็น JSON <code>{"{\"cargos\":[{\"kind\":\"sack\",\"size\":12}]}"}</code> ก้อนนอกสุดคือ Cargos จึงใช้<ReadsTerm t={TERMS.root} text="RootJsonFormat" /> ส่วน Cargo ที่อยู่ข้างในใช้ <code>JsonFormat</code> ธรรมดาได้
+  เล่มบอกว่าเรื่องนี้แทบไม่สำคัญ ใช้ RootJsonFormat ทุกตัวก็ได้ (spray-json สร้างแบบนั้นอยู่แล้ว) วันที่ต้องเอาตัวในขึ้นมาเป็นชั้นนอกจะได้ไม่คอมไพล์พัง อีกฝั่งชอบแยกให้เห็นว่าอะไรอยู่ในอะไร
+</p>
+
+<h2>ตู้คอนเทนเนอร์ที่เรียกผ่าน HTTP</h2>
+<p class="ak-where">Section 11.1.6 · p.225-226 · Listing 11.3</p>
+<p>
+  ตู้ของตอนนี้ เล่มบอกว่าต่อจากตัวอย่างในบทที่ 10 (ตู้แบบ persistence ที่ projection ใน<a href="/reads/akka-in-action/chapter-10-3/">ตอนที่ 10.3</a> อ่าน journal ของมัน) แต่ตัด persistence ออก เหลือแค่ sharding จึงเหมือนตู้ใน<a href="/reads/akka-in-action/chapter-9-1/">ตอนที่ 9.1</a> คือเป็น entity (แอคเตอร์ที่ sharding เรียกหาด้วย id) ตู้รับสองคำสั่ง ใส่ของ กับถามว่ามีของอะไรบ้าง
+</p>
+<CodeBlock lang="scala" title="Listing 11.3 Container (p.225 แก้ให้คอมไพล์ผ่าน)" code={listing113} />
+<p>
+  ของใหม่ถูกใส่ไว้หน้าลิสต์ด้วย <code>cargo +: cargos</code> จำไว้ก่อน เพราะมันกำหนดลำดับในผลรัน ก่อนเขียน port เล่มให้ดูก่อนว่าอยากได้อะไร
+</p>
+<CodeBlock lang="text" title="สิ่งที่อยากได้ (p.226 เปลี่ยนพอร์ต)" code={expected} />
+<p>
+  POST ใส่ของ บอกตู้ด้วย entityId และบอกของด้วย kind กับ size ส่วน GET ถามของในตู้ ได้ JSON กลับมา งานที่ต้องทำมีสองอย่าง แปลง request เป็น case class ด้วย directive <code>parameters</code> และแปลงคำตอบเป็น JSON ด้วย akka-http-spray-json
+</p>
+
+<h2>ขาเข้า: parameters แล้ว tell</h2>
+<p class="ak-where">Section 11.1.6 "Transforming the request" · p.226</p>
+<p>
+  <code>parameters</code> ดึง<ReadsTerm t={TERMS.query} text="query parameter" />ออกจาก URL ตามชื่อและชนิดที่บอก (<code>.as[Int]</code> แปลว่าขอเป็น Int) แล้วส่งค่าทั้งสามให้ route ข้างใน เอาไปสร้าง Cargo แล้วส่งเข้าตู้ผ่าน shard region ด้วย <code>ShardingEnvelope</code> (ซองที่เขียน entityId ไว้ให้ส่งถูกตู้) แบบที่ทำใน<a href="/reads/akka-in-action/chapter-9-1/">ตอนที่ 9.1</a>
+</p>
+<CodeBlock lang="scala" title="post ใน HttpServerShardedContainer (p.226)" code={postCode} />
+<p>
+  ตรงนี้มีทางเลือก จะ tell แล้วตอบผู้ใช้ทันที หรือ ask แล้วรอให้ตู้ยืนยันว่าใส่แล้วค่อยตอบ เล่มบอกว่าแล้วแต่งาน รอบนี้เลือก tell เพราะเน้นความเร็ว
+  ผลคือคำตอบ <code>Adding Cargo requested</code> แปลว่ารับเรื่องแล้ว ไม่ได้แปลว่าของเข้าตู้แล้ว มันตอบประโยคเดิมเสมอ โดยไม่รอให้ตู้ทำงานเสร็จ ถ้าข้อความไปไม่ถึงตู้ ผู้ใช้ก็ไม่รู้ นี่คือราคาของความเร็ว
+</p>
+<p>ผมลองส่งค่าผิดดูว่า parameters จัดการให้แค่ไหน</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20)" code={badOut} />
+<p>
+  size ที่ไม่ใช่ตัวเลขได้ <code>400 Bad Request</code> (request ผิดรูปแบบ) พร้อมเหตุผล แต่ลืม kind ได้ <code>404</code> ไม่ใช่ 400 เพราะการขาดพารามิเตอร์ถูกนับเป็นการปฏิเสธของ directive เหมือน path ที่ไม่ตรงในตอนที่แล้ว ทั้งสองแบบเราไม่ได้เขียนโค้ดตรวจเองเลย
+</p>
+
+<h2>ขาออก: ask แล้วตอบเป็น JSON</h2>
+<p class="ak-where">Section 11.1.6 "Transforming the response" · p.226-227</p>
+<p>คำตอบของ GET เป็น <code>Cargos</code> ที่ข้างในมีลิสต์ของ <code>Cargo</code> จึงต้องมี formatter สองตัว</p>
+<CodeBlock lang="scala" title="formatter ของตู้ (p.226-227)" code={formatters} />
+<p>
+  <code>Cargos</code> มีช่องเดียวจึงใช้ <code>jsonFormat1</code> ช่องนั้นเป็น List ซึ่ง spray-json รู้จัก แต่ของในลิสต์เป็น Cargo จึงต้องมี formatter ของ Cargo ด้วย Cargos อยู่ชั้นนอกจึงเป็น RootJsonFormat
+  จากนั้น GET ขอ EntityRef ของตู้ แล้ว <a href="/reads/akka-in-action/chapter-3-3/">ask</a> ด้วย <code>GetCargos</code> โดยไม่ต้องใส่ replyTo เอง ask สร้างผู้รับคำตอบชั่วคราวแล้วเติมให้
+</p>
+<CodeBlock lang="scala" title="get ใน HttpServerShardedContainer (p.227)" code={getCode} />
+<p>
+  ask คืน <code>Future[Container.Cargos]</code> คือคำตอบที่ยังไม่มา <code>complete(response)</code> รับ Future ได้ตรง ๆ Akka HTTP รอให้ Future เสร็จ แล้วใช้ formatter สองตัวนั้นแปลงเป็น JSON
+  (<code>mapTo</code> ที่ต่อท้ายแค่ระบุชนิดซ้ำ ask ได้ชนิดนี้อยู่แล้ว)
+  ask ต้องมี <code>Timeout</code> ถ้าตู้ไม่ตอบในเวลานั้น Future จะล้ม ผมไม่ได้ลองว่ากรณีนี้ client ได้คำตอบแบบไหน
+</p>
+
+<ZoomableDiagram caption="POST ใช้ tell ตอบทันที GET ใช้ ask รอตู้ตอบ">
+  <svg viewBox="0 0 760 340" role="img" aria-label="สองแถว แถวบนคือเพิ่มของ curl ส่ง POST /cargo เข้า route ใน port route ส่ง AddCargo ให้ตู้ id 1 แบบ tell ไม่รอ แล้วตอบ curl ทันทีว่า Adding Cargo requested แถวล่างคือถามของ curl ส่ง GET /cargo route ask ตู้ด้วย GetCargos ตู้ตอบ Cargos กลับมา route แปลงเป็น JSON ของ Cargos แล้วตอบ curl" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:912px">
+    <defs>
+      <marker id="r112-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    {rows.map((r) => (
+      <g>
+        <text x="30" y={r.y - 14} font-size="15" font-weight="700" style="fill:var(--rd-strong)">{r.title}</text>
+        <rect x="30" y={r.y} width="140" height="60" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+        <text x="100" y={r.y + 36} text-anchor="middle" font-size="16" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">curl</text>
+        <rect x="290" y={r.y} width="170" height="60" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x="375" y={r.y + 36} text-anchor="middle" font-size="16" style="fill:var(--rd-strong)">route ใน port</text>
+        <rect x="580" y={r.y} width="150" height="60" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-good)" stroke-width="2" />
+        <text x="655" y={r.y + 36} text-anchor="middle" font-size="16" style="fill:var(--rd-strong)">ตู้ id 1</text>
+
+        <line x1="170" y1={r.y + 18} x2="286" y2={r.y + 18} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#r112-arrow)" />
+        <text x="228" y={r.y + 10} text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">{r.fwd1}</text>
+        <line x1="460" y1={r.y + 18} x2="576" y2={r.y + 18} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#r112-arrow)" />
+        <text x="518" y={r.y + 10} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{r.fwd2}</text>
+
+        {r.back2 && <line x1="580" y1={r.y + 44} x2="464" y2={r.y + 44} style="stroke:var(--rd-accent)" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#r112-arrow)" />}
+        {r.back2 && <text x="520" y={r.y + 80} text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">{r.back2}</text>}
+        <line x1="290" y1={r.y + 44} x2="174" y2={r.y + 44} style="stroke:var(--rd-accent)" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#r112-arrow)" />
+        <text x="232" y={r.y + 80} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{r.back1}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<h3>entity(as[...]) อ่าน JSON ขาเข้าก็ได้</h3>
+<p>
+  formatter ชุดเดียวกันใช้ขากลับได้ด้วย คือแปลง JSON ใน body ของ request เป็น Cargo (unmarshalling) ด้วย directive <code>entity</code> (entity ตรงนี้คือ body ของ HTTP แบบในตอนที่แล้ว ไม่ใช่ entity ของ sharding) <code>post {"{"} entity(as[Container.Cargo]) {"{"} cargo =&gt; ... {"}"} {"}"}</code> แทน parameters
+  แต่เล่มบอกว่ากับตู้ของเราใช้ไม่ได้ เพราะต้องรู้ entityId ถึงจะส่งให้ตู้ถูกใบ แต่ Cargo ไม่มีช่องนั้น ถึงอย่างนั้น <code>entity</code> ก็เป็น directive ที่ใช้บ่อยมาก (ผมไม่ได้รันแบบนี้)
+</p>
+
+<h2>ประกอบเป็นแอป</h2>
+<p class="ak-where">Section 11.1.6 · p.227-228 · Listing 11.4</p>
+<CodeBlock lang="scala" title="Listing 11.4 (p.227-228 ย่อ post กับ get)" code={listing114} />
+<p>
+  มี implicit สองตัวที่ต้องจำ execution context สำหรับ Future ของ bind และ <code>Timeout</code> 3 วินาทีสำหรับ ask ใน get ที่เหลือคือ sharding ที่เคยเห็นในบทที่ 9 กับ route ที่เขียนไปแล้ว
+</p>
+<p>
+  listing สร้าง ActorSystem โดยไม่มีค่าตั้งคลัสเตอร์ แต่ sharding ต้องอยู่บนคลัสเตอร์ และบทนี้ไม่ได้พิมพ์ค่าตั้งไว้ ผมเติมค่าตั้งคลัสเตอร์โหนดเดียวที่ seed node คือตัวเอง แบบที่เห็นใน<a href="/reads/akka-in-action/chapter-8-1/">ตอนที่ 8.1</a> จึงรันได้
+</p>
+<CodeBlock lang="hcl" title="application.conf (ของผม ไม่มีในบท)" code={clusterConf} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 ตัดหัว Server และ Date)" code={runOut} />
+<p>
+  ผลตรงกับที่เล่มอยากได้ทุกตัวอักษร bigbag ที่ใส่ทีหลังขึ้นก่อน เพราะตู้ใส่ของใหม่ไว้หน้าลิสต์ console พิมพ์ <code>adding cargo</code> สองครั้งตามลำดับที่ส่ง
+  ถามตู้หมายเลข 2 ที่ไม่เคยใช้ได้ลิสต์ว่าง เพราะการ ask ทำให้ sharding สร้างตู้ใหม่ขึ้นมาตอบ
+  ก่อน curl ครั้งแรกผมรอราว 4 วินาทีให้โหนดเป็น Up ก่อน ถ้า POST มาถึงก่อน region พร้อมจะเกิดอะไร ผมไม่ได้ลอง
+</p>
+<p>
+  ฝั่ง <a href="/reads/akka-in-action/chapter-1-1/">Pekko</a> ได้ JSON เดียวกันทุกคำสั่ง (เทียบหลังตัดบรรทัด Date กับ Server) ต่างกันที่ชื่อโมดูลและ package ส่วน spray-json ไม่ได้เปลี่ยนชื่อ
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+<p>
+  ตอนนี้ตู้ที่เคยคุยได้แค่ใน sbt shell มีประตู HTTP แล้ว ตอนหน้าเปิดประตูอีกบานด้วย gRPC
+</p>
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>Listing 11.3: case class <code>AddCargo</code> มีช่องเดียวแต่ match เขียน <code>AddCargo(cargo, replyTo)</code> และ <code>apply(cargo +: cargos)</code> ขาด entityId ทั้งสองจุดคอมไพล์ไม่ผ่าน ชื่อ key ประกาศเป็น <code>typeKey</code> แต่ที่ใช้เป็น <code>TypeKey</code> ผมใช้ <code>TypeKey</code> ทั้งหมด</li>
+    <li>บรรทัด <code>parameters(...)</code> ใน p.226 ขาดวงเล็บปิดหนึ่งตัว</li>
+    <li>p.224 <code>jsonFormat2(Cargo("bigBag",1))</code> ใช้ไม่ได้ ต้องส่ง companion object <code>jsonFormat2(Cargo)</code></li>
+    <li>Listing 11.4 ไม่มีค่าตั้งคลัสเตอร์ ผมเติม provider, พอร์ต remoting และ seed node ที่เป็นตัวเอง</li>
+    <li>ไม่ได้รัน: <code>entity(as[...])</code> คลัสเตอร์หลายโหนดหลัง port, ตู้ที่ถูกพักระหว่างมี request, การวัดความเร็วของ tell เทียบ ask</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'complete(response) ที่ response เป็น Future[Container.Cargos] คอมไพล์ผ่านเพราะอะไร',
+      choices: ['เพราะ Akka HTTP แปลง case class ทุกตัวเป็น JSON ได้เองอยู่แล้ว', 'เพราะมี formatter แบบ implicit กับ SprayJsonSupport', 'เพราะใช้ mapTo แปลงคำตอบเป็น JSON'],
+      answer: 1,
+      why: 'marshaller ทำงานด้วย implicit คอมไพเลอร์หา formatter ของ Cargos ซึ่งพึ่ง formatter ของ Cargo อีกที mapTo แค่ระบุชนิดซ้ำ ไม่เกี่ยวกับการแปลงเป็น JSON',
+    },
+    {
+      q: 'คลาส Item(name: String, price: Int, tags: List[String]) ต้องใช้ formatter แบบไหน',
+      choices: ['jsonFormat1', 'jsonFormat2', 'jsonFormat3'],
+      answer: 2,
+      why: 'เลขในชื่อคือจำนวนช่องของคลาส คลาสนี้มีสามช่อง และทั้งสามเป็นชนิดที่ spray-json รู้จักอยู่แล้ว',
+    },
+    {
+      q: 'POST แล้วได้ Adding Cargo requested แปลว่าอะไร',
+      choices: ['ส่งต่อด้วย tell แล้ว แต่ยังไม่รู้ผล', 'ตู้ใส่ของเรียบร้อยแล้ว', 'ของถูกบันทึกลงฐานข้อมูลแล้ว'],
+      answer: 0,
+      why: 'tell ไม่รอคำตอบ port ตอบประโยคนี้เสมอโดยไม่รอตู้ ถ้าอยากได้คำยืนยันต้อง ask',
+    },
+    {
+      q: 'POST ที่ไม่มีพารามิเตอร์ kind ได้คำตอบอะไรในผลรันจริง',
+      choices: ['400 Bad Request เพราะคำขอไม่ครบ', '404 Not Found พร้อมบอกว่าขาด kind', '200 แต่ kind เป็นค่าว่าง'],
+      answer: 1,
+      why: 'การขาดพารามิเตอร์เป็นการปฏิเสธของ directive จึงได้ 404 ส่วน 400 เกิดกับค่าที่แปลงชนิดไม่ได้อย่าง size=abc',
+    },
+    {
+      q: 'GET ตู้ที่ใส่ sack ก่อนแล้ว bigbag ทีหลัง ได้ลำดับไหน',
+      choices: ['sack ก่อน bigbag', 'เรียงตามขนาด', 'bigbag ก่อน sack'],
+      answer: 2,
+      why: 'ตู้ใส่ของใหม่ไว้หน้าลิสต์ด้วย cargo +: cargos ของที่ใส่ล่าสุดจึงขึ้นก่อน ตรงกับผลรันและที่เล่มพิมพ์',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>
