@@ -1,0 +1,489 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 16.4 ของ Akka in Action (2nd ed.) · บทที่ 16 หัวข้อ 16.3.4, 16.4 และ Summary หน้า 341-349 ของเล่ม (บทสุดท้ายของเล่ม)
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 + akka-http 10.2.9 + sbt-akka-grpc 2.1.6 (Scala 2.13.16)
+//   และ Pekko 1.7.1 + pekko-http 1.1.0 + pekko-grpc 1.1.1 (Scala 2.13.18), Java 22, Windows 11
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch16-run.md
+
+const protoCode = `syntax = "proto3";                                    // สามบรรทัดนี้ผมเติม
+option java_multiple_files = true;
+option java_package = "example.locator.grpc";
+
+import "google/protobuf/empty.proto";
+
+message Location {
+  double lat = 1;
+  double lon = 2;
+}
+
+service LocatorService {
+  rpc Follow(google.protobuf.Empty) returns (stream Location) {}   // ส่งกลับเป็นสาย
+}`;
+
+const implCode = `// LocatorServiceImpl ของผม: หนึ่งตำแหน่งต่อวินาที latitude เพิ่มทีละ 1
+class LocatorServiceImpl(startLat: Double) extends LocatorService {
+  override def follow(in: Empty): Source[Location, NotUsed] =
+    Source.tick(0.seconds, 1.second, ()).zipWithIndex
+      .map { case (_, i) => Location(startLat + i, -3.701101) }
+      .mapMaterializedValue(_ => NotUsed)
+}`;
+
+const grpcurlOut = `$ grpcurl -plaintext -max-time 4 -import-path src/main/protobuf -proto locator.proto \\
+    127.0.0.1:36081 LocatorService/Follow
+{ "lat": 1, "lon": -3.701101 }
+{ "lat": 2, "lon": -3.701101 }
+{ "lat": 3, "lon": -3.701101 }
+{ "lat": 4, "lon": -3.701101 }
+ERROR:
+  Code: DeadlineExceeded                 # ผมสั่งให้เลิกรอที่ 4 วินาที`;
+
+const clientCode = `val clientSettings =
+  GrpcClientSettings
+    .connectToServiceAt("127.0.0.1", 8080)
+    .withTls(false)
+val client: LocatorService = LocatorServiceClient(clientSettings)
+
+val restartSettings = RestartSettings(
+  minBackoff = 1.seconds,
+  maxBackoff = 3.seconds,
+  randomFactor = 0.2).withMaxRestarts(30, 3.minutes)
+
+val restartSource = RestartSource.withBackoff(restartSettings) { () =>
+  Source.futureSource {
+    val responseStream: Source[Location, NotUsed] =
+      client.follow(Empty())                // เล่มเขียน client.follow()
+    Future(responseStream)
+  }
+}
+
+val result = restartSource.map(println).run()
+Await.result(result, 90.seconds)`;
+
+const followBook = `// สองบรรทัดของเล่ม (p.342-343) ตามที่พิมพ์
+val client: LocatorService = LocatorServiceClient(clientSettings)
+val responseStream: Source[Location, NotUsed] = client.follow()`;
+
+const followErr = `[error] not enough arguments for method follow: (in: com.google.protobuf.empty.Empty):
+  akka.stream.scaladsl.Source[example.locator.grpc.Location,akka.NotUsed].
+[error] Unspecified value parameter in.`;
+
+const followSig = `// ใน LocatorServiceClient ที่ sbt-akka-grpc 2.1.6 สร้างให้ (ตัดชื่อ package)
+def follow(in: Empty): Source[Location, NotUsed]                // มีใน LocatorService ด้วย
+def follow(): StreamResponseRequestBuilder[Empty, Location]     // มีแค่ใน LocatorServiceClient`;
+
+const restartOut = `# ลองรันจริง Akka 2.6.20 · ตัด stack trace · t= คือวินาทีนับจาก client เริ่ม
+t=1.6s Location(1.0,-3.701101,UnknownFieldSet(Map()))
+t=2.6s Location(2.0,-3.701101,UnknownFieldSet(Map()))
+t=3.6s Location(3.0,-3.701101,UnknownFieldSet(Map()))
+t=4.6s Location(4.0,-3.701101,UnknownFieldSet(Map()))
+[08:31:58] [WARN] [a.s.s.RestartWithBackoffSource] - Restarting stream due to failure [1]:
+  io.grpc.StatusRuntimeException: UNAVAILABLE: io exception
+  Caused by: java.net.SocketException: Connection reset
+[08:31:59] ... failure [2]: ... UNAVAILABLE: io exception
+  Caused by: java.net.ConnectException: Connection refused: getsockopt
+[08:32:01] ... failure [3]: ... Connection refused
+[08:32:04] ... failure [4]: ... Connection refused
+[08:32:08] ... failure [5]: ... Connection refused
+t=19.7s Location(10.0,-3.701101,UnknownFieldSet(Map()))      # server ตัวที่สองขึ้นแล้ว
+t=20.7s Location(11.0,-3.701101,UnknownFieldSet(Map()))
+...                                                           # จนถึง Location(16.0, ...)
+[08:32:19] ... failure [6]: ... Connection reset              # server ตัวที่สองดับ
+[08:32:22] ... failure [7]: ... Connection refused
+...                                                           # ถึง [11] แล้ว client หยุดตามเวลา`;
+
+const gapOut = `# ลองรันจริง Pekko 1.7.1 · log ละเอียดถึงมิลลิวินาที
+[15:41:53.171] failure [1]
+[15:41:54.240] failure [2]      ห่าง 1.07 s
+[15:41:56.564] failure [3]      ห่าง 2.32 s
+[15:41:59.986] failure [4]      ห่าง 3.42 s
+[15:42:03.215] failure [5]      ห่าง 3.23 s
+               Location(10.0, ...) ถึง Location(15.0, ...)
+[15:42:13.274] failure [6]
+[15:42:16.415] failure [7]      ห่าง 3.14 s`;
+
+const listing1610 = `val bufferSize = 10
+
+val queue: BoundedSourceQueue[Int] =
+  Source.queue[Int](bufferSize)                  // ทิ้งของใหม่เมื่อ buffer เต็ม
+    .map(x => 2 * x)
+    .toMat(Sink.foreach(x => println(s"processed $x")))(Keep.left)
+    .run()                                       // ได้ queue กลับมา
+
+(1 to 10).map(x => queue.offer(x))`;
+
+const queueOut = `--- listing 16.10, bufferSize 10
+processed 2
+processed 4
+...                       (ครบ 6, 8, 10, 12, 14, 16, 18)
+processed 20
+--- listing 16.10, bufferSize 2
+processed 2
+processed 4`;
+
+const dropHeadCode = `val bufferSize = 4
+val queue = Source
+  .queue[Int](
+    bufferSize,
+    OverflowStrategy.dropHead)                   // buffer เต็มแล้วทิ้งตัวเก่าสุด
+  .throttle(1, 100.millis)                       // ให้ปลายทางช้า buffer จะได้เต็ม
+  .map(x => 2 * x)
+  .toMat(Sink.foreach(x => println(s"processed $x")))(Keep.left)
+  .run()
+
+(1 to 10).map(x => queue.offer(x))`;
+
+const dropHeadOut = `processed 2
+processed 4
+processed 14
+processed 16
+processed 18
+processed 20`;
+
+const offerCode = `(1 to 10).map(x =>
+  queue.offer(x).map {
+    case QueueOfferResult.Enqueued => println(s"enqueued $x")
+    case QueueOfferResult.Dropped  => println(s"dropped $x")
+  })`;
+
+const offerOut = `processed 2
+enqueued 1
+enqueued 3
+enqueued 2
+enqueued 4
+enqueued 5
+enqueued 6
+dropped 7
+dropped 8
+dropped 9
+dropped 10
+processed 4
+processed 6
+processed 8
+processed 10
+processed 12`;
+
+const pekkoDiff = `-addSbtPlugin("com.lightbend.akka.grpc" % "sbt-akka-grpc" % "2.1.6")
++addSbtPlugin("org.apache.pekko" % "pekko-grpc-sbt-plugin" % "1.1.1")
+-enablePlugins(AkkaGrpcPlugin)
++enablePlugins(PekkoGrpcPlugin)
+-"com.typesafe.akka" %% "akka-discovery" % "2.6.20"   // ฝั่ง Akka ต้องใส่เอง ไม่งั้นรุ่นปนกัน
+-"com.typesafe.akka" %% "akka-http2-support" % "10.2.9"
++                                                      // Pekko ไม่ต้องใส่ทั้งสองบรรทัด
+-import akka.stream.scaladsl.RestartSource
++import org.apache.pekko.stream.scaladsl.RestartSource
+-akka.http.server.preview.enable-http2 = on
++pekko.http.server.preview.enable-http2 = on`;
+
+const noHttp2 = `# server (Pekko ไม่ได้เปิดสวิตช์ HTTP/2)
+# PRI คือคำขึ้นต้นที่ client ของ HTTP/2 ส่งมาก่อนเริ่มคุย
+Illegal request, responding with status '501 Not Implemented': Unsupported HTTP method: PRI
+# client
+Restarting stream due to failure [1]: io.grpc.StatusRuntimeException: INTERNAL: http2 exception
+Caused by: ... Http2Exception: First received frame was not SETTINGS ...`;
+
+const mixedErr = `java.lang.IllegalStateException: You are using version 2.6.20 of Akka, but it appears
+you (perhaps indirectly) also depend on older versions of related artifacts. ...
+(2.6.19, [akka-discovery])`;
+
+const TERMS = {
+  serverStreaming: {
+    term: 'Server streaming',
+    say: 'เซิร์ฟเวอร์ สตรีมมิง',
+    meaning: 'การเรียก gRPC แบบที่ client ส่งคำขอครั้งเดียว แล้ว server ส่งคำตอบกลับมาเป็นสาย หลายข้อความต่อเนื่องกัน (จะไม่จบเลยก็ได้)',
+  },
+  restartSource: {
+    term: 'RestartSource',
+    say: 'รีสตาร์ต ซอร์ส',
+    meaning: 'Source ที่ห่อ Source อีกตัวไว้ ถ้าตัวข้างในล้มหรือจบ มันจะรอสักพักแล้วสร้างตัวข้างในขึ้นใหม่ ปลายทางเห็นเป็นสายเดียวที่ไม่ขาด',
+  },
+  randomFactor: {
+    term: 'randomFactor',
+    say: 'แรนดอม แฟกเตอร์',
+    meaning: 'สัดส่วนที่สุ่มบวกเข้าไปในเวลารอแต่ละรอบ 0.2 คือเพิ่มได้สูงสุด 20% ทำให้ client หลายตัวไม่กลับมาเรียกพร้อมกันเป๊ะ',
+    root: 'ในงานเครือข่ายมักเรียกการสุ่มแบบนี้ว่า <i>jitter</i> (จิตเตอร์) แปลว่าอาการสั่นหรือแกว่ง',
+  },
+  queue: {
+    term: 'Source.queue',
+    say: 'ซอร์ส ดอต คิว',
+    meaning: 'Source ที่ไม่ได้มีของตั้งแต่แรก ตอนรันมันคืน queue ให้เรา แล้วใครถือ queue ก็ใส่ของเข้า stream ได้ทีหลังด้วย offer',
+    root: '<i>queue</i> คือแถวคอย มาจากฝรั่งเศสเก่าแปลว่าหาง แถวคนที่ยาวเหมือนหาง',
+  },
+  overflow: {
+    term: 'OverflowStrategy',
+    say: 'โอเวอร์โฟลว์ สแตรทิจี',
+    meaning: 'กติกาว่าเมื่อ buffer เต็มแล้วมีของมาเพิ่ม จะทิ้งอะไร เช่น dropHead ทิ้งตัวที่รอนานสุดใน buffer, dropNew ทิ้งตัวที่เพิ่งมา',
+    root: '<i>overflow</i> คือล้นออกมา เหมือนน้ำล้นแก้ว',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const ROWS = [
+  { name: 'Source.queue(10)', note: 'ไม่มี throttle', kept: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] },
+  { name: 'Source.queue(2)', note: 'ไม่มี throttle', kept: [1, 2] },
+  { name: 'dropHead', note: 'buffer 4 + throttle', kept: [1, 2, 7, 8, 9, 10] },
+  { name: 'dropNew', note: 'buffer 4 + throttle', kept: [1, 2, 3, 4, 5, 6] },
+];
+const ROW_Y = [44, 100, 156, 212];
+const NUMS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+---
+<p>
+  สามตอนที่ผ่านมา Source เป็นของที่อยู่ในมือเรา เลข 1 ถึง 10 หรือรายการในหน่วยความจำ แต่เล่มบอกว่างานที่เจอบ่อยอย่างหนึ่งคือ Source ที่มาจากข้างนอก บริการ HTTP หรือ topic ของ Kafka ถ้าข้างนอกนั้นหายไปสักพัก stream ก็ล้มตาม แล้วใครจะเปิดมันขึ้นมาใหม่
+  ตอนนี้ตอบเรื่องนั้นก่อน แล้วปิดเล่มด้วยเรื่องกลับด้าน คือ stream ที่วิ่งอยู่แล้ว แต่เราอยากใส่ของเข้าไปเพิ่มทีหลัง
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่มที่ผมแก้ให้คอมไพล์ผ่าน server ของบริการตำแหน่งรถ วิธีทำให้มันดับ และการทดลองเรียก offer หลายแบบเป็นของผม ผลรันทั้งหมดมาจากการรันจริง ภาพทุกภาพวาดใหม่ ส่วนที่เหลือเล่าตามเล่ม</p>
+
+<h2>บริการที่ส่งตำแหน่งรถมาไม่หยุด</h2>
+<p class="ak-where">Section 16.3.4 · p.341-342 · Listing 16.8</p>
+<p>
+  เล่มสร้าง source จากบริการ <a href="/reads/akka-in-action/chapter-11-3/">gRPC</a> ที่เป็นของปลอม (gRPC คือวิธีเรียกบริการข้ามเครื่องที่ตอนที่ 11.3 เล่าไว้) เล่มเล่าว่าให้นึกถึงรถที่มีตัวบอกตำแหน่งติดมา พอติดเครื่อง รถก็บอกตำแหน่งเริ่มต้นเป็น latitude (ละติจูด ค่าตำแหน่งแนวเหนือใต้) กับ longitude (ลองจิจูด ค่าตำแหน่งแนวตะวันออกตะวันตก)
+  แล้วบริการก็ส่งตำแหน่งใหม่มาเรื่อย ๆ ตามที่รถวิ่ง เพื่อให้ง่าย รถวิ่งเป็นเส้นตรง longitude เท่าเดิม latitude เพิ่มขึ้นทีละหนึ่ง
+</p>
+<CodeBlock lang="proto" title="Listing 16.8 locator.proto (p.341 เติมสามบรรทัดบน)" code={protoCode} />
+<p>
+  ตอนที่ 11.3 ใช้ gRPC แบบ unary คือส่งหนึ่งได้หนึ่ง และเล่าไว้ว่ายังมีแบบ streaming อีกสามแบบ Follow เป็นแบบ <ReadsTerm t={TERMS.serverStreaming} text="server streaming" /> คำว่า <code>stream</code> หน้า Location บอกว่าคำขอเดียวได้ Location กลับมาเป็นสายไม่รู้จบ
+</p>
+<p>
+  ส่วนคำขอเป็น <code>google.protobuf.Empty</code> คือข้อความเปล่าที่ <a href="/reads/akka-in-action/chapter-11-3/">protobuf</a> มีไว้ให้ เพราะ Follow ไม่ต้องรับอะไร
+</p>
+<p>
+  เล่มให้เปิด server ด้วย <code>sbt "chapter16/runMain example.locator.grpc.LocatorServer 1"</code> เลข 1 ท้ายคำสั่งคือ latitude เริ่มต้น ตัว server เล่มบอกไม่ต้องสนใจมาก และไม่ได้พิมพ์ (ของผมอยู่ในกล่องท้ายตอน) ถ้าเรียกด้วย <a href="/reads/akka-in-action/chapter-11-3/">grpcurl</a> จะได้แบบนี้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (grpcurl เรียก server ฝั่ง Akka · ผมจัดแต่ละก้อนให้อยู่บรรทัดเดียว)" code={grpcurlOut} />
+<p>
+  ตรงกับ p.342 ทุกวินาทีได้ก้อนใหม่ latitude 1, 2, 3, 4 ไปเรื่อย ๆ grpcurl ไม่มีวันได้คำตอบครบ ผมจึงตั้งให้เลิกรอเองที่ 4 วินาที
+</p>
+
+<h2>client และ RestartSource</h2>
+<p class="ak-where">Section 16.3.4 · p.342-343</p>
+<p>
+  ตอนที่ 11.3 ทำแค่ฝั่ง server และบอกว่า client ของ Akka gRPC อยู่ในบทนี้ plugin สร้าง <code>LocatorServiceClient</code> ให้ตอนคอมไพล์จากไฟล์ .proto เราแค่บอกที่อยู่ด้วย <code>GrpcClientSettings</code> (<code>withTls(false)</code> คือไม่เข้ารหัส เพราะ server ไม่ได้ตั้ง <a href="/reads/akka-in-action/chapter-11-3/">TLS</a>)
+</p>
+<p>
+  ตัวที่ทำให้ stream ไม่ตายตามบริการคือ <ReadsTerm t={TERMS.restartSource} text="RestartSource" /> แบบ <code>withBackoff</code> มันรับค่าตั้งการรอ กับฟังก์ชันที่สร้าง Source ตัวข้างในขึ้นมาใหม่ได้ทุกครั้งที่ต้องเริ่มใหม่
+</p>
+<CodeBlock lang="scala" title="client, RestartSettings และ RestartSource (p.342-344 รวมเป็นชิ้นเดียว)" code={clientCode} />
+<p>
+  ค่าตั้งการรอเป็น<a href="/reads/akka-in-action/chapter-5-3/">backoff</a> (รอนานขึ้นทุกครั้งที่ล้มซ้ำ) แบบเดียวกับที่แอคเตอร์ใช้ในบทที่ 5 สมมุติบริการดับไปนาน ล้มครั้งแรกรอ <code>minBackoff</code> หนึ่งวินาที ครั้งต่อไปเล่มบอกว่าเพิ่มทีละหนึ่งวินาที เป็นสองวินาที แล้วถึง <code>maxBackoff</code> สามวินาที จากนั้นรอสามวินาทีไปตลอด
+  แต่ละรอบเวลารอคลาดได้อีกถึง 20% ตาม <ReadsTerm t={TERMS.randomFactor} text="randomFactor" /> 0.2 ซึ่งเล่มบอกว่ากัน client หลายตัวของบริการเดียวกันเด้งกลับมาพร้อมกัน
+</p>
+<p>
+  <code>withMaxRestarts(30, 3.minutes)</code> บอกว่าจะเลิกพยายามเมื่อถึงข้อใดข้อหนึ่งก่อน เริ่มใหม่ครบ 30 ครั้ง หรือผ่านไปสามนาทีนับจากล้มครั้งแรก
+</p>
+<p>
+  ข้างในเป็น <code>Source.futureSource</code> คือ Source ที่รอ Future ให้เสร็จ แล้ววิ่งต่อด้วย Source ที่อยู่ใน Future นั้น เล่มให้เหตุผลว่าเราเรียกบริการที่ตอบกลับแบบ asynchronous จึงห่อการเรียกด้วย Future
+  แต่ <code>client.follow(...)</code> ที่ plugin สร้างให้คืน <code>Source[Location, NotUsed]</code> อยู่แล้ว และ RestartSource ต้องการแค่ฟังก์ชันที่คืน Source ผมเข้าใจว่าเขียน <code>() =&gt; client.follow(Empty())</code> ตรง ๆ ก็ได้ (ไม่ได้ลองรัน) การห่อเป็นแบบที่เล่มเลือก
+</p>
+<p>
+  ตรงนี้โค้ดในเล่มมีรูหนึ่ง เล่มเรียก <code>client.follow()</code> แบบไม่ใส่อะไร ผมเอาสองบรรทัดของเล่มไปคอมไพล์กับโค้ดที่ plugin สร้าง
+</p>
+<CodeBlock lang="scala" title="สองบรรทัดของเล่ม (p.342-343)" code={followBook} />
+<CodeBlock lang="text" title="ลองคอมไพล์จริง (Akka 2.6.20 + sbt-akka-grpc 2.1.6)" code={followErr} />
+<p>
+  client ถูกประกาศเป็นชนิด <code>LocatorService</code> ซึ่งมี follow แบบเดียว คือต้องส่ง <code>Empty</code> เข้าไป ส่วน follow แบบไม่มีอะไรในวงเล็บมีอยู่จริง แต่อยู่ใน <code>LocatorServiceClient</code> และคืนตัวสร้างคำขอ ไม่ใช่ Source
+</p>
+<CodeBlock lang="scala" title="ชนิดที่ plugin สร้าง (อ่านจากโค้ดที่ generate)" code={followSig} />
+<p>
+  ทั้งสองทางใส่ในตัวแปรชนิด Source แบบที่เล่มเขียนไม่ได้ ผมจึงส่ง <code>Empty()</code> เข้าไป
+</p>
+
+<h2>ลองปิดบริการกลางทาง</h2>
+<p class="ak-where">Section 16.3.4 · p.343-345 · Listing 16.9</p>
+<p>
+  เล่มให้รันเทสต์ 90 วินาที ระหว่างนั้นปิด server แล้วเปิดใหม่ด้วย latitude 10 ผมอยากให้ทำซ้ำได้ จึงให้ server ตัวแรกดับตัวเองแบบกะทันหันหลัง 8 วินาที เปิดตัวที่สองที่วินาทีที่ 16 ให้ดับหลังเปิดได้ 12 วินาที และให้ client วิ่ง 45 วินาที
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 + sbt-akka-grpc 2.1.6)" code={restartOut} />
+<p>
+  สี่ตำแหน่งแรกมาทุกวินาที server ดับ client เห็น <code>UNAVAILABLE</code> แล้ว RestartSource ก็บอกว่ากำลังเริ่มใหม่เป็นครั้งที่ [1] ครั้งแรกสาเหตุคือ Connection reset (การเชื่อมต่อที่เปิดอยู่ขาดกลางทาง) ครั้งต่อ ๆ มาคือ Connection refused (ไม่มีใครฟังที่พอร์ตนั้นแล้ว)
+  พอ server ตัวที่สองขึ้น client ก็ได้ <code>Location(10.0, ...)</code> แล้วเดินต่อทีละวินาที เหมือนบรรทัดใน p.345 ปลายทางไม่รู้เลยว่าข้างในเปลี่ยน Source ไปแล้ว (<code>UnknownFieldSet(Map())</code> ท้าย Location คือที่เก็บ field ที่ client ไม่รู้จัก ซึ่งว่างอยู่ ข้ามได้)
+</p>
+<p>
+  log ฝั่ง Akka ละเอียดแค่วินาที ระยะห่างของแต่ละครั้งดูชัดกว่าใน log ฝั่ง Pekko ที่ละเอียดถึงมิลลิวินาที (เล่าเรื่องเดียวกันทุกอย่าง)
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Pekko 1.7.1 · ตัดเหลือเวลาและเลขครั้ง)" code={gapOut} />
+<p>
+  ห่าง 1.07, 2.32, 3.42, 3.23 วินาที ใกล้กับที่เล่มบอก หนึ่ง สอง แล้วสามวินาทีไปตลอด แต่ยาวกว่าเล็กน้อยแทบทุกรอบ NOTE ใน p.345 บอกว่าระยะห่างไม่ได้เป๊ะเพราะ randomFactor ผมเข้าใจว่าส่วนที่เกินมาจาก randomFactor ที่เพิ่มได้ถึง 20% บวกกับเวลาที่การต่อแต่ละครั้งใช้เอง (ไม่ได้วัดแยก)
+</p>
+<p>
+  สิ่งที่เล่มไม่ได้เล่า หลังวิ่งดีอยู่หกวินาที พอ server ตัวที่สองดับ เลขครั้งเดินต่อเป็น [6] ไม่กลับไปเริ่มที่ [1] และรอบถัดไปก็รอสามวินาทีเลย ไม่ได้เริ่มที่หนึ่งวินาทีใหม่ ผมไม่ได้ลองว่าถ้าวิ่งดีนานกว่านี้ ตัวนับจะกลับไปเริ่มใหม่เมื่อไร
+</p>
+
+<h2>เติมของเข้า stream ที่วิ่งอยู่แล้ว</h2>
+<p class="ak-where">Section 16.4 · p.346-347 · Listing 16.10</p>
+<p>
+  บาง stream ไม่ได้รู้ของทั้งหมดตั้งแต่แรก เล่มยกตัวอย่างการสร้างรายการสินค้า (inventory) ตอนโปรแกรมเริ่มมีรายการชุดแรกที่รู้อยู่แล้ว แต่อยากเพิ่มสินค้าได้ทีหลัง จากส่วนไหนของโปรแกรมก็ได้ เครื่องมือคือ <ReadsTerm t={TERMS.queue} text="Source.queue" />
+</p>
+<CodeBlock lang="scala" title="Listing 16.10 (p.346)" code={listing1610} />
+<p>
+  ชนิดของมันคือ <code>Source.queue[T](bufferSize: Int): Source[T, BoundedSourceQueue[T]]</code> ตัวที่สองในวงเล็บคือ <a href="/reads/akka-in-action/chapter-10-1/">materialized value</a> ที่ตอนที่ 10.1 บอกว่าแบบอื่นนอกจาก Future[Done] รออยู่ในบทนี้ คราวนี้คือตัว queue
+  เหมือน Source.tick ที่คืน <a href="/reads/akka-in-action/chapter-10-1/">Cancellable</a> ไว้สั่งหยุด queue ก็ได้มาตอนรัน
+</p>
+<p>
+  ใน Listing นี้ Source อยู่ซ้าย Sink อยู่ขวา เราอยากได้ค่าของฝั่งซ้าย (queue) จึงเลือก <a href="/reads/akka-in-action/chapter-10-1/">Keep.left</a> ถ้าเลือก Keep.right จะได้ Future[Done] ของ Sink แทน ได้ queue แล้วก็ส่งต่อไปที่ไหนก็ได้ ใส่ของด้วย <code>queue.offer(x)</code>
+</p>
+<p>
+  bufferSize คือขนาดของ buffer ที่พักของที่ใส่เข้ามาแล้วแต่ข้างหลังยังไม่ได้หยิบ มีขนาดจำกัด เต็มแล้วต้องทิ้งอะไรสักอย่าง (กติกาอยู่ในหัวข้อถัดไป)
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 · เลขที่พิมพ์เป็นสองเท่าของชิ้น เพราะมี map(x => 2 * x))" code={queueOut} />
+<p>
+  ตัวเลขที่พิมพ์เป็นสองเท่าของชิ้น 2 คือชิ้นที่ 1, 4 คือชิ้นที่ 2 buffer 10 รับของสิบชิ้นได้หมด ได้ 2 ถึง 20 ครบ ตรงกับเล่มที่บอกว่า buffer ไม่เคยเต็ม
+  พอลด buffer เหลือ 2 ได้แค่ 2 กับ 4 คือชิ้นที่ 1 กับ 2 เล่มอธิบายว่า stream ยังไม่ทันเริ่มทำชิ้นแรก ชิ้นที่ 1 กับ 2 ก็เข้าไปนั่งเต็ม buffer แล้ว ชิ้นที่ 3 ถึง 10 มาเจอ buffer เต็มจึงโดนทิ้ง ส่วนชิ้นที่ 1 กับ 2 ได้ทำทีหลัง
+</p>
+
+<h3>เมื่อ buffer เต็ม: ทิ้งตัวเก่าหรือตัวใหม่</h3>
+<p class="ak-where">Section 16.4 · p.347-348</p>
+<p>
+  BoundedSourceQueue ทิ้งของใหม่เสมอ (เล่มบอกว่าเป็น <code>OverflowStrategy.dropNew</code> โดยปริยาย) ถ้าอยากเลือก<ReadsTerm t={TERMS.overflow} text="กติกา" />เอง ต้องส่ง OverflowStrategy เข้าไปด้วย แล้วจะได้ SourceQueue แทน
+  สรุปคือ Listing 16.10 ได้ BoundedSourceQueue (ทิ้งของใหม่เสมอ) ส่วนแบบที่ส่งกติกาเข้าไปได้ SourceQueue
+  เล่มใช้ dropHead คือทิ้งตัวที่รอนานสุด และเพิ่ม throttle หนึ่งชิ้นต่อ 100 ms ให้ปลายทางช้า ของสิบชิ้นจะได้ล้น buffer ขนาด 4 ได้จริง
+</p>
+<CodeBlock lang="scala" title="SourceQueue กับ dropHead (p.347)" code={dropHeadCode} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 สามรอบ และ Pekko 1.7.1 หนึ่งรอบ ได้เหมือนกันทุกรอบ)" code={dropHeadOut} />
+<p>
+  ได้ 2, 4, 14, 16, 18, 20 ตรงกับที่เล่มพิมพ์ทุกตัว หารสองก็คือชิ้น 1, 2, 7, 8, 9, 10 รอด ชิ้น 3 ถึง 6 หายไป
+</p>
+<p>
+  ผมอธิบายตัวเลขแบบนี้ ชิ้นที่ 1 ผ่านไปถึงปลายทางทันที ชิ้นที่ 2 ค้างอยู่ที่ throttle รอจังหวะ 100 ms ชิ้น 3 ถึง 6 เต็ม buffer สี่ช่องพอดี พอ 7 มา dropHead ทิ้ง 3 ซึ่งรอนานสุด 8 มาทิ้ง 4 ไปเรื่อย ๆ จนเหลือ 7 ถึง 10 ใน buffer รวมที่รอดคือ 1 ตัวที่ปลายทาง 1 ตัวที่ throttle และ 4 ตัวใน buffer
+</p>
+<p>
+  เล่มเตือนว่าผลแบบนี้ไม่แน่นอน เพราะเป็นการแข่งกันระหว่างคนใส่กับคนหยิบ ยิ่งของมากยิ่งเห็นความต่าง ในเครื่องผมสี่รอบได้เหมือนกันทุกรอบ แต่ก็ไม่ได้แปลว่าเครื่องอื่นจะได้แบบนี้
+</p>
+<p>
+  <code>offer</code> ยังคืนผลให้ด้วยว่าของชิ้นนั้นเข้าคิวได้ไหม เล่มลองเปลี่ยนเป็น dropNew แล้วพิมพ์ผลของ offer
+</p>
+<CodeBlock lang="scala" title="ผลของ offer (p.348)" code={offerCode} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 · dropNew)" code={offerOut} />
+<p>
+  ชิ้น 1 ถึง 6 ได้ <code>Enqueued</code> ชิ้น 7 ถึง 10 ได้ <code>Dropped</code> และปลายทางได้ 2 ถึง 12 ตรงกับ p.348 dropNew เก็บของที่อยู่ก่อนไว้แล้วปฏิเสธของที่มาใหม่ เป็นภาพกลับด้านของ dropHead
+  บรรทัด enqueued กับ dropped สลับกันได้ในแต่ละรอบ (ฝั่ง Pekko ได้ <code>dropped 7</code> แทรกก่อน <code>enqueued 5</code>) เพราะแต่ละบรรทัดพิมพ์ตอน Future ของ offer เสร็จ แต่ชุดของที่เข้าและที่ถูกทิ้งเหมือนกันทุกครั้ง
+</p>
+<ZoomableDiagram caption="ของสิบชิ้นชุดเดียวกัน แต่ละกติกาเก็บไว้คนละชุด (ลองรันจริง)">
+  <svg viewBox="0 0 724 294" role="img" aria-label="ตารางสี่แถว แถวละสิบช่องคือชิ้นที่ 1 ถึง 10 แถวแรก Source.queue ขนาด 10 ทุกชิ้นถูกทำ แถวสอง Source.queue ขนาด 2 ถูกทำแค่ 1 กับ 2 ที่เหลือถูกทิ้ง แถวสาม dropHead buffer 4 กับ throttle ถูกทำ 1 2 7 8 9 10 ทิ้ง 3 ถึง 6 แถวสี่ dropNew buffer 4 กับ throttle ถูกทำ 1 ถึง 6 ทิ้ง 7 ถึง 10" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:868px">
+    <rect x="250" y="10" width="22" height="16" rx="3" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="280" y="23" font-size="14" style="fill:var(--rd-ink)">ถึงปลายทาง</text>
+    <rect x="420" y="10" width="22" height="16" rx="3" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="450" y="23" font-size="14" style="fill:var(--rd-ink)">ถูกทิ้ง</text>
+    {ROWS.map((r, i) => (
+      <g>
+        <text x="20" y={ROW_Y[i] + 15} font-size="15" font-weight="700" style="fill:var(--rd-strong)">{r.name}</text>
+        <text x="20" y={ROW_Y[i] + 33} font-size="14" style="fill:var(--rd-muted)">{r.note}</text>
+        {NUMS.map((n, k) => (
+          <g>
+            <rect x={250 + k * 46} y={ROW_Y[i]} width="40" height="36" rx="5" style={r.kept.includes(n) ? 'fill:var(--rd-good-soft);stroke:var(--rd-good)' : 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)'} stroke-width="1.5" />
+            <text x={270 + k * 46} y={ROW_Y[i] + 23} text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{n}</text>
+          </g>
+        ))}
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+<p>
+  เล่มสรุปว่าสำหรับคนที่ใส่ของเข้า stream การรู้ว่าของชิ้นไหนถูกทิ้งสำคัญ เพราะจะได้ลองใส่ใหม่ เล่มบอกด้วยว่ายังมีกติกาอื่นอีกหลายแบบ เช่น dropTail ตามเอกสารของ Akka มันรับชิ้นใหม่เข้าไป แล้วทิ้งชิ้นที่เข้า buffer ล่าสุดก่อนหน้านั้นแทน ต่างจาก dropNew ที่ไม่รับชิ้นใหม่เลย (ผมไม่ได้ลอง dropTail)
+</p>
+
+<h3>ฝั่ง Pekko</h3>
+<p>
+  ทั้งตอนให้ผลเหมือนกัน ทั้ง Location ที่พิมพ์ออกมา เลขครั้งของการเริ่มใหม่ และ processed ทุกบรรทัดของ queue ข้อต่างมีแค่ใน build กับค่าตั้ง
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+<p>
+  สวิตช์ HTTP/2 ต้องเปิดทั้งสองฝั่ง เพราะ gRPC วิ่งบน HTTP/2 และ key อยู่ใต้ <code>preview</code> ส่วน <code>pekko.http.server.enable-http2</code> ไม่ใช่ key ที่มีจริง ใส่ไปก็ไม่มีผล
+  ฝั่ง Akka ยังต้องใส่ akka-discovery 2.6.20 เอง เพราะ sbt-akka-grpc 2.1.6 ดึงรุ่น 2.6.19 มา และ Akka ไม่ยอมให้ module ต่างรุ่นกัน log ของสองเรื่องนี้อยู่ในกล่องท้ายตอน
+</p>
+
+<h2>ปิดเล่ม</h2>
+<p>
+  ตอนนี้จบบทสุดท้ายของเล่มแล้ว สิบหกบทเริ่มจากแอคเตอร์ที่ทำข้อความทีละข้อความ มาจนถึง stream ที่ล้มแล้วลุกขึ้นเองและรับของเพิ่มได้ระหว่างวิ่ง ซึ่งข้างใต้ก็ยังเป็นแอคเตอร์
+  ถ้าอยากทวนบทนี้ทั้งบท ข้างล่างคือบทสรุปของเล่ม พร้อมลิงก์ไปตอนที่เล่าแต่ละเรื่อง
+</p>
+
+<details class="expander">
+  <summary>บทสรุปของเล่ม (p.348-349)</summary>
+  <ul>
+    <li>งานจะเร่งได้แค่ไหนขึ้นกับว่ากินซีพียูของเราหรือไม่ mapAsync ทำพร้อมกันได้มากเมื่องานไปรอที่อื่น และ mapAsyncUnordered ได้เปรียบเมื่อเวลาของแต่ละชิ้นต่างกันมาก (<a href="/reads/akka-in-action/chapter-16-1/">ตอนที่ 16.1</a>)</li>
+    <li>เรียกฐานข้อมูลหรือ HTTP ได้จากกลาง stream ด้วย operator ที่ลงท้ายด้วย Async เช่น mapAsync ขั้นก่อนหน้าเป็นข้อมูลเข้า ขั้นถัดไปจัดการคำตอบ (<a href="/reads/akka-in-action/chapter-16-2/">ตอนที่ 16.2</a>)</li>
+    <li>ถามแอคเตอร์ด้วย ActorFlow.ask แล้วใช้คำตอบในขั้นถัดไป (<a href="/reads/akka-in-action/chapter-16-2/">ตอนที่ 16.2</a>)</li>
+    <li>recover ส่งได้ชิ้นสุดท้ายชิ้นเดียวแล้วปิด stream ควรให้ความผิดพลาดเป็นข้อมูล แล้วใช้ divertTo แยกของดีกับของเสียไปคนละ Sink (<a href="/reads/akka-in-action/chapter-16-3/">ตอนที่ 16.3</a>)</li>
+    <li>สร้าง Source ที่เริ่มใหม่เองหลังล้ม stream จะได้อ่านต่อเมื่อต้นทางกลับมา (ตอนนี้) ข้อนี้เล่มโยงกลับไปเรื่องของตอนที่ 16.3 ด้วย ว่าชิ้นที่พังจะทิ้งหรือเก็บเป็นข้อมูลก็แล้วแต่กลยุทธ์</li>
+    <li>เติมของเข้า stream ที่วิ่งอยู่ด้วย Source.queue ถือ queue ไว้แล้วใส่ของได้ทุกที่ทุกเวลา (ตอนนี้)</li>
+  </ul>
+</details>
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>locator.proto ในเล่มไม่มี syntax กับ option ผมเติม (ไม่ได้ใส่ package จึงเรียก <code>LocatorService/Follow</code> ได้เหมือนในเล่ม) LocatorServer กับ LocatorServiceImpl ไม่ได้พิมพ์ ของผมเขียนเอง ฟังที่ 127.0.0.1 พอร์ต 36081 ตัว impl ใช้ <a href="/reads/akka-in-action/chapter-10-1/">Source.tick</a> ปล่อยหนึ่งตำแหน่งต่อวินาที
+      <CodeBlock lang="scala" title="LocatorServiceImpl ของผม" code={implCode} />
+    </li>
+    <li><code>Empty()</code> ที่ผมส่งให้ follow คือ <code>com.google.protobuf.empty.Empty</code></li>
+    <li>เล่มปิด server ด้วยมือ ผมให้ server ดับเองด้วย <code>Runtime.halt</code> ซึ่งเป็นการดับแบบกะทันหัน ไม่ได้ลองปิดแบบนุ่มนวลที่ server บอกลาก่อน (กรณีนั้น stream ข้างในจบแบบปกติ ตามเอกสารของ Akka withBackoff เริ่มใหม่ทั้งตอนล้มและตอนจบ ส่วน onFailuresWithBackoff เริ่มใหม่แค่ตอนล้ม ผมไม่ได้รันดู)</li>
+    <li>client วิ่ง 45 วินาทีด้วย <code>takeWithin</code> แทน <code>Await.result(..., 90.seconds)</code> ไม่ได้ลองให้ครบ 30 ครั้งตาม withMaxRestarts เลขครั้งที่เดินต่อเป็น [6] เข้ากับที่ withMaxRestarts นับครั้งภายในสามนาที ถ้าเป็นแบบนั้น บริการที่ล้มบ่อยอาจใช้ 30 ครั้งหมดเร็วกว่าที่คิด ข้อนี้ผมไม่ได้ลองและไม่ได้ไล่โค้ดของ RestartSource ยืนยัน</li>
+    <li>Location บรรทัดแรก ๆ ใน p.344 พิมพ์เป็น <code>Location(1.0,-3.701101)</code> ส่วนใน p.345 มี <code>UnknownFieldSet(Map())</code> ต่อท้าย ของผมได้แบบหลังทั้งสองฝั่ง</li>
+    <li>ใน Akka 2.6.20 queue ที่ได้จาก <code>Source.queue(bufferSize, strategy)</code> มีชนิด <code>SourceQueueWithComplete[Int]</code> (SourceQueue ที่สั่งจบหรือสั่งล้มได้) ตอนคอมไพล์มีคำเตือน deprecated หนึ่งข้อที่น่าจะมาจากรูปนี้ ผมไม่ได้เปิด -deprecation ดูว่าใช่ไหม</li>
+    <li>ฝั่ง Pekko รอบแรกผมลืมเปิดสวิตช์ HTTP/2 server จึงเข้าใจว่าคำทักของ HTTP/2 เป็นคำขอ HTTP/1.1 ที่มีเมธอดแปลก ๆ อาการเดียวกับที่<a href="/reads/akka-in-action/chapter-11-3/">ตอนที่ 11.3</a> เจอฝั่ง Akka
+      <CodeBlock lang="text" title="ลองรันจริง (Pekko ไม่เปิด HTTP/2)" code={noHttp2} />
+    </li>
+    <li>ฝั่ง Akka ก่อนใส่ akka-discovery 2.6.20 เอง แอปล้มตั้งแต่เปิด
+      <CodeBlock lang="text" title="ลองรันจริง (Akka ก่อนใส่ akka-discovery เอง)" code={mixedErr} />
+    </li>
+    <li>ฝั่ง Pekko ใช้ logback 1.5.18 ซึ่งไม่รับรูปแบบเวลา <code>%d{"{"}HH:mm:ss,SSS{"}"}</code> (อ่านส่วนหลังจุลภาคเป็นชื่อเขตเวลา) ผมใช้ <code>%d{"{"}HH:mm:ss.SSS{"}"}</code> แทน</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'server ดับไปแล้ว ทำไม stream ที่ใช้ RestartSource.withBackoff ถึงได้ Location(10.0, ...) ต่อเมื่อเปิด server ใหม่',
+      choices: ['gRPC client ต่อใหม่ให้เองโดยไม่เกี่ยวกับ RestartSource', 'Sink เก็บคำขอไว้ แล้วส่งซ้ำเมื่อ server กลับมา', 'RestartSource สร้าง Source ข้างในใหม่หลังรอ backoff'],
+      answer: 2,
+      why: 'withBackoff รับฟังก์ชัน () => Source ทุกครั้งที่ตัวข้างในล้ม มันรอแล้วเรียกฟังก์ชันนั้นใหม่ ซึ่งเรียก client.follow อีกรอบ ปลายทางเห็นเป็นสายเดียว',
+    },
+    {
+      q: 'minBackoff 1 วินาที maxBackoff 3 วินาที randomFactor 0.2 ระยะห่างของการลองใหม่ในผลรันเป็นแบบไหน',
+      choices: ['ราว 1, 2, 3, 3 วินาที คลาดไปบ้าง', 'หนึ่งวินาทีเท่ากันทุกครั้ง', '1, 2, 4, 8 วินาทีเพิ่มเท่าตัวไม่มีเพดาน'],
+      answer: 0,
+      why: 'ผลรันฝั่ง Pekko ห่าง 1.07, 2.32, 3.42, 3.23 วินาที ขึ้นถึงเพดาน 3 วินาทีแล้วคงที่ ส่วนที่เกินผมเข้าใจว่ามาจาก randomFactor และเวลาต่อแต่ละครั้ง (ไม่ได้วัดแยก)',
+    },
+    {
+      q: 'ทำไม Listing 16.10 ต้องใช้ Keep.left',
+      choices: ['เพราะ Sink.foreach ไม่มี materialized value', 'เพราะ Keep.right ใช้กับ Source.queue ไม่ได้', 'เพราะ queue เป็นค่าของ Source ที่อยู่ทางซ้าย'],
+      answer: 2,
+      why: 'Source.queue คืน BoundedSourceQueue เป็นค่าตัวที่สอง Keep.left เก็บค่าของฝั่ง Source ไว้ ถ้าใช้ Keep.right จะได้ Future[Done] ของ Sink แทน',
+    },
+    {
+      q: 'buffer 4 มี throttle ใส่ของ 1 ถึง 10 ทันที ใช้ dropNew ชิ้นไหนถึงปลายทาง',
+      choices: ['7 ถึง 10', '1 ถึง 6', '1, 2, 7, 8, 9, 10'],
+      answer: 1,
+      why: 'dropNew ปฏิเสธของที่มาตอน buffer เต็ม ผลรันได้ enqueued 1 ถึง 6 และ dropped 7 ถึง 10 ส่วน 1, 2, 7, 8, 9, 10 คือผลของ dropHead',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

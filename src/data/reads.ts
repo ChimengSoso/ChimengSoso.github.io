@@ -1226,6 +1226,31 @@ written(akkaInAction, 'chapter-15-1/', { draft: true, dateISO: '2026-12-03', rea
 written(akkaInAction, 'chapter-15-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
 written(akkaInAction, 'chapter-15-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
 
+// บทที่ 16 (p.325-349 บทสุดท้ายของเล่ม) แตกสี่ตอน: เปิดบท-16.1.2 map, mapAsync, mapAsyncUnordered, 16.1.2 ช่วงบริการภายนอก HTTP กับฐานข้อมูล + 16.2 แอคเตอร์, 16.3-16.3.3 exception, 16.3.4 + 16.4 + Summary RestartSource กับ Source.queue
+// รันจริงบน Akka 2.6.20 + akka-http 10.2.9 + sbt-akka-grpc 2.1.6 และ Pekko 1.7.1 + pekko-http 1.1.0 + pekko-grpc 1.1.1 ไม่ใช้ Docker (H2 แทน Postgres) ดู ch16-run.md
+splitChapter(akkaInAction, 16, [
+  [
+    'map, mapAsync และ mapAsyncUnordered',
+    'สามชั้นของ Akka Streams งานกินซีพียูที่ map ทำทีละชิ้น 12.8 วินาทีกับ mapAsync ที่เหลือ 2.8 ห้าพันคำขอใน 5.4 วินาทีเมื่องานไปรอที่อื่น และชิ้นช้าที่ทำให้ mapAsync รอทั้งแถวแต่ mapAsyncUnordered ไม่รอ',
+  ],
+  [
+    'เรียก HTTP ฐานข้อมูล และแอคเตอร์จากกลาง stream',
+    'max-open-requests 32 ที่ทำให้ stream ล้มใน 27 มิลลิวินาที throttle ที่กันได้แค่ตอนบริการตอบเร็ว ถามฐานข้อมูลด้วย ScalikeJDBC กับ connection pool และ ActorFlow.ask ที่ถามแอคเตอร์นับเลขมีเพดาน',
+  ],
+  [
+    'เมื่อ stream เจอ exception',
+    'log ขั้นที่เสี่ยง recover ที่ส่งได้ชิ้นสุดท้ายแล้วปิด decider ที่ทิ้งชิ้นที่พังเงียบ ๆ และตำแหน่งที่ต้องแปะ ความผิดพลาดที่เป็นข้อมูล และ divertTo ที่แยกของเสียไปอีก Sink',
+  ],
+  [
+    'RestartSource และ Source.queue',
+    'บริการ gRPC แบบ server streaming ที่ดับกลางทางแล้ว stream ต่อเองด้วย backoff 1, 2, 3 วินาที client.follow() ที่ไม่ใช่ Source และ queue ที่เติมของเข้า stream ทีหลังกับ dropHead และ dropNew',
+  ],
+]);
+written(akkaInAction, 'chapter-16-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(akkaInAction, 'chapter-16-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(akkaInAction, 'chapter-16-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(akkaInAction, 'chapter-16-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 9, videos: [] });
+
 const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
 written(quietEngine, 'chapter-1/', {
   dateISO: '2026-11-28',
