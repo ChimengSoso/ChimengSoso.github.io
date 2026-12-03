@@ -663,6 +663,21 @@ written(akkaInAction, 'chapter-6-1/', { draft: true, dateISO: '2026-12-02', read
 written(akkaInAction, 'chapter-6-2/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [] });
 written(akkaInAction, 'chapter-6-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 8, videos: [] });
 
+// บทที่ 7 (p.126-137) แตกสองตอน: เปิดบท-7.1.4 ถึงรูป 7.3 (ไฟล์ HOCON กิ่ง แทนค่า ชั้น fallback), ท้าย 7.1.4-Summary (เลือกไฟล์ ActorSystem include lifting เทสต์)
+// โค้ดทุกตอนรันจริงบน Akka 2.6.20 และ Pekko 1.7.1 บรรทัดหนึ่งของ Listing 7.1 ไม่ผ่านทั้งสองฝั่ง (ดู ch07-run.md)
+splitChapter(akkaInAction, 7, [
+  [
+    'ค่าตั้งอยู่นอกโค้ด: Typesafe Config',
+    'ไฟล์สามรูปแบบที่ชนกันแล้วใครชนะ ถาม key ที่ไม่มีแล้วได้อะไร ส่งให้แค่กิ่งเดียว แทนค่าจาก environment variable และค่าตั้งที่ซ้อนกันเป็นชั้นจนถึง reference.conf',
+  ],
+  [
+    'เลือกไฟล์ รวมไฟล์ และค่าตั้งตอนเทสต์',
+    'เลือกไฟล์เองแล้วไฟล์เดิมหายไปไหน ส่ง config ให้ ActorSystem รวมไฟล์ด้วย include ยกกิ่งขึ้นมาทับด้วย lifting และบรรทัดใน Listing 7.1 ที่ทับทั้งกิ่งจนเทสต์ไม่ผ่าน',
+  ],
+]);
+written(akkaInAction, 'chapter-7-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-7-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+
 const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
 written(quietEngine, 'chapter-1/', {
   dateISO: '2026-11-28',
