@@ -1,0 +1,331 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 12.3 ของ Akka in Action (2nd ed.) · บทที่ 12 หัวข้อ 12.1.3 ครึ่งหลัง (เช็ก market เช็กเงิน ตัดสินผล) และ NOTE ใน p.253 หน้า 253-259 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 (Scala 2.13.16) และ Pekko 1.7.1 (Scala 2.13.18), Java 22, Windows 11, sbt 1.10.3
+//   คลัสเตอร์โหนดเดียวพอร์ต 32003 journal ในหน่วยความจำ market mk1 เปิดที่ 1.8 / 4.2 / 3.1 wallet wa-we มี 100 ยกเว้น wc มี 10
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch12-run.md (หัวข้อ 12.1.3 และ b-crash)
+
+const marketAsk = `private def requestMarketStatus(command: Open, sharding: ClusterSharding,
+    context: ActorContext[Command]): Unit = {
+  val marketRef = sharding.entityRefFor(Market.typeKey, command.marketId)
+  implicit val timeout: Timeout = Timeout(3, SECONDS)
+
+  context.ask(marketRef, Market.GetState) {
+    case Success(Market.CurrentState(marketState)) =>
+      val matched = oddsDoMatch(marketState, command)
+      MarketOddsAvailable(matched.doMatch, Option(matched.marketOdds))
+    case Failure(ex) =>
+      context.log.error(ex.getMessage())
+      MarketOddsAvailable(false, None)
+  }
+}
+
+private def validateMarket(state: OpenState, command: MarketOddsAvailable): Effect[Event, State] =
+  if (command.available) Effect.persist(MarketConfirmed(state))
+  else Effect.persist(Failed(state.status.betId, s"market odds [\${command.marketOdds}] not available"))`;
+
+const myOdds = `// ของผม เล่มไม่ได้พิมพ์ oddsDoMatch
+final case class OddsMatch(doMatch: Boolean, marketOdds: Double)
+
+private def oddsDoMatch(marketState: Market.CurrentState, command: Open): OddsMatch = {
+  val o = marketState.status.odds
+  val marketOdds = command.result match {
+    case 0 => o.winHome
+    case 1 => o.winAway
+    case _ => o.draw
+  }
+  OddsMatch(marketOdds >= command.odds, marketOdds)   // ได้ราคาเท่าที่ขอหรือดีกว่า
+}`;
+
+const walletTell = `private def requestFundsReservation(command: Open, sharding: ClusterSharding,
+    context: ActorContext[Command]): Unit = {
+  val walletRef = sharding.entityRefFor(Wallet.typeKey, command.walletId)
+  val walletResponseMapper: ActorRef[Wallet.UpdatedResponse] =
+    context.messageAdapter(rsp => RequestWalletFunds(rsp))
+  walletRef ! Wallet.ReserveFunds(command.stake, walletResponseMapper)
+}
+
+private def validateFunds(state: OpenState, command: RequestWalletFunds): Effect[Event, State] =
+  command.response match {
+    case Wallet.Accepted => Effect.persist(FundsGranted(state))
+    case Wallet.Rejected => Effect.persist(Failed(state.status.betId, "funds not available"))
+  }`;
+
+const afterOut = `หลัง 1.5 วินาที
+ b-ok       OpenState(Status(b-ok,wa,mk1,1.8,40,0),Some(true),Some(true))
+ b-odds     FailedState(...,market odds [Some(1.8)] not available)
+ b-poor     FailedState(...,funds not available)
+ b-nomarket FailedState(...,market odds [Some(-1.0)] not available)
+ b-lose     OpenState(...,Some(true),Some(true))
+ wallets: wa=60 wb=60 wc=10 wd=60 we=90
+
+journal ของ b-poor: Opened, MarketConfirmed(..), Failed(b-poor,funds not available)
+log (คำตอบของ wallet ที่มาถึงหลัง bet ล้มแล้ว):
+  WARN invalid command [RequestWalletFunds(Accepted)] in state [FailedState]`;
+
+const timerOut = `หลังครบ 10 วินาที
+ b-lose  journal: Opened, MarketConfirmed, FundsGranted, ValidationsPassed(OpenState(..,Some(true),Some(true)))
+         สถานะ: OpenState(...)        (ยังเปิดอยู่)
+ log: WARN invalid command [ValidationsTimedOut(10)] in state [FailedState]     (3 ครั้ง)
+ log: WARN invalid command [ValidationsTimedOut(10)] in state [CancelledState]  (1 ครั้ง)`;
+
+const settleCode = `private def settle(state: State, command: Settle, sharding: ClusterSharding,
+    context: ActorContext[Command]): Effect[Event, State] = {
+  implicit val timeout = Timeout(10, SECONDS)
+
+  def auxCreateRequest(stake: Int)(replyTo: ActorRef[Wallet.Response]): Wallet.AddFunds =
+    Wallet.AddFunds(stake, replyTo)
+
+  if (isWinner(state, command.result)) {
+    val walletRef = sharding.entityRefFor(Wallet.typeKey, state.status.walletId)
+    context.ask(walletRef, auxCreateRequest(state.status.stake)) {
+      case Success(_) =>
+        Close(s"stake reimbursed to wallet [$walletRef]")
+      case Failure(ex) => // I rather retry
+        val message = s"state NOT reimbursed to wallet [$walletRef]. Reason [\${ex.getMessage}]"
+        context.log.error(message)
+        Fail(message)
+    }
+  }
+  Effect.none
+}`;
+
+const settleOut = `b-ok   Settle(0)  (ทายเจ้าบ้านชนะ ถูก)    -> ไม่มีคำตอบ (probe รอ 3 วินาทีแล้วหมดเวลา)
+       สถานะหลังจากนั้น ClosedState   journal เพิ่ม Closed
+       wallet wa: 60 -> 100
+b-lose Settle(0)  (ทายทีมเยือนชนะ ผิด)  -> ไม่มีคำตอบ   สถานะยังเป็น OpenState   wallet we ยังเป็น 90
+b-odds Settle(0)  (bet ล้มแล้ว)          -> RequestUnaccepted([Settle(...)] is not allowed upon state [FailedState(...)])
+b-ok   Settle(0)  อีกครั้ง (ปิดแล้ว)       -> RequestUnaccepted(... [ClosedState(...)])
+b-ok   Cancel("too late")              -> Accepted   สถานะเป็น CancelledState   journal: ..., Closed, Cancelled(b-ok,too late)`;
+
+const crashOut = `Akka  : หลังสร้างใหม่ OpenState(...,Some(true),Some(true))
+        12 วินาทีต่อมา เหมือนเดิม ไม่มี ValidationsPassed
+
+Pekko : หลังสร้างใหม่ OpenState(...,Some(true),None)
+        12 วินาทีต่อมา เหมือนเดิม
+        journal: Opened, MarketConfirmed`;
+
+const TERMS = {
+  settle: {
+    term: 'Settle',
+    say: 'เซ็ทเทิล',
+    meaning: 'ในวงการพนันคือตัดสินผลของ bet หลังนัดจบ ว่าชนะหรือแพ้ แล้วจ่ายเงินให้คนที่ชนะ',
+    root: 'แปลว่าทำให้เรื่องจบ ลงตัว เหมือน settle a bill ที่แปลว่าจ่ายบิลให้เรียบร้อย',
+  },
+  leak: {
+    term: 'Leak',
+    say: 'ลีก',
+    meaning: 'การรั่ว ของที่ควรถูกคืนหรือถูกปล่อย แต่โค้ดลืมไว้จนหายไปจากระบบ',
+  },
+} satisfies Record<string, ReadTerm>;
+
+// ตารางห้าใบหลัง 1.5 วินาที (ลองรันจริง)
+const rows = [
+  { id: 'b-ok', why: 'ปกติ', st: 'OpenState', ok: true, w: 'wa 100 → 60', leak: false },
+  { id: 'b-odds', why: 'ขอ 2.5 แต่ market ให้ 1.8', st: 'FailedState', ok: false, w: 'wb 100 → 60', leak: true },
+  { id: 'b-poor', why: 'wallet มี 10 วาง 40', st: 'FailedState', ok: false, w: 'wc 10 → 10', leak: false },
+  { id: 'b-nomarket', why: 'market ไม่เคยเปิด', st: 'FailedState', ok: false, w: 'wd 100 → 60', leak: true },
+  { id: 'b-lose', why: 'ปกติ วาง 10', st: 'OpenState', ok: true, w: 'we 100 → 90', leak: false },
+];
+---
+<p>
+  ตอนที่แล้วจบที่ห้า bet ได้ Accepted หมด ทั้งที่สามใบไม่ควรผ่าน ตอนนี้ดูว่าหลังจากนั้นเกิดอะไรขึ้น การเช็ก market กับการเช็กเงินทำงานยังไง ใบไหนล้มเพราะอะไร แล้วพอนัดจบ bet จ่ายเงินคนชนะยังไง
+  คำตอบบางข้อไม่ตรงกับที่เล่มเล่า
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่มที่ผมแก้ให้คอมไพล์ผ่าน ฟังก์ชันเทียบราคา ห้าใบในการรัน และการหยุด entity กลางทางเป็นของผม ผลรันทั้งหมดรันจริง ภาพวาดใหม่ ที่เหลือเล่าตามเล่ม</p>
+
+<h2>เช็ก market: ask ที่รอได้ไม่เกิน 3 วินาที</h2>
+<p class="ak-where">Section 12.1.3 · p.255-256 · Listing 12.11</p>
+<p>
+  เล่มตั้งโจทย์ว่าฝ่ายธุรกิจห้ามใช้ข้อมูลราคาที่เก่ากว่าสามวินาที เพราะเสี่ยงเสียเงิน bet จึงถาม market ด้วย <a href="/reads/akka-in-action/chapter-3-3/"><code>context.ask</code></a> พร้อม timeout 3 วินาที
+  callback ของ ask แยกผลด้วย <code>Success</code> กับ <code>Failure</code> ของ <a href="/reads/akka-in-action/chapter-3-3/">Try</a> ได้คำตอบทันก็เอาราคาของ market มาเทียบกับราคาที่คนเปิดขอ แล้วส่ง <code>MarketOddsAvailable</code> หาตัวเอง ถ้า ask ล้ม (เช่นเกินเวลา) ก็ส่ง <code>MarketOddsAvailable(false, None)</code>
+  ช่องราคาเป็น Option เพราะทางที่ ask ล้มไม่มีราคาให้ส่ง ทางที่ได้คำตอบจึงต้องห่อด้วย <code>Option(...)</code> ให้ชนิดตรงกัน
+</p>
+<p>
+  เล่มย้ำว่าข้อความนี้ไม่ได้ลง journal มันแค่วิ่งเข้า command handler เหมือนคำสั่งอื่น ถ้า entity เริ่มใหม่ ข้อความนี้ก็หายไป ที่เหลือคือ event ที่ <code>validateMarket</code> persist ต่อจากนั้น (MarketConfirmed หรือ Failed)
+  เมธอดที่คืน <code>Unit</code> อย่าง requestMarketStatus คือเมธอดที่ไม่คืนค่าอะไร ทำงานแล้วจบ
+</p>
+<CodeBlock lang="scala" title="Listing 12.11 กับ validateMarket (p.255-256)" code={marketAsk} />
+<p>
+  เล่มบอกว่าที่ส่งราคาติดไปด้วย เพื่อให้คนดูแลระบบเห็นทีหลังว่า bet นี้เจอราคาเท่าไหร่ แต่เล่มไม่ได้พิมพ์ <code>oddsDoMatch</code> ที่ใช้เทียบ ผมเขียนเองแบบนี้ โดยถือว่าได้ราคาเท่าที่ขอหรือดีกว่าก็ผ่าน
+</p>
+<CodeBlock lang="scala" title="oddsDoMatch (ของผม)" code={myOdds} />
+
+<h2>เช็กเงิน: tell แล้วรอคำตอบ</h2>
+<p class="ak-where">Section 12.1.3 · p.256-257</p>
+<p>
+  กับ wallet ไม่มีโจทย์เรื่องเวลา เล่มบอกว่าโดยทั่วไป tell สะอาดกว่า ask และในอนาคต wallet อาจต้องถามบริการอื่นต่ออีก เช่นเช็กว่าลูกค้าไม่ได้ใช้เงินเกินตัวหรือไม่ผิดกฎหมาย ถ้าคาดว่าจะมีการเรียกต่อกันเป็นทอด tell มักเป็นทางที่ดีกว่า
+</p>
+<CodeBlock lang="scala" title="requestFundsReservation กับ validateFunds (p.257)" code={walletTell} />
+<p>
+  ปัญหาคือ wallet ตอบเป็น <code>Wallet.UpdatedResponse</code> แต่ bet รับได้แค่ <code>Bet.Command</code> <code>context.messageAdapter</code> (adapter ตัวแปลงคำตอบ จาก<a href="/reads/akka-in-action/chapter-3-2/">ตอนที่ 3.2</a>) แก้ตรงนี้ มันสร้าง ActorRef ที่รับคำตอบของ wallet แล้วห่อเป็น <code>RequestWalletFunds</code> ส่งต่อให้ bet
+  ActorRef ตัวนี้ส่งไปเป็น replyTo ใน ReserveFunds พอ wallet ตอบ Accepted หรือ Rejected ก็เข้ามาเป็นคำสั่งของ bet แล้ว <code>validateFunds</code> persist FundsGranted หรือ Failed
+</p>
+
+<h2>ห้า bet หลังผ่านไป 1.5 วินาที</h2>
+<p class="ak-where">ลองรันจริง · เสริม Section 12.1.3</p>
+<p>ถามสถานะทั้งห้าใบหลังเปิดได้ 1.5 วินาที</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20)" code={afterOut} />
+
+<ZoomableDiagram caption="สองใบล้มที่ market แต่ wallet ยังถูกหัก 40 (ลองรันจริง)">
+  <svg viewBox="0 0 760 340" role="img" aria-label="ตารางห้าแถว คอลัมน์คือ bet เหตุ สถานะหลัง 1.5 วินาที และเงินใน wallet ก่อนกับหลัง b-ok ปกติ OpenState 100 เป็น 60 b-odds ขอ 2.5 แต่ market ให้ 1.8 FailedState แต่ 100 เป็น 60 b-poor wallet มี 10 วาง 40 FailedState 10 เป็น 10 b-nomarket market ไม่เคยเปิด FailedState แต่ 100 เป็น 60 b-lose ปกติวาง 10 OpenState 100 เป็น 90 แถว b-odds กับ b-nomarket ถูกเน้นว่าเงินรั่ว" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:912px">
+    <text x="30" y="40" font-size="14" font-weight="700" style="fill:var(--rd-muted)">bet</text>
+    <text x="160" y="40" font-size="14" font-weight="700" style="fill:var(--rd-muted)">เหตุ</text>
+    <text x="420" y="40" font-size="14" font-weight="700" style="fill:var(--rd-muted)">สถานะ</text>
+    <text x="580" y="40" font-size="14" font-weight="700" style="fill:var(--rd-muted)">wallet ก่อน → หลัง</text>
+    <line x1="20" y1="52" x2="740" y2="52" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    {rows.map((r, i) => (
+      <g>
+        {r.leak && <rect x="20" y={60 + i * 48} width="720" height="40" rx="6" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />}
+        <text x="30" y={86 + i * 48} font-size="15" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">{r.id}</text>
+        <text x="160" y={86 + i * 48} font-size="14" style="fill:var(--rd-ink)">{r.why}</text>
+        <text x="420" y={86 + i * 48} font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style={r.ok ? 'fill:var(--rd-good)' : 'fill:var(--rd-bad)'}>{r.st}</text>
+        <text x="580" y={86 + i * 48} font-size="15" font-weight={r.leak ? '700' : '400'} style={r.leak ? 'fill:var(--rd-bad)' : 'fill:var(--rd-ink)'}>{r.w}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  b-odds ขอ 2.5 แต่ market ให้เจ้าบ้านชนะแค่ 1.8 จึงล้ม b-poor ล้มเพราะ wallet มีไม่พอ ส่วน b-nomarket แทงบน market ที่ไม่เคยเปิด ask ไม่ได้หมดเวลา เพราะ sharding สร้าง market ตัวนั้นขึ้นมาใหม่ แล้วมันตอบสถานะว่างที่ราคาเป็น -1 การเทียบราคาจึงไม่ผ่าน
+</p>
+<p>
+  ทีนี้ดูคอลัมน์ wallet b-odds กับ b-nomarket ล้มที่ market แต่ wallet ของสองใบนี้ (wb กับ wd) ถูกหักไป 40 ทั้งคู่ และไม่มีโค้ดไหนคืนให้ ยอดใน wallet ลดไปแล้วโดยไม่มีใครถือเงินก้อนนั้น เป็น<ReadsTerm t={TERMS.leak} text="เงินรั่ว" />แบบเงียบ ๆ
+  สาเหตุคือการเช็กสองทางวิ่งพร้อมกัน ต่างฝ่ายต่างไม่รู้ผลของอีกฝ่าย และอย่างที่เห็นในตอนที่ 12.1 ReserveFunds ของ wallet แค่หักยอด ไม่มีคำสั่งคืน เล่มไม่ได้พูดถึงการคืนเงินเลย
+</p>
+<p>
+  ลำดับก็ไม่แน่นอน ใน b-poor market ตอบก่อน (MarketConfirmed) แล้ว wallet ปฏิเสธทีหลัง bet จึงล้มตอนนั้น ส่วน b-odds กับ b-nomarket ล้มที่ market ก่อน
+  คำตอบ Accepted ของ wallet ที่มาทีหลังเจอ bet ที่ล้มแล้ว จึงตกไปที่ invalid (ส่วนที่ผมเขียนเอง) แล้วถูกทิ้ง (บรรทัด WARN ข้างบน) เงินที่หักไปจึงไม่มีบันทึกไว้ใน bet เลย
+</p>
+
+<h2>ตัดสินผล (settle)</h2>
+<p class="ak-where">Section 12.1.3 · p.257-259 · Listing 12.12</p>
+<p>
+  นัดจบแล้ว ระบบต้อง<ReadsTerm t={TERMS.settle} text="ตัดสินผล" /> (<i>settle</i>) ทุก bet ของ market นั้น เล่มเล่าจากมุมของ bet ใบหนึ่ง ได้ <code>Settle</code> ที่มีผลการแข่งมาด้วย เทียบว่าทายถูกไหม ถ้าถูกก็จ่ายเงินเข้า wallet
+</p>
+<p>
+  เล่มชวนคิดว่าทำไม Settle ต้องพกผลมา ไม่ให้ bet ไปถาม market เอง ถามเองน่าเชื่อถือกว่าเพราะได้จากต้นทาง
+</p>
+<p>
+  แต่ถ้าถามเอง ทุก bet ต้องเรียก market อีกหนึ่งครั้ง นัดชิงแชมเปียนส์ลีกที่มีคนแทงเป็นล้านใบก็คือการเรียกเพิ่มเป็นล้านครั้ง เล่มบอกว่าตัดสินไม่ได้ว่าแบบไหนดีกว่าถ้าไม่รู้บริบทมากกว่านี้
+</p>
+<p>
+  ใครเป็นคนส่ง Settle เล่มบอกว่าทำไว้ครึ่งเดียว มี <a href="/reads/akka-in-action/chapter-10-3/">projection</a> อ่าน journal ของ market อยู่แล้ว พอเจอ event ของ market ที่ปิด ตัวรับฟัง (listener) จะหารายชื่อ bet ของ market นั้นแล้วส่ง Settle ให้ทีละใบ แต่ตัวรับฟังยังไม่ได้เขียน
+  รายชื่อ bet ต่อ market มาจากอีก projection หนึ่งที่จด id ของ bet คู่กับ id ของ market ลงตารางทุกครั้งที่เปิด bet ทั้งสอง projection เล่มเล่าในบทที่ 15
+</p>
+<CodeBlock lang="scala" title="Listing 12.12 settle (p.258-259)" code={settleCode} />
+<p>
+  ask ต้องการฟังก์ชันที่รับแค่ replyTo แต่ AddFunds ต้องรู้จำนวนเงินด้วย <code>auxCreateRequest(stake: Int)(replyTo: ...)</code> จึงแยกพารามิเตอร์เป็นสองวงเล็บ ใส่ stake ไปก่อน ได้ฟังก์ชันที่รอแค่ replyTo (ท่า <a href="/reads/akka-in-action/chapter-3-4/">currying</a>)
+  ส่วน <code>isWinner</code> เล่มไม่ได้พิมพ์ ของผมเทียบผลที่ทายกับผลใน Settle เท่านั้น
+</p>
+<p>
+  เล่มเลือก ask แทน tell ตรงนี้เพื่อทิ้งร่องรอยไว้ ถ้า wallet ไม่ตอบ bet จะล้มพร้อมเหตุผลว่าทำไมเงินไม่ถูกจ่าย คนดูแลระบบค้นทีหลังด้วย projection ได้ ตอบทันก็ส่ง Close หาตัวเอง แล้ว finish ของผม persist <code>Closed</code>
+</p>
+<p>ผมส่ง Settle ให้ใบที่ชนะ ใบที่แพ้ ใบที่ล้ม และใบที่ปิดแล้ว แล้วปิดท้ายด้วยการยกเลิก b-ok ที่ปิดไปแล้ว (probe ในผลรันคือตัวรับคำตอบในเทสต์แบบ<a href="/reads/akka-in-action/chapter-4-1/">ตอนที่ 4.1</a>)</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 Pekko ได้เหมือนกัน)" code={settleOut} />
+<p>ผลนี้ต่างจากที่เล่มเล่าหลายจุด</p>
+<ul>
+  <li>เงินที่จ่าย: b-ok วาง 40 ที่อัตรา 1.8 เล่มบอกว่าคนชนะได้เงินเดิมพันคูณอัตราจ่าย (p.249) ซึ่งควรได้ 1.8 x 40 = 72 แต่โค้ดส่ง <code>AddFunds(stake)</code> wallet จึงได้คืนแค่ 40 เท่าที่วางไป คนชนะได้ทุนคืนแต่ไม่ได้กำไรเลย ข้อความใน Close ของเล่มเองก็เขียนว่า "stake reimbursed" คือคืนเงินเดิมพัน</li>
+  <li>ไม่ตอบคนสั่ง: Settle เป็น ReplyCommand มี replyTo แต่ settle คืน <code>Effect.none</code> โดยไม่เคยตอบ คนที่ส่ง Settle รอจนหมดเวลาทั้งที่จ่ายเงินสำเร็จแล้ว</li>
+  <li>ใบที่แพ้ค้างตลอดไป: isWinner เป็นเท็จก็แค่ไม่ทำอะไร ไม่มี event ไม่มีสถานะแพ้ b-lose จึงเปิดค้างอยู่ และเงิน 10 ที่หักไปก็ไม่มีบันทึกว่าแพ้ไปแล้ว</li>
+  <li><code>Settled</code> กับ <code>SettledState</code> ไม่เคยเกิด ใบที่ชนะจบที่ ClosedState ผ่าน event Closed</li>
+  <li>Cancel ใบที่ปิดไปแล้วได้ Accepted (บรรทัดสุดท้าย) แม้จะจ่ายเงินไปแล้ว และ cancel ไม่แตะเงินใน wallet เลย ส่วน Settle ใบที่ล้มหรือปิดแล้วถูกปฏิเสธตามที่เล่มบอกใน p.252</li>
+</ul>
+
+<h2>ครบ 10 วินาที</h2>
+<p class="ak-where">ลองรันจริง · เสริม Section 12.1.3 p.253-255</p>
+<p>ในการรันเดียวกัน หลังตัดสินผลและยกเลิก b-ok ไปแล้ว ตัวตั้งเวลา 10 วินาทีของทั้งห้าใบก็ครบ</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20)" code={timerOut} />
+<p>
+  b-lose เช็กผ่านครบ พอครบ 10 วินาทีจึงได้ <code>ValidationsPassed</code> แต่สถานะยังเป็น OpenState เหมือนเดิม ตามที่เล่มบอกว่า bet ที่ผ่านการเช็กจะเปิดค้างไว้รอตัดสินผล (และ b-lose ก็ค้างต่อไปเพราะ settle ไม่ปิดใบที่แพ้ ตามที่เห็นข้างบน)
+  ส่วนใบที่ล้มไปแล้วสามใบ (b-odds, b-poor, b-nomarket) กับ b-ok ที่ถูกยกเลิก ตัวตั้งเวลาก็ยังยิงข้อความมา เพราะโค้ดของเล่มไม่เคยยกเลิก "lifespan" ข้อความจึงตกไปที่ invalid สี่ครั้ง ไม่มีผลเสียกับเงิน แต่ log รก
+</p>
+
+<h2>ถ้า entity หยุดทันทีหลังเก็บ Opened</h2>
+<p class="ak-where">Section 12.1.3 · p.253 NOTE · ลองรันจริง</p>
+<p>
+  ตอนที่แล้วค้างไว้ว่า Opened ถูกเก็บแล้วไม่ได้แปลว่า thenRun ทำแล้ว เล่มบอกใน NOTE ว่าถ้า JVM ดับตรงนั้น ตอน entity ฟื้นขึ้นมาตัวตั้งเวลาจะหายไป แต่ไม่เป็นปัญหา เพราะสองช่องที่เป็น None ตีความตอนตัดสินผลว่า "ไม่ผ่าน" ได้
+</p>
+<p>
+  ผมจำลองแบบเบากว่า JVM ดับ คือหยุด bet ทันทีหลังได้ Accepted แล้วสร้างใหม่ด้วย id เดิม ถามสถานะ รอ 12 วินาที แล้วถามอีกครั้ง รันทั้งสองฝั่ง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (b-crash วาง 20 จาก wallet wg)" code={crashOut} />
+<p>
+  ทั้งสองฝั่ง ValidationsPassed ไม่มาเลยเพราะตัวตั้งเวลาหายไปกับ entity ตัวเก่า bet เปิดค้าง ตรงกับที่ NOTE บอก
+</p>
+<p>
+  ที่ผลต่างกันไม่ได้มาจากไลบรารี แต่มาจากจังหวะ ฝั่ง Akka คำตอบทั้งสองมาถึงก่อนการหยุด ฝั่ง Pekko การหยุดมาก่อนคำตอบของ wallet fundsConfirmed จึงเป็น None ตลอดไป
+</p>
+<p>
+  แต่ Accepted ที่ได้มาแปลว่า thenRun ทั้งสองทำไปแล้ว ReserveFunds(20) จึงถูกส่งไปที่ wallet wg ที่มี 100 ซึ่งตามกฎในตอนที่ 12.1 เงินพอก็จะถูกหัก รอบนี้ผมไม่ได้พิมพ์ยอดของ wg ออกมา จึงบอกได้แค่ว่าเงิน 20 น่าจะถูกหักไปโดยที่ bet บันทึกว่ายังไม่ได้เงิน
+</p>
+<p>
+  อีกข้อคือ settle ใน Listing 12.12 ไม่ได้เช็กสองช่องนี้เลย ถ้าจะนับ None ว่าไม่ผ่านตามที่ NOTE ว่า ก็ต้องอยู่ใน isWinner ที่เล่มไม่ได้พิมพ์ ของผมไม่ได้เช็ก
+</p>
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>เล่มไม่ได้พิมพ์ <code>oddsDoMatch</code> และ <code>isWinner</code> ของผมเป็นแบบง่ายที่สุด (ราคาของ market ต้องไม่ต่ำกว่าที่ขอ และผลที่ทายต้องตรงกับผลใน Settle)</li>
+    <li>callback ของ ask ใน Listing 12.11 รับแค่ <code>Success(CurrentState)</code> กับ Failure ถ้า market ตอบ Accepted หรือ RequestUnaccepted จะโยน MatchError ผมเติม case ที่ส่ง MarketOddsAvailable(false, None)</li>
+    <li>log WARN ในผลรันมาจาก invalid ของผม ใน Pekko เหมือนกันทุกบรรทัด</li>
+    <li>ย่อหน้าหลัง Listing 12.12 เขียนว่า "ถ้า market ตอบทัน" (p.258) แต่โค้ด ask ไปที่ wallet ผมเล่าตามโค้ด</li>
+    <li>ความเห็น "I rather retry" ใน Listing 12.12 ไม่มีโค้ด retry จริง</li>
+    <li>ข้อความ private ของ bet ไม่ได้ต่อท้ายด้วย CborSerializable ถ้าวันหนึ่งข้อความพวกนี้ต้องข้ามโหนดจะแปลงเป็นไบต์ไม่ได้ ในบทนี้ไม่เป็นปัญหาเพราะมันไม่เคยออกจาก entity</li>
+    <li>ไม่ได้รัน: JVM ดับจริง (ผมหยุดแค่ entity ใน JVM เดียวกัน), คลัสเตอร์หลายโหนด, ask ไป market ที่ตอบเกิน 3 วินาที, wallet ที่ไม่ตอบตอน settle</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'bet แทงบน market ที่ไม่เคยเปิด ทำไมจึงล้มด้วยข้อความว่าราคา -1.0 ไม่ใช่ล้มเพราะ ask หมดเวลา',
+      choices: ['เพราะ sharding สร้าง market ใหม่ที่ตอบราคา -1', 'เพราะ bet ข้ามการเช็ก market ที่หาไม่เจอไป', 'เพราะ timeout ของ ask ยาวกว่าตัวตั้งเวลา 10 วินาที'],
+      answer: 0,
+      why: 'entityRefFor ไปหา id ไหน sharding ก็สร้าง entity ให้ market ใหม่อยู่ใน UninitializedState ที่ราคา -1 การเทียบราคาจึงไม่ผ่าน',
+    },
+    {
+      q: 'ทำไม wallet ของ b-odds ถูกหัก 40 ทั้งที่ bet ล้ม',
+      choices: ['เพราะ market หักเงินแทน wallet ตอนปฏิเสธราคา', 'เพราะ event Failed สั่งให้ wallet หักเงินเป็นค่าปรับ', 'เพราะสองการเช็กวิ่งพร้อมกัน และไม่มีโค้ดคืนเงิน'],
+      answer: 2,
+      why: 'open ส่ง ask ไป market และ tell ไป wallet พร้อมกัน wallet หักยอดตอนได้ ReserveFunds และโค้ดไม่มีคำสั่งคืน เมื่อ bet ล้มที่ market เงินจึงหายไป',
+    },
+    {
+      q: 'b-ok วาง 40 ที่อัตรา 1.8 แล้วทายถูก ตามโค้ดของเล่ม wallet ได้เงินเพิ่มเท่าไหร่',
+      choices: ['72', '112', '40'],
+      answer: 2,
+      why: 'settle ส่ง AddFunds(stake) คือคืนเงินเดิมพัน ผลรันจริง wallet ขึ้นจาก 60 เป็น 100 ส่วนข้อความในเล่ม p.249 บอกว่าควรได้เงินเดิมพันคูณอัตราจ่าย คือ 1.8 x 40 = 72',
+    },
+    {
+      q: 'ส่ง Settle ให้ bet ที่ทายผิด เกิดอะไรขึ้น',
+      choices: ['bet เปลี่ยนเป็น FailedState', 'ไม่มีคำตอบ และ bet ยังเปิดอยู่', 'ได้ RequestUnaccepted'],
+      answer: 1,
+      why: 'isWinner เป็นเท็จ settle จึงคืน Effect.none อย่างเดียว ไม่มี event ไม่มีคำตอบ ผลรันจริง b-lose ยังเป็น OpenState',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+</style>

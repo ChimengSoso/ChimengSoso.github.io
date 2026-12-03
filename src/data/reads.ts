@@ -1126,6 +1126,31 @@ written(akkaInAction, 'chapter-11-1/', { draft: true, dateISO: '2026-12-03', rea
 written(akkaInAction, 'chapter-11-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 written(akkaInAction, 'chapter-11-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
 
+// บทที่ 12 (p.238-263) แตกสี่ตอน: เปิดบท-12.1.2 wallet และ market, 12.1.3 ครึ่งแรก protocol สถานะ การเปิด bet, 12.1.3 ครึ่งหลัง เช็กราคา เช็กเงิน ตัดสินผล, 12.2-Summary port ของ market
+// รันจริงบน Akka 2.6.20 + sbt-akka-grpc 2.1.6 และ Pekko 1.7.1 + pekko-grpc 1.1.1 ด้วย journal ในหน่วยความจำของ persistence test kit และ grpcurl ดู ch12-run.md
+splitChapter(akkaInAction, 12, [
+  [
+    'แอปรับพนัน: wallet และ market',
+    'สามแอคเตอร์ของแอปรับพนันผลบอล wallet ที่กันเงินได้เมื่อเงินพอและไม่มี race condition market ที่ตอบตามสถานะแบบ finite state machine และสิ่งที่โค้ดยอมให้ทำแต่เล่มไม่ได้พูดถึง',
+  ],
+  [
+    'bet: คำสั่ง สถานะ และการเปิด',
+    'ทำไมทุก bet ได้ Accepted ทันที คำสั่ง public กับข้อความ private สองช่อง Option ที่จำว่าใครตอบแล้ว การเปิดที่ตั้งเวลา เก็บ event แล้วค่อยถาม และ event ที่พกสถานะไปทั้งก้อน',
+  ],
+  [
+    'bet: เช็กราคา เช็กเงิน และตัดสินผล',
+    'ask ไป market ภายใน 3 วินาที tell ไป wallet ผ่าน adapter ห้า bet ที่ล้มต่างกันและเงินที่รั่ว ตัวตั้งเวลาที่ไม่มีใครยกเลิก การตัดสินผลที่จ่ายแค่เงินเดิมพัน และ entity ที่หยุดหลังเก็บ Opened',
+  ],
+  [
+    'port ของ market ผ่าน gRPC',
+    'ไฟล์ .proto ของ market กับ stream ของ Update service ที่แปลงชนิดไปมา ask ข้างนอกกับข้างในแอคเตอร์ เซิร์ฟเวอร์และ main ของแอป และเรียกจริงด้วย client กับ grpcurl',
+  ],
+]);
+written(akkaInAction, 'chapter-12-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-12-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-12-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-12-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+
 const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
 written(quietEngine, 'chapter-1/', {
   dateISO: '2026-11-28',

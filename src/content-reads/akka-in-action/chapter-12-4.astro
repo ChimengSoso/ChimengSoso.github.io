@@ -1,0 +1,405 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 12.4 ของ Akka in Action (2nd ed.) · บทที่ 12 หัวข้อ 12.2 ถึง Summary หน้า 259-263 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 + sbt-akka-grpc 2.1.6 (akka-http 10.2.x, Scala 2.13.16)
+//   และ Pekko 1.7.1 + pekko-grpc-sbt-plugin 1.1.1 (pekko-http 1.1.0, Scala 2.13.18), Java 22, Windows 11
+//   gRPC พอร์ต 32902 คลัสเตอร์โหนดเดียวพอร์ต 32004 journal ในหน่วยความจำ grpcurl เรียกจากในเทสต์
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch12-run.md (หัวข้อ 12.2) Main ของ Listing 12.16 ไม่ได้รัน
+
+const protoCode = `syntax = "proto3";                          // สี่บรรทัดนี้เล่มไม่ได้พิมพ์
+option java_multiple_files = true;
+option java_package = "example.market.grpc";
+package example.market.grpc;
+
+message FixtureData {
+  string id = 1;
+  string homeTeam = 2;
+  string awayTeam = 3;
+}
+
+message OddsData {
+  double winHome = 1;
+  double winAway = 2;
+  double tie = 3;
+}
+
+message MarketData {
+  string marketId = 1;
+  FixtureData fixture = 2;
+  OddsData odds = 3;
+  enum Result {
+    HOME_WINS = 0;
+    HOME_LOSES = 1;
+    TIE = 2;
+  }
+  Result result = 4;
+  uint64 opensAt = 5;
+}
+
+message MarketId { string marketId = 1; }
+message Response { string message = 1; }
+message CancelMarket {
+  string marketId = 1;
+  string reason = 2;
+}
+
+service MarketService {
+  rpc Open(MarketData) returns (Response) {}
+  rpc Update(stream MarketData) returns (stream Response) {}
+  rpc CloseMarket(MarketId) returns (Response) {}
+  rpc Cancel(CancelMarket) returns (Response) {}
+  rpc GetState(MarketId) returns (MarketData) {}
+}`;
+
+const implCode = `class MarketServiceImplSharding(implicit sharding: ClusterSharding) extends MarketService {
+
+  implicit val timeout: Timeout = 3.seconds
+  implicit val executionContext: ExecutionContext = ExecutionContext.global
+
+  val shardingRegion =
+    sharding.init(Entity(Market.typeKey)(entityContext => Market(entityContext.entityId)))
+
+  override def getState(in: MarketId): Future[MarketData] = {
+    val market = sharding.entityRefFor(Market.typeKey, in.marketId)
+    market.ask(Market.GetState).mapTo[Market.CurrentState].map { state =>
+      val (marketId, Market.Fixture(id, homeTeam, awayTeam), Market.Odds(winHome, winAway, draw)) =
+        (state.status.marketId, state.status.fixture, state.status.odds)
+      MarketData(marketId, Some(FixtureData(id, homeTeam, awayTeam)), Some(OddsData(winHome, winAway, draw)))
+    }
+  }
+  // อีกสี่ rpc เล่มให้ไปดูใน repository
+}`;
+
+const updateCode = `// ของผม: Update เป็น stream ทั้งขาเข้าและขาออก
+override def update(in: Source[MarketData, NotUsed]): Source[Response, NotUsed] =
+  in.mapAsync(1) { data =>
+    val market = sharding.entityRefFor(Market.typeKey, data.marketId)
+    val odds = data.odds.map(o => Market.Odds(o.winHome, o.winAway, o.tie))
+    market.ask(Market.Update(odds, None, None, _)).map(reply)   // reply แปลงคำตอบของ market เป็น Response ของ .proto
+  }`;
+
+const serverCode = `object MarketServiceServer {
+  def init(implicit system: ActorSystem[_], sharding: ClusterSharding,
+      ec: ExecutionContext): Future[Http.ServerBinding] = {
+    val marketService: HttpRequest => Future[HttpResponse] =
+      MarketServiceHandler.withServerReflection(new MarketServiceImplSharding())
+    val port = system.settings.config.getInt("services.market.port")
+    val host = system.settings.config.getString("services.host")
+    Http().newServerAt(host, port).bind(marketService)
+  }
+}`;
+
+const mainCode = `object Main {
+  def main(args: Array[String]): Unit = {
+    implicit val system = ActorSystem[Nothing](Behaviors.empty, "betting-house")
+    try {
+      implicit val sharding = ClusterSharding(system)
+      implicit val ec: ExecutionContext = system.executionContext
+
+      AkkaManagement(system).start()
+      ClusterBootstrap(system).start()
+      // ... ส่วนของ projection (เล่มข้ามไว้ก่อน)
+
+      BetServiceServer.init(system, sharding, ec)
+      MarketServiceServer.init(system, sharding, ec)
+      WalletServiceServer.init(system, sharding, ec)
+    } catch {
+      case NonFatal(ex) =>
+        log.error(s"Terminating Betting App. Reason [\${ex.getMessage}]")
+        system.terminate
+    }
+  }
+}
+
+// ค่าตั้งพอร์ต
+services {
+  bet.port = 9000
+  wallet.port = 9001
+  market.port = 9002
+}`;
+
+const portOut = `bound /127.0.0.1:32902
+getState (market 1243 ที่ยังไม่เคยเปิด) -> MarketData(1243, FixtureData(,,), OddsData(-1.0,-1.0,-1.0), HOME_WINS, 0)
+open        -> Response(ACCEPTED)
+open again  -> Response(REJECTED: [Open(Fixture(f1,Liverpool,Real Madrid),Odds(1.8,4.2,3.1),1970-01-01T00:00Z,
+                Actor[akka://MarketPortSpec/temp/market-1243$a#0])] is not allowed upon state [OpenState(...)])
+getState    -> MarketData(1243, FixtureData(f1,Liverpool,Real Madrid), OddsData(1.8,4.2,3.1), HOME_WINS, 0)
+update stream (1.7, 1.6, 1.9) -> ACCEPTED, ACCEPTED, ACCEPTED   แล้ว getState ได้ winHome 1.9
+closeMarket -> ACCEPTED
+update หลังปิด -> REJECTED: [Update(...)] is not allowed upon state [ClosedState(...)]
+cancel      -> ACCEPTED`;
+
+const grpcurlOut = `$ grpcurl -plaintext 127.0.0.1:32902 list
+example.market.grpc.MarketService
+grpc.reflection.v1alpha.ServerReflection
+
+$ grpcurl -plaintext 127.0.0.1:32902 list example.market.grpc.MarketService
+example.market.grpc.MarketService.Cancel
+example.market.grpc.MarketService.CloseMarket
+example.market.grpc.MarketService.GetState
+example.market.grpc.MarketService.Open
+example.market.grpc.MarketService.Update
+
+$ grpcurl -d @ -plaintext 127.0.0.1:32902 example.market.grpc.MarketService/GetState
+{"marketId": "1243"}                     <- ส่งทาง stdin
+{"marketId":"1243","fixture":{"id":"f1","homeTeam":"Liverpool","awayTeam":"Real Madrid"},"odds":{"winHome":1.9,"winAway":4.2,"tie":3.1}}`;
+
+const http2Err = `INTERNAL: http2 exception ... First received frame was not SETTINGS`;
+
+const http2Conf = `akka.http.server.preview.enable-http2 = on
+# ฝั่ง Pekko: pekko.http.server.preview.enable-http2 = on`;
+
+const pekkoDiff = `-addSbtPlugin("com.lightbend.akka.grpc" % "sbt-akka-grpc" % "2.1.6")
++addSbtPlugin("org.apache.pekko" % "pekko-grpc-sbt-plugin" % "1.1.1")
+-enablePlugins(AkkaGrpcPlugin)
++enablePlugins(PekkoGrpcPlugin)
+-akkaGrpcGeneratedLanguages := Seq(AkkaGrpc.Scala)
++pekkoGrpcGeneratedLanguages := Seq(PekkoGrpc.Scala)
+-import akka.http.scaladsl.Http
++import org.apache.pekko.http.scaladsl.Http
+-akka.http.server.preview.enable-http2 = on
++pekko.http.server.preview.enable-http2 = on
+ Actor[akka://...]  ->  Actor[pekko://...]   (ในข้อความ REJECTED)`;
+
+const TERMS = {
+  enumT: {
+    term: 'enum',
+    say: 'อีนัม',
+    meaning: 'ชนิดที่มีค่าได้แค่จากรายการที่ตั้งไว้ล่วงหน้า ใน .proto แต่ละค่ามีเลขกำกับ และค่าเลข 0 คือค่าเริ่มต้น',
+    root: 'ย่อจาก <i>enumeration</i> แปลว่าการนับไล่ทีละตัว',
+  },
+  uint64: {
+    term: 'uint64',
+    say: 'ยูอินต์ หกสิบสี่',
+    meaning: 'จำนวนเต็มขนาด 64 บิตที่ไม่ติดลบ ในที่นี้ใช้เก็บเวลาเป็นจำนวนมิลลิวินาที',
+    root: '<i>u</i> มาจาก <i>unsigned</i> คือไม่มีเครื่องหมายลบ',
+  },
+} satisfies Record<string, ReadTerm>;
+
+// ภาพ rpc ของ port กับคำสั่งของ market
+const pairs = [
+  { y: 60, rpc: 'Open', cmd: 'Open' },
+  { y: 112, rpc: 'Update (stream)', cmd: 'Update' },
+  { y: 164, rpc: 'CloseMarket', cmd: 'Close' },
+  { y: 216, rpc: 'Cancel', cmd: 'Cancel' },
+  { y: 268, rpc: 'GetState', cmd: 'GetState' },
+];
+---
+<p>
+  สามตอนที่แล้ว ทุกคำสั่งที่ส่งให้ market, wallet และ bet มาจากเทสต์ที่อยู่ใน ActorSystem เดียวกัน แต่แอปรับพนันจริงต้องให้หน้าเว็บ แอปมือถือ หรือระบบของคนดูแลราคาเรียกเข้ามาได้
+  เล่มจึงปิดบทด้วย port ของ market ซึ่งใช้ของที่เรียนใน<a href="/reads/akka-in-action/chapter-11-3/">ตอนที่ 11.3</a> แทบทั้งหมด ส่วนที่ใหม่คือการแปลงชนิดไปมาระหว่าง .proto กับแอคเตอร์ และ stream ที่ใช้ปรับราคา
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่มที่ผมแก้ให้คอมไพล์ผ่าน rpc อีกสี่ตัวนอกจาก GetState และค่าตั้ง HTTP/2 เป็นของผม ผลรันทั้งหมดรันจริง ภาพวาดใหม่ ที่เหลือเล่าตามเล่ม</p>
+
+<h2>ทำไม market กับ bet ใช้ gRPC ส่วน wallet ใช้ HTTP</h2>
+<p class="ak-where">Section 12.2 · p.259</p>
+<p>
+  เล่มให้เหตุผลว่า market กับ bet ถูกปรับบ่อย เช่นราคาที่ขยับทั้งคืน gRPC เปิด stream ได้ ข้อความใน stream เดียวมาถึงตามลำดับที่ส่ง ซึ่ง call เดี่ยว ๆ แบบ <a href="/reads/akka-in-action/chapter-11-3/">unary</a> (ส่งหนึ่งข้อความ ได้หนึ่งคำตอบ) หรือ HTTP ธรรมดาไม่ได้ให้ และ gRPC มี reflection ให้ถามได้ว่ามี call อะไรบ้าง
+</p>
+<p>
+  สมมุติคนดูแลราคาส่งราคาใหม่ 1.7 แล้วตามด้วย 1.9 เป็นสอง call แยกกัน call หลังอาจถึงก่อน ราคาสุดท้ายจึงค้างที่ 1.7 ทั้งที่ตั้งใจให้เป็น 1.9 ใน stream เดียวเรื่องนี้ไม่เกิด
+  ฝั่ง bet เล่มไม่ได้บอกว่าปรับอะไร คำสั่งของ bet ที่เห็นในตอนที่ 12.2 ไม่มีตัวไหนเป็นการปรับ
+</p>
+<p>
+  ส่วน wallet ใช้ Akka HTTP เพราะเขียนง่าย เล่มบอกว่าเรารู้วิธีทำ port แล้ว หัวข้อนี้จึงเน้นตรรกะธุรกิจ และแสดงแค่ port ของ market ที่เหลืออยู่ใน repository
+</p>
+
+<h2>.proto ของ market</h2>
+<p class="ak-where">Section 12.2.1 · p.259-260 · Listing 12.13</p>
+<p>
+  service มีหนึ่ง rpc ต่อหนึ่งคำสั่งของ market ที่มีคนรอคำตอบ คือ Open, Update, CloseMarket, Cancel และ GetState
+</p>
+<CodeBlock lang="proto" title="Listing 12.13 market.proto (p.259-260 เติมสี่บรรทัดบน)" code={protoCode} />
+<p>
+  <code>MarketData</code> รวมทุกอย่างของ market ไว้ก้อนเดียว ใช้ทั้งตอนเปิดและตอนตอบสถานะ ผลการแข่งเป็น <ReadsTerm t={TERMS.enumT} text="enum" /> ส่วนเวลาเปิดเป็น <ReadsTerm t={TERMS.uint64} text="uint64" /> ซึ่งผมแปลงเป็นมิลลิวินาทีนับจากเที่ยงคืนวันที่ 1 มกราคม 1970 (UTC) จุดเริ่มนับที่ระบบคอมพิวเตอร์นิยมใช้
+  enum นี้ให้ 0 คือเจ้าบ้านชนะ 1 คือเจ้าบ้านแพ้ (ก็คือทีมเยือนชนะ) 2 คือเสมอ เป็นรหัสชุดที่สาม ตัวเลขตรงกับของ Bet.Open แต่ไม่ตรงกับของ Market.Update ทั้งที่ port นี้ส่งต่อให้ market (ดูกล่องรหัสผลใน<a href="/reads/akka-in-action/chapter-12-2/">ตอนที่ 12.2</a>)
+  และเพราะ 0 คือค่าเริ่มต้น MarketData ที่ไม่ได้ใส่ผลจะอ่านได้ว่าเจ้าบ้านชนะ แยกไม่ออกจากยังไม่มีผล
+</p>
+<p>
+  บรรทัดที่น่าสนใจคือ <code>rpc Update(stream MarketData) returns (stream Response)</code> คำว่า stream ทั้งสองข้างทำให้เป็นแบบ bidirectional ส่งราคาใหม่ได้เรื่อย ๆ ใน call เดียว และได้คำตอบกลับมาเป็นสายเหมือนกัน
+  ชื่อ <code>CloseMarket</code> มีคำว่า Market ต่อท้าย เล่มบอกว่ากันชื่อชนกับ <code>close()</code> ที่ Akka gRPC สร้างไว้ใน client (MarketServiceClient) สำหรับปิดช่องทางกับเซิร์ฟเวอร์ ในการรันของผม client ที่สร้างมีเมธอด close() จริง และผมใช้มันปิดช่องทางตอนจบเทสต์
+</p>
+<p>
+  ผมต้องเติมสี่บรรทัดบนเอง เล่มพิมพ์แค่ message กับ service แต่โค้ดใน Listings 12.14-12.15 ใช้ package <code>example.market.grpc</code> ไฟล์จึงต้องกำหนด package นี้ (สองบรรทัด option เป็นค่าตั้งของโค้ดที่ plugin สร้าง คือชื่อ package และการแยกไฟล์) บรรทัด <code>package</code> นี่เองที่ทำให้ชื่อ service เต็ม ๆ กลายเป็น <code>example.market.grpc.MarketService</code> ซึ่งจะมีผลตอนเรียกด้วย grpcurl
+</p>
+
+<ZoomableDiagram caption="port แปลง rpc แต่ละตัวเป็นคำสั่งของ market แล้วส่งผ่าน sharding (ลองรันจริงครบห้าตัว)">
+  <svg viewBox="0 0 760 358" role="img" aria-label="ซ้ายคือ rpc ห้าตัวของ MarketService ได้แก่ Open, Update แบบ stream, CloseMarket, Cancel และ GetState ขวาคือคำสั่งของ market ห้าตัว Open, Update, Close, Cancel, GetState ลูกศรจับคู่ทีละแถว ตรงกลางเป็นแถบชื่อ MarketServiceImplSharding ที่เขียนว่า entityRefFor แล้ว ask" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:912px">
+    <defs>
+      <marker id="r124-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="120" y="36" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-muted)">rpc ใน .proto</text>
+    <text x="640" y="36" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-muted)">คำสั่งของ Market</text>
+    <rect x="290" y="50" width="180" height="262" rx="12" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" stroke-dasharray="6 4" />
+    <text x="380" y="164" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">MarketService</text>
+    <text x="380" y="184" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">ImplSharding</text>
+    <text x="380" y="212" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">entityRefFor แล้ว ask</text>
+    {pairs.map((p) => (
+      <g>
+        <rect x="20" y={p.y} width="200" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+        <text x="120" y={p.y + 26} text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">{p.rpc}</text>
+        <line x1="220" y1={p.y + 20} x2="286" y2={p.y + 20} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#r124-arrow)" />
+        <line x1="470" y1={p.y + 20} x2="536" y2={p.y + 20} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#r124-arrow)" />
+        <rect x="540" y={p.y} width="200" height="40" rx="8" style="fill:var(--rd-accent)" />
+        <text x="640" y={p.y + 26} text-anchor="middle" font-size="14" font-weight="700" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-surface)">{p.cmd}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<h2>service ที่แปลงไปแปลงกลับ</h2>
+<p class="ak-where">Section 12.2.1 · p.260-261 · Listing 12.14</p>
+<CodeBlock lang="scala" title="Listing 12.14 MarketServiceImplSharding (p.260-261 แก้วงเล็บของ val)" code={implCode} />
+<p>
+  service รับ <code>ClusterSharding</code> มาแบบ <a href="/reads/akka-in-action/chapter-3-3/">implicit</a> (ค่าที่ Scala ส่งให้เองเมื่อเจอค่าชนิดตรงกันในขอบเขต) แล้ว <code>sharding.init</code> ลงทะเบียน Market เป็น entity ส่วน getState หา market ด้วย <code>entityRefFor</code> ถามด้วย ask แล้วแปลงคำตอบ
+  <code>mapTo[Market.CurrentState]</code> บอกชนิดของคำตอบ ส่วน val ที่มีวงเล็บยาว ๆ คือการแกะค่าออกจาก Status ทีเดียวหลายตัว (id, ทีมสองทีม, อัตราจ่ายสามตัว) แล้วใส่เข้า <code>MarketData</code> ของ .proto
+</p>
+<p>
+  เล่มบอกว่าถ้า entity ตาม id นั้นยังไม่มี sharding จะสร้างให้ บรรทัดแรกของผลรันข้างล่างยืนยันเรื่องนี้ getState ของ market 1243 ที่ยังไม่เคยเปิดไม่ error แต่ได้ market ว่างที่ราคาเป็น -1
+  อีกจุดคือ getState ของเล่มไม่ได้ใส่ result ลงใน MarketData ผลที่ส่งออกไปจึงเป็นค่าเริ่มต้นของ enum (HOME_WINS) เสมอ ไม่ว่า market จะบันทึกผลอะไรไว้ (ข้อนี้อ่านจากโค้ด ผมไม่ได้ส่งผลผ่าน gRPC ในการรัน)
+</p>
+
+<h3>ask ข้างนอกแอคเตอร์ กับ ask ในแอคเตอร์</h3>
+<p>
+  ใน bet ของตอนที่แล้วเราถามด้วย <code>context.ask</code> แต่ที่นี่ใช้ <code>market.ask</code> ของ EntityRef ตรง ๆ
+  สมมุติแอคเตอร์ตัวหนึ่งนับจำนวนคำตอบ แล้วใช้ ask ธรรมดา callback ของ Future อาจรันบนเธรดอื่นแล้วบวกค่านับ ในจังหวะเดียวกับที่แอคเตอร์เองก็กำลังบวกค่าเดียวกัน ผลคือนับผิด ความปลอดภัยที่ Akka ให้ (ทำทีละข้อความ) หายไป
+</p>
+<p>
+  เล่มอธิบายว่า context.ask กันเรื่องนี้ โดยให้ context เป็นคนสร้าง replyTo และพาคำตอบกลับเข้ามาเป็นข้อความของแอคเตอร์ callback จึงทำงานในจังหวะของแอคเตอร์
+  ส่วน MarketServiceImplSharding ไม่ใช่แอคเตอร์ ไม่มีสถานะให้ใครแย่ง callback ที่รันตอนได้คำตอบจึงไม่ทำอะไรพัง
+</p>
+
+<h2>เซิร์ฟเวอร์และ main ของแอป</h2>
+<p class="ak-where">Section 12.2.1 · p.261-263 · Listings 12.15, 12.16</p>
+<CodeBlock lang="scala" title="Listing 12.15 MarketServiceServer (p.261-262)" code={serverCode} />
+<p>
+  เซิร์ฟเวอร์หน้าตาเหมือนตอนที่ 11.3 ห่อ service ด้วย handler พร้อม reflection แล้ว bind ที่ host กับพอร์ตจากค่าตั้ง ข้อต่างคือทุกพารามิเตอร์ของ init เป็น implicit sharding ที่ได้มาจึงส่งต่อเข้า constructor ของ service เองโดยไม่ต้องเขียน
+  เล่มยอมรับใน NOTE ว่า implicit ช่วยลดการส่งค่าเดิมซ้ำ ๆ แต่ก็ทำให้โค้ดบอกตรง ๆ น้อยลง บางคนจึงมองว่าซับซ้อนกว่า
+</p>
+<CodeBlock lang="scala" title="Listing 12.16 Main และพอร์ตของสาม service (p.262 ย่อ)" code={mainCode} />
+<p>
+  main สร้าง ActorSystem ชื่อ betting-house เปิด Akka Management (เปิดพอร์ต HTTP ไว้ดูแลโหนด) กับ Cluster Bootstrap (ใช้ Management หาโหนดอื่นแล้วตั้งคลัสเตอร์เอง) แล้วเปิดเซิร์ฟเวอร์ทั้งสามที่พอร์ต 9000 ถึง 9002
+  ตัวนี้ผมไม่ได้รัน เพราะต้องใช้ค่าตั้งของ management และ bootstrap ที่อยู่ใน repository แต่เล่มไม่ได้พิมพ์ เล่มให้ไปทำตาม README ของโปรเจกต์ betting-house ส่วนรายละเอียดของการตั้งคลัสเตอร์แบบนี้อยู่ในบทที่ 13 ซึ่งพาแอปไปรันบน Kubernetes (ระบบที่จัดการรันคอนเทนเนอร์บนหลายเครื่อง)
+</p>
+
+<h2>ลองเรียก port ของ market</h2>
+<p class="ak-where">run · p.263</p>
+<p>
+  ผมรันเซิร์ฟเวอร์ของ Listing 12.15 บนคลัสเตอร์โหนดเดียว (เขียน rpc อีกสี่ตัวเพิ่ม) ครั้งแรก client ที่ plugin สร้างให้เรียกไม่ติด
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 ค่าตั้งตามเล่ม)" code={http2Err} />
+<p>
+  เป็นอาการเดียวกับตอนที่ 11.3 เซิร์ฟเวอร์ยังคุยแบบ HTTP/1.1 ส่วน client ส่งแบบ HTTP/2 เล่มไม่ได้พิมพ์ค่าตั้งนี้ในบท ทั้ง Akka และ Pekko ต้องเปิดสวิตช์ HTTP/2 ด้วยคีย์ด้านล่าง (ต่างกันแค่คำนำหน้า) เปิดแล้วเรียกได้
+</p>
+<CodeBlock lang="hcl" title="ค่าตั้ง (ของผม)" code={http2Conf} />
+<CodeBlock lang="scala" title="update ที่เป็น stream (ของผม)" code={updateCode} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 Pekko ได้เหมือนกัน จัดรูปให้อ่านง่าย)" code={portOut} />
+<p>
+  stream ของ Update ส่งราคาสามครั้งใน call เดียว ได้ ACCEPTED กลับมาสามครั้งตามลำดับ และราคาสุดท้ายคือ 1.9 ที่ส่งไปทีหลังสุด ผมใช้ <code>mapAsync(1)</code> คือรับข้อมูลทีละชิ้น เรียกงานที่คืน Future (ที่นี่คือ ask) แล้วรอผลก่อนรับชิ้นถัดไป เลข 1 คือทำพร้อมกันได้ทีละงาน ลำดับจึงไม่สลับ
+</p>
+<p>
+  คำสั่งที่ market ไม่รับ ไม่ได้กลายเป็น error ของ gRPC แต่กลับมาเป็นข้อความธรรมดาที่ขึ้นต้นด้วย REJECTED คนเรียกต้องอ่านข้อความเอง
+</p>
+<p>
+  ดูบรรทัด open again ข้อความปฏิเสธมี path ของแอคเตอร์ข้างใน (<code>akka://MarketPortSpec/temp/...</code>) หลุดออกไปถึงคนเรียกด้วย มาจาก invalid ของ market ที่ใส่ command ทั้งก้อนลงในข้อความ ตามที่เกริ่นไว้ในตอนที่ 12.1 ผมคงโค้ดของเล่มไว้ให้เห็นผล ถ้าจะแก้ ให้ invalid ใส่แค่ชื่อคำสั่งกับชื่อสถานะ
+  ส่วนเวลาเปิดเป็น 1970-01-01 เพราะผมส่ง opensAt เป็น 0 และ market ก็ทิ้งค่านี้อยู่แล้ว
+</p>
+<p>
+  เล่มปิดหัวข้อด้วยการเรียกจาก grpcurl ผมลองผ่าน reflection ได้แบบนี้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (grpcurl เรียกเซิร์ฟเวอร์ Akka)" code={grpcurlOut} />
+<p>
+  เล่มเรียกด้วยชื่อสั้น <code>MarketService/GetState</code> แต่เพราะไฟล์ต้องมีบรรทัด <code>package</code> ตามที่เล่าข้างบน ชื่อที่ reflection ประกาศจึงเป็นชื่อเต็ม ผมใช้ชื่อเต็มในการรัน และไม่ได้ลองชื่อสั้น
+  เล่มพิมพ์ <code>grpcurl localhost:9002 -list</code> ไว้ด้วย ผมไม่ได้ลองรูปแบบนี้ ที่รันคือ <code>grpcurl -plaintext 127.0.0.1:32902 list</code> ใส่ -plaintext เพราะเซิร์ฟเวอร์ไม่ได้เปิด TLS
+</p>
+
+<h3>ฝั่ง Pekko</h3>
+<p>
+  pekko-grpc ใช้ไฟล์ .proto เดิม โค้ดเปลี่ยนแค่ plugin กับ package และผลรันเหมือนฝั่ง Akka ทุกบรรทัด ถ้าเปลี่ยน akka เป็น pekko ในข้อความ สวิตช์ HTTP/2 ก็ต้องเปิดเหมือนกัน ใช้คีย์ที่ขึ้นต้นด้วย <code>pekko.</code>
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+
+<p>
+  บทที่ 13 จะลงลึกเรื่องคลัสเตอร์ เพื่อเอาแอปแบบนี้ไปรันบน Kubernetes
+</p>
+
+<details class="expander">
+  <summary>บทสรุปของเล่ม (p.263)</summary>
+  <p>
+    เล่มเรียกบทนี้ว่าส่วนแรกของไมโครเซอร์วิสบน Akka สรุปท้ายบททวนสามเรื่อง bet, market และ wallet เป็น entity ที่ทั้ง persistent และ sharded กฎธุรกิจเขียนเป็น finite state machine ด้วย command handler กับ event handler และ port ให้ข้างนอกเรียกเข้ามา
+    เล่มชี้อีกข้อว่าแอคเตอร์ที่ซับซ้อนมักต้องมีคำสั่งที่ใช้แค่ภายใน เพื่อทำงานอย่างการเช็กของ bet ที่ถาม market และสั่ง wallet
+  </p>
+</details>
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>Listing 12.13 ไม่มีบรรทัด <code>syntax</code>, <code>package</code> และ <code>option</code> ผมเติม <code>syntax = "proto3"</code>, <code>package example.market.grpc</code> และ option ของ Java</li>
+    <li>Listing 12.14 วงเล็บของ val ที่แกะค่าพิมพ์ผิดที่ ผมเขียนเป็น val เดียวที่ถูกต้อง</li>
+    <li>เล่มพิมพ์แค่ getState ผมเขียน open, update, closeMarket และ cancel เอง โดยแปลง opensAt จากมิลลิวินาทีเป็น OffsetDateTime</li>
+    <li>เล่มไม่ได้พิมพ์ค่าตั้ง HTTP/2 ที่เซิร์ฟเวอร์ต้องใช้ (เล่าข้างบน) ทั้งสองฝั่งต้องมี ตอนแรกผมเดาคีย์ฝั่ง Pekko เป็น <code>pekko.http.server.enable-http2</code> ซึ่งไม่มีใน 1.1.0 และยังเรียกไม่ติดเหมือนเดิม</li>
+    <li>ไม่ได้รัน: Main ของ Listing 12.16, port ของ bet และ wallet (เล่มไม่ได้พิมพ์), journal บน Postgres, คลัสเตอร์หลายโหนด, grpcurl ด้วยชื่อ service แบบสั้น</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'ทำไมเล่มเลือก gRPC ให้ market และ bet',
+      choices: ['เพราะ stream ส่งการปรับบ่อย ๆ ได้ตามลำดับ และมี reflection', 'เพราะ Akka HTTP ส่งข้อความเข้า entity ของ sharding ไม่ได้', 'เพราะ gRPC ไม่ต้องเขียนไฟล์ .proto หรือ formatter เลย'],
+      answer: 0,
+      why: 'p.259 ให้สองเหตุผล ลำดับที่รับประกันใน stream เมื่อปรับ market กับ bet บ่อย ๆ และ reflection ที่ถามรายการ call ได้ ส่วน wallet ใช้ HTTP เพราะเขียนง่าย',
+    },
+    {
+      q: 'เรียก getState ด้วย marketId ที่ไม่เคยมี ได้อะไร',
+      choices: ['MarketData ว่าง ราคาเป็น -1', 'error NOT_FOUND ว่าไม่มี market id นี้', 'call ค้างจนหมดเวลาเพราะไม่มี entity ตอบ'],
+      answer: 0,
+      why: 'entityRefFor ไปหา id ที่ไม่มี sharding ก็สร้าง market ใหม่ให้ market ใหม่ตอบสถานะว่าง ผลรันจริงได้ OddsData(-1.0,-1.0,-1.0)',
+    },
+    {
+      q: 'ทำไมใน service ใช้ market.ask ได้ แต่ใน bet ต้องใช้ context.ask',
+      choices: ['เพราะ market.ask เร็วกว่า context.ask เสมอ', 'เพราะ service ไม่ใช่แอคเตอร์ ไม่มีสถานะให้ callback แย่ง', 'เพราะ ask ข้างนอกแอคเตอร์ไม่ต้องตั้ง timeout'],
+      answer: 1,
+      why: 'context.ask พาคำตอบกลับเข้ามาเป็นข้อความของแอคเตอร์ สถานะจึงถูกแตะทีละข้อความ service ไม่มีสถานะแบบนั้นให้ป้องกัน',
+    },
+    {
+      q: 'grpcurl เรียก GetState ในการรันของผมต้องใช้ชื่อ example.market.grpc.MarketService/GetState เพราะอะไร',
+      choices: ['เพราะเปิด HTTP/2 ซึ่งบังคับใช้ชื่อเต็ม', 'เพราะ .proto มีบรรทัด package นำหน้าชื่อ service', 'เพราะ grpcurl ไม่รู้จัก reflection จึงต้องเดาชื่อเต็ม'],
+      answer: 1,
+      why: 'ชื่อเต็มของ service คือ package ต่อด้วยชื่อ service โค้ดของเล่ม (Listings 12.14-12.15) ใช้ package example.market.grpc ไฟล์จึงต้องมี package นี้ reflection ก็ประกาศชื่อเต็ม',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>
