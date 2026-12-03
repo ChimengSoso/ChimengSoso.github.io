@@ -1,0 +1,449 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 13.3 ของ Akka in Action (2nd ed.) · บทที่ 13 หัวข้อ 13.3 ถึง 13.3.2 หน้า 277-281 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 + akka-management 1.1.4 (Scala 2.13.16)
+//   และ Pekko 1.7.1 + pekko-management 1.2.1 (Scala 2.13.18), Java 22, Windows 11
+//   สาม JVM บน 127.0.0.1 พอร์ต 33551-33553 (เล่มใช้ 2551-2553) management พอร์ต 33851-33853
+//   "ฆ่า" = Stop-Process -Force (เหมือน kill -9) "หยุดค้าง" = suspend JVM ทั้งตัวแล้ว resume
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch13-run.md (หัวข้อ 13.3) lease-majority ไม่ได้รัน
+
+const sbrConf = `akka {
+  actor.provider = cluster
+  cluster {
+    seed-nodes = [
+      "akka://cluster@127.0.0.1:33551",
+      "akka://cluster@127.0.0.1:33552",
+      "akka://cluster@127.0.0.1:33553"
+    ]
+    downing-provider-class = "akka.cluster.sbr.SplitBrainResolverProvider"
+    split-brain-resolver.active-strategy = keep-majority   # กติกาที่ใช้ตัดสิน (ค่าเริ่มต้นอยู่แล้ว ใส่ให้เห็น)
+  }
+}`;
+
+const bookLine = `akka.cluster.downinig-provider-class = "akka.cluster.sbr.SplitBrainResolver"   # บรรทัดใน p.277`;
+
+const bookLineOut = `# ใช้บรรทัดของเล่มตรง ๆ (คีย์สะกดผิด downinig)
+No downing-provider-class configured, manual cluster downing required, ...
+
+# แก้คีย์ให้ถูกแต่ใช้ชื่อคลาสของเล่ม: โหนดพังราว 10 วินาทีหลังเริ่ม
+ERROR akka.cluster.Cluster - Cluster Node [akka://cluster@127.0.0.1:33551] - crashed, ...
+  root cause message: [class akka.cluster.DowningProvider is not assignable from class akka.cluster.sbr.SplitBrainResolver]] - shutting down...`;
+
+const view1 = `# ฆ่า 33553 แล้ว 8 วินาทีต่อมา GET /cluster/members ของโหนด 1 (ตัดมาบางส่วน)
+"members": [
+  { "node": "akka://cluster@127.0.0.1:33551", ..., "status": "Up" },
+  { "node": "akka://cluster@127.0.0.1:33552", ..., "status": "Up" },
+  { "node": "akka://cluster@127.0.0.1:33553", ..., "status": "Up" }
+],
+"unreachable": [
+  { "node": "akka://cluster@127.0.0.1:33553",
+    "observedBy": ["akka://cluster@127.0.0.1:33551", "akka://cluster@127.0.0.1:33552"] }
+]`;
+
+const view3 = `# อีกรอบ: ฆ่า 33551 กับ 33552 แล้ว 8 วินาทีต่อมา GET /cluster/members ของโหนด 3 (ตัดมาบางส่วน)
+"selfNode": "akka://cluster@127.0.0.1:33553",
+"unreachable": [
+  { "node": "akka://cluster@127.0.0.1:33551", "observedBy": ["akka://cluster@127.0.0.1:33553"] },
+  { "node": "akka://cluster@127.0.0.1:33552", "observedBy": ["akka://cluster@127.0.0.1:33553"] }
+]`;
+
+const majorityLog = `15:18:34.317 SBR started. Config: strategy [KeepMajority], stable-after [20 seconds], down-all-when-unstable [15 seconds], ...
+             (ฆ่า 33553 ตอน 15:18:56-58)
+15:19:02.049 EVENT UnreachableMember(Member(akka://cluster@127.0.0.1:33553, Up))
+15:19:02.053 SBR found unreachable members, waiting for stable-after = 20000 ms before taking downing decision. Now 1 unreachable members found. ...
+15:19:22.160 WARN SBR took decision DownUnreachable and is downing [akka://cluster@127.0.0.1:33553], [1] unreachable of [3] members, ...
+15:19:22.162 Marking unreachable node [akka://cluster@127.0.0.1:33553] as [Down]
+15:19:23.055 EVENT MemberRemoved(Member(akka://cluster@127.0.0.1:33553, Removed),Down)`;
+
+const minorityLog = `15:20:43.701 WARN SBR took decision DownReachable and is downing [akka://cluster@127.0.0.1:33553] including myself,, [2] unreachable of [3] members, ...
+15:20:44.531 Node has been marked as DOWN. Shutting down myself
+15:20:44.557 Running CoordinatedShutdown with reason [ClusterDowningReason]`;
+
+const tieLog = `# 2 โหนด ฆ่า 33552 (ที่อยู่สูงกว่า): log ของ 33551 ซึ่งอยู่ต่อ
+15:22:55.335 WARN SBR took decision DownUnreachable and is downing [akka://cluster@127.0.0.1:33552], [1] unreachable of [2] members, ...
+
+# 2 โหนด ฆ่า 33551 (ที่อยู่ต่ำกว่า): log ของ 33552 ซึ่งปิดตัวเอง
+15:24:09.752 WARN SBR took decision DownReachable and is downing [akka://cluster@127.0.0.1:33552] including myself,, [1] unreachable of [2] members, ...
+15:24:10.664 Node has been marked as DOWN. Shutting down myself`;
+
+const strategyConf = `# เปลี่ยนกติกา (ใส่เป็นค่าตั้งเพิ่มตอนเริ่มแต่ละโหนด ผมลด stable-after เหลือ 10s ให้รอน้อยลง)
+akka.cluster.split-brain-resolver.stable-after = 10s
+akka.cluster.split-brain-resolver.active-strategy = keep-oldest
+
+# หรือ
+akka.cluster.split-brain-resolver.active-strategy = static-quorum
+akka.cluster.split-brain-resolver.static-quorum.quorum-size = 2`;
+
+const strategyLog = `# keep-oldest, 3 โหนด ฆ่า 33551 (โหนดที่เก่าที่สุด): สองโหนดที่เหลืออยู่ต่อ
+SBR started. Config: strategy [KeepOldest] ...
+SBR took decision DownUnreachable and is downing [akka://cluster@127.0.0.1:33551], [1] unreachable of [3] members, ...
+
+# static-quorum (quorum-size = 2), 3 โหนด ฆ่าสองตัว: log ของ 33551 ที่เหลือตัวเดียว
+SBR took decision DownReachable and is downing [akka://cluster@127.0.0.1:33551] including myself,, [2] unreachable of [3] members, ...`;
+
+const freezeLog = `# log ของโหนด 1 ระหว่างที่ 33553 ค้าง (หยุด 15:25:06 ปล่อย 15:25:46)
+15:25:30.779 WARN SBR took decision DownUnreachable and is downing [akka://cluster@127.0.0.1:33553], [1] unreachable of [3] members, ...
+15:25:31.865 WARN Association to [akka://cluster@127.0.0.1:33553] with UID [...] is irrecoverably failed. UID is now quarantined ...
+
+# log ของ 33553 หลังถูกปล่อย
+15:25:50.286 WARN Other node [akka://cluster@127.0.0.1:33551#...] quarantined this node.
+15:25:50.301 WARN SBR took decision DownSelfQuarantinedByRemote and is downing [akka://cluster@127.0.0.1:33553] including myself,, ...
+15:25:51.263 Node has been marked as DOWN. Shutting down myself`;
+
+const pekkoDiff = `-akka.cluster.downing-provider-class = "akka.cluster.sbr.SplitBrainResolverProvider"
++pekko.cluster.downing-provider-class = "org.apache.pekko.cluster.sbr.SplitBrainResolverProvider"
+
+ # log (สามโหนด ฆ่า 33553)
+-a.c.s.SplitBrainResolver   - SBR found unreachable members, waiting for stable-after = 20000 ms ...   (15:19:02)
++o.a.p.c.s.SplitBrainResolver - SBR found unreachable members, waiting for stable-after = 20000 ms ... (15:32:50.382)
+-... SBR took decision DownUnreachable and is downing [akka://cluster@127.0.0.1:33553] ...           (15:19:22)
++... SBR took decision DownUnreachable and is downing [pekko://cluster@127.0.0.1:33553] ...          (15:33:10.797)`;
+
+const TERMS = {
+  stable: {
+    term: 'stable-after',
+    say: 'สเตเบิล อาฟเตอร์',
+    meaning: 'ช่วงเวลาที่ภาพของคลัสเตอร์ต้องนิ่ง ไม่มีใครเปลี่ยนสถานะเพิ่ม ก่อน SBR จะยอมตัดสิน ค่าเริ่มต้น 20 วินาที',
+    root: '<i>stable</i> แปลว่านิ่ง มั่นคง <i>after</i> แปลว่าหลังจาก',
+  },
+  majority: {
+    term: 'Keep-majority',
+    say: 'คีป เมเจอริตี',
+    meaning: 'กติกาที่เก็บฝั่งที่มีโหนดมากกว่าไว้ ฝั่งที่น้อยกว่า Down ตัวเองทั้งหมด',
+    root: '<i>majority</i> แปลว่าเสียงข้างมาก',
+  },
+  quorum: {
+    term: 'Quorum',
+    say: 'โควรัม',
+    meaning: 'จำนวนขั้นต่ำที่ต้องมีอยู่ถึงจะตัดสินอะไรได้ ใน SBR คือจำนวนโหนดขั้นต่ำที่ฝั่งหนึ่งต้องมีถึงจะอยู่ต่อ',
+    root: 'ละติน <i>quorum</i> แปลว่า "ของผู้ซึ่ง" คำขึ้นต้นในหนังสือแต่งตั้งกรรมการสมัยก่อน ภาษาไทยใช้ว่าองค์ประชุม',
+  },
+  lease: {
+    term: 'Lease',
+    say: 'ลีส',
+    meaning: 'สิทธิ์ที่ยืมไปถือได้ทีละคนและมีวันหมดอายุ ใช้เป็นกุญแจล็อกที่หลายเครื่องแย่งกันจับ',
+    root: 'แปลว่าการเช่า เช่าแล้วต้องต่อสัญญา ไม่ต่อก็หลุดมือ',
+  },
+  corner: {
+    term: 'Corner case',
+    say: 'คอร์เนอร์ เคส',
+    meaning: 'กรณีที่เงื่อนไขหลายอย่างมาบรรจบกันพอดีจนกติกาปกติใช้ไม่ได้',
+    root: 'แปลว่ากรณีมุมห้อง เหมือนจุดที่ผนังสองด้านมาชนกัน',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ใน<a href="/reads/akka-in-action/chapter-8-2/">ตอนที่ 8.2</a> ผมฆ่าโหนดหนึ่งทิ้ง แล้วมันค้างอยู่ในรายชื่อเป็น Up พร้อมป้ายติดต่อไม่ได้ จนกว่าผมจะพิมพ์ Down เอง ตอนนั้นเล่มบอกว่างานนี้ควรให้ Split Brain Resolver (SBR) ทำ ซึ่งยกไปบทที่ 13
+  ชื่อนี้มาจาก split brain ที่ตอนที่ 8.2 อธิบายไว้ คือคลัสเตอร์ขาดเป็นสองฝั่ง แล้วแต่ละฝั่งคิดว่าตัวเองคือคลัสเตอร์ตัวจริง SBR คือตัวแก้ (<i>resolver</i>) ภาวะนั้น
+</p>
+<p>
+  ตอนนี้เปิด SBR จริง ฆ่าโหนดแบบต่าง ๆ แล้วดูว่ามันตัดสินยังไง และทำไมต้องมีคนตัดสินตั้งแต่แรก
+</p>
+<p class="ak-tone">แอปทดลองที่พิมพ์เหตุการณ์ของคลัสเตอร์ การฆ่าและการทำให้ JVM ค้างเป็นของผม ผลรันทั้งหมดรันจริง ภาพวาดใหม่ ที่เหลือเล่าตามเล่ม</p>
+
+<h2>โหนดที่ตายยังเป็น Up แต่มีป้าย unreachable</h2>
+<p class="ak-where">Sections 13.3-13.3.1 · p.277-279 · Figures 13.1, 13.2 · Listing 13.7</p>
+<p>
+  แอปทดลองของผมเป็นคลัสเตอร์สามโหนดที่ใช้ seed node แบบบทที่ 8 (พอร์ต 33551-33553) แต่ละโหนดเปิด Akka Management ไว้ที่พอร์ตบวก 300 (33851-33853) ไว้ถาม <code>/cluster/members</code> และ guardian สมัครรับ<a href="/reads/akka-in-action/chapter-8-3/">เหตุการณ์ของคลัสเตอร์</a>แล้วพิมพ์ทุกอันที่ได้ ขึ้นต้นด้วย EVENT
+  SBR เปิดอยู่ตั้งแต่รอบนี้ (ค่าตั้งอยู่ในหัวข้อถัดไปอีกสองหัวข้อ) แต่ช่วงแรกหลังโหนดตายมันยังไม่ทำอะไร เดี๋ยวจะเห็นว่าทำไม
+</p>
+<p>
+  ผมฆ่าโหนด 33553 แล้วถามโหนด 1 ว่ามันเห็นคลัสเตอร์เป็นยังไง ได้ผลแบบเดียวกับ Listing 13.7 ของเล่ม
+</p>
+<CodeBlock lang="json" title="ลองรันจริง (Akka 2.6.20)" code={view1} />
+<p>
+  สมาชิกทั้งสามยังเป็น Up รวมถึง 33553 ที่ตายไปแล้ว ส่วนที่บอกว่ามีปัญหาอยู่แยกในรายการ <code>unreachable</code> พร้อมบอกว่าใครเป็นคนเห็น (<code>observedBy</code>) ในที่นี้คือโหนด 1 กับ 2
+</p>
+<p>
+  เล่มชี้ให้กลับไปดูสถานะของโหนด (รูป 13.1 คือรูปเดียวกับ<a href="/reads/akka-in-action/chapter-8-2/">รูป 8.7</a> ที่วาดใหม่ไว้ในตอนที่ 8.2) ซึ่งมี Joining, WeaklyUp, Up, Leaving, Exiting, Down และ Removed ไม่มี unreachable อยู่ในนั้น
+  unreachable จึงเป็นป้ายที่แต่ละโหนดแปะไว้ในภาพคลัสเตอร์ของตัวเอง เมื่อได้เหตุการณ์ว่าโหนดไหนติดต่อไม่ได้ ในการรันชื่อเหตุการณ์คือ <code>UnreachableMember</code> อยู่ตระกูลเดียวกับ MemberUp ที่เห็นในตอนที่ 8.3
+</p>
+<p>
+  แล้วใครเป็นคนบอกว่าติดต่อไม่ได้ เล่มบอกแค่ว่าโหนดคุยกันด้วย gossip คอยเช็กกันว่ายังอยู่และตอบไหม ตอนที่ 8.2 เล่ารายละเอียดไว้ failure detector ของแต่ละโหนดฟังสัญญาณ heartbeat ของโหนดอื่น เงียบนานพอก็สงสัยแล้วแปะป้าย แล้ว gossip กระจายข่าวนี้ไปทั้งคลัสเตอร์
+  เวลากว่าจะสงสัยจึงไม่เท่ากันทุกรอบ ตอนที่ 8.2 วัดได้ 4.5 ถึง 7.3 วินาที
+</p>
+
+<h3>ฝั่งโหนด 3 เห็นภาพกลับด้าน</h3>
+<p class="ak-where">Section 13.3.1 · p.279-280 · Listing 13.8</p>
+<p>
+  เล่มวาดรูป 13.2 เป็นคลัสเตอร์สามโหนดที่เครือข่ายขาด โหนด 3 หลุดไปอยู่ฝั่งเดียว แล้วถามว่าโหนด 3 เห็นอะไร คำตอบคือภาพกลับด้าน มันเห็นโหนด 1 กับ 2 ติดต่อไม่ได้ ทุกคนยังเป็น Up
+  บนเครื่องนี้ผมทำเครือข่ายขาดจริงไม่ได้ (ต้องแก้ firewall ของเครื่อง) จึงจำลองฝั่งของโหนด 3 ด้วยการฆ่าโหนด 1 กับ 2 แล้วถามโหนด 3
+</p>
+<CodeBlock lang="json" title="ลองรันจริง (Akka 2.6.20)" code={view3} />
+<p>
+  ในรูปข้างล่าง เส้นประสีแดงคือเครือข่ายที่ขาด กล่องใต้แต่ละฝั่งคือภาพที่ฝั่งนั้นเห็น
+</p>
+
+<ZoomableDiagram caption="เครือข่ายขาดแล้วแต่ละฝั่งเห็นอีกฝั่งติดต่อไม่ได้ ทุกโหนดยังเป็น Up (ปรับจากรูป 13.2)">
+  <svg viewBox="10 0 760 340" role="img" aria-label="สามโหนด โหนด 1 กับโหนด 2 อยู่ซ้ายเชื่อมกันด้วยเส้นทึบ โหนด 3 อยู่ขวา เส้นประสีแดงแนวตั้งคั่นกลางคือเครือข่ายขาด ใต้ฝั่งซ้ายเขียนว่า ภาพของโหนด 1 และ 2 คือ โหนด 3 unreachable ใต้ฝั่งขวาเขียนว่า ภาพของโหนด 3 คือ โหนด 1 และ 2 unreachable ทั้งสามกล่องเขียนว่า Up" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:912px">
+    <rect x="60" y="40" width="150" height="64" rx="12" style="fill:var(--rd-accent)" />
+    <text x="135" y="68" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-ink)">โหนด 1</text>
+    <text x="135" y="90" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-ink)">Up</text>
+    <rect x="260" y="40" width="150" height="64" rx="12" style="fill:var(--rd-accent)" />
+    <text x="335" y="68" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-ink)">โหนด 2</text>
+    <text x="335" y="90" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-ink)">Up</text>
+    <line x1="210" y1="72" x2="260" y2="72" style="stroke:var(--rd-line-strong)" stroke-width="3" />
+    <rect x="560" y="40" width="150" height="64" rx="12" style="fill:var(--rd-accent)" />
+    <text x="635" y="68" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-ink)">โหนด 3</text>
+    <text x="635" y="90" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-ink)">Up</text>
+    <line x1="485" y1="20" x2="485" y2="290" style="stroke:var(--rd-bad)" stroke-width="3" stroke-dasharray="10 7" />
+    <rect x="435" y="124" width="100" height="26" rx="6" style="fill:var(--rd-surface)" />
+    <text x="485" y="142" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-bad)">เครือข่ายขาด</text>
+    <rect x="40" y="170" width="390" height="84" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line)" stroke-width="1.5" />
+    <text x="235" y="202" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ภาพของโหนด 1 และ 2</text>
+    <text x="235" y="232" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">โหนด 3 unreachable</text>
+    <rect x="510" y="170" width="230" height="84" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line)" stroke-width="1.5" />
+    <text x="625" y="202" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ภาพของโหนด 3</text>
+    <text x="625" y="232" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">โหนด 1, 2 unreachable</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>ทำไมปล่อยไว้ไม่ได้: entity ซ้ำสองฝั่ง</h2>
+<p class="ak-where">Section 13.3.1 · p.280</p>
+<p>
+  ถ้าแต่ละฝั่งรันต่อไปเหมือนตัวเองคือคลัสเตอร์ทั้งหมด เล่มบอกว่า entity ของ<a href="/reads/akka-in-action/chapter-9-1/">sharding</a> จะซ้ำกันสองฝั่ง ได้ entity id เดียวกันสองตัว ตัวอย่างของเล่มคือ wallet A ที่ซ้ำกันหลังคลัสเตอร์ขาด
+  ลองไล่ตัวเลข wallet A เริ่มที่ 0 ดอลลาร์ ลูกค้าฝาก 100 ผ่านพอร์ตที่ต่อกับฝั่งซ้าย แล้วฝากอีก 100 ผ่านพอร์ตที่ต่อกับฝั่งขวา wallet A ฝั่งซ้ายเห็น 100 ฝั่งขวาก็เห็น 100 ไม่มีตัวไหนเห็นยอดจริง 200
+</p>
+<p>
+  ข้อนี้ผมเติม: entity จะซ้ำได้ก็ต่อเมื่อแต่ละฝั่งถอดอีกฝั่งออกจากคลัสเตอร์เอง เช่นตั้งให้ Down โหนดที่ติดต่อไม่ได้เมื่อครบเวลา ซึ่งตอนที่ 8.2 เล่าว่าเล่มไม่แนะนำ สองฝั่งจะ Down กันและกัน แล้ว sharding ของแต่ละฝั่งก็สร้าง entity ที่เคยอยู่อีกฝั่งขึ้นใหม่
+  ตราบที่ยังไม่มีใครถูกถอด โหนดอีกฝั่งยังเป็น Up และ sharding ยังไม่ย้าย entity ของมันมา
+</p>
+<p>
+  ถ้า entity เป็นแบบ persistent จะแย่กว่าเดิม สองตัวเขียนเหตุการณ์คนละเรื่องลง<a href="/reads/akka-in-action/chapter-1-3/">journal</a> (ที่เก็บเหตุการณ์แบบเขียนต่อท้าย) ของ<a href="/reads/akka-in-action/chapter-9-3/">persistence ID</a> (ชื่อประจำตัวของ entity ใน journal) เดียวกัน เล่นซ้ำตอนฟื้นเมื่อไรก็มีปัญหา
+</p>
+<p>
+  ทางออกคือต้องปิดฝั่งหนึ่งทิ้ง คำถามเหลือแค่ฝั่งไหน แล้วทำไมไม่ปิดทั้งสองฝั่งให้ปลอดภัยไปเลย ข้อนี้ผมเติม: ปิดทั้งสองฝั่งคือระบบหยุดทั้งหมดจนกว่าจะมีคนมาเปิดใหม่ SBR จึงพยายามเก็บฝั่งหนึ่งไว้
+  เล่มยอมรับว่านี่เป็นปัญหายาก มีบางกรณีที่ไม่มีทางเลือกที่ดี แล้ว SBR ก็เลือกปิดทุกโหนด
+</p>
+
+<h2>เปิด SBR ด้วยค่าตั้งสามบรรทัด</h2>
+<p class="ak-where">Section 13.3 · p.277</p>
+<p>
+  งานของ SBR คือ Down โหนดที่ติดต่อไม่ได้ให้อัตโนมัติตามกติกาที่ตั้ง แทนที่จะให้คนพิมพ์ Down เอง ค่าตั้งที่ผมใช้กับสามโหนดคือ
+</p>
+<CodeBlock lang="hcl" title="sbr.conf (ของผม พอร์ตต่างจากเล่ม)" code={sbrConf} />
+<p>
+  <code>downing-provider-class</code> บอกว่าใครเป็นคนตัดสินเรื่อง Down ในที่นี้คือ SBR บรรทัดนี้คือบรรทัดเดียวกับในตอนที่ 8.2 ส่วน <code>active-strategy</code> คือกติกาที่ใช้ตัดสิน รายละเอียดอยู่ในหัวข้อสี่กติกาข้างล่าง
+  จะรู้ว่า SBR เปิดจริงไหม ให้ดู log ตอนเริ่มที่ขึ้นต้นว่า <code>SBR started</code>
+</p>
+<p>
+  บรรทัดที่เล่มให้ใน p.277 ใช้ไม่ได้ ผิดสองจุด คีย์สะกดว่า <code>downinig</code> และชื่อคลาสขาดคำว่า Provider ผมลองทั้งสองแบบไว้ในกล่องนี้
+</p>
+<details class="expander">
+  <summary>บรรทัดของเล่ม และสิ่งที่เกิดเมื่อใช้ตรง ๆ</summary>
+  <CodeBlock lang="hcl" title="p.277" code={bookLine} />
+  <CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20)" code={bookLineOut} />
+  <p>
+    คีย์ที่สะกดผิด Akka ไม่รู้จักและข้ามไปเงียบ ๆ (ค่าตั้งของ Akka ไม่เตือนเรื่องคีย์ที่ไม่รู้จัก) เหลือแค่ log บอกว่าต้อง Down ด้วยมือ
+    ส่วนชื่อคลาส SplitBrainResolver คือตัวที่ทำงานจริงก็ใช่ แต่ค่าตั้งต้องการตัวสร้างของมันคือ SplitBrainResolverProvider ใส่ผิดตัวโหนดจึงพัง
+  </p>
+</details>
+
+<h2>SBR รอให้ภาพนิ่งก่อนตัดสิน</h2>
+<p class="ak-where">Section 13.3.1 · p.280</p>
+<p>
+  log ของโหนด 1 ในการรันที่ฆ่า 33553 เล่าทุกขั้นของการตัดสิน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง log ของโหนด 1 (Akka 2.6.20 ตัดชื่อ logger ออก)" code={majorityLog} />
+<p>
+  อ่านตามลำดับ บรรทัดแรกคือ SBR เริ่มพร้อมค่าตั้ง ต่อมาเห็นว่า 33553 หาย (UnreachableMember) แล้วเริ่มรอ 20 วินาที ครบแล้วตัดสิน Down 33553 และสุดท้าย 33553 ถูกถอดออก (MemberRemoved)
+</p>
+<p>
+  ราว 4 วินาทีหลังฆ่า เหตุการณ์ UnreachableMember ก็มา แต่ SBR ยังไม่ทำอะไร มันบอกว่าจะรอ <ReadsTerm t={TERMS.stable} text="stable-after" /> 20 วินาทีก่อน คือรอให้ภาพของคลัสเตอร์นิ่ง ไม่มีโหนดไหนเปลี่ยนสถานะหรือหายเพิ่มอีก
+  เหตุผลที่ต้องรอ ผมเข้าใจว่าเพราะโหนดที่ติดต่อไม่ได้อาจแค่ช้าชั่วคราว อย่างติด GC (Java หยุดงานชั่วครู่เพื่อเก็บกวาดหน่วยความจำ) ในตอนที่ 8.2 แล้วกลับมาเอง
+</p>
+<p>
+  ตรงนี้ผลรันต่างจากถ้อยคำในเล่ม เล่มเขียนว่าช่วงรอนี้มาก่อนที่โหนดจะถือว่าอีกโหนดติดต่อไม่ได้ แต่ใน log ป้าย unreachable มาก่อน (15:19:02) แล้วการรอ 20 วินาทีเกิดระหว่างป้ายนั้นกับการ Down
+</p>
+<p>
+  ครบ 20 วินาทีพอดี (15:19:22) SBR ตัดสิน <code>DownUnreachable</code> คือฝั่งนี้มีสองจากสามโหนด เป็นเสียงข้างมาก จึง Down ตัวที่ติดต่อไม่ได้ อีกไม่ถึงวินาที 33553 ก็ถูกถอดออก รายการ unreachable ว่าง เหลือสมาชิกสองตัว
+</p>
+<p>
+  บรรทัดแรกของ log ยังมีอีกค่า คือ down-all-when-unstable 15 วินาที ใช้ตอนเครือข่ายไม่นิ่งเลย ถ้าครบ stable-after บวกค่านี้ (20 + 15 = 35 วินาทีตามค่าเริ่มต้น) แล้วยังตัดสินไม่ได้ SBR ถือว่าเครือข่ายเชื่อไม่ได้ แล้วปิดทุกโหนด ข้อนี้ผมไม่ได้ลอง
+</p>
+
+<h3>ฝั่งที่น้อยกว่าปิดตัวเอง</h3>
+<p>
+  แล้วโหนด 3 ในรอบที่มันเหลือตัวเดียวล่ะ มันเห็นอีกสองตัวติดต่อไม่ได้เหมือนกัน แต่รอครบ 20 วินาทีแล้วตัดสินกลับด้าน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง log ของ 33553 ที่เหลือตัวเดียว (Akka 2.6.20)" code={minorityLog} />
+<p>
+  <code>DownReachable ... including myself</code> คือ Down ฝั่งที่ตัวเองติดต่อได้ ซึ่งเหลือแค่ตัวเอง เพราะหนึ่งจากสามเป็นเสียงข้างน้อย โหนดที่รู้ว่าตัวเองถูก Down จะปิดตัวเอง เริ่ม<a href="/reads/akka-in-action/chapter-8-2/">ปิดระบบตามลำดับ</a> แล้ว ActorSystem ก็จบ
+</p>
+<p>
+  จุดสำคัญคือแต่ละฝั่งตัดสินเองจากภาพของตัวเอง ไม่ต้องคุยข้ามฝั่ง (ซึ่งคุยไม่ได้อยู่แล้ว) สองฝั่งใช้กติกาเดียวกันกับภาพที่กลับด้านกัน ถ้าเป็นเครือข่ายขาดจริง ฝั่งสองโหนดจึงอยู่ต่อ ฝั่งหนึ่งโหนดปิดตัวเอง ได้ผลตรงกันโดยไม่ต้องนัด
+</p>
+<p>
+  ในการลองนี้โหนดอีกฝั่งตายจริง ไม่ได้รันอยู่แล้วตัดสินพร้อมกัน
+</p>
+
+<h2>สี่กติกาให้เลือก</h2>
+<p class="ak-where">Section 13.3.2 · p.280-281</p>
+<p>
+  กติกาที่ใช้ข้างบนคือ<ReadsTerm t={TERMS.majority} text="keep-majority" /> ซึ่งเป็นค่าเริ่มต้น เล่มเล่าไว้สี่แบบ แต่ละแบบบอกว่าเหมาะกับอะไร และมี<ReadsTerm t={TERMS.corner} text="corner case" />ที่กติกาพาไปสู่การปิดทุกโหนด ทุกแบบกรองการนับตาม <a href="/reads/akka-in-action/chapter-8-4/">role</a> ได้ คือนับเฉพาะโหนดที่มี role ที่กำหนด
+</p>
+<div class="ak-scroll">
+  <table class="ak-table">
+    <thead>
+      <tr><th>กติกา</th><th>ฝั่งไหนอยู่ต่อ</th><th>เหมาะกับ</th><th>corner case ที่ปิดทุกฝั่ง</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>keep-majority</code> (ค่าเริ่มต้น)</td><td>ฝั่งที่มีโหนดมากกว่า</td><td>คลัสเตอร์ที่ขยายหดบ่อย โดยไม่เพิ่มภาระดูแล</td><td>สองฝั่งเท่ากัน (ผลรันไม่ตรง ดูข้างล่าง)</td></tr>
+      <tr><td><code>lease-majority</code></td><td>ฝั่งที่จับ lease ได้</td><td>เล่มว่าปลอดภัยที่สุด (p.281) แต่ต้องสร้างของใน Kubernetes เพิ่ม</td><td>โหนดที่ได้ lease พังก่อนบอกฝั่งตัวเอง หรือขอ lease ไม่ได้</td></tr>
+      <tr><td><code>static-quorum</code></td><td>ฝั่งที่มีโหนดถึงจำนวนที่ตั้ง</td><td>คลัสเตอร์ที่จำนวนโหนดคงที่</td><td>ขาดเป็นสามฝั่งที่ไม่มีฝั่งไหนถึง หรือขาดแล้วไม่เติมโหนด การขาดครั้งต่อไปปิดทุกฝั่ง</td></tr>
+      <tr><td><code>keep-oldest</code></td><td>ฝั่งที่มีโหนดที่เก่าที่สุด</td><td>ไม่ให้ singleton (ตอนถัดไป) ต้องย้าย</td><td>โหนดที่เก่าที่สุดกำลังออก (Leaving) แล้วเครือข่ายขาดก่อนข่าวกระจาย</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>
+  ผลรันของผม keep-majority, static-quorum และ keep-oldest ได้ตามเล่ม ยกเว้นกรณีสองฝั่งเท่ากัน ส่วน lease-majority ไม่ได้รันเพราะต้องมี Kubernetes
+</p>
+<p>
+  <code>lease-majority</code> เอา keep-majority มารวมกับกุญแจล็อกที่หลายเครื่องใช้ร่วมกัน (<i>distributed lock</i>) ตอนขาด แต่ละฝั่งพยายามจับ<ReadsTerm t={TERMS.lease} text="lease" /> ฝั่งที่มีโหนดน้อยกว่าต้องรอช้ากว่าก่อนจะเริ่มจับ ฝั่งที่จับได้อยู่ต่อ
+  เล่มบอกว่า Akka มีตัวจริงแบบเดียวที่สร้างบน lease ของ Kubernetes ตั้งได้ว่าให้ฝั่งน้อยรอนานเท่าไร และ lease หมดอายุเมื่อไร ทุกอย่างจึงขึ้นกับว่า lease ของ Kubernetes ทำงานปกติ
+</p>
+<p>
+  <code>static-quorum</code> ตั้งจำนวนขั้นต่ำ (<ReadsTerm t={TERMS.quorum} text="quorum" />) ไว้ตายตัว ฝั่งไหนมีโหนดน้อยกว่านั้นปิด
+  ส่วน <code>keep-oldest</code> เก็บฝั่งที่มีโหนดที่เก่าที่สุด คือโหนดที่เป็นสมาชิกของคลัสเตอร์มานานที่สุด เล่มเขียนว่าคือโหนดที่ IP ต่ำสุด แต่ผลรันในตอนถัดไปชี้ว่านับตามลำดับการเข้าคลัสเตอร์
+</p>
+<p>
+  keep-oldest มีตัวเลือก <code>down-if-alone</code> ที่เปิดไว้เป็นค่าเริ่มต้น ถ้าโหนดที่เก่าที่สุดหลุดไปอยู่ตัวเดียว ตัวมันเองจะถูกปิดแทน ผมลองสองกติกาหลัง โดยใส่ค่าตั้งเพิ่มตอนเริ่มแต่ละโหนด
+</p>
+<CodeBlock lang="hcl" title="ค่าตั้งที่ใส่เพิ่ม (ของผม เลือกทีละกติกา)" code={strategyConf} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20)" code={strategyLog} />
+<p>
+  keep-oldest กับการฆ่าโหนดที่เก่าที่สุด ได้ผลตาม down-if-alone ฝั่งของมันเหลือตัวเดียว มันจึงเป็นตัวที่ถูก Down ส่วนสองโหนดที่เหลืออยู่ต่อ
+  static-quorum ที่ตั้งไว้ 2 กับโหนดที่เหลือตัวเดียว ไม่ถึงจำนวน มันจึงปิดตัวเอง
+</p>
+
+<h3>เมื่อสองฝั่งเท่ากัน ผลรันไม่ตรงกับเล่ม</h3>
+<p>
+  เล่มบอกว่า keep-majority กับสองฝั่งที่มีโหนดเท่ากัน ทุกฝั่งถูกปิด ผมลองกับคลัสเตอร์สองโหนด แล้วฆ่าทีละตัว
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 Pekko ได้แบบเดียวกัน)" code={tieLog} />
+<p>
+  หนึ่งต่อหนึ่งเท่ากันพอดี แต่ไม่ได้ปิดทุกฝั่ง เมื่อเท่ากัน SBR เก็บฝั่งที่มีโหนดที่อยู่ต่ำสุด (33551) ไว้ ทั้งบน Akka และ Pekko กติกาตัดสินเสมอนี้คนละตัวกับ join decider ใน<a href="/reads/akka-in-action/chapter-13-1/">ตอนที่ 13.1</a> แต่ใช้ที่อยู่ต่ำสุดเหมือนกัน
+</p>
+<p>
+  ถ้า 33552 ตาย 33551 อยู่ต่อ ถ้า 33551 ตาย 33552 ปิดตัวเอง ไม่เหลือคลัสเตอร์ ซึ่งดูเหมือนที่เล่มเขียน สิ่งที่เอาไปใช้ได้คือ คลัสเตอร์สองโหนดกับ keep-majority เปราะ ถ้าตัวที่ตายคือตัวที่อยู่ต่ำสุด ก็จบทั้งคลัสเตอร์
+</p>
+
+<h2>โหนดที่ถูก Down แล้วกลับมา</h2>
+<p class="ak-where">ลองเพิ่ม · ต่อจาก Section 13.3.1 · p.280</p>
+<p>
+  การฆ่าทิ้งไม่เหมือนเครือข่ายขาด เพราะโหนดที่ตายไม่กลับมา ผมลองอีกแบบที่ใกล้กว่า คือหยุด JVM ของ 33553 ค้างไว้ 40 วินาทีแล้วปล่อย ระหว่างค้างมันยังไม่ตาย แค่เงียบ คล้ายโหนดที่อยู่อีกฝั่งของเครือข่ายที่ขาด
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 ตัดชื่อ logger ออก)" code={freezeLog} />
+<p>
+  ระหว่างที่ค้าง ฝั่งสองโหนดตัดสิน Down 33553 แล้ว<a href="/reads/akka-in-action/chapter-8-2/">กักตัว</a> UID ของมันไว้ (UID คือเลขประจำตัวของ ActorSystem รอบนั้น สุ่มใหม่ทุกครั้งที่เริ่ม ส่วน Association คือการเชื่อมต่อของ Artery กับโหนดนั้น)
+  พอถูกปล่อย 33553 ซึ่งไม่รู้เรื่องอะไรเลย พยายามคุยกลับ แล้วได้ข่าวว่าอีกฝั่งกักตัวมันไปแล้ว SBR ของมันจึงตัดสิน <code>DownSelfQuarantinedByRemote</code> แล้วปิดตัวเอง
+</p>
+<p>
+  โหนดที่ถูก Down ไปแล้วจึงไม่กลับเข้าคลัสเตอร์เดิม และไม่รันต่อเป็นคลัสเตอร์ที่สอง ซึ่งเป็นสิ่งที่ SBR ต้องการ ถ้าอยากให้มันกลับเข้ามา ต้องเริ่ม process ใหม่ให้ได้ UID ใหม่ อย่างที่ลองในตอนที่ 8.2
+</p>
+
+<h3>ฝั่ง Pekko</h3>
+<p>
+  SBR ของ Pekko อยู่ใน pekko-cluster เหมือนกัน เปลี่ยนแค่ package กับรากของค่าตั้ง ผมรันสามโหนดฆ่าหนึ่ง และสองโหนดทั้งสองแบบ ได้การตัดสินเหมือนกันทุกบรรทัด และรอ 20 วินาทีเท่ากัน keep-oldest กับ static-quorum ไม่ได้รันฝั่ง Pekko
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>p.277 คีย์ <code>downinig-provider-class</code> สะกดผิด และชื่อคลาสต้องเป็น <code>akka.cluster.sbr.SplitBrainResolverProvider</code> (ฝั่ง Pekko <code>org.apache.pekko.cluster.sbr.SplitBrainResolverProvider</code>)</li>
+    <li>p.278 เขียนชื่อเหตุการณ์ว่า Cluster.MemberUnreachable ซึ่งไม่มีคลาสชื่อนี้ ในการรันเป็น <code>ClusterEvent.UnreachableMember</code> (และ ReachableMember เมื่อกลับมาติดต่อได้)</li>
+    <li>p.277 และ p.280 เขียนเหมือน entity ซ้ำทันทีที่โหนดติดต่อไม่ได้ ที่จริงต้องมีการถอดอีกฝั่งออกก่อน (เล่าข้างบน)</li>
+    <li>p.280 บอกว่าช่วง stable-after มาก่อนที่โหนดจะถูกถือว่าติดต่อไม่ได้ ผลรันคือป้ายมาก่อน แล้วรอก่อน Down (เล่าข้างบน)</li>
+    <li>p.280 กรณีสองฝั่งเท่ากันกับ keep-majority ผลรันคือฝั่งที่อยู่ต่ำสุดอยู่ต่อ (เล่าข้างบน) ลองด้วยการฆ่า ไม่ใช่สองฝั่งที่รันอยู่ทั้งคู่</li>
+    <li>ไม่ได้รัน: lease-majority (ต้องมี lease ของ Kubernetes), เครือข่ายขาดสองฝั่งจริง (ต้องแก้ firewall ของเครื่อง), wallet ที่ซ้ำสองฝั่งตามตัวอย่าง p.280, down-all-when-unstable, keep-oldest กับ down-if-alone = off, keep-oldest และ static-quorum ฝั่ง Pekko</li>
+    <li>เล่มให้ดู Listing 13.7 ตามขั้นตอนใน README ของ repository ผมเขียนแอปทดลองเอง ใช้ seed node สามตัวแบบบทที่ 8 แทน Bootstrap</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'ฆ่าโหนด 33553 แล้วถาม /cluster/members ของโหนด 1 สถานะของ 33553 เป็นอะไร',
+      choices: ['Unreachable ซึ่งเป็นสถานะหนึ่งของโหนด', 'Up และมีชื่ออยู่ในรายการ unreachable', 'Down เพราะ SBR ตัดสินทันที'],
+      answer: 1,
+      why: 'ไม่มีสถานะ unreachable มีแต่ป้าย ผลรันได้ status Up ทั้งสามตัว และ 33553 อยู่ใน unreachable พร้อม observedBy เป็นโหนด 1 กับ 2',
+    },
+    {
+      q: 'ทำไมปล่อยให้แต่ละฝั่งรันต่อหลังเครือข่ายขาดไม่ได้',
+      choices: ['เพราะ entity ตัวเดียวกันจะมีสองฝั่ง', 'เพราะ gossip จะส่งข้อความวนไม่รู้จบ', 'เพราะ leader มีได้คนเดียวทั้งโลก'],
+      answer: 0,
+      why: 'เมื่อแต่ละฝั่งถอดอีกฝั่งออก sharding แต่ละฝั่งสร้าง entity ที่หายไปขึ้นใหม่ wallet เดียวกันจึงมีสองตัว ฝาก 100 สองฝั่งไม่มีตัวไหนเห็น 200 ถ้า persistent ก็เขียน journal เดียวกันคนละเรื่อง',
+    },
+    {
+      q: 'ในการรัน SBR รอนานเท่าไรหลังเห็นโหนดติดต่อไม่ได้ ก่อนจะ Down',
+      choices: ['20 วินาที ตาม stable-after', 'ทันที', '35 วินาที ตาม stable-after บวก down-all-when-unstable'],
+      answer: 0,
+      why: 'log บอก waiting for stable-after = 20000 ms แล้วตัดสินตอน 15:19:22 ครบ 20 วินาทีพอดี 35 วินาทีคือเส้นตายที่ถ้ายังตัดสินไม่ได้จะปิดทุกโหนด',
+    },
+    {
+      q: 'keep-majority กับคลัสเตอร์สองโหนด ฆ่าโหนดที่อยู่สูงกว่า (33552) ผลรันจริงเป็นยังไง',
+      choices: ['33551 อยู่ต่อ เพราะที่อยู่ต่ำกว่า', 'ทั้งสองฝั่งถูกปิดตามที่เล่มเขียน', '33551 ปิดตัวเองเพราะไม่มีเสียงข้างมาก'],
+      answer: 0,
+      why: 'log ของ 33551 คือ DownUnreachable ... [1] unreachable of [2] members เมื่อเท่ากัน ฝั่งที่มีที่อยู่ต่ำสุดอยู่ต่อ ถ้าฆ่า 33551 แทน 33552 จะปิดตัวเอง',
+    },
+    {
+      q: 'โหนดที่ค้างไป 40 วินาทีแล้วถูกฝั่งอื่น Down ไปก่อน พอกลับมาทำอะไร',
+      choices: ['ได้ข่าวว่าถูกกักตัวแล้วปิดตัวเอง', 'เข้าคลัสเตอร์เดิมต่อ', 'ตั้งคลัสเตอร์ใหม่ของตัวเอง'],
+      answer: 0,
+      why: 'log บอก Other node ... quarantined this node แล้ว SBR ตัดสิน DownSelfQuarantinedByRemote และ Shutting down myself',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+  .ak-scroll{
+    overflow-x:auto;
+    margin:1rem 0 0.4rem;
+  }
+  .ak-table{
+    border-collapse:collapse;
+    font-size:0.92rem;
+    color:var(--rd-ink);
+    min-width:34rem;
+  }
+  .ak-table th,
+  .ak-table td{
+    padding:0.5rem 0.9rem 0.5rem 0;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+  }
+  .ak-table th{
+    font-weight:700;
+    color:var(--rd-strong);
+  }
+</style>

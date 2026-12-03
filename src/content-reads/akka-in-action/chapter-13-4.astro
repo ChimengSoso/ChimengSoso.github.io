@@ -1,0 +1,323 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 13.4 ของ Akka in Action (2nd ed.) · บทที่ 13 หัวข้อ 13.4 ถึง Summary หน้า 281-283 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 (Scala 2.13.16) และ Pekko 1.7.1 (Scala 2.13.18), Java 22, Windows 11
+//   สาม JVM บน 127.0.0.1 พอร์ต 33561-33563 SBR keep-majority stable-after 5s "ฆ่า" = Stop-Process -Force
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch13-run.md (หัวข้อ 13.4)
+
+const bookSnippet = `object MyBehavior {
+  def apply(): Behavior[String] = Behaviors.ignore        // behavior ที่จะเป็น singleton (ทิ้งทุกข้อความ)
+}
+
+val singletonFactory = ClusterSingleton(system)          // factory ของ singleton
+
+val wrappedBehavior = SingletonActor(                    // ตัวห่อ: behavior กับชื่อ
+  Behaviors
+    .supervise(MyBehavior())
+    .onFailure(SupervisorStrategy.restart),              // ล้มเมื่อไรเริ่มใหม่บนโหนดเดิม
+  "myShardingCoordinator")                               // ชื่อของ singleton
+
+val mySingletonActor = singletonFactory.init(wrappedBehavior)   // ได้ ActorRef กลับมา`;
+
+const counterCode = `// ของผม: แทน Behaviors.ignore ด้วยตัวนับที่บอกว่าอยู่บนโหนดไหน
+object MyBehavior {
+  def apply(): Behavior[String] = Behaviors.setup { ctx =>
+    ctx.log.info("SINGLETON STARTED on {}", ctx.system.address)
+    Behaviors.withTimers { timers =>
+      timers.startTimerWithFixedDelay("tick", 2.seconds)
+      var n = 0
+      Behaviors.receiveMessage { _ =>
+        n += 1
+        ctx.log.info("SINGLETON tick {} (state lives on {})", n, ctx.system.address)
+        Behaviors.same
+      }
+    }
+  }
+}`;
+
+const startLog = `# โหนด 1 (33561) เปิดก่อน
+ClusterSingletonManager state change [Start -> Oldest]
+SINGLETON STARTED on akka://single@127.0.0.1:33561
+SINGLETON tick 1 (state lives on akka://single@127.0.0.1:33561)
+
+# โหนด 2 และ 3 (เรียก init บรรทัดเดียวกัน)
+ClusterSingletonManager state change [Start -> Younger]
+ClusterSingletonProxy - Singleton identified at [akka://single@127.0.0.1:33561/system/singletonManagermyShardingCoordinator/myShardingCoordinator]`;
+
+const moveLog = `15:31:04.215 n1  SINGLETON tick 6 (state lives on akka://single@127.0.0.1:33561)
+                 (ฆ่าโหนด 1 ตอน 15:31:04)
+15:31:11.285 n2  Marking node as UNREACHABLE [Member(akka://single@127.0.0.1:33561, Up)].
+15:31:16.508 n2  SBR took decision DownUnreachable and is downing [akka://single@127.0.0.1:33561], [1] unreachable of [3] members, ...
+15:31:17.381 n2  ClusterSingletonManager state change [Younger -> BecomingOldest]
+15:31:22.400 n2  ClusterSingletonManager state change [BecomingOldest -> Oldest]
+15:31:22.402 n2  SINGLETON STARTED on akka://single@127.0.0.1:33562
+15:31:24.422 n2  SINGLETON tick 1 (state lives on akka://single@127.0.0.1:33562)`;
+
+const pekkoLog = `15:36:10.487 n3  ClusterSingletonManager state change [Start -> Younger]     <- n3 เข้าก่อน
+15:36:13.529 n2  ClusterSingletonManager state change [Start -> Younger]
+                 (ฆ่าโหนด 1 หลัง tick สุดท้ายตอน 15:36:19)
+15:36:30.029 n2  SBR took decision DownUnreachable and is downing [pekko://single@127.0.0.1:33561], ...
+15:36:31.927 n3  ClusterSingletonManager state change [Younger -> BecomingOldest]
+15:36:36.945 n3  SINGLETON STARTED on pekko://single@127.0.0.1:33563
+15:36:38.959 n3  SINGLETON tick 1 (state lives on pekko://single@127.0.0.1:33563)`;
+
+const twoNodeLog = `# 2 โหนด keep-majority ฆ่าโหนด 1 ที่ singleton อยู่: log ของโหนด 2
+SBR took decision DownReachable and is downing [akka://single@127.0.0.1:33562] including myself,, [1] unreachable of [2] members, ...
+Node has been marked as DOWN. Shutting down myself`;
+
+const pekkoDiff = `-import akka.cluster.typed.{ClusterSingleton, SingletonActor}
++import org.apache.pekko.cluster.typed.{ClusterSingleton, SingletonActor}
+-akka.cluster.downing-provider-class = "akka.cluster.sbr.SplitBrainResolverProvider"
++pekko.cluster.downing-provider-class = "org.apache.pekko.cluster.sbr.SplitBrainResolverProvider"
+-a.c.s.ClusterSingletonManager   - ClusterSingletonManager state change [Start -> Oldest]
++o.a.p.c.s.ClusterSingletonManager - ClusterSingletonManager state change [Start -> Oldest]`;
+
+const TERMS = {
+  clusterSingleton: {
+    term: 'Cluster singleton',
+    say: 'คลัสเตอร์ ซิงเกิลตัน',
+    meaning: 'แอคเตอร์ที่ทั้งคลัสเตอร์มีได้ตัวเดียว อยู่บนโหนดที่เก่าที่สุด และย้ายไปโหนดอื่นเองเมื่อโหนดเดิมออกจากคลัสเตอร์',
+  },
+  antiPattern: {
+    term: 'Anti-pattern',
+    say: 'แอนไท แพตเทิร์น',
+    meaning: 'วิธีที่ดูเหมือนแก้ปัญหาได้และคนใช้กันบ่อย แต่มักสร้างปัญหาที่ใหญ่กว่าตามมา',
+    root: '<i>anti-</i> แปลว่าตรงข้าม <i>pattern</i> คือแบบแผนที่ใช้ซ้ำได้',
+  },
+  bottleneck: {
+    term: 'Bottleneck',
+    say: 'บอตเทิลเน็ก',
+    meaning: 'จุดที่แคบที่สุดของระบบ งานทั้งหมดต้องรอผ่านตรงนี้ ระบบจึงเร็วได้ไม่เกินจุดนี้',
+    root: 'แปลว่าคอขวด ตรงตัว',
+  },
+  proxy: {
+    term: 'ClusterSingletonProxy',
+    say: 'คลัสเตอร์ ซิงเกิลตัน พร็อกซี',
+    meaning: 'ตัวแทนบนทุกโหนดที่รู้ว่าตอนนี้ singleton อยู่ที่ไหน ข้อความที่ส่งให้ ActorRef ที่ init คืนมาจะผ่านตัวนี้ไปหา singleton',
+  },
+} satisfies Record<string, ReadTerm>;
+
+// ภาพเส้นเวลาการย้าย (ผลรันฝั่ง Akka วินาทีนับจาก tick สุดท้ายบนโหนด 1 ที่ 15:31:04)
+const steps = [
+  { t: 0, label: 'tick 6 · ฆ่าโหนด 1', sub: '15:31:04' },
+  { t: 7, label: 'UNREACHABLE', sub: '+7 วิ' },
+  { t: 12, label: 'SBR Down', sub: '+12 วิ' },
+  { t: 18, label: 'STARTED บนโหนด 2', sub: '+18 วิ' },
+];
+const x0 = 80;
+const scale = 32;
+---
+<p>
+  ใน<a href="/reads/akka-in-action/chapter-9-1/">ตอนที่ 9.1</a> shard coordinator มีตัวเดียวทั้งคลัสเตอร์ และย้ายไปโหนดอื่นได้เมื่อโหนดของมันพัง แอคเตอร์แบบนี้เรียกว่า cluster singleton
+  ตอนนี้ปิดบทด้วยการสร้างแอคเตอร์แบบนั้นเอง แล้วฆ่าโหนดที่มันอยู่ ดูว่าย้ายไปไหน ใช้เวลาเท่าไร และอะไรหายไประหว่างทาง
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่มที่ผมแก้ให้คอมไพล์ผ่าน ตัวนับที่ใช้แทน Behaviors.ignore การฆ่าโหนด และตัวอย่างที่ขึ้นต้นว่า "สมมุติ" เป็นของผม ผลรันทั้งหมดรันจริง ภาพวาดใหม่ ที่เหลือเล่าตามเล่ม</p>
+
+<h2>แอคเตอร์ตัวเดียวทั้งคลัสเตอร์</h2>
+<p class="ak-where">Section 13.4 · p.281-282</p>
+<p>
+  สมมุติร้านค้าออนไลน์มีแอคเตอร์ที่ออกเลขใบสั่งซื้อเรียงกัน 1, 2, 3 ถ้าทุกโหนดในคลัสเตอร์มีตัวออกเลขของตัวเอง สองโหนดก็อาจออกเลข 3 ซ้ำกัน งานแบบนี้ต้องมีผู้ทำคนเดียวทั้งคลัสเตอร์
+</p>
+<p>
+  <ReadsTerm t={TERMS.clusterSingleton} text="cluster singleton" /> คือแอคเตอร์ที่ทั้งคลัสเตอร์มีอยู่ตัวเดียว คำว่า <a href="/reads/akka-in-action/chapter-3-1/">singleton</a> ที่เจอในตอนที่ 3.1 แปลว่าของที่มีได้แค่ชิ้นเดียว ที่นี่ขยายขอบเขตเป็นทั้งคลัสเตอร์
+  มันอยู่บนโหนดที่เก่าที่สุด คือโหนดที่เป็นสมาชิกของคลัสเตอร์มานานที่สุด และย้ายไปเองเมื่อโหนดนั้นถูกเอาออกจากคลัสเตอร์
+</p>
+<p>
+  เล่มบอกว่าใช้กันด้วยเหตุผลหลายอย่าง แต่แก่นเดียวกันคือให้มีทางเข้าทางเดียว เช่น
+</p>
+<ul>
+  <li>เก็บค่าที่ต้องตรงกันทั้งระบบ เช่นตัวแปรกลางหรือแคช</li>
+  <li>เป็นด่านที่การสื่อสารต้องผ่าน เช่นตรวจสิทธิ์</li>
+  <li>เป็นผู้ประสานงาน เช่นตัวจัดตารางงาน</li>
+  <li>เป็นผู้จัดการงานที่ต้องมีคนคุมคนเดียว</li>
+</ul>
+<p>
+  อีกด้าน เล่มบอกว่า singleton ถูกมองเป็น<ReadsTerm t={TERMS.antiPattern} text="anti-pattern" />ได้ เพราะอาจกลายเป็น<a href="/reads/akka-in-action/chapter-8-1/">จุดเดียวที่พังแล้วล่มทั้งระบบ</a> หรือเป็น<ReadsTerm t={TERMS.bottleneck} text="คอขวด" /> ถ้ามันรับผิดชอบงานสำคัญ มันพังเมื่อไรแอปก็พังด้วย
+</p>
+<p>
+  ปัญหาเฉพาะของ Akka มีอีกสองข้อ ตอนย้ายไปโหนดใหม่มีช่วงที่ไม่มี singleton ให้เรียก และ singleton ทุกตัวไปกองอยู่บนโหนดที่เก่าที่สุด มีหลายตัวเมื่อไรโหนดนั้นก็รับงานหนัก
+</p>
+
+<h2>สร้าง singleton</h2>
+<p class="ak-where">Section 13.4 · p.282</p>
+<p>
+  ต้องมีสามชิ้น behavior ที่อยากให้เป็น singleton, factory ของ singleton และตัวห่อ behavior โค้ดข้างล่างเป็นโค้ดของ p.282 ที่ผมแก้ให้คอมไพล์ผ่านแล้ว (เล่มพิมพ์ผิดสามจุด อยู่ในกล่องท้ายตอน)
+</p>
+<CodeBlock lang="scala" title="โค้ดของ p.282 (แก้ให้คอมไพล์ผ่าน)" code={bookSnippet} />
+<p>
+  <code>ClusterSingleton(system)</code> คือ factory ส่วน <code>SingletonActor</code> ห่อ behavior พร้อมตั้งชื่อ ในที่นี้เล่มห่อด้วย<a href="/reads/akka-in-action/chapter-5-2/">กลยุทธ์ supervision</a> แบบ restart ไว้ด้วย ถ้า singleton โยน exception ก็เริ่มใหม่บนโหนดเดิม
+  ชื่อ myShardingCoordinator เป็นแค่ชื่อของ singleton ตัวนี้ ไม่ได้เกี่ยวกับ sharding
+</p>
+<p>
+  เล่มชี้ว่าจะรัน <code>init</code> กี่ครั้งในแอปก็ได้ คลัสเตอร์จะมี singleton ตัวเดียวเสมอ และเตือนว่า singleton ไม่ได้ persistent ย้ายโหนดเมื่อไรสถานะหายเมื่อนั้น ต้องเก็บสถานะเอง
+  ส่วนที่ init คืนมา (ข้อนี้ผมเติม) เป็น ActorRef ที่ใช้ส่งข้อความหา singleton ได้จากทุกโหนด ผมจะลองให้เห็นว่ามีตัวเดียวจริง และสถานะหายจริง
+</p>
+<p>
+  <code>Behaviors.ignore</code> ทิ้งทุกข้อความ จึงดูไม่ออกว่า singleton อยู่ไหน ผมเปลี่ยนเป็นตัวนับที่ตั้งเวลานับทุกสองวินาที แล้วบอกที่อยู่ของโหนดที่มันรันอยู่
+</p>
+<CodeBlock lang="scala" title="MyBehavior (ของผม)" code={counterCode} />
+<p>
+  ตัวนับเก็บไว้ในตัวแปร n ซึ่งอยู่ในหน่วยความจำของโหนดนั้น ถ้า singleton ย้ายแล้วเลขยังต่อจากเดิม แปลว่าสถานะตามไปด้วย ถ้าเริ่ม 1 ใหม่ แปลว่าหาย
+</p>
+
+<h2>init บนทุกโหนด ได้ตัวเดียว</h2>
+<p class="ak-where">ลองรันจริง · Section 13.4 · p.282</p>
+<p>
+  ผมเปิดสามโหนด (33561 ก่อน ตามด้วย 33562 และ 33563) ทุกโหนดรันโค้ดเดียวกัน เรียก init เหมือนกัน เปิด SBR แบบ keep-majority ไว้ โดยลด stable-after เหลือ 5 วินาที
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 ตัดเวลาออก)" code={startLog} />
+<p>
+  init สร้างตัวจัดการ singleton (ClusterSingletonManager) ไว้บนทุกโหนด ตัวจัดการคอยดูว่าโหนดของตัวเองเก่าที่สุดหรือยัง และมีสี่สถานะหลัก Start (เพิ่งเริ่ม), Younger (มีโหนดที่เก่ากว่า), BecomingOldest (กำลังรับช่วงต่อ) และ Oldest (เก่าที่สุด เป็นคนสร้าง singleton)
+</p>
+<p>
+  มีแค่โหนด 1 ที่พิมพ์ SINGLETON STARTED เพราะตัวจัดการบนโหนด 1 เปลี่ยนจาก Start เป็น Oldest ส่วนโหนด 2 กับ 3 เปลี่ยนเป็น Younger จึงไม่สร้าง
+  แต่ทั้งสองโหนดมี<ReadsTerm t={TERMS.proxy} text="proxy" />ที่หา singleton เจอบนโหนด 1 ข้อความที่ส่งจากโหนดไหนก็ไปถึงตัวเดียวกันนี้
+</p>
+
+<h2>ฆ่าโหนดที่ singleton อยู่</h2>
+<p class="ak-where">ลองรันจริง · Section 13.4 · p.282</p>
+<p>
+  ตัวนับบนโหนด 1 นับไปถึง 6 แล้วผมฆ่าโหนด 1 ทิ้ง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 n1 n2 คือ log ของโหนดไหน)" code={moveLog} />
+
+<ZoomableDiagram caption="ราว 18 วินาทีที่ไม่มี singleton ให้เรียก แล้วตัวใหม่เริ่มนับ 1 (ลองรันจริง Akka)">
+  <svg viewBox="-12 0 760 260" role="img" aria-label="เส้นเวลาแนวนอนจาก 0 ถึง 18 วินาที จุดที่ 0 คือ tick 6 และฆ่าโหนด 1 เวลา 15:31:04 จุดที่ 7 วินาทีคือ UNREACHABLE จุดที่ 12 วินาทีคือ SBR Down จุดที่ 18 วินาทีคือ singleton STARTED บนโหนด 2 แถบสีแดงจางคลุมช่วง 0 ถึง 18 เขียนว่าไม่มี singleton ใต้เส้นเขียนว่าตัวนับเริ่ม 1 ใหม่" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:912px">
+    <rect x={x0} y="96" width={18 * scale} height="34" rx="6" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x={x0 + 9 * scale} y="119" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">ไม่มี singleton ให้เรียก</text>
+    <line x1={x0 - 20} y1="150" x2={x0 + 18 * scale + 30} y2="150" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+    {steps.map((s, i) => (
+      <g>
+        <circle cx={x0 + s.t * scale} cy="150" r="7" style={i === 3 ? 'fill:var(--rd-good)' : 'fill:var(--rd-accent)'} />
+        <text x={x0 + s.t * scale} y={i % 2 === 0 ? 60 : 82} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">{s.label}</text>
+        <text x={x0 + s.t * scale} y="180" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{s.sub}</text>
+      </g>
+    ))}
+    <text x={x0 + 18 * scale} y="208" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">tick 1 (เดิมถึง 6)</text>
+  </svg>
+</ZoomableDiagram>
+<p>
+  ไล่ตามเวลา 7 วินาทีแรกคือ<a href="/reads/akka-in-action/chapter-8-2/">failure detector</a> (ตัวเฝ้าดูว่าโหนดอื่นยังส่งสัญญาณมาไหม) กว่าจะสงสัยจนติดป้าย unreachable ตอนที่แล้วรอบหนึ่งใช้ราว 4 วินาที ตัวเลขนี้แกว่งได้ทุกรอบ ตอนที่ 8.2 วัดได้ 4.5 ถึง 7.3 วินาที
+  อีก 5 วินาทีต่อมาคือ SBR รอ stable-after ที่ผมตั้งไว้ แล้วจึง Down โหนด 1
+</p>
+<p>
+  จากนั้นโหนด 2 ซึ่งตอนนี้เก่าที่สุด เปลี่ยนเป็น BecomingOldest ใน log เต็ม มันส่งข้อความขอรับช่วงต่อ (HandOverToMe) ไปหาโหนด 1 ทุกวินาที ซึ่งไม่มีใครตอบเพราะโหนด 1 ตายแล้ว จนรู้ว่าโหนด 1 ถูกถอดออกราว 5 วินาทีต่อมา จึงเป็น Oldest และสร้าง singleton
+  ช่วงรอนี้ตามค่าตั้ง <code>down-removal-margin</code> ของ akka-cluster ซึ่งถ้าไม่ได้ตั้งและใช้ SBR จะเท่ากับ stable-after (ผมอ่านจาก reference.conf ของ Akka 2.6.20) จึงได้ 5 วินาทีเท่ากัน
+</p>
+<p>
+  รวมราว 18 วินาทีที่ไม่มี singleton ให้เรียก นี่คือช่วงที่เล่มเรียกว่า downtime ตอนย้าย ถ้าใช้ stable-after ค่าเริ่มต้น 20 วินาที ช่วงนี้จะยาวขึ้นอีก
+</p>
+<p>
+  ตัวนับบนโหนด 2 เริ่มที่ 1 ไม่ใช่ 7 ค่า 6 ที่นับไว้หายไปกับโหนด 1 ตรงตามที่เล่มเตือน ถ้าสถานะของ singleton สำคัญ ต้องเก็บเองด้วย<a href="/reads/akka-in-action/chapter-9-3/">persistence</a>
+</p>
+
+<h3>เก่าที่สุดคือเข้าคลัสเตอร์ก่อน</h3>
+<p>
+  เล่มเขียนว่าโหนดที่เก่าที่สุดคือโหนดที่ IP ต่ำกว่า (p.281 ทั้งตรง singleton และตรง keep-oldest) ฝั่ง Pekko ผมรันแบบเดียวกัน แต่ singleton ไม่ได้ย้ายไป 33562 ที่พอร์ตต่ำกว่า มันไป 33563
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Pekko 1.7.1)" code={pekkoLog} />
+<p>
+  รอบนี้ผมเปิดโหนด 2 กับ 3 แทบพร้อมกัน และ 33563 เข้าคลัสเตอร์ก่อน 33562 ราวสามวินาที คำว่าเก่าที่สุดจึงหมายถึงโหนดที่เป็นสมาชิกมานานที่สุด ตามลำดับการเข้า
+  ที่อยู่ต่ำสุดที่เห็นใน<a href="/reads/akka-in-action/chapter-13-1/">ตอนที่ 13.1</a> เป็นกติกาของ Bootstrap ว่าใครตั้งคลัสเตอร์ คนละเรื่องกับลำดับอายุ ผลนี้มาจากสองรอบที่รัน ผมไม่ได้ลองกรณีที่สองโหนดเข้าพร้อมกันจริง ๆ
+</p>
+<p>
+  ช่วงที่ไม่มี singleton ฝั่ง Pekko ราว 18 วินาทีเหมือนกัน และตัวนับก็เริ่ม 1 ใหม่
+</p>
+
+<h3>สองโหนดกับ keep-majority: ไม่เหลือใครรับ singleton</h3>
+<p>
+  ก่อนรอบสามโหนด ผมลองด้วยสองโหนด ฆ่าโหนด 1 ที่ singleton อยู่ ผลออกมาแบบนี้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20)" code={twoNodeLog} />
+<p>
+  เหมือนกรณีสองฝั่งเท่ากันในตอนที่แล้ว โหนดที่ตายคือโหนดที่อยู่ต่ำสุด ตัวที่เหลือจึงปิดตัวเอง ไม่เหลือคลัสเตอร์ให้ singleton ย้ายไป พอเพิ่มเป็นสามโหนด singleton ก็ย้ายได้
+  singleton กับ SBR จึงต้องคิดคู่กัน ถ้ามีโหนดน้อย keep-oldest ที่เล่มแนะนำเพื่อไม่ให้ singleton ต้องย้าย ก็เป็นอีกทางที่น่าพิจารณา
+</p>
+
+<h3>ฝั่ง Pekko</h3>
+<p>
+  ClusterSingleton กับ SingletonActor อยู่ใน pekko-cluster-typed ชื่อเดิม เปลี่ยนแค่ package ลำดับสถานะ Start, Younger, BecomingOldest, Oldest เหมือนกันทุกขั้น
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+
+<details class="expander">
+  <summary>บทสรุปของเล่ม (p.282-283)</summary>
+  <ul>
+    <li>Cluster Bootstrap ตั้งคลัสเตอร์ได้เองโดยไม่ต้องมี seed node ใช้ IP ตายตัวด้วย discovery-method = config หรือใช้ Kubernetes ด้วย kubernetes-api</li>
+    <li>แพ็กแอปเป็น Docker image ด้วย JavaAppPackaging กับ DockerPlugin</li>
+    <li>บน Kubernetes ใช้ AKKA_CLUSTER_BOOTSTRAP_SERVICE_NAME ใน Deployment หา pod ของคลัสเตอร์ ใช้ endpoint ของ Akka Management เป็น probe และเพิ่ม Role, ServiceAccount กับ RoleBinding ให้มีสิทธิ์หา pod</li>
+    <li>เครือข่ายขาดอย่าปิดโหนดเอง ให้ SBR ตัดสินด้วยกติกาหนึ่งในสี่ keep-majority, lease-majority, static-quorum หรือ keep-oldest</li>
+    <li>ใช้ cluster singleton ทำแอคเตอร์ที่มีตัวเดียวทั้งคลัสเตอร์</li>
+  </ul>
+</details>
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>p.282 <code>Behaviors.Ignore</code> คอมไพล์ไม่ผ่าน คอมไพเลอร์บอกว่า <code>value Ignore is not a member of object akka.actor.typed.scaladsl.Behaviors; did you mean ignore?</code> ที่ถูกคือ <code>Behaviors.ignore</code></li>
+    <li>p.282 <code>Val wrappedBehavior</code> ต้องเป็น <code>val</code> และวงเล็บปิดท้าย SingletonActor เกินมาหนึ่งตัว</li>
+    <li>p.281 บอกว่าโหนดที่เก่าที่สุดคือ IP ต่ำสุด ผลรันฝั่ง Pekko ชี้ว่าคือโหนดที่เป็นสมาชิกนานที่สุด (เล่าข้างบน)</li>
+    <li>ผมใช้ seed node สามตัวแบบบทที่ 8 ไม่ได้ใช้ Bootstrap และไม่ได้ลองส่งข้อความจากโหนดอื่นผ่าน ActorRef ที่ init คืนมา เห็นแค่ proxy หา singleton เจอใน log</li>
+    <li>ไม่ได้ลอง singleton ที่เก็บสถานะด้วย persistence ไม่ได้ลองหลาย singleton บนโหนดเดียว และไม่ได้ลองเปลี่ยน down-removal-margin เพื่อยืนยันช่วงรอ 5 วินาที</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'สามโหนดเรียก singletonFactory.init บรรทัดเดียวกัน ได้ singleton กี่ตัว อยู่ที่ไหน',
+      choices: ['สามตัว โหนดละตัว แต่ทำงานทีละตัว', 'ตัวเดียว บนโหนดที่เรียก init ทีหลังสุด', 'ตัวเดียว บนโหนดที่เก่าที่สุด'],
+      answer: 2,
+      why: 'ผลรันมีแค่โหนด 1 ที่เป็น Oldest และพิมพ์ SINGLETON STARTED โหนด 2 กับ 3 เป็น Younger และ proxy หา singleton เจอบนโหนด 1',
+    },
+    {
+      q: 'ตัวนับนับถึง 6 แล้วโหนดของมันถูกฆ่า singleton ตัวใหม่บนโหนด 2 เริ่มนับที่เท่าไร',
+      choices: ['1 เพราะสถานะไม่ได้ตามมา', '7 เพราะ Akka ย้ายสถานะให้', '6 เพราะ supervision แบบ restart เก็บค่าไว้'],
+      answer: 0,
+      why: 'singleton ไม่ได้ persistent ตัวใหม่เริ่มจาก behavior ตั้งต้น log ของโหนด 2 คือ tick 1 ถ้าอยากให้สถานะรอด ต้องเก็บเองด้วย persistence',
+    },
+    {
+      q: 'ช่วงราว 18 วินาทีที่ไม่มี singleton ในการรันของผม ส่วนใหญ่มาจากอะไร',
+      choices: ['เวลาที่โหนด 2 ใช้คอมไพล์และโหลด singleton ใหม่', 'proxy บนโหนดอื่นหาตำแหน่งใหม่ของ singleton ไม่เจอ', 'failure detector, stable-after ของ SBR และการรับช่วงต่อ'],
+      answer: 2,
+      why: 'log บอก UNREACHABLE ที่ +7 วินาที SBR Down ที่ +12 (stable-after 5 วินาที) แล้ว BecomingOldest ไป Oldest อีกราว 5 วินาที',
+    },
+    {
+      q: 'ฝั่ง Pekko singleton ย้ายไป 33563 แทน 33562 บอกอะไร',
+      choices: ['Pekko เลือกโหนดใหม่แบบสุ่มทุกครั้ง', 'Pekko เลือกโหนดที่พอร์ตสูงสุดแทน', 'เก่าที่สุดคือเป็นสมาชิกนานที่สุด ไม่ใช่ที่อยู่ต่ำสุด'],
+      answer: 2,
+      why: '33563 เข้าคลัสเตอร์ก่อน 33562 ราวสามวินาที (Start -> Younger ตอน 15:36:10 เทียบกับ 15:36:13) จึงเป็นโหนดที่เก่ากว่า',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

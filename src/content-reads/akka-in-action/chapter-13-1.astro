@@ -1,0 +1,374 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 13.1 ของ Akka in Action (2nd ed.) · บทที่ 13 ตั้งแต่เปิดบทถึงหัวข้อ 13.1.2 หน้า 264-268 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 + akka-management 1.1.4 (Scala 2.13.16)
+//   และ Pekko 1.7.1 + pekko-management 1.2.1 (Scala 2.13.18), Java 22, Windows 11, sbt 1.10.3
+//   สอง JVM บนเครื่องเดียว 127.0.0.1 กับ 127.0.0.2 Artery พอร์ต 33520 management พอร์ต 33858 (เล่มใช้ 25520 กับ 8558)
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch13-run.md (หัวข้อ 13.1)
+
+const depBook = `val AkkaVersion = "2.6.20"
+val AkkaManagementVersion = "1.1.4"
+
+libraryDependencies ++= Seq(
+  "com.lightbend.akka.management" %% "akka-management-cluster-bootstrap" % AkkaManagementVersion,
+  "com.typesafe.akka" %% "akka-discovery" % AkkaVersion
+)`;
+
+const depFail = `WARN  a.util.ManifestInfo - You are using version 2.6.20 of Akka, but it appears you (perhaps indirectly)
+      also depend on older versions of related artifacts. You can solve this by adding an explicit
+      dependency on version 2.6.20 of the [akka-persistence, akka-cluster-sharding] artifacts ...
+Exception in thread "main" java.lang.IllegalStateException: You are using version 2.6.20 of Akka, but ...`;
+
+const depFix = `"com.typesafe.akka" %% "akka-cluster-typed"    % AkkaVersion,
+"com.lightbend.akka.management" %% "akka-management-cluster-http" % AkkaManagementVersion,  // ไว้ดู /cluster/members
+"com.typesafe.akka" %% "akka-cluster-sharding" % AkkaVersion,   // บรรทัดที่ทำให้ผ่าน`;
+
+const bootConf = `akka {
+  actor.provider = cluster                  # เป็นโหนดของคลัสเตอร์
+  remote.artery.canonical.port = 33520      # ผมเติม (เล่มปล่อยเป็นค่าเริ่มต้น 25520)
+  discovery {
+    config.services = {
+      testing-bootstrap = {                 # ชื่อ service ที่จะค้นหา
+        endpoints = [                       # โหนดอยู่ที่ไหนบ้าง
+          { host = "127.0.0.1", port = 33858 },
+          { host = "127.0.0.2", port = 33858 }
+        ]
+      }
+    }
+  }
+  management {
+    http.port = 33858                       # ผมเติม (เล่มใช้ 8558)
+    cluster.bootstrap {
+      contact-point-discovery {
+        service-name = "testing-bootstrap"  # หา service ชื่อนี้
+        discovery-method = config           # ค้นจากรายชื่อในค่าตั้งข้างบน
+      }
+    }
+  }
+}`;
+
+const appCode = `object App {
+  def main(args: Array[String]): Unit = {
+    val i = args(0)                         // 1 หรือ 2
+    val config = ConfigFactory
+      .parseString(s"""
+        akka.remote.artery.canonical.hostname = "127.0.0.$i"
+        akka.management.http.hostname = "127.0.0.$i"
+        """)
+      .withFallback(ConfigFactory.load())
+
+    val system = ActorSystem[Nothing](Behaviors.empty, "testing-bootstrap", config)
+    AkkaManagement(system).start()          // เปิด HTTP ให้โหนดอื่นมาถาม
+    ClusterBootstrap(system).start()        // เริ่มหาเพื่อนแล้วตั้งหรือเข้าคลัสเตอร์
+  }
+}`;
+
+const node1Alone = `No seed nodes found in configuration, relying on Cluster Bootstrap for joining
+Binding Akka Management (HTTP) endpoint to: 127.0.0.1:33858
+Bootstrap using \`akka.discovery\` method: config
+Locating service members. Using discovery [akka.discovery.config.ConfigServiceDiscovery],
+  join decider [akka.management.cluster.bootstrap.LowestAddressJoinDecider], scheme [http]
+Located service members based on: [Lookup(testing-bootstrap,None,Some(tcp))]:
+  [ResolvedTarget(127.0.0.1,Some(33858),None), ResolvedTarget(127.0.0.2,Some(33858),None)],
+  filtered to [127.0.0.2:33858, 127.0.0.1:33858]
+Bootstrap request from 127.0.0.1:59836: Contact Point returning 0 seed-nodes []
+Discovered [2] contact points, confirmed [1], which is less than the required [2], retrying`;
+
+const node1Probe = `WARN  ... Probing [http://127.0.0.2:33858/bootstrap/seed-nodes] failed due to: ... Connection refused
+ERROR ... Overdue of probing-failure-timeout, stop probing, signaling that it's failed`;
+
+const node1Join = `Node [akka://testing-bootstrap@127.0.0.1:33520] is JOINING itself (with roles [dc-default], version [0.0.0]) and forming new cluster
+... is the new leader among reachable nodes (more leaders may exist)
+Leader is moving node [akka://testing-bootstrap@127.0.0.1:33520] to [Up]
+Bootstrap request from 127.0.0.1:58005: Contact Point returning 1 seed-nodes [akka://testing-bootstrap@127.0.0.1:33520]
+Received InitJoin message from [Actor[akka://testing-bootstrap@127.0.0.2:33520/system/cluster/core/daemon/joinSeedNodeProcess-1#...]] ...
+Sending InitJoinAck message from node [...] (version [2.6.20])
+Node [akka://testing-bootstrap@127.0.0.2:33520] is JOINING, roles [dc-default], version [0.0.0]
+Leader is moving node [akka://testing-bootstrap@127.0.0.2:33520] to [Up]`;
+
+const node2Out = `15:16:05  (เริ่มโหนด 2)
+          No seed nodes found in configuration, relying on Cluster Bootstrap for joining
+          ...
+          Received InitJoinAck message ...
+15:16:14  Cluster Node [akka://testing-bootstrap@127.0.0.2:33520] - Welcome from [akka://testing-bootstrap@127.0.0.1:33520]`;
+
+const pekkoDiff = `-"com.lightbend.akka.management" %% "akka-management-cluster-bootstrap" % "1.1.4"
++"org.apache.pekko" %% "pekko-management-cluster-bootstrap" % "1.2.1"
+-"com.typesafe.akka" %% "akka-cluster-sharding" % "2.6.20"
++"org.apache.pekko" %% "pekko-cluster-sharding" % "1.7.1"      // ต้องใส่เหมือนกัน
+-import akka.management.scaladsl.AkkaManagement
++import org.apache.pekko.management.scaladsl.PekkoManagement
+ # ค่าตั้ง: akka { ... } -> pekko { ... }
+
+ # log ที่ต่าง
+-Binding Akka Management (HTTP) endpoint to: 127.0.0.1:33858
++Binding Pekko Management (HTTP) endpoint to: 127.0.0.1:33858
+-Bootstrap using \`akka.discovery\` method: config
++Bootstrap using \`pekko.discovery\` method: config
+-... - Welcome from [akka://testing-bootstrap@127.0.0.1:33520]
++... - Welcome from [pekko://testing-bootstrap@127.0.0.1:33520]`;
+
+const TERMS = {
+  bootstrap: {
+    term: 'Bootstrap',
+    say: 'บูตสแตรป',
+    meaning: 'การเริ่มระบบขึ้นมาเองจากของที่มีอยู่น้อยที่สุด ในที่นี้คือโหนดหากันเองแล้วตั้งคลัสเตอร์ โดยไม่ต้องมีรายชื่อ seed',
+    root: 'มาจากสำนวน <i>pull yourself up by your bootstraps</i> ดึงหูรองเท้าบูตยกตัวเองขึ้น คำว่า boot ตอนเปิดคอมพิวเตอร์ก็มาจากคำนี้',
+  },
+  kubernetes: {
+    term: 'Kubernetes',
+    say: 'คูเบอร์เนทีส',
+    meaning: 'ระบบที่คอยรันและดูแล container จำนวนมากบนหลายเครื่อง สั่งให้รันกี่ตัว แล้วมันจัดการวาง เปิดใหม่ และต่อเครือข่ายให้',
+    root: 'กรีก <i>kubernetes</i> แปลว่าคนถือหางเสือเรือ โลโก้จึงเป็นพวงมาลัยเรือ',
+  },
+  contactPoint: {
+    term: 'Contact point',
+    say: 'คอนแทกต์ พอยต์',
+    meaning: 'ที่อยู่ HTTP ของ Akka Management บนแต่ละโหนด ที่ Bootstrap ใช้ถามว่าโหนดนั้นอยู่ในคลัสเตอร์ไหนแล้วหรือยัง',
+    root: '<i>contact</i> (ติดต่อ) กับ <i>point</i> (จุด) คือจุดที่ไปติดต่อได้',
+  },
+  transitive: {
+    term: 'Transitive dependency',
+    say: 'ทรานซิทิฟ ดีเพนเดนซี',
+    meaning: 'ไลบรารีที่เราไม่ได้ใส่เอง แต่ติดมาเพราะไลบรารีที่เราใส่ต้องใช้มัน',
+    root: '<i>transit</i> แปลว่าผ่านไปต่อ เหมือนผู้โดยสารต่อเครื่องที่แค่แวะผ่าน',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ใน<a href="/reads/akka-in-action/chapter-8-1/">ตอนที่ 8.1</a> รายชื่อ seed node เขียนตายตัวในค่าตั้ง เช่น <code>akka://words@127.0.0.1:28551</code> บนเครื่องเราใช้ได้ แต่บนคลาวด์ เครื่องที่เปิดใหม่มักได้ IP ใหม่ทุกครั้ง แล้วจะเขียนรายชื่อล่วงหน้าได้ยังไง
+  เล่มบอกตั้งแต่ต้นบทว่าแบบนั้นไม่ใช่สิ่งที่จะเอาขึ้นโปรดักชัน บทที่ 13 จึงพาไปรู้จัก Akka Cluster <ReadsTerm t={TERMS.bootstrap} text="Bootstrap" /> ที่ให้โหนดหากันเอง
+</p>
+<p>
+  บทนี้มีสามเรื่อง เรื่องแรกคือ Bootstrap ซึ่งตอนนี้ลองบนเครื่องเดียวด้วย IP ตายตัวก่อน แล้วตอนถัดไปย้ายไปหาโหนดผ่าน <ReadsTerm t={TERMS.kubernetes} text="Kubernetes" />
+  เรื่องที่สองคือ Split Brain Resolver ที่ตัดสินว่าฝั่งไหนต้องปิดเมื่อคลัสเตอร์ขาด และเรื่องที่สามคือ cluster singleton
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่ม พอร์ตกับ dependency บรรทัดที่เติมเป็นของผม ผลรันทั้งหมดรันจริง ภาพวาดใหม่ ที่เหลือเล่าตามเล่ม</p>
+
+<h2>dependency ที่ต้องใส่ และบรรทัดที่ขาดไป</h2>
+<p class="ak-where">Section 13.1 · p.265</p>
+<p>
+  เล่มให้ใส่สองบรรทัด บรรทัดแรกคือโมดูล Bootstrap ของ<a href="/reads/akka-in-action/chapter-8-3/">Akka Management</a> (ชุดเครื่องมือที่เปิด HTTP บนแต่ละโหนดให้ถามและสั่งคลัสเตอร์ได้ ที่ใช้ในตอนที่ 8.3) บรรทัดที่สองคือ akka-discovery โมดูลของ Akka ที่ Bootstrap ใช้หาโหนด
+</p>
+<CodeBlock lang="scala" title="build.sbt ตามเล่ม (p.265)" code={depBook} />
+<p>
+  เล่มอธิบายว่าจริง ๆ ไม่ใส่ akka-discovery ก็ได้ เพราะ Bootstrap ดึงมาให้เองพร้อม akka-cluster และ akka-management เป็น<ReadsTerm t={TERMS.transitive} text="transitive dependency" />
+  แต่ใส่เองปลอดภัยกว่า ถ้าปล่อยให้แต่ละโมดูลดึงรุ่นที่ตัวเองชอบ อาจได้ Akka หลายรุ่นปนกัน แล้วได้คำเตือนหรือ exception ตอนโหลดคลาส
+</p>
+<p>
+  ผมใส่สองบรรทัดนี้ เติม akka-cluster-typed ที่โค้ดใช้ และเติม akka-management-cluster-http ที่มี route <code>/cluster/members</code> ไว้ดูสมาชิกแบบในตอนที่ 8.3 (ตอนถัดไปเล่มก็ใส่โมดูลนี้) แล้วเจอเรื่องที่เล่มเตือนไว้กับตัวเลย
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 dependency ตามเล่มบวก cluster-http) โหนดไม่ขึ้น" code={depFail} />
+<p>
+  akka-management-cluster-http 1.1.4 ดึง akka-cluster-sharding รุ่น 2.6.14 มาด้วย และ sharding ก็ดึง akka-persistence รุ่นเดียวกันตามมา ในขณะที่ตัวอื่นเป็น 2.6.20 Akka ตรวจเจอตอนเริ่มแล้วหยุดทันที
+  ผมลองให้ sbt หาไลบรารีของสองบรรทัดตามเล่มอย่างเดียว ไม่มี sharding ติดมาเลย ตัวที่ดึงมาจึงเป็น cluster-http ไม่ใช่ Bootstrap
+</p>
+<p>
+  ข้อความบอกทางแก้ไว้แล้ว ผมเติม akka-cluster-sharding รุ่น 2.6.20 หนึ่งบรรทัด (มันดึง persistence รุ่น 2.6.20 มาเอง) แล้วก็ผ่าน
+</p>
+<CodeBlock lang="scala" title="build.sbt (ของผม)" code={depFix} />
+
+<h2>ค่าตั้ง: บอกว่าโหนดอยู่ไหน แทนบอกว่าใครเป็น seed</h2>
+<p class="ak-where">Section 13.1.1 · p.265-266 · Listing 13.1</p>
+<p>
+  คลัสเตอร์บนเครื่องเดียวต้องตั้งสามอย่าง ตั้ง <code>actor.provider</code> เป็น cluster ตั้งวิธีค้นหาโหนด (discovery ซึ่งหาโหนด คนละตัวกับ<a href="/reads/akka-in-action/chapter-6-1/">receptionist</a> ที่หาแอคเตอร์) และเปิด Akka Management ให้วิธีค้นหาเจอโหนดได้
+</p>
+<CodeBlock lang="hcl" title="Listing 13.1 (p.265-266 เปลี่ยนพอร์ต)" code={bootConf} />
+<p>
+  ต่างจากบทที่ 8 ตรงที่ไม่มี <code>seed-nodes</code> เลย มีแต่รายชื่อ endpoint สองตัวใต้ชื่อ service <code>testing-bootstrap</code> และบอก Bootstrap ว่าให้หา service ชื่อนี้ด้วยวิธี <code>config</code> คืออ่านจากรายชื่อในไฟล์
+  พอร์ต 33858 ในรายชื่อเป็นพอร์ต HTTP ของ Akka Management ไม่ใช่พอร์ตของคลัสเตอร์ (33520) เพราะ Bootstrap คุยกันผ่าน HTTP
+</p>
+<p>
+  ชื่อ <code>testing-bootstrap</code> เป็นชื่อที่ตั้งเอง จะตั้งชื่ออะไรก็ได้ ขอแค่ชื่อใต้ <code>config.services</code> กับ <code>service-name</code> ตรงกัน
+  เล่มตั้งให้ตรงกับชื่อ ActorSystem ในโค้ดข้างล่างด้วย ซึ่งไม่จำเป็นเมื่อระบุ service-name ไว้แล้ว (ตอนถัดไปจะเห็นว่าถ้าไม่ระบุ Bootstrap จะใช้ชื่อ ActorSystem แทน)
+</p>
+<p>
+  อีกค่าที่เล่มชี้คือ <code>contact-point-discovery.required-contact-point-nr</code> ค่าเริ่มต้นเป็น 2 ใน reference.conf ของโมดูล คือต้องติดต่อโหนดได้อย่างน้อยกี่ตัวก่อนจะเริ่มตั้งคลัสเตอร์
+  ตัวอย่างนี้มีสองโหนดพอดีจึงไม่ต้องแก้ เล่มแนะนำให้ตั้งเท่ากับจำนวนโหนดที่ตั้งใจให้เป็นคลัสเตอร์ตั้งต้น
+</p>
+
+<h2>แอปที่ไม่ทำอะไรนอกจากตั้งคลัสเตอร์</h2>
+<p class="ak-where">Section 13.1.1 · p.266-267 · Listing 13.2</p>
+<CodeBlock lang="scala" title="Listing 13.2 (p.266)" code={appCode} />
+<p>
+  guardian เป็น <code>Behaviors.empty</code> ไม่มีงานอะไรเลย เล่มตั้งใจให้เห็นว่าการตั้งคลัสเตอร์แยกจากตรรกะธุรกิจ
+  สองบรรทัดท้ายเปิดสองโมดูล AkkaManagement เปิด HTTP ให้โหนดอื่นมาถาม ส่วน ClusterBootstrap เป็นตัวไปถามโหนดอื่นแล้วตัดสินใจว่าจะตั้งหรือเข้าคลัสเตอร์
+</p>
+<p>
+  args(0) คือเลข 1 หรือ 2 ใช้ตั้ง hostname ของทั้ง <a href="/reads/akka-in-action/chapter-8-1/">Artery</a> (ตัวรับส่งข้อความระหว่างโหนด) และ Management เป็น 127.0.0.1 หรือ 127.0.0.2 เพื่อให้สองโหนดบนเครื่องเดียวกันใช้พอร์ตเดิมได้โดยไม่ชนกัน เล่มย้ำว่าแบบนี้ไว้สาธิตเท่านั้น
+  บน Windows ที่อยู่ 127.0.0.2 ใช้ได้เลยโดยไม่ต้องตั้งอะไรเพิ่ม
+</p>
+
+<h2>โหนดแรกรอ จนกว่าจะเห็นครบสอง</h2>
+<p class="ak-where">Section 13.1.2 · p.267-268</p>
+<p>
+  เล่มรันด้วย <code>sbt "chapter13a/runMain example.clustering2.App 1"</code> ผมรันคลาสเดียวกันด้วย java ตรง ๆ แล้วเปิดโหนด 1 ตัวเดียวก่อน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง log ของโหนด 1 (Akka 2.6.20 ตัดชื่อ logger ออก)" code={node1Alone} />
+<p>
+  อ่านทีละบรรทัด บรรทัดแรกบอกว่าไม่เจอ <code>akka.cluster.seed-nodes</code> จึงหันไปใช้ Bootstrap เล่มเตือนว่า seed-nodes ในค่าตั้งชนะ Bootstrap เสมอ อย่าใส่ทั้งสองอย่าง
+  ต่อมา Management เปิดที่ 127.0.0.1:33858 แล้ว Bootstrap อ่านรายชื่อจากค่าตั้งได้สองที่อยู่
+</p>
+<p>
+  ถึงตรงนี้มีคำถามที่ต้องตอบก่อน ถ้าสองโหนดหากันเจอพร้อมกัน ใครเป็นคนตั้งคลัสเตอร์ ถ้าต่างคนต่างตั้งก็จะได้สองคลัสเตอร์
+  บรรทัดที่สี่ตอบไว้แล้ว join decider (ตัวตัดสินว่าใครตั้งคลัสเตอร์) ชื่อ <code>LowestAddressJoinDecider</code> มีกติกาว่าโหนดที่อยู่ต่ำสุดในรายชื่อเป็นคนตั้ง โหนดอื่นรอเข้า
+</p>
+<p>
+  แต่ตอนนี้ติดต่อได้แค่<ReadsTerm t={TERMS.contactPoint} text="contact point" />เดียว คือตัวเอง (confirmed [1]) ต่ำกว่า 2 ที่กำหนด จึงยังไม่มีใครตั้งคลัสเตอร์
+  บรรทัด <code>Bootstrap request from 127.0.0.1</code> คือโหนด 1 ถาม contact point ของตัวเองว่ามี seed ไหม คำตอบเป็นรายการว่าง (<code>returning 0 seed-nodes []</code>) สองบรรทัดท้ายวนซ้ำไปเรื่อย ๆ จนกว่าจะมีโหนดที่สอง
+</p>
+<p>
+  ในการรันของผมมีอีกสองบรรทัดที่เล่มไม่ได้พิมพ์ โผล่สลับไปมาระหว่างรอ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 ระหว่างที่โหนด 2 ยังไม่เปิด)" code={node1Probe} />
+<p>
+  โหนด 1 ลองถาม 127.0.0.2 ตามรายชื่อแล้วไม่มีใครรับ จึงขึ้น ERROR ว่าเลิกถามรอบนี้ แล้วสักพักก็ถามใหม่ เห็น ERROR บนโหนดที่ไม่ได้พังอะไรแบบนี้ไม่ต้องตกใจ มันแค่ยังรอเพื่อนอยู่
+</p>
+
+<h2>โหนดที่สองมา ที่อยู่ต่ำสุดตั้งคลัสเตอร์</h2>
+<p class="ak-where">Section 13.1.2 · p.268</p>
+<p>
+  ผมเปิดโหนด 2 ตามไปราว 20 วินาที รูปข้างล่างสรุปห้าขั้นที่เกิดขึ้น ขั้น 1 คือช่วงที่โหนด 1 รออยู่คนเดียวข้างบน แล้ว log ต่อจากนี้คือขั้น 2 ถึง 5
+</p>
+
+<ZoomableDiagram caption="ทั้งสองโหนดถามกันผ่าน HTTP ครบสองตัวแล้วที่อยู่ต่ำสุดจึงตั้งคลัสเตอร์ (ลองรันจริง)">
+  <svg viewBox="-23 0 760 450" role="img" aria-label="สองคอลัมน์ ซ้ายโหนด 1 ที่ 127.0.0.1 ขวาโหนด 2 ที่ 127.0.0.2 ขั้นที่ 1 โหนด 1 อยู่คนเดียว เห็น contact point หนึ่งจากสอง วนรอ ขั้นที่ 2 โหนด 2 เปิด ทั้งสองถาม /bootstrap/seed-nodes ของกันและกัน ได้คำตอบว่ายังไม่มี seed ขั้นที่ 3 ครบสองแล้ว โหนด 1 ที่อยู่ต่ำสุด JOIN ตัวเองและเป็น Up ขั้นที่ 4 โหนด 2 ถามอีกครั้งได้ seed เป็นโหนด 1 ขั้นที่ 5 โหนด 2 ส่ง InitJoin โหนด 1 ตอบ InitJoinAck แล้ว Welcome" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:912px">
+    <defs>
+      <marker id="ak131-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="70" y="16" width="220" height="50" rx="10" style="fill:var(--rd-accent)" />
+    <text x="180" y="47" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-ink)">โหนด 1 · 127.0.0.1</text>
+    <rect x="470" y="16" width="220" height="50" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="580" y="47" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">โหนด 2 · 127.0.0.2</text>
+    <line x1="180" y1="66" x2="180" y2="400" style="stroke:var(--rd-line)" stroke-width="2" stroke-dasharray="5 5" />
+    <line x1="580" y1="66" x2="580" y2="400" style="stroke:var(--rd-line)" stroke-width="2" stroke-dasharray="5 5" />
+
+    <text x="24" y="104" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">1</text>
+    <rect x="70" y="84" width="220" height="32" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="180" y="105" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">confirmed 1 จาก 2 · รอ</text>
+    <text x="580" y="105" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">(ยังไม่เปิด)</text>
+
+    <text x="24" y="164" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">2</text>
+    <line x1="186" y1="146" x2="572" y2="146" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak131-arr)" />
+    <line x1="574" y1="178" x2="188" y2="178" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak131-arr)" />
+    <text x="380" y="168" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">GET /bootstrap/seed-nodes</text>
+    <text x="380" y="198" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ตอบ: ยังไม่มี seed</text>
+
+    <text x="24" y="232" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">3</text>
+    <rect x="70" y="208" width="220" height="40" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="2" />
+    <text x="180" y="233" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">ต่ำสุด: JOIN ตัวเอง · Up</text>
+
+    <text x="24" y="292" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">4</text>
+    <line x1="574" y1="282" x2="188" y2="282" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak131-arr)" />
+    <text x="380" y="274" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ถามอีกครั้ง</text>
+    <line x1="186" y1="304" x2="572" y2="304" style="stroke:var(--rd-line-strong)" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ak131-arr)" />
+    <text x="380" y="324" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">seed คือโหนด 1</text>
+
+    <text x="24" y="368" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">5</text>
+    <line x1="574" y1="352" x2="188" y2="352" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak131-arr)" />
+    <text x="380" y="346" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">InitJoin</text>
+    <line x1="186" y1="384" x2="572" y2="384" style="stroke:var(--rd-line-strong)" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ak131-arr)" />
+    <text x="380" y="378" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">InitJoinAck · Welcome</text>
+  </svg>
+</ZoomableDiagram>
+
+<CodeBlock lang="text" title="ลองรันจริง log ของโหนด 1 หลังเปิดโหนด 2 (Akka 2.6.20)" code={node1Join} />
+<p>
+  พอติดต่อได้ครบสองตัว โหนด 1 ซึ่งมีที่อยู่ต่ำกว่า (127.0.0.1) ก็ JOIN ตัวเอง ตั้งคลัสเตอร์ใหม่ ขึ้นเป็น leader และย้ายตัวเองเป็น Up เหมือน seed ตัวแรกในบทที่ 8 (ขั้น 3)
+  จากนั้นคำตอบของมันเปลี่ยนจากรายการว่างเป็น <code>returning 1 seed-nodes</code> คือบอกคนที่มาถามว่า seed คือตัวมันเอง (ขั้น 4)
+</p>
+<p>
+  สองคำใน log อาจสะดุดตา <code>dc-default</code> คือ role ที่ Akka แปะให้ทุกโหนดเพื่อบอกว่าอยู่ data center ไหน (ไม่ได้ตั้งก็เป็น default) ส่วน <i>more leaders may exist</i> คือ Akka เผื่อไว้ว่าอาจมีโหนดอีกกลุ่มที่ติดต่อไม่ได้แล้วตั้ง leader ของตัวเองอยู่ เรื่องนี้คือปัญหาที่ Split Brain Resolver ใน<a href="/reads/akka-in-action/chapter-13-3/">ตอนที่ 13.3</a> แก้
+</p>
+<p>
+  ที่เหลือเป็นการเข้าคลัสเตอร์แบบที่คุ้นจากบทที่ 8 โหนด 2 ส่ง InitJoin (ขอเข้า) โหนด 1 ตอบ InitJoinAck (รับทราบ) แล้วโหนด 2 ผ่าน Joining ไปเป็น Up (ขั้น 5)
+</p>
+<CodeBlock lang="text" title="ลองรันจริง log ของโหนด 2 (Akka 2.6.20 ย่อ)" code={node2Out} />
+<p>
+  เล่มอธิบายว่าโหนด 2 รู้จากรายชื่อว่าตัวเองไม่ใช่ที่อยู่ต่ำสุด จึงไม่ตั้งคลัสเตอร์เอง มันแค่ถามผ่าน HTTP ไปเรื่อย ๆ จนได้ seed แล้วขอเข้า
+  ในการรันของผม ตั้งแต่เปิดโหนด 2 จนได้ Welcome ใช้ราว 9 วินาที แล้วพอถาม <code>GET /cluster/members</code> ของโหนด 1 (route เดียวกับใน<a href="/reads/akka-in-action/chapter-8-3/">ตอนที่ 8.3</a>) ก็เห็นสมาชิกสองตัว Up ทั้งคู่ leader และโหนดที่เก่าที่สุดคือ 127.0.0.1
+</p>
+
+<h3>ฝั่ง Pekko</h3>
+<p>
+  โมดูลเดียวกันอยู่ใน pekko-management (group <code>org.apache.pekko</code>) รุ่นของ management ไม่ได้เดินตามเลขของ Pekko ผมใช้ 1.2.1 คู่กับ Pekko 1.7.1 เหมือนในบทที่ 8
+  ฝั่ง Pekko ผมเติม pekko-cluster-sharding ไว้ตั้งแต่แรก ลำดับของ log เหมือนฝั่ง Akka ทุกขั้น โหนด 2 ได้ Welcome ราว 16 วินาทีหลังเปิด
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+
+<p>
+  สิ่งที่ได้จาก Bootstrap คือไม่ต้องรู้ล่วงหน้าว่าใครเป็น seed โหนดตกลงกันเองว่าใครตั้งคลัสเตอร์ แต่แบบนี้ยังต้องเขียน IP ของ endpoint ไว้ในค่าตั้งอยู่ดี ตอนถัดไปเปลี่ยนวิธีค้นหาเป็น Kubernetes ที่ไม่ต้องรู้ IP ล่วงหน้าเลย
+</p>
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>dependency สองบรรทัดของ p.265 บวก akka-management-cluster-http ที่ผมเติมไว้ดู /cluster/members ทำให้ Akka 2.6.20 ล้มตอนเริ่ม (เล่าข้างบน) ผมเติม <code>akka-cluster-sharding</code> รุ่น 2.6.20 สองบรรทัดตามเล่มอย่างเดียวไม่ดึง sharding มา (ตรวจจากรายการไลบรารีที่ sbt หาได้ ไม่ได้รันแอป)</li>
+    <li>p.268 เขียนว่าโหนดที่อยู่ต่ำสุดคือ 172.0.0.1 ที่ถูกคือ 127.0.0.1 ตามค่าตั้ง</li>
+    <li>log ในเล่มเป็นพอร์ต 25520 เพราะไม่ได้ตั้งพอร์ตของ Artery (ค่าเริ่มต้นคือ 25520) ผมตั้งเป็น 33520 และ management เป็น 33858 แทน 8558</li>
+    <li>เล่มรันผ่าน <code>sbt runMain</code> ผมสั่ง java ตรง ๆ กับคลาสเดียวกัน ค่าตั้งของ Listing 13.1 อยู่ในไฟล์แยกที่โหลดเพิ่ม</li>
+    <li>ฝั่ง Pekko ไม่ได้ลองรันโดยไม่ใส่ pekko-cluster-sharding</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'เปิดโหนด 1 ตัวเดียว ทำไมมันไม่ตั้งคลัสเตอร์เองเหมือน seed ตัวแรกในบทที่ 8',
+      choices: ['เพราะติดต่อ contact point ได้แค่ 1 ตัว ต่ำกว่า 2 ที่กำหนด', 'เพราะยังไม่มี leader ให้ย้ายสถานะ', 'เพราะค่าตั้งไม่มี seed-nodes จึงตั้งคลัสเตอร์ไม่ได้เลย'],
+      answer: 0,
+      why: 'required-contact-point-nr ค่าเริ่มต้นคือ 2 log บอก confirmed [1], which is less than the required [2] พอโหนด 2 มา โหนด 1 ก็ตั้งคลัสเตอร์ได้ทั้งที่ไม่มี seed-nodes',
+    },
+    {
+      q: 'สองโหนดติดต่อกันได้ครบแล้ว ใครเป็นคนตั้งคลัสเตอร์',
+      choices: ['โหนดที่มีที่อยู่ต่ำสุด คือ 127.0.0.1', 'โหนดที่เปิดทีหลัง', 'ทั้งสองโหนดตั้งพร้อมกันแล้วรวมกันทีหลัง'],
+      answer: 0,
+      why: 'join decider คือ LowestAddressJoinDecider โหนด 1 log ว่า JOINING itself ... forming new cluster ส่วนโหนด 2 ได้ Welcome from 127.0.0.1',
+    },
+    {
+      q: 'ถ้าใส่ทั้ง akka.cluster.seed-nodes และค่าตั้งของ Bootstrap จะเกิดอะไร',
+      choices: ['Bootstrap ชนะ เพราะเป็นวิธีที่ใหม่กว่า', 'โหนดไม่ยอมเริ่ม เพราะค่าตั้งขัดกันเอง', 'seed-nodes ชนะ Bootstrap ไม่ได้ใช้'],
+      answer: 2,
+      why: 'p.267 บอกว่า seed-nodes มาก่อนค่าตั้งของ Bootstrap บรรทัดแรกของ log ก็บอกว่าหันไปใช้ Bootstrap เพราะไม่เจอ seed nodes',
+    },
+    {
+      q: 'ใส่ dependency ตามเล่มบวก akka-management-cluster-http แล้วโหนดล้มตอนเริ่ม เพราะอะไร',
+      choices: ['akka-discovery 2.6.20 ไม่รองรับ Scala 2.13', 'ลืมเรียก AkkaManagement(system).start()', 'cluster-http ดึง sharding กับ persistence รุ่น 2.6.14 มาปน'],
+      answer: 2,
+      why: 'Akka ตรวจว่าโมดูลมีรุ่นปนกันแล้วหยุด ข้อความแนะนำให้ใส่โมดูลนั้นเองที่รุ่น 2.6.20 ตรงกับคำแนะนำของเล่มเองใน p.265 ว่าให้ระบุโมดูลเอง',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

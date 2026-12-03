@@ -1151,6 +1151,31 @@ written(akkaInAction, 'chapter-12-2/', { draft: true, dateISO: '2026-12-03', rea
 written(akkaInAction, 'chapter-12-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
 written(akkaInAction, 'chapter-12-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
 
+// บทที่ 13 (p.264-283) แตกสี่ตอน: เปิดบท-13.1.2 Bootstrap บนเครื่องเดียว, 13.2-13.2.5 Kubernetes (ยังไม่ได้รัน รอเครื่อง GPU), 13.3-13.3.2 Split Brain Resolver, 13.4-Summary cluster singleton
+// รันจริงหลาย JVM บนเครื่องเดียวทั้ง Akka 2.6.20 + akka-management 1.1.4 และ Pekko 1.7.1 + pekko-management 1.2.1 (พอร์ต 33xxx) ดู ch13-run.md
+splitChapter(akkaInAction, 13, [
+  [
+    'Cluster Bootstrap: โหนดหากันเองแทน seed node',
+    'dependency ที่ต้องเติมไม่ให้ Akka ล้มตอนเริ่ม ค่าตั้งที่บอกว่าโหนดอยู่ไหนแทนรายชื่อ seed โหนดแรกที่รอจนเห็นครบสอง แล้วที่อยู่ต่ำสุดตั้งคลัสเตอร์',
+  ],
+  [
+    'ตั้งคลัสเตอร์บน Kubernetes',
+    'แพ็กแอปเป็น Docker image ให้ Bootstrap หา pod จากป้ายผ่าน Kubernetes API ลำดับของชื่อที่ใช้หา probe ที่ถามว่ายังอยู่และพร้อมรับงาน และสิทธิ์อ่านรายชื่อ pod',
+  ],
+  [
+    'Split Brain Resolver: ฝั่งไหนอยู่ ฝั่งไหนปิด',
+    'โหนดที่ตายยังเป็น Up แต่มีป้าย unreachable entity ซ้ำสองฝั่งเมื่อคลัสเตอร์ขาด SBR ที่รอให้ภาพนิ่ง 20 วินาที สี่กติกาให้เลือก กรณีสองฝั่งเท่ากันที่ผลรันไม่ตรงกับเล่ม และโหนดที่ถูก Down แล้วกลับมา',
+  ],
+  [
+    'Cluster singleton: แอคเตอร์ตัวเดียวทั้งคลัสเตอร์',
+    'singleton ใช้ทำอะไรและแลกกับอะไร สร้างด้วย ClusterSingleton กับ SingletonActor ฆ่าโหนดที่มันอยู่แล้วดูช่วงที่หายไป สถานะที่ไม่ตามมา และโหนดที่เก่าที่สุดคือโหนดที่เข้าคลัสเตอร์ก่อน',
+  ],
+]);
+written(akkaInAction, 'chapter-13-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-13-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(akkaInAction, 'chapter-13-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 9, videos: [] });
+written(akkaInAction, 'chapter-13-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+
 const quietEngine = chapterEpisodes('quiet-engine', QUIET_ENGINE_CHAPTERS);
 written(quietEngine, 'chapter-1/', {
   dateISO: '2026-11-28',
