@@ -370,7 +370,7 @@ splitChapter(bootstrappingMicroservices, 4, [
     'ฐานข้อมูลบน production ควรอยู่ที่ไหน ทำไมแต่ละเซอร์วิสต้องมีฐานข้อมูลของตัวเอง และทบทวนคำสั่ง Compose ทั้งบท',
   ],
 ]);
-// ร่าง ยังไม่มีวิดีโอ (4.2 ยังไม่ได้รันโค้ด ดูคำว่า RUN-PENDING ในไฟล์)
+// ร่าง ยังไม่มีวิดีโอ (4.2-4.3 รันส่วนเก็บไฟล์กับ Azurite แทน Azure Storage แล้ว 2026-12-03)
 written(bootstrappingMicroservices, 'chapter-4-1/', {
   draft: true,
   dateISO: '2026-12-02',
@@ -380,7 +380,7 @@ written(bootstrappingMicroservices, 'chapter-4-1/', {
 written(bootstrappingMicroservices, 'chapter-4-2/', {
   draft: true,
   dateISO: '2026-12-02',
-  readingMinutes: 10,
+  readingMinutes: 11,
   videos: [],
 });
 written(bootstrappingMicroservices, 'chapter-4-3/', {
