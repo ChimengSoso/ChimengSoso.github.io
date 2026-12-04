@@ -140,6 +140,17 @@ export const readBooks: ReadBook[] = [
     year: 2025,
     desc: 'อ่านคู่กับเล่มนี้ทีละบท สร้าง dashboard รับไฟล์โอนเงิน ACH ตั้งแต่ตัวแกะไฟล์ด้วย Python ไปจนถึง API ฐานข้อมูล และหน้าเว็บ Next.js โดยใช้ ChatGPT กับ Copilot เป็นผู้ช่วยตลอดทาง',
   },
+  {
+    id: 'prompt-engineering-in-practice',
+    kind: 'book',
+    license: 'copyrighted',
+    theme: 'notebook',
+    title: 'เขียน prompt อย่างวิศวกร',
+    originalTitle: 'Prompt Engineering in Practice (Manning)',
+    author: 'Richard Davies, Rafael Fischer',
+    year: 2027,
+    desc: 'อ่านคู่กับเล่มนี้ทีละบท มอง prompt เป็นงานออกแบบที่มีโครง มีภาษา มีแพตเทิร์นและเทมเพลต ไปจนถึงเทคนิคขั้นสูง ความปลอดภัย และการดูแล prompt ในระบบจริง',
+  },
 ];
 
 const FINANCIAL_SOFTWARE_GENAI_CHAPTERS: [string, string][] = [
@@ -155,6 +166,20 @@ const FINANCIAL_SOFTWARE_GENAI_CHAPTERS: [string, string][] = [
   ['ข้อมูลบริษัท', 'หน้า dashboard ของบริษัทลูกค้า batch ล่าสุด ไฟล์ที่รอรับ และวงเงิน'],
   ['ACH ข้ามประเทศและการตรวจ OFAC', 'รายการ IAT ตั้งแต่สร้างจนแกะไฟล์ และการสแกนรายชื่อของ OFAC'],
   ['ไปต่อจากนี้', 'งานหลังบ้าน โครงสร้างพื้นฐาน หน้าเว็บ และเรื่องการเงินที่ยังไปต่อได้'],
+];
+
+const PROMPT_ENGINEERING_IN_PRACTICE_CHAPTERS: [string, string][] = [
+  ['prompt คือพิมพ์เขียว', 'จากการพิมพ์ถามเล่น ๆ สู่ prompt ที่ออกแบบได้ วงจรชีวิตของ prompt และสามมุมที่ใช้วินิจฉัยเมื่อคำตอบเพี้ยน'],
+  ['โครงของ prompt', 'คำสั่ง ข้อจำกัด บริบท พารามิเตอร์ รูปแบบผลลัพธ์ และตัวคั่น แล้วประกอบเข้าด้วยกัน'],
+  ['ภาษาของ prompt', 'เขียนให้แม่น ตรง และสั้น ด้วยตัวอย่างงานวิศวกรรมจริง'],
+  ['แพตเทิร์น', 'รูปแบบ prompt ที่ใช้ซ้ำได้กับปัญหาที่เจอบ่อย'],
+  ['เทมเพลต', 'ทำ prompt ให้ใช้ซ้ำได้ด้วยเทมเพลต'],
+  ['ประเภทของ prompt', 'prompt แบบต่าง ๆ และควรใช้แบบไหนเมื่อไร'],
+  ['prompt ที่อิงบริบท', 'ใส่บริบทให้โมเดลอย่างได้ผล'],
+  ['การสุ่มตัวอย่างคำตอบ', 'ปรับการสุ่มของโมเดลและเลือกคำตอบจากหลายรอบ'],
+  ['แพตเทิร์นขั้นสูง', 'เทคนิค prompt ขั้นสูงสำหรับงานที่ซับซ้อน'],
+  ['ความปลอดภัย', 'prompt injection และวิธีป้องกัน'],
+  ['ดูแล prompt ในโปรดักชัน', 'ทดสอบ วัดผล และจัดการเวอร์ชันของ prompt ในระบบจริง'],
 ];
 
 const GROKKING_BITCOIN_CHAPTERS: [string, string][] = [
@@ -1454,12 +1479,30 @@ written(financialSoftwareGenai, 'chapter-2-3/', { draft: true, dateISO: '2026-12
 written(financialSoftwareGenai, 'chapter-2-4/', { draft: true, dateISO: '2026-12-04', readingMinutes: 5, videos: [] });
 written(financialSoftwareGenai, 'chapter-2-5/', { draft: true, dateISO: '2026-12-04', readingMinutes: 7, videos: [] });
 
+const promptEngineeringInPractice = chapterEpisodes('prompt-engineering-in-practice', PROMPT_ENGINEERING_IN_PRACTICE_CHAPTERS);
+// PE-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
+// บทที่ 1 (p.3-18) แตกสองตอน: เปิดบท + 1.1-1.3 prompt คือ interface และทำไมต้องเป็นงานวิศวกรรม, 1.4-1.6 + แผนที่เล่ม ชิ้นส่วน วงจรชีวิต และสามมุมวินิจฉัย
+splitChapter(promptEngineeringInPractice, 1, [
+  [
+    'prompt คือ interface ที่ต้องออกแบบ',
+    'ticket หมื่นใบต่อวันกับความพลาด 1% ชิ้นส่วนห้าอย่างของ prompt สรุป PR แบบพิมพ์เล่นเทียบกับแบบออกแบบ นิยามของ prompt engineering และ prompt debt',
+  ],
+  [
+    'prompt พังแบบไล่หาสาเหตุได้: วงจรชีวิตและสามมุมวินิจฉัย',
+    'prompt สรุป incident ที่ถอดทีละชิ้น งานจัดระดับบั๊กของ Priya ผ่านสี่ช่วง ออกแบบ ทดสอบ ปรับแก้ ดูแล สามคำถามเมื่อ prompt พัง และแผนที่ของทั้งเล่ม',
+  ],
+]);
+// ร่าง ยังไม่มีวิดีโอ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz) หาร 1050
+written(promptEngineeringInPractice, 'chapter-1-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [] });
+written(promptEngineeringInPractice, 'chapter-1-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [] });
+
 /** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
   ...akkaInAction,
   ...grokkingBitcoin,
   ...financialSoftwareGenai,
+  ...promptEngineeringInPractice,
 ];
 
 /**
