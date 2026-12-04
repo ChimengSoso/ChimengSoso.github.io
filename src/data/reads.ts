@@ -1513,6 +1513,24 @@ splitChapter(promptEngineeringInPractice, 2, [
 written(promptEngineeringInPractice, 'chapter-2-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [] });
 written(promptEngineeringInPractice, 'chapter-2-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [] });
 written(promptEngineeringInPractice, 'chapter-2-3/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [] });
+// บทที่ 3 (p.43-59) แตกสามตอน: เปิดบท + 3.1 ความแม่น, 3.2 ความตรง, 3.3-3.4 ความกระชับ ตัวเก็บงาน และแบบฝึกหัด
+splitChapter(promptEngineeringInPractice, 3, [
+  [
+    'ถ้อยคำของ prompt: เริ่มที่ความแม่น',
+    'สามอาการที่ชี้ไปสามตัวปรับ แผนผัง CI/CD สองเวอร์ชันที่ต่างกันแค่ถ้อยคำ ประกาศย้าย Auth API ที่บอกครบทุกข้อเท็จจริง และตารางว่าเมื่อไรควรแม่นสูงหรือต่ำ',
+  ],
+  [
+    'ความตรง: สั่งตรง ๆ หรือพูดอ้อม ๆ',
+    'ประโยคขอเกลือ การเปลี่ยน API ที่ได้บทวิเคราะห์เมื่อถามอ้อม และได้คำตัดสินว่ายังไม่พร้อมปล่อยเมื่อสั่งตรง กับเทสต์ flaky ใน CI',
+  ],
+  [
+    'ความกระชับ และการเก็บงานถ้อยคำ',
+    'สรุปเหตุขัดข้องจากบันทึกเวรด้วยคำสั่งหกสิบกว่าคำเทียบกับบรรทัดเดียว ค่า token ที่ทบกัน บอกสิ่งที่ต้องการแทนข้อห้าม น้ำเสียง และคำถามเทียบกับประโยคบอกเล่า',
+  ],
+]);
+written(promptEngineeringInPractice, 'chapter-3-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [] });
+written(promptEngineeringInPractice, 'chapter-3-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 5, videos: [] });
+written(promptEngineeringInPractice, 'chapter-3-3/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [] });
 
 /** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
 export const readEpisodes: ReadEpisode[] = [
