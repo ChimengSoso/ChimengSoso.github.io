@@ -1,0 +1,427 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 4 ของบทที่ 2 · หัวข้อ 2.5 ถึง 2.5.4 หน้า 50-54 ของเล่ม
+// รันจริงบน Windows 11, Python 3.13.9, pytest 9.2.0, pytest-bdd 9.0.1 (ผลใน .reads-src/financial-software-genai/ch02-run.md)
+// listing 2.16: สตริงของเล่มให้ block count เป็น 10 แต่ฉากทดสอบในเล่มเขียนว่า 1 รันแล้วล้มตรงบรรทัดนั้น เราบอกตรง ๆ พร้อมผลจริง
+// ตัวเลขใน batch control และ file trailer ของไฟล์ตัวอย่างเป็นของเราแต่งให้ตรงกฎ step definition ของ listing 2.16 เป็นของเรา
+// ไฟล์ตัวอย่างเป็น batch แบบ ARC ซึ่งไม่มี addenda บรรทัด addenda ที่ใช้สอนในตอนนี้จึงเป็นตัวอย่างแยกของเรา ไม่อยู่ในไฟล์
+
+const entryResult = `transaction_code              '27'
+receiving_dfi_identification  '12345678'
+dfi_account_number            '111222333'
+amount                        '0000012500'
+check_serial_number           '1001'
+addenda_record_indicator      '0'
+trace_number                  '061000010000001'`;
+
+const listing211 = `def parseAddendaRecord(record):
+    # Create a dictionary to hold the parsed record
+    parsedRecord = {
+        'recordType': record[0:1],
+        'typeCode': record[1:2],
+        'paymentRelatedInformation': record[2:80],
+        'addendaSequenceNumber': record[80:87],
+        'entryDetailSequenceNumber': record[87:94]
+    }
+    return parsedRecord`;
+
+const listing213 = `return {
+    "record_type_code": record[0],
+    "addenda_type_code": record[1:3],
+    "payment_related_information": record[3:83],
+    "addenda_sequence_number": record[83:87],
+    "entry_detail_sequence_number": record[87:94],
+}`;
+
+// ตัวอย่าง addenda ของเรา แยกจากไฟล์ ARC (ยาว 94 ตัว ตรวจด้วยเทสต์แล้ว)
+const addendaExample = '705PAYMENT FOR INVOICE 1001                                                        00010000001';
+
+const ADDENDA = [
+  { f: 'type code', bad: '[1:2] → \'0\'', good: '[1:3] → \'05\'' },
+  { f: 'payment related information', bad: '[2:80] → \'5PAYMENT FOR INVOICE 1001 ...\'', good: '[3:83] → \'PAYMENT FOR INVOICE 1001 ...\'' },
+  { f: 'addenda sequence number', bad: '[80:87] → \'   0001\'', good: '[83:87] → \'0001\'' },
+  { f: 'entry detail sequence number', bad: '[87:94] → \'0000001\'', good: '[87:94] → \'0000001\'' },
+];
+
+const listing214 = `field_lengths = [
+    1,   # record_type
+    3,   # service_class_code
+    6,   # entry_count
+    10,  # entry_hash
+    12,  # total_debit_entry_dollar_amount
+    12,  # total_credit_entry_dollar_amount
+    10,  # company_identification
+    19,  # message_authentication_code
+    6,   # reserved
+    8,   # originating_dfi_identification
+    7    # batch_number
+]
+
+# Define the field start positions
+field_start_positions = [0]
+for field_length in field_lengths:
+    field_start_positions.append(field_start_positions[-1] + field_length)`;
+
+const BATCH8 = [
+  { f: 'entry/addenda count', val: '000003', note: 'รายการเงิน 3 บรรทัด ไม่มี addenda' },
+  { f: 'entry hash', val: '0110000000', note: '12345678 + 87654321 + 10000001 = 110000000 คือเลขธนาคารผู้รับของสามรายการบวกกัน เติมศูนย์ให้เต็ม 10 ช่อง' },
+  { f: 'total debit', val: '000000023000', note: 'ยอดตัดเงินรวม 125.00 + 75.00 + 30.00 = 230.00 ดอลลาร์' },
+  { f: 'total credit', val: '000000000000', note: 'ไม่มีรายการเงินเข้า เพราะ ARC ตัดเงินได้อย่างเดียว' },
+];
+
+const paddedRun = `ไฟล์ตัวอย่าง 7 บรรทัด + บรรทัดเลข 9 ล้วนอีก 3 บรรทัด (รวม 10)
+ชนิดที่ตัวแกะเห็น: ['1', '5', '6', '6', '6', '8', '9', '9', '9', '9']`;
+
+const listing215 = `def parse_ach_trailer_record(record):
+    return {
+        "record_type": record[0],
+        "batch_count": int(record[1:7]),
+        "block_count": int(record[7:13]),
+        "entry_count": int(record[13:21]),
+        "entry_hash": int(record[21:31]),
+        "total_debit_amount": int(record[31:43]),
+        "total_credit_amount": int(record[43:55]),
+    }`;
+
+const listing216 = `Feature: Parsing a Nacha File Trailer
+
+  Scenario: We have a record type of 9
+    Given the File Trailer Record "9000010000010000000740198019800000000007825000114611480"
+    When We parse the file trailer
+    Then the record type should be 9
+    And the batch count should be 10
+    And the block count should be 1
+    And the entry count should be 74
+    And the entry hash should be 0198019800
+    And the total debit amount should be 78.25
+    And the total credit amount should be 1146114.80`;
+
+const TRAILER = [
+  { pos: '1', py: '[0]', f: 'record type', raw: '9', val: '9' },
+  { pos: '2-7', py: '[1:7]', f: 'batch count', raw: '000010', val: '10' },
+  { pos: '8-13', py: '[7:13]', f: 'block count', raw: '000010', val: '10', hot: true },
+  { pos: '14-21', py: '[13:21]', f: 'entry/addenda count', raw: '00000074', val: '74' },
+  { pos: '22-31', py: '[21:31]', f: 'entry hash', raw: '0198019800', val: '0198019800' },
+  { pos: '32-43', py: '[31:43]', f: 'total debit', raw: '000000007825', val: '78.25' },
+  { pos: '44-55', py: '[43:55]', f: 'total credit', raw: '000114611480', val: '1,146,114.80' },
+];
+
+const trailerRun = `    @then(parsers.parse("the block count should be {v:d}"))
+    def t_block(ctx, v):
+>       assert int(ctx["rec"]["block_count"]) == v
+E       AssertionError: assert 10 == 1
+E        +  where 10 = int('000010')
+FAILED tests/test_trailer_bdd.py::test_we_have_a_record_type_of_9`;
+
+const tallyRun = `# รันกับจุดเริ่ม (listing 2.5 ห่อเป็นคลาส)
+9 failed, 1 passed
+
+# รันกับตัวแกะที่เติมครบทุกชนิด
+10 passed`;
+
+const TERMS = {
+  sec: {
+    term: 'SEC code (Standard Entry Class code)',
+    say: 'เอส-อี-ซี โค้ด',
+    meaning: 'รหัสสามตัวอักษรใน batch header บอกว่ารายการใน batch นั้นเป็นแบบไหน เช่น PPD (รายการของบุคคล อย่างเงินเดือน) CCD (รายการระหว่างบริษัท) CTX (ระหว่างบริษัทพร้อม addenda ยาว ๆ) แต่ละแบบมีกติกาของตัวเอง เช่นช่องตำแหน่ง 40-54 ใส่อะไร และมี addenda ได้ไหม',
+    note: 'ไฟล์ตัวอย่างของเราใช้ ARC ตามสตริง batch header ที่เล่มพิมพ์ไว้ ARC คือรายการที่แปลงมาจากเช็คที่ลูกค้าส่งมาชำระ ตัดเงินได้อย่างเดียว ใส่เลขที่เช็คที่ตำแหน่ง 40-54 และไม่มี addenda (Nacha ACH Developer Guide และ Nacha Operating Rules ภาคผนวก 3)',
+  },
+  transactionCode: {
+    term: 'Transaction code',
+    say: 'แทรนแซกชัน โค้ด',
+    meaning: 'เลขสองหลักบอกว่าเงินไหลทางไหนกับบัญชีชนิดใด เช่น 22 คือฝากเข้าบัญชีกระแสรายวัน 27 คือตัดเงินออกจากบัญชีกระแสรายวัน',
+  },
+  snake: {
+    term: 'snake_case / camelCase',
+    say: 'สเนก เคส / แคเมล เคส',
+    meaning: 'สองแบบของการตั้งชื่อที่มีหลายคำ <code>payment_related_information</code> ใช้ขีดล่างคั่น ส่วน <code>paymentRelatedInformation</code> ใช้ตัวใหญ่ขึ้นคำใหม่ Python นิยมแบบขีดล่าง',
+    root: 'ขีดล่างดูเหมือนงูเลื้อยราบไปกับพื้น ตัวใหญ่กลางคำดูเหมือนโหนกอูฐ (camel)',
+  },
+  offset: {
+    term: 'Offset',
+    say: 'ออฟเซ็ต',
+    meaning: 'ตำแหน่งที่นับจากต้นบรรทัด ในที่นี้คือเลขในวงเล็บ เช่น <code>[83:87]</code> ที่บอกว่า field เริ่มและจบตรงไหน',
+  },
+  magic: {
+    term: 'Magic number',
+    say: 'เมจิก นัมเบอร์',
+    meaning: 'ตัวเลขที่เขียนลงในโค้ดตรง ๆ โดยไม่มีชื่อบอกว่าหมายถึงอะไร คนอ่านต้องเดาเอง ปกติเลยแนะนำให้ตั้งเป็นค่าคงที่มีชื่อ',
+    root: 'เรียกว่า magic เพราะมันทำงานได้เหมือนเวทมนตร์ ทั้งที่ไม่มีใครรู้ว่ามาจากไหน',
+  },
+  entryHash: {
+    term: 'Entry hash',
+    say: 'เอนทรี แฮช',
+    meaning: 'ผลบวกของเลขธนาคารผู้รับ 8 หลักจากทุกรายการใน batch ถ้ายาวเกิน 10 หลักให้เก็บแค่ 10 หลักขวาสุด ใช้ตรวจว่ารายการมาครบและไม่ถูกแก้ระหว่างทาง',
+  },
+  block: {
+    term: 'Block / Blocking factor',
+    say: 'บล็อก / บล็อกกิง แฟกเตอร์',
+    meaning: 'ไฟล์ ACH นับ record เป็นก้อน ก้อนละ 10 บรรทัด (blocking factor 10 ที่อยู่ใน file header) block count คือจำนวนก้อนทั้งไฟล์',
+  },
+  sme: {
+    term: 'SME (Subject matter expert)',
+    say: 'เอส-เอ็ม-อี',
+    meaning: 'ผู้เชี่ยวชาญเรื่องนั้นโดยตรง ในที่นี้คือคนที่รู้กติกาของ ACH ลึกกว่าทีมพัฒนา',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  บรรทัด addenda ขึ้นต้นว่า <code>705</code> ตัวที่ 2-3 คือ <code>05</code> ถ้าตัดผิดไปหนึ่งตัวจะได้แค่ <code>0</code>
+  ผิดไปหนึ่งตำแหน่งดูเหมือนเรื่องเล็ก แต่ทุก field หลังจากนั้นเลื่อนตามกันหมด ตอนนี้เราแกะ record ที่เหลือทั้งสี่ชนิด และเจอทั้งที่ AI พลาดและที่ตัวเล่มเองพิมพ์ไม่ตรง
+</p>
+<p class="fs-tone">
+  ตัวเลขใน batch control ของไฟล์ตัวอย่างผมแต่งให้ตรงกฎ และบรรทัด addenda ที่ใช้สอนเป็นตัวอย่างแยกที่ผมเขียนเอง
+</p>
+
+<h2>entry detail (type 6): AI ที่ไม่รู้จักงานเรา</h2>
+<p class="fs-where">Section 2.5 · p.50</p>
+<p>
+  entry detail คือรายการเงินแต่ละรายการ มีเลขบัญชีและจำนวนเงินที่จะเข้าหรือออกจากบัญชีนั้น หน้าตาของมันต่างกันได้ตามชนิดของรายการใน batch
+  ซึ่งบอกไว้ที่ batch header ในช่อง <ReadsTerm t={TERMS.sec} text="SEC code" />
+</p>
+<p>
+  เล่มเล่าว่า ChatGPT ติดขัดกับ record ชนิดนี้มากกว่าชนิดอื่น ขอให้ "Fully define the _parse_entry_detail method and provide a pytest to validate it." (p.50) ก็ได้ฟังก์ชันกับเทสต์มา แต่แกะอะไรไม่ได้จริง
+  ขอ layout เต็มของ type 6 มันกลับเรียก type 6 ว่า addenda record แล้วแกะด้วย field ของ addenda
+  ทีมนึกได้ว่ารายการมีหลายแบบ จึงระบุว่าขอ layout ของ type 6 แบบ CCD มันบอกได้ว่า CCD คือ cash concentration disbursement (ชื่อเดิม ปัจจุบัน Nacha เรียกว่า Corporate Credit or Debit) แต่ก็ยังเรียกรายการนั้นว่า addenda อยู่ดี
+</p>
+<p>
+  Copilot ทำได้ดีกว่า พอพิมพ์ชื่อ field มันเติมชื่อที่ถูกให้ ได้โครงที่แก้อีกนิดเทสต์ก็ผ่าน
+  ผู้เขียนสรุปว่าทั้งสองเครื่องมือเก่ง แต่เราต้องรู้เรื่องงานของเราเองพอจะจับได้ว่ามันผิด ถ้าไม่รู้ว่า type 6 ไม่ใช่ addenda ก็จะเชื่อมันไปแล้ว
+</p>
+<p>
+  ตัวแกะของผมแกะบรรทัดที่ 3 ของไฟล์ได้ตามตารางในตอนแรกของบทนี้ ลองรันจริงแล้วเทสต์ผ่าน ค่าที่เทสต์เช็กมีดังนี้
+</p>
+<CodeBlock lang="text" title="ผลแกะ entry detail บรรทัดที่ 3" code={entryResult} />
+<p>
+  <ReadsTerm t={TERMS.transactionCode} text="transaction code" /> <code>27</code> แปลว่ารายการนี้ตัดเงินออกจากบัญชีกระแสรายวันของ ALICE ทั้งสามรายการในไฟล์เป็น <code>27</code> หมด เพราะ batch นี้เป็น ARC ซึ่งตัดเงินได้อย่างเดียว
+  ช่อง <code>check_serial_number</code> คือเลขที่เช็คที่ ALICE ส่งมา ซึ่งเป็นกติกาของ ARC ถ้าเป็น PPD ช่องเดียวกันนี้จะเป็นรหัสอ้างอิงของรายการแทน
+  และ <code>addenda_record_indicator</code> (ต่อไปจะเรียกสั้น ๆ ว่า addenda flag) เป็น <code>0</code> เพราะ ARC ไม่มี addenda
+</p>
+
+<h2>addenda (type 7): ตำแหน่งที่คลาดไปหนึ่งตัว</h2>
+<p class="fs-where">Section 2.5.1 · p.51-52 · Listings 2.11-2.13</p>
+<p>
+  addenda เก็บข้อมูลเสริมของรายการก่อนหน้า ใช้กับรายการบางชนิดเช่น PPD หรือ CCD สั่ง Copilot ว่า "Define a function to parse a Nacha Addenda Record." (p.51)
+  ได้หลายคำตอบ ตัวที่ใกล้ที่สุดมี field ครบ แต่ <ReadsTerm t={TERMS.offset} text="offset" /> ผิด
+</p>
+<CodeBlock lang="python" title="listing 2.11" code={listing211} />
+<p>
+  ไฟล์ตัวอย่างของเราเป็น ARC ซึ่งไม่มี addenda ผมจึงเขียน addenda แยกไว้หนึ่งบรรทัดสำหรับลองแกะ แบบที่รายการ PPD หรือ CCD อาจมีต่อท้าย
+  type code <code>05</code> คือ addenda แบบทั่วไปที่ใส่ข้อความประกอบการจ่าย (payment related information) ได้ 80 ตัว
+</p>
+<CodeBlock lang="text" title="addenda ตัวอย่าง (ของผม ไม่อยู่ในไฟล์ sample.ach)" code={addendaExample} />
+<p>ลองรันจริงกับบรรทัดนี้ เทียบกับ offset ที่ถูก</p>
+<div class="fs-table-wrap">
+  <table class="fs-table">
+    <thead>
+      <tr><th>field</th><th>Copilot (listing 2.11)</th><th>ที่ถูก (listing 2.13)</th></tr>
+    </thead>
+    <tbody>
+      {ADDENDA.map((r) => (
+        <tr>
+          <td><i>{r.f}</i></td>
+          <td class={r.bad === r.good ? undefined : 'fs-badcell'}><code>{r.bad}</code></td>
+          <td><code>{r.good}</code></td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+<p>
+  ดูแค่ช่องแรกก่อน addenda type code ยาวสองตัว (<code>05</code>) Copilot ตัดแค่ตัวเดียวจึงได้ <code>0</code>
+  ช่องที่เหลือเลื่อนตามกันไปหนึ่งตัว ช่องข้อความเลยมี <code>5</code> ติดมาข้างหน้า เหลือ field สุดท้ายช่องเดียวที่บังเอิญถูก เพราะ Copilot นับมันจากท้ายบรรทัด
+</p>
+<p>
+  อีกเรื่องที่ผู้เขียนไม่ชอบคือชื่อคีย์แบบ <ReadsTerm t={TERMS.snake} text="camelCase" /> อย่าง <code>paymentRelatedInformation</code> จึงขอใหม่ให้ใช้ชื่อแบบ snake_case อย่าง <code>payment_related_information</code>
+  ได้ listing 2.12 ที่ชื่อสวยแล้ว แต่ offset ยังผิดเหมือนเดิม ต้องแก้สามช่องเองจนได้แบบนี้
+</p>
+<CodeBlock lang="python" title="listing 2.13" code={listing213} />
+
+<h2>batch control (type 8): ตัวเลขที่ใช้ตรวจ batch</h2>
+<p class="fs-where">Section 2.5.2 · p.52-53 · Listing 2.14</p>
+<p>
+  batch control ปิดท้ายทุก batch และต้องมีเสมอ หน้าที่ของมันคือเก็บผลรวมไว้ตรวจว่ารายการมาครบ
+  ข้างในมีจำนวน record ยอดรวมเงินออก ยอดรวมเงินเข้า และ <ReadsTerm t={TERMS.entryHash} text="entry hash" /> ไฟล์ของเราตัวเลขเป็นแบบนี้ (ผมแต่งให้ตรงกับรายการในไฟล์)
+</p>
+<div class="fs-table-wrap">
+  <table class="fs-table">
+    <thead>
+      <tr><th>field</th><th>ค่า</th><th>มาจากไหน</th></tr>
+    </thead>
+    <tbody>
+      {BATCH8.map((r) => (
+        <tr><td><i>{r.f}</i></td><td><code>{r.val}</code></td><td>{r.note}</td></tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+<p>
+  entry hash เป็นวิธีตรวจแบบง่าย ๆ ถ้ารายการหายไปหนึ่งรายการ หรือเลขธนาคารถูกแก้ ผลบวกจะไม่ตรง
+  ชื่อมีคำว่า hash เหมือนกัน แต่คนละเรื่องกับ hash ของทั้งไฟล์ในตอนที่แล้ว ตัวนี้เป็นแค่ผลบวกธรรมดา
+</p>
+<p>
+  รอบนี้ Copilot เลือกอีกวิธี เขียนรายชื่อ field กับรายการความยาว แล้วให้ลูปคำนวณตำแหน่งเริ่มของแต่ละช่องเอง
+</p>
+<CodeBlock lang="python" title="listing 2.14 (บางส่วน)" code={listing214} />
+<p>
+  ลองรันจริง ความยาวทั้ง 11 ช่องรวมได้ 94 พอดี และตำแหน่งที่คำนวณได้ตรงกับ offset ที่ผมเขียนตรง ๆ ทุกช่อง โค้ดนี้จึงถูก
+  แต่ผู้เขียนว่ามันออกแบบเกินจำเป็น เพราะรูปแบบไฟล์นี้ใช้กันทั่วไป และเขามองว่าตำแหน่ง field จะไม่เปลี่ยน
+</p>
+<p>
+  ผู้เขียนชอบเห็น offset เขียนตรง ๆ อย่าง <code>'entry_detail_sequence_number': record[87:94]</code> มากกว่า อ่านแล้วรู้ทันทีว่า field เริ่มและจบตรงไหน
+  ซึ่งช่วยมากตอนต้องไล่ว่าแกะผิดที่บรรทัดไหน เขายอมให้มี <ReadsTerm t={TERMS.magic} text="magic number" /> แบบนี้ (เลข 87 กับ 94 ใน <code>record[87:94]</code>) เพราะมันอยู่ในที่เดียว ไม่ได้กระจายไปทั่วโค้ด
+  ถ้าวันหนึ่งมีเหตุผลพอ ก็ค่อยตั้งชื่อค่าคงที่อย่าง <code>BEGIN_ENTRY_DETAIL_SEQUENCE_NUMBER_POS</code>
+</p>
+
+<h2>file trailer (type 9): เมื่อตัวเล่มพิมพ์ไม่ตรงกัน</h2>
+<p class="fs-where">Section 2.5.3 · p.53-54 · Listings 2.15-2.16</p>
+<p>
+  record สุดท้ายของไฟล์คือ file trailer หรือ file control มีจำนวน batch จำนวนรายการรวม addenda และ block count (จำนวนก้อนละ 10 บรรทัด) ไว้ตรวจว่าได้ไฟล์ครบ
+  เล่มเล่าเกร็ดว่ามาตรฐานเคยบังคับให้จำนวน record เป็นทวีคูณของ 10 ไฟล์บางไฟล์จึงเติมบรรทัดที่เป็นเลข 9 ล้วนต่อท้ายให้ครบ ทุกวันนี้ซอฟต์แวร์ส่วนใหญ่ไม่บังคับแล้ว
+</p>
+<p>
+  ผมลองเติมบรรทัดเลข 9 ล้วนสามบรรทัดต่อท้ายไฟล์ตัวอย่าง แล้วส่งให้ตัวแกะที่เลือกฟังก์ชันจากตัวอักษรตัวแรก
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={paddedRun} />
+<p>
+  ตัวแกะเห็น file trailer สี่ตัว เพราะบรรทัดเลข 9 ล้วนก็ขึ้นต้นด้วย 9 ถ้าจะรับไฟล์แบบนี้ ต้องเขียนกฎเพิ่มให้ข้ามบรรทัดที่เป็น 9 ทั้งบรรทัด
+</p>
+<p>
+  ส่วนฟังก์ชันแกะ รอบนี้ Copilot ทำได้ตรงตามที่คาด และแปลงทุกช่องเป็นตัวเลข ยกเว้น record_type
+</p>
+<CodeBlock lang="python" title="listing 2.15" code={listing215} />
+<p>
+  เล่มบอกว่าขาดช่องสุดท้ายที่เป็น reserved ซึ่งตอนนี้ยังไม่ใช้ แต่ควรใส่ให้ครบ ผมเช็กแล้ว ตำแหน่ง 56 ถึง 94 ยาว 39 ตัวคือช่องนั้น
+</p>
+<p>
+  ต่อมาเล่มเขียนเทสต์แบบ BDD ให้ record นี้ เพราะวันหนึ่ง <ReadsTerm t={TERMS.sme} text="SME" /> อาจส่งกรณีที่ต้องแกะให้ถูกมาเป็นข้อ ๆ ซึ่งเขียนเป็นสถานการณ์ได้ตรงตัว
+  ในเล่มสตริงถูกตัดขึ้นบรรทัดใหม่ ผมต่อกลับเป็นบรรทัดเดียว
+</p>
+<CodeBlock lang="gherkin" title="tests/trailer.feature (listing 2.16)" code={listing216} />
+<p>
+  เล่มพิมพ์แค่ feature file ผมเขียน step definition เอง แล้วลองรันจริง ทุกบรรทัดผ่าน ยกเว้นบรรทัดเดียว
+</p>
+<CodeBlock lang="text" title="เทอร์มินัล (ตัดบางส่วน)" code={trailerRun} />
+<p>
+  ฉากทดสอบในเล่มบอกว่า <ReadsTerm t={TERMS.block} text="block count" /> ต้องเป็น 1 แต่สตริงในฉากเดียวกันมี <code>000010</code> อยู่ตรงตำแหน่ง 8 ถึง 13 ซึ่งคือ 10
+  แบ่งสตริงตามตำแหน่งจะเห็นชัด
+</p>
+<div class="fs-table-wrap">
+  <table class="fs-table">
+    <thead>
+      <tr><th>ตำแหน่ง</th><th>ใน Python</th><th>field</th><th>ในสตริง</th><th>ค่า</th></tr>
+    </thead>
+    <tbody>
+      {TRAILER.map((r) => (
+        <tr class={r.hot ? 'fs-hot' : undefined}>
+          <td>{r.pos}</td><td><code>{r.py}</code></td><td><i>{r.f}</i></td><td><code>{r.raw}</code></td><td>{r.val}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+<p>
+  10 เข้ากับตัวเลขอื่นในสตริงด้วย ไฟล์ที่มี 10 batch และ 74 รายการ มีอย่างน้อย 1 + (10 × 2) + 74 + 1 = 96 record
+  ก้อนละ 10 บรรทัด 96 บรรทัดจึงปัดขึ้นเป็น 100 คือ 10 ก้อน บรรทัด "should be 1" ในเล่มจึงไม่ตรงกับสตริงของมันเอง ผมบอกไม่ได้ว่าพลาดตอนพิมพ์หรือตอนจัดหน้า
+  แต่ค่าที่ถูกกับสตริงนี้คือ 10 ลองรันจริงอีกรอบโดยแก้บรรทัดนั้นเป็น <code>And the block count should be 10</code> ฉากทดสอบผ่านทั้งฉาก
+</p>
+
+<h2>ผ่านครบ</h2>
+<p class="fs-where">Section 2.5.4 · p.54</p>
+<p>
+  ทั้งหมดนี้ทำได้เพราะขั้นแรกสุดเราให้ AI แยกโปรแกรมเป็นฟังก์ชันละชนิดก่อนเริ่ม ถ้ายังเป็นก้อนเดียว ต้องโหลดทั้งไฟล์แล้วค่อยไล่เช็กว่าแต่ละ record แกะถูกไหม
+  แต่ละรอบทำแบบเดียวกัน เขียนเทสต์ที่ต้องล้มก่อน แล้วเขียนโค้ดแค่พอให้ผ่าน
+</p>
+<p>ลองรันจริงไฟล์เทสต์ของ record ทั้งหกชนิด (รวมเทสต์นับบรรทัด เทสต์ทั้งไฟล์ และเทสต์ที่เช็กว่าทุกรายการเป็น ARC) ได้ผลแบบนี้</p>
+<CodeBlock lang="text" title="tests/test_records.py" code={tallyRun} />
+<p>
+  ตัวเดียวที่ผ่านกับจุดเริ่มคือเทสต์นับบรรทัด เพราะไม่ต้องแกะอะไรเลย
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'addenda record ขึ้นต้นด้วย 705 ตัวแกะตัด type code ด้วย [1:3] แต่ตัดข้อความด้วย [2:82] จะเกิดอะไร',
+      choices: [
+        'ข้อความถูกต้อง เพราะ Python ข้ามตัวที่ซ้ำให้เอง',
+        'ข้อความมีเลข 5 ติดมาข้างหน้า',
+        'type code ผิด แต่ข้อความถูก',
+      ],
+      answer: 1,
+      why: 'ข้อความต้องเริ่มที่ index 3 (ตำแหน่ง 4) การเริ่มที่ 2 จะดึงตัวที่สองของ 05 ติดมาด้วย Python ไม่รู้ว่า field ไหนจบตรงไหน มันตัดตามเลขที่เราบอกเท่านั้น',
+    },
+    {
+      q: 'batch หนึ่งมีสองรายการ เลขธนาคารผู้รับคือ 11111111 และ 22222222 entry hash ใน batch control ควรเป็นเท่าไร',
+      choices: ['0033333333', '0011111111', '0022222222'],
+      answer: 0,
+      why: 'entry hash คือผลบวกของเลขธนาคารผู้รับ 8 หลักทุกรายการ 11111111 + 22222222 = 33333333 เติมศูนย์ข้างหน้าให้เต็ม 10 ช่อง',
+    },
+    {
+      q: 'ฉากทดสอบใน listing 2.16 ล้มตรง "the block count should be 1" ทางที่ถูกคืออะไร',
+      choices: [
+        'แก้ตัวแกะให้คืน 1 เสมอ ให้ตรงกับที่หนังสือเขียน',
+        'ลบบรรทัดนั้นทิ้ง เพราะ block count ไม่สำคัญแล้ว',
+        'ค่าที่ถูกคือ 10 ให้แก้ค่าที่เทสต์คาดไว้',
+      ],
+      answer: 2,
+      why: 'ตำแหน่ง 8 ถึง 13 ของสตริงคือ 000010 และเข้ากับ 10 batch กับ 74 รายการ ตัวแกะถูกแล้ว ที่ต้องแก้คือค่าที่เทสต์คาดไว้',
+    },
+    {
+      q: 'ทำไมผู้เขียนชอบ offset ที่เขียนตรง ๆ มากกว่าวิธีคำนวณจากรายการความยาวของ listing 2.14',
+      choices: [
+        'วิธีของ listing 2.14 แกะได้ผลผิด',
+        'อ่านแล้วเห็นทันทีว่าแต่ละช่องอยู่ตรงไหน',
+        'Python ห้ามใช้ลูปสร้างตำแหน่งของการตัดสตริง',
+      ],
+      answer: 1,
+      why: 'listing 2.14 ให้ผลถูก (ความยาวรวม 94 ตำแหน่งตรงทุกช่อง) แต่ออกแบบเกินจำเป็นกับรูปแบบที่ไม่เปลี่ยน offset ที่เห็นตรง ๆ ช่วยไล่บั๊กได้ไวกว่า',
+    },
+  ]}
+/>
+
+<style>
+  .fs-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .fs-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  .fs-table-wrap{
+    overflow-x:auto;
+    margin:0.6rem 0 1rem;
+  }
+  .fs-table{
+    width:100%;
+    border-collapse:collapse;
+    font-size:0.88rem;
+  }
+  .fs-table th,
+  .fs-table td{
+    padding:0.4rem 0.55rem;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+    color:var(--rd-ink);
+  }
+  .fs-table th{
+    color:var(--rd-strong);
+    border-bottom:1px solid var(--rd-line-strong);
+  }
+  .fs-table td.fs-badcell{
+    background:var(--rd-bad-soft);
+  }
+  .fs-table tr.fs-hot td{
+    background:var(--rd-note-soft);
+  }
+</style>

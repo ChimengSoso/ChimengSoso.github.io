@@ -1423,6 +1423,36 @@ splitChapter(financialSoftwareGenai, 1, [
 written(financialSoftwareGenai, 'chapter-1-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [] });
 written(financialSoftwareGenai, 'chapter-1-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 7, videos: [] });
 written(financialSoftwareGenai, 'chapter-1-3/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [] });
+// บทที่ 2 แตกห้าตอน: 2.1 = 2.1-2.3 ต้น p.29-34 (spike, เส้นทางเงิน, ไฟล์ 94 ตัว), 2.2 = 2.3.1-2.3.3 p.34-41 (ตัวแกะจาก ChatGPT/Copilot), 2.3 = 2.4-2.4.4 p.41-50 (เทสต์ type 1, 5, BDD),
+// 2.4 = 2.5-2.5.4 p.50-54 (type 6, 7, 8, 9), 2.5 = 2.6-2.7.3 + Summary p.54-62 (ไฟล์เสีย, match, type hint, ความปลอดภัย)
+// รันจริงบน Windows 11, Python 3.13.9, pytest 9.2.0, pytest-bdd 9.0.1, mypy 2.4.1 ไฟล์ตัวอย่างและตัวแกะฉบับเต็มเป็นของเราประกอบเอง ดู ch02-run.md
+splitChapter(financialSoftwareGenai, 2, [
+  [
+    'ไฟล์ ACH: บรรทัดละ 94 ตัวอักษร',
+    'งาน spike แรกของทีม เงินเดือนเดินทางจากนายจ้างถึงบัญชีเราผ่านใคร record หกชนิดซ้อนกันยังไง และอ่านหนึ่งบรรทัดของไฟล์ตัวอย่างออกทีละ field',
+  ],
+  [
+    'ChatGPT กับ Copilot เขียนตัวแกะไฟล์',
+    'ตัวแกะจาก ChatGPT 3.5 ที่รันจบแต่ข้อมูลหาย ChatGPT 4 ที่แยกฟังก์ชันให้ Copilot ที่ส่ง record ผิดฟังก์ชันจนล้มที่ type 9 และทำไมต้องเชื่อแต่ตรวจ',
+  ],
+  [
+    'เทสต์ทีละ record: นับบรรทัด หัวไฟล์ และ BDD',
+    'นับ record ได้ 7 โครงโปรเจกต์ เทสต์ file header ที่ล้มก่อนแล้วผ่าน เทสต์ที่ ChatGPT เขียนให้แล้วล้มเอง และ batch header แบบ given/when/then',
+  ],
+  [
+    'entry, addenda, batch control และท้ายไฟล์',
+    'ChatGPT ที่เรียก type 6 ว่า addenda offset ของ Copilot ที่คลาดไปหนึ่งตัว entry hash ที่ใช้ตรวจ batch และฉากทดสอบในเล่มที่ block count ควรเป็น 10 ไม่ใช่ 1',
+  ],
+  [
+    'ไฟล์ที่ต้องปฏิเสธ match และ type hint',
+    'จับบรรทัดสั้น trace number ที่ไม่เรียง และ addenda flag ที่ไม่ตรง listing match ในเล่มที่เป็น SyntaxError mypy ที่จับฟังก์ชันผิดชนิด และเครื่องมือสแกนช่องโหว่',
+  ],
+]);
+written(financialSoftwareGenai, 'chapter-2-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-2-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-2-3/', { draft: true, dateISO: '2026-12-04', readingMinutes: 7, videos: [] });
+written(financialSoftwareGenai, 'chapter-2-4/', { draft: true, dateISO: '2026-12-04', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-2-5/', { draft: true, dateISO: '2026-12-04', readingMinutes: 7, videos: [] });
 
 /** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
 export const readEpisodes: ReadEpisode[] = [
