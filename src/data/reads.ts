@@ -1584,6 +1584,24 @@ splitChapter(howLlmsWork, 2, [
 ]);
 written(howLlmsWork, 'chapter-2-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 11, videos: [] });
 written(howLlmsWork, 'chapter-2-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [] });
+// บทที่ 3 (p.29-45) แตกสามตอน: หัวข้อเปิดบทถึง 3.2.1 word embedding, 3.2.1 ตำแหน่งกับ 3.2.2 attention, 3.2.3 ถึงท้ายบท unembedding, sampling และ temperature
+splitChapter(howLlmsWork, 3, [
+  [
+    'สามชั้นของ transformer และ embedding',
+    'transformer สามแบบ เจ็ดขั้นจากข้อความถึงข้อความ embedding layer ที่เป็นตาราง ทำไมเลขตัวเดียวแทนคำไม่ไหว และ king - man + woman กับ vector ของเล่นที่ลองรันจริง',
+  ],
+  [
+    'ลำดับคำ และ attention',
+    'transformer ไม่รู้ลำดับคำจนกว่าจะบวก vector ตำแหน่ง dictionary ที่ไม่ต้องตรงเป๊ะ query key value และสูตร attention ที่ลองรันจริงด้วย numpy',
+  ],
+  [
+    'จากคะแนนเป็นคำ: sampling และ temperature',
+    'unembedding ให้คะแนนทุก token ลูกเต๋าถ่วงน้ำหนัก ทำไม 65.2 กับ 65.1 ได้ 52.5% ไม่ใช่ 50.5% และ temperature ที่ 0.2, 1 และ 2',
+  ],
+]);
+written(howLlmsWork, 'chapter-3-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [] });
+written(howLlmsWork, 'chapter-3-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 6, videos: [] });
+written(howLlmsWork, 'chapter-3-3/', { draft: true, dateISO: '2026-12-04', readingMinutes: 7, videos: [] });
 
 /** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
 export const readEpisodes: ReadEpisode[] = [

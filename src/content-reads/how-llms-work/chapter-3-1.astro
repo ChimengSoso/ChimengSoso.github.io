@@ -1,0 +1,465 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 5 ของ How Large Language Models Work · บทที่ 3 "Transformers: How inputs become outputs"
+// หัวข้อเปิดบท, 3.1-3.2.1 ส่วน word embedding (p.29-36) · ตำแหน่งกับ 3.2.2 อยู่ chapter-3-2.astro · 3.2.3 ถึงท้ายบทอยู่ chapter-3-3.astro
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด
+// ผลรันมาจาก demo.py ของเรา (numpy 2.5.5 บน Python 3.13, Windows 11, รันเมื่อ 2026-12-04) เล่มไม่มีโค้ดในบทนี้
+// เวกเตอร์สองมิติของ man/woman/king/queen/pie เราตั้งเองให้เห็นภาพ ไม่ใช่ embedding ของโมเดลจริง
+// แผนที่ความครบของบทอยู่ที่ docs/reads/how-llms-work/coverage/chapter-3.md
+
+// เจ็ดขั้นจากข้อความถึงข้อความ (ปรับจากรูป 3.2)
+const STEPS = [
+  { n: 1, th: 'หั่นเป็น token', en: 'tokenization', old: true },
+  { n: 2, th: 'แปลงเป็น vector', en: 'word embedding', old: false },
+  { n: 3, th: 'บวกตำแหน่ง', en: 'positional embedding', old: false },
+  { n: 4, th: 'transformer layer', en: 'ทำซ้ำหลายชั้น', old: false },
+  { n: 5, th: 'ให้คะแนนทุก token', en: 'unembedding', old: false },
+  { n: 6, th: 'สุ่มเลือกหนึ่งตัว', en: 'sampling', old: false },
+  { n: 7, th: 'แปลงกลับเป็นข้อความ', en: 'decoding', old: true },
+];
+const BOX_W = 148;
+const BOX_H = 74;
+// แถวบนขั้น 1-4 ซ้ายไปขวา แถวล่างขั้น 5-7 ขวาไปซ้าย
+const stepPos = (n: number): { x: number; y: number } =>
+  n <= 4 ? { x: 12 + (n - 1) * 176, y: 30 } : { x: 12 + (8 - n) * 176, y: 160 };
+
+// เส้นจำนวนของรูป 3.3: ใช้เลขเดียวแทนหนึ่งคำ (stock 5.2 กับ capital 5.3 มาจากเล่ม ส่วน debt -5.3 คือค่าที่ตามมาเมื่อใช้กฎคูณ -1)
+const NUM_X = (v: number): number => 350 + v * 52;
+const NUMS = [
+  { w: 'rare', v: -5.2, up: true },
+  { w: 'debt', v: -5.3, up: false },
+  { w: 'stock', v: 5.2, up: true },
+  { w: 'capital', v: 5.3, up: false },
+];
+
+// เวกเตอร์สองมิติของเล่นใน demo.py (ลองรันจริง)
+const TOY: [string, number, number][] = [
+  ['man', 1.0, 0.1],
+  ['woman', 1.0, 1.0],
+  ['king', 3.0, 0.2],
+  ['queen', 3.0, 1.1],
+  ['pie', -0.5, 2.0],
+];
+const OX = 170;
+const OY = 270;
+const SX = 140;
+const SY = 100;
+const px = (x: number): number => OX + x * SX;
+const py = (y: number): number => OY - y * SY;
+
+const lookupCode = `import numpy as np
+np.set_printoptions(precision=3, suppress=True)   # พิมพ์ทศนิยม 3 ตำแหน่ง
+vocab = ["I", "have", "to", "eat", "this", "pie"]
+rng = np.random.default_rng(0)
+E = rng.normal(0, 1, size=(len(vocab), 4))   # สุ่มตาราง 6 แถว แถวละ 4 ตัว
+ids = [vocab.index(w) for w in ["I", "have", "to", "eat"]]
+print(ids)
+print(E[ids])`;
+
+const lookupOut = `[0, 1, 2, 3]
+[[ 0.126 -0.132  0.64   0.105]
+ [-0.536  0.362  1.304  0.947]
+ [-0.704 -1.265 -0.623  0.041]
+ [-2.325 -0.219 -1.246 -0.732]]`;
+
+const cosOut = `cos(man,woman) = 0.774
+cos(king,queen) = 0.960
+cos(man,pie) = -0.145
+cos(king,pie) = -0.177
+king - man + woman = [3.  1.1]
+nearest (excluding the three inputs): [('queen', 1.0), ('pie', 0.106)]`;
+
+const TERMS = {
+  encoder: {
+    term: 'Encoder',
+    say: 'เอ็นโค้ดเดอร์',
+    meaning: 'ตัวเข้ารหัส ในที่นี้คือส่วนที่รับข้อความเข้ามาแล้วแปลงเป็นตัวเลข',
+    note: 'คำเดียวกับที่บทที่ 2 ใช้เรียก tokenizer ขาที่แปลงข้อความเป็นเลข',
+  },
+  decoder: {
+    term: 'Decoder',
+    say: 'ดีโค้ดเดอร์',
+    meaning: 'ตัวถอดรหัส ในที่นี้คือส่วนที่เอาตัวเลขข้างในโมเดลมาสร้างเป็นข้อความออกไป',
+    root: 'ตรงข้ามกับ encoder ในบรรทัดบน <i>de-</i> แปลว่าย้อนกลับ',
+  },
+  layer: {
+    term: 'Layer',
+    say: 'เลเยอร์',
+    meaning: 'ชั้น ชิ้นส่วนย่อยที่สุดของ neural network รับตัวเลขชุดหนึ่งเข้า คำนวณ แล้วส่งตัวเลขชุดใหม่ต่อให้ชั้นถัดไป',
+  },
+  embedding: {
+    term: 'Embedding',
+    say: 'เอ็มเบ็ดดิง',
+    meaning: 'ชุดตัวเลขที่ใช้แทนหนึ่ง token ให้คำที่ความหมายใกล้กันได้ตัวเลขใกล้กัน',
+    root: '<i>embed</i> แปลว่าฝังลงไป คือฝังคำลงในพื้นที่ของตัวเลข',
+  },
+  fuzzy: {
+    term: 'Fuzzy',
+    say: 'ฟัซซี่',
+    meaning: 'แปลตรงตัวว่าพร่ามัว ในที่นี้คือไม่ต้องตรงกันเป๊ะ ใกล้เคียงก็นับ',
+  },
+  vector: {
+    term: 'Vector',
+    say: 'เวกเตอร์',
+    meaning: 'รายการตัวเลขเรียงกันตามลำดับ เช่น [0.3, -5, 3.14] มองเป็นจุดหรือลูกศรในพื้นที่หลายมิติก็ได้',
+    root: 'ละติน <i>vector</i> แปลว่าผู้แบก หรือผู้พาไป',
+  },
+  dimension: {
+    term: 'Dimension',
+    say: 'ไดเมนชัน',
+    meaning: 'มิติ ในที่นี้คือตำแหน่งหนึ่งช่องใน vector vector ที่มีตัวเลข 4 ตัวคือ vector 4 มิติ',
+  },
+  cosine: {
+    term: 'Cosine similarity',
+    say: 'โคไซน์ ซิมิลาริตี้',
+    meaning: 'วัดว่าลูกศรสองอันชี้ไปทางเดียวกันแค่ไหน ได้ 1 คือทางเดียวกันเป๊ะ 0 คือตั้งฉาก -1 คือตรงข้าม',
+    note: 'เล่มไม่ได้ใช้คำนี้ เล่มพูดถึงระยะใกล้ไกล ผมใช้ตัววัดนี้ในการรันเพราะคนทำงานกับ embedding ใช้กันบ่อย',
+  },
+  semanticSpace: {
+    term: 'Semantic space',
+    say: 'ซีแมนติก สเปซ',
+    meaning: 'พื้นที่ของความหมาย คือพื้นที่หลายมิติที่ embedding ของทุก token อยู่ คำที่ความหมายใกล้กันอยู่ใกล้กัน',
+    root: 'กรีก <i>sēmantikos</i> แปลว่าที่มีความหมาย',
+    note: 'งานที่ไม่ใช่ข้อความมักเรียกพื้นที่แบบนี้ว่า <i>latent space</i> (เลเทนต์ สเปซ) แปลว่าพื้นที่แฝง',
+  },
+  bias: {
+    term: 'Bias',
+    say: 'ไบแอส',
+    meaning: 'ความเอนเอียง ในที่นี้คือภาพเหมารวมในข้อมูลที่ไหลเข้าไปอยู่ในโมเดล',
+  },
+  curse: {
+    term: 'Curse of dimensionality',
+    say: 'เคิร์ส ออฟ ไดเมนชันนาลิตี้',
+    meaning: 'คำสาปของมิติ ยิ่งมีมิติมาก พื้นที่ยิ่งกว้างขึ้นแบบทวีคูณ ต้องใช้ข้อมูล หน่วยความจำ และเวลามากขึ้นมาก',
+    root: 'Richard E. Bellman (ริชาร์ด เบลล์แมน) นักคณิตศาสตร์อเมริกัน เป็นคนตั้งชื่อนี้',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  คำว่า <i>magic</i>, <i>magical</i> และ <i>magician</i> เราเห็นปุ๊บก็รู้ว่าเป็นเรื่องเดียวกัน เพราะมีรากคำเดียวกัน
+  แต่ตอนที่แล้วเห็นแล้วว่า LLM ไม่ได้เห็นตัวอักษร มันเห็นแค่เลขประจำตัวของ token และเลขพวกนั้นไม่ได้บอกว่าคำไหนเกี่ยวกับคำไหน
+  แล้วมันรู้ได้ยังไงว่าประโยคที่มีสามคำนี้พูดเรื่องเดียวกัน
+</p>
+<p class="lw-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" ผมยกเอง ผลที่ขึ้นป้ายว่าลองรันจริง ผมรันเองในเครื่องด้วย numpy (ไลบรารีคำนวณตัวเลขของ Python) บน Python 3.13 ตัวเลขในนั้นเป็นของเล่นที่ผมตั้งขึ้น ไม่ได้มาจากโมเดลจริง ข้อมูลที่ผมเติมจากนอกเล่มบอกไว้ตรงจุดนั้น ที่เหลือเล่าตามเล่ม</p>
+
+<h2>แปลงไปแปลงกลับ ทุกคำที่ตอบ</h2>
+<p class="lw-where">Chapter 3 opener · p.29-30</p>
+<p>
+  เล่มบอกว่า LLM ใช้วิธีเดียวกับงาน machine learning มาอีกนาน คือแปลงไปแปลงกลับเป็นรอบ
+  รอบหนึ่งเริ่มจากแปลง token เป็นตัวเลขแบบที่คำนวณต่อได้ คำนวณ แล้วแปลงผลกลับเป็น token ใหม่หนึ่งตัว จากนั้นวนรอบใหม่
+</p>
+<p>
+  วิธีนี้ไม่เหมือนคนเลย เล่มเปรียบว่าถ้าเพื่อนร่วมงานต้องหยิบเครื่องคิดเลขมากดโจทย์หลายข้อก่อนพูดแต่ละคำ เราคงเป็นห่วงเขาแย่
+  แต่ LLM ตอบเราด้วยวิธีนี้จริง ๆ ในรอบหนึ่งมีกี่ขั้น แต่ละขั้นคำนวณอะไร คือเรื่องของบทนี้ทั้งบท
+</p>
+
+<h2>transformer มีสามแบบ</h2>
+<p class="lw-where">Section 3.1 · p.30-31</p>
+<p>
+  LLM จำนวนมากที่ใช้กันทุกวันนี้สร้างบน transformer เล่มย้ำว่าที่คนชอบพูดว่ามัน "ใช้เหตุผล" หรือ "เข้าใจ" ภาษา จริง ๆ แล้วมันทำแค่<strong>ทำนาย token ถัดไป</strong> (ทำนายยังไง เจ็ดขั้นข้างล่างคือคำตอบ)
+  transformer แบ่งได้สามแบบตามวิธีใช้
+</p>
+<ul>
+  <li><strong><ReadsTerm t={TERMS.encoder} text="Encoder" />-only</strong> รับข้อความแล้วแปลงเป็นตัวเลขที่โปรแกรมอื่นเอาไปใช้ต่อได้ง่าย ใช้มากในงานวิจัย ตัวดังคือ BERT กับ RoBERTa</li>
+  <li><strong><ReadsTerm t={TERMS.decoder} text="Decoder" />-only</strong> รับเอกสารที่เขียนค้างไว้ แล้วเขียนต่อทีละ token คือทำนาย token ถัดไปซ้ำไปเรื่อย ๆ ตัวดังคือ GPT ของ OpenAI กับ Gemini ของ Google</li>
+  <li><strong>Encoder-decoder</strong> รับข้อความทั้งก้อน แล้วสร้างข้อความอีกก้อนที่คู่กัน แทนที่จะเขียนต่อจากของเดิม เก่งงานที่อินพุตกับเอาต์พุตชัดเจนอย่างแปลภาษาและสรุปความ ตัวดังคือ T5 กับระบบเบื้องหลัง Google Translate แต่ฝึกแพงกว่าและใช้ยากกว่า จึงนิยมน้อยกว่า</li>
+</ul>
+<p>
+  เล่มเล่าแบบ decoder-only ซึ่งเป็นแบบของ ChatGPT ส่วนสามแบบนี้ประกอบจากชั้นพื้นฐานชุดเดียวกัน ต่างกันแค่วิธีจัดเรียง
+  เล่มเปรียบกับเครื่องยนต์รถที่เติมน้ำมัน ทุกคันมีชิ้นส่วนหลักเหมือนกัน แต่ประกอบต่างกันก็ทำงานได้ต่างกัน
+</p>
+
+<details class="expander">
+  <summary>เกร็ดจากเล่ม: ชื่อ neural network ชวนเข้าใจผิดยังไง</summary>
+  <div class="expander-body">
+    <p>
+      คำว่า neural แปลว่าเกี่ยวกับเซลล์ประสาท แต่วิธีส่วนใหญ่ที่เรียกว่า neural network ทุกวันนี้แทบไม่ได้เอาแบบมาจากสมองแล้ว
+      ตัวชื่อก็กว้างจนบอกไม่ได้ว่าหมายถึงวิธีไหน เล่มจึงมองว่ามันเป็นวิธีประกอบชิ้นส่วนมาตรฐานเข้าด้วยกันมากกว่าเป็นอัลกอริทึมตัวเดียว
+    </p>
+    <p>
+      เทียบกับบ้านที่สร้างจากไม้และแผ่นผนังขนาดมาตรฐาน แต่ละหลังหน้าตาไม่เหมือนกัน แต่ช่างดูก็รู้ว่าประกอบยังไง
+      ชิ้นส่วนมาตรฐานของ neural network คือ layer (ชั้นการคำนวณ เล่าในหัวข้อถัดไป) ซึ่งมีหลายชนิด transformer ก็เป็นชิ้นหนึ่งที่เอาไปประกอบเป็นโครงข่ายที่ใหญ่กว่า
+    </p>
+  </div>
+</details>
+
+<h2>สามชั้นในตัว transformer</h2>
+<p class="lw-where">Section 3.1.1 · p.31-33</p>
+<p>
+  ลองนึกถึงคำว่า <i>dog</i> กับ <i>wolf</i> (สุนัขกับหมาป่า) เรารู้ว่าสองคำนี้เกี่ยวกัน ส่วน <i>red</i> กับ <i>France</i> แทบไม่เกี่ยวกันเลย โมเดลต้องมีที่เก็บความรู้แบบนี้
+  transformer เป็น neural network แบบหนึ่ง คือโปรแกรมที่ประกอบจากชั้นการคำนวณต่อกันเป็นทอด ๆ แต่ละชั้นเรียกว่า <ReadsTerm t={TERMS.layer} text="layer" /> ข้างใน transformer มีชั้นหลักสามชนิดเรียงกัน
+</p>
+<ol>
+  <li>
+    <strong>Embedding layer</strong> รับ token แล้วแปลงเป็นตัวเลขที่จับความหมายได้ เรียกว่า <ReadsTerm t={TERMS.embedding} text="embedding" />
+    ให้ dog กับ wolf ได้ตัวเลขใกล้กันมากกว่า red กับ France เล่มเทียบกับตอนที่เราอ่านคำบนหน้ากระดาษแล้วนึกเป็นภาพความหมายในหัว
+  </li>
+  <li>
+    <strong>Transformer layer</strong> ที่ที่งานคำนวณส่วนใหญ่เกิดขึ้น มันจับความสัมพันธ์ระหว่างคำแล้วทำงานหลักเพื่อให้ได้คำตอบ
+    โดยทั่วไป LLM มี embedding layer ชั้นเดียว มี output layer ชั้นเดียว แต่มี transformer layer หลายชั้น โมเดลที่เก่งกว่ามีชั้นมากกว่า
+  </li>
+  <li>
+    <strong>Output layer</strong> ทำงานกลับทางกับ embedding layer คือแปลงตัวเลขกลับเป็น token เทียบกับตอนที่เรารู้แล้วว่าจะตอบอะไร แล้วเลือกคำที่จะเขียนลงกระดาษ
+    token แต่ละตัวคู่กับชิ้นข้อความหนึ่งชิ้น จึงใช้ตารางธรรมดาแปลงกลับเป็นตัวหนังสือได้
+  </li>
+</ol>
+<p>
+  งานง่ายหรือยาก transformer layer ก็ทำขั้นตอนเดิมด้วยการคำนวณเท่าเดิมทุกครั้ง ส่วนคนเราเจอเรื่องยากก็คิดนานขึ้น หรือย้อนกลับมาทบทวนได้
+  เล่มจึงไม่อยากให้เรียกชั้นนี้ว่าส่วนที่ "คิด" (p.32)
+</p>
+<p>
+  ภาพที่เล่มเสนอแทนคือชุดกฎแบบ <ReadsTerm t={TERMS.fuzzy} text="fuzzy" /> สองคำนี้พูดถึงคนละส่วน คำว่ากฎพูดถึงวิธีทำงาน พอฝึกเสร็จ วิธีนั้นก็ตายตัว
+  คำว่า fuzzy พูดถึงสิ่งที่กฎจับ ซึ่งไม่ต้องตรงเป๊ะ embedding ของ wolf อยู่ใกล้ dog กฎที่ทำงานกับ dog จึงทำงานคล้ายกันเมื่อเจอ wolf
+</p>
+
+<h2>เจ็ดขั้นจากข้อความถึงข้อความ</h2>
+<p class="lw-where">Section 3.2 · p.33</p>
+<p>
+  เล่มเอาสามชั้นนั้นมาเรียงเป็นขั้นตอนเจ็ดขั้น ขั้นแรกกับขั้นสุดท้ายคือ tokenizer ที่เราเจอในบทที่ 2 อีกห้าขั้นเป็นเรื่องใหม่ของบทนี้
+</p>
+
+<ZoomableDiagram caption="เจ็ดขั้นของ LLM ทำครบหนึ่งรอบได้ token ใหม่หนึ่งตัว (ปรับจากรูป 3.2 ของ Raff, Farris และ Biderman)">
+  <svg viewBox="0 0 700 316" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="ขั้นตอนเจ็ดกล่อง แถวบนจากซ้ายไปขวา ขั้น 1 หั่นเป็น token จากบทที่ 2, ขั้น 2 แปลงเป็น vector, ขั้น 3 บวกตำแหน่ง, ขั้น 4 transformer layer ทำซ้ำหลายชั้น ลูกศรลงไปแถวล่างที่ไปจากขวาไปซ้าย ขั้น 5 ให้คะแนนทุก token, ขั้น 6 สุ่มเลือกหนึ่งตัว, ขั้น 7 แปลงกลับเป็นข้อความ จากบทที่ 2 เส้นประจากขั้น 7 วนกลับขึ้นไปที่ขั้น 1 คือ token ใหม่ต่อท้ายข้อความแล้ววนรอบใหม่" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="lw31-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    {STEPS.map((s) => {
+      const p = stepPos(s.n);
+      return (
+        <g>
+          <rect x={p.x} y={p.y} width={BOX_W} height={BOX_H} rx="10" style={s.old ? 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)' : 'fill:var(--rd-surface);stroke:var(--rd-accent)'} stroke-width={s.old ? 1.5 : 2.2} />
+          <circle cx={p.x + 16} cy={p.y + 16} r="11" style="fill:var(--rd-accent)" />
+          <text x={p.x + 16} y={p.y + 21} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">{s.n}</text>
+          <text x={p.x + BOX_W / 2} y={p.y + 42} text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{s.th}</text>
+          <text x={p.x + BOX_W / 2} y={p.y + 62} text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{s.en}</text>
+        </g>
+      );
+    })}
+    {[1, 2, 3].map((n) => (
+      <line x1={stepPos(n).x + BOX_W + 2} y1="67" x2={stepPos(n + 1).x - 2} y2="67" style="stroke:var(--rd-accent)" stroke-width="2.2" marker-end="url(#lw31-arr)" />
+    ))}
+    <line x1={stepPos(4).x + BOX_W / 2} y1="106" x2={stepPos(4).x + BOX_W / 2} y2="157" style="stroke:var(--rd-accent)" stroke-width="2.2" marker-end="url(#lw31-arr)" />
+    {[5, 6].map((n) => (
+      <line x1={stepPos(n).x - 2} y1="197" x2={stepPos(n + 1).x + BOX_W + 2} y2="197" style="stroke:var(--rd-accent)" stroke-width="2.2" marker-end="url(#lw31-arr)" />
+    ))}
+    <path d={`M ${stepPos(7).x} 197 H 86 V 107`} style="fill:none;stroke:var(--rd-accent)" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#lw31-arr)" />
+    <text x="12" y="262" font-size="14" style="fill:var(--rd-muted)">ขั้น 1 และ 7 คือ tokenizer จากบทที่ 2 · เส้นประ: token ใหม่ต่อท้ายข้อความ แล้ววนรอบใหม่</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ขั้น 2 กับ 3 คือ embedding layer ขั้น 4 คือ transformer layer ที่ทำซ้ำหลายชั้น ขั้น 5 (unembedding) คือ output layer ที่ให้คะแนนทุก token
+  ส่วนขั้น 6 (sampling) เกิดหลังโมเดลส่งคะแนนออกมาแล้ว คือสุ่มเลือก token มาหนึ่งตัวจากคะแนนนั้น ขั้น 7 (decoding) แปลง token ที่ได้กลับเป็นข้อความ
+  ตอนนี้เล่าขั้น 2 (vector คืออะไร อีกสองหัวข้อจะเล่า) ตอนหน้าเล่าขั้น 3 กับ 4 ส่วนขั้น 5 กับ 6 อยู่ตอนถัดจากนั้น
+</p>
+
+<h2>embedding layer คือตาราง</h2>
+<p class="lw-where">Section 3.2.1 · p.34</p>
+<p>
+  neural network ต้องการตัวเลขที่บวกลบคูณหารได้ แต่เลขประจำตัวของ token เป็นแค่ป้ายบอกว่าเป็นคำไหน ถ้าเอาไปคำนวณจนเลขเปลี่ยน ก็ย้อนกลับไปหาคำเดิมไม่ได้
+  จึงต้องมีชั้นที่รับเลขประจำตัวแล้วให้ตัวเลขอีกชุดที่ใช้คำนวณได้ ผมลองทำของเล่นดู vocabulary 6 คำ แต่ละคำได้ตัวเลขสุ่ม 4 ตัว (<code>rng.normal</code> สุ่มเลขรอบ ๆ 0 ส่วน <code>size</code> บอกขนาดตาราง 6 แถว แถวละ 4 ตัว)
+</p>
+
+<CodeBlock lang="python" title="demo.py (ส่วนที่ 1)" code={lookupCode} />
+<CodeBlock lang="text" title="ลองรันจริง (numpy 2.5.5, ตัวเลขสุ่ม seed 0)" code={lookupOut} />
+
+<p>
+  token เลข 2 (<i>to</i>) ก็แค่หยิบแถวที่ 2 ของตารางออกมา (นับจาก 0 จึงเป็นแถวที่สามที่พิมพ์ออกมา) ได้ <code>[-0.704, -1.265, -0.623, 0.041]</code> ตารางนี้คือ embedding layer
+  เลข 0 ถึง 3 ตรงนี้เป็นลำดับในตารางของเล่นของผม ไม่ใช่เลขจาก tokenizer จริงในบทที่ 2
+</p>
+<p>
+  ในโมเดลจริงทั่วไป ตารางนี้ก็เริ่มจากค่าสุ่มเหมือนกัน แล้วถูกปรับระหว่างฝึกจนคำที่ความหมายใกล้กันได้ตัวเลขใกล้กัน (ข้อนี้ผมเติมเอง เล่มเล่าเรื่องการฝึกในบทที่ 4)
+  เหลือคำถามว่า ทำไมคำหนึ่งต้องใช้ตัวเลขหลายตัว ตัวเดียวไม่พอหรือ
+</p>
+
+<h2>เลขตัวเดียวแทนคำไม่ไหว</h2>
+<p class="lw-where">Section 3.2.1 · p.34-35</p>
+<p>
+  ลองให้คำละเลขตัวเดียวดูก่อน คำที่ความหมายใกล้กันได้เลขใกล้กัน และเพื่อให้เลขบอกคำตรงข้ามได้ด้วย ก็ตั้งกฎว่าคำตรงข้ามคือเลขเดิมคูณ -1
+  เล่มยกตัวอย่างไว้ ให้ <i>stock</i> (หุ้น) เป็น 5.2 คำการเงินที่ใกล้กันอย่าง <i>capital</i> (เงินทุน) ได้ 5.3 คำตรงข้ามของ capital คือ <i>debt</i> (หนี้) จึงได้ -5.3
+</p>
+<p>
+  แต่ stock มีอีกความหมายว่าของธรรมดา ของพื้น ๆ แบบใน stock photo คำตรงข้ามของความหมายนี้คือ <i>rare</i> (หายาก) จึงได้ -5.2
+</p>
+
+<ZoomableDiagram caption="ใช้เลขตัวเดียวต่อคำ แล้ว debt กับ rare ต้องมาอยู่ติดกัน (ปรับจากรูป 3.3 ของ Raff, Farris และ Biderman)">
+  <svg viewBox="0 0 700 196" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="เส้นจำนวนจาก -6 ถึง 6 ทางขวาที่ 5.2 คือ stock และ 5.3 คือ capital ทางซ้ายที่ -5.2 คือ rare และ -5.3 คือ debt อยู่ติดกัน ทั้งที่สองคำนี้ไม่เกี่ยวกัน" font-family="Sarabun, sans-serif">
+    <line x1="30" y1="90" x2="670" y2="90" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+    {[-6, -4, -2, 0, 2, 4, 6].map((t) => (
+      <g>
+        <line x1={NUM_X(t)} y1="84" x2={NUM_X(t)} y2="96" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={NUM_X(t)} y="114" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{t}</text>
+      </g>
+    ))}
+    {NUMS.map((n) => (
+      <g>
+        <circle cx={NUM_X(n.v)} cy="90" r="6" style="fill:var(--rd-accent)" />
+        <text x={NUM_X(n.v) + (n.up ? 4 : -4)} y={n.up ? 66 : 140} text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">{n.w} {n.v}</text>
+      </g>
+    ))}
+    <text x="30" y="34" font-size="15" style="fill:var(--rd-bad)">rare (หายาก) กับ debt (หนี้) ติดกัน ทั้งที่ไม่เกี่ยวกันเลย</text>
+    <line x1="80" y1="40" x2="80" y2="50" style="stroke:var(--rd-bad)" stroke-width="1.5" />
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  พอใช้กฎคูณ -1 คำว่าหนี้กับคำว่าหายากก็กลายเป็นคำความหมายใกล้กัน ซึ่งไม่สมเหตุสมผล และนี่เพิ่งสี่คำเท่านั้น
+  ทางแก้คือใช้ตัวเลขหลายตัวต่อหนึ่งคำ สมมุติว่ามีสองตัว ตัวแรกบอกว่าคำนั้นเกี่ยวกับเงินแค่ไหน ตัวที่สองบอกว่าเกี่ยวกับความธรรมดาหรือแปลกแค่ไหน
+  debt ได้เลขสูงในช่องแรกแต่เกือบ 0 ในช่องที่สอง rare กลับกัน สองคำจึงไม่ต้องมาติดกันอีก
+</p>
+<p>
+  รูป 3.4 ของเล่มวาดแผนที่สองแกนแบบนี้ (p.35) และใส่คำเพิ่มได้อีก เช่น <i>bank</i> (ธนาคาร) อยู่ใกล้ stock ส่วน <i>bland</i> (จืด) อยู่ห่างจาก rare กับ well-done (สุก) พอ ๆ กัน ตรงนี้ rare หมายถึงสเต๊กไม่สุก
+</p>
+<p>
+  รายการตัวเลขแบบนี้เรียกว่า <ReadsTerm t={TERMS.vector} text="vector" /> ตัวเลขแต่ละช่องเรียกว่า <ReadsTerm t={TERMS.dimension} text="dimension" /> (มิติ) ยิ่งมีมิติมาก ยิ่งเก็บความสัมพันธ์ที่ซับซ้อนได้มาก
+  embedding ของ token ก็คือ vector นี่เอง ตารางของเล่นข้างบนคือ vector 4 มิติ (ข้อนี้ไม่ได้มาจากเล่ม: GPT-2 รุ่นเล็กสุดใช้ 768 มิติ GPT-3 ตัวใหญ่สุดใช้ 12,288 มิติ)
+</p>
+
+<details class="expander">
+  <summary>เกร็ดจากเล่ม: ทำไมไม่ใช้มิติเยอะ ๆ ไปเลย</summary>
+  <div class="expander-body">
+    <p>
+      ถ้ามิติมากยิ่งเก็บความหมายละเอียด ทำไมไม่ใส่ให้มากที่สุด เล่มตอบสองข้อ ข้อแรก LLM เก็บ embedding จำนวนมาก มิติเพิ่มก็กินหน่วยความจำและการคำนวณเพิ่ม
+      ข้อสอง ทุกมิติที่เพิ่ม พื้นที่ของความหมายกว้างขึ้นแบบทวีคูณ ข้อมูลและเวลาที่ต้องใช้ฝึกให้โมเดลรู้จักทุกมุมของพื้นที่ก็โตแบบทวีคูณตาม
+      ปัญหานี้มีชื่อว่า <ReadsTerm t={TERMS.curse} text="curse of dimensionality" />
+    </p>
+  </div>
+</details>
+
+<h2>คำใกล้กันชี้ไปทางเดียวกัน</h2>
+<p class="lw-where">Section 3.2.1 · p.35-36</p>
+<p>
+  พอ embedding มีหลายมิติ คนในวงการเรียกที่อยู่ของมันว่า <ReadsTerm t={TERMS.semanticSpace} text="semantic space" />
+  เล่มออกตัวว่าคำนี้ไม่มีนิยามชัด ส่วนมากใช้หมายความว่าคำความหมายเหมือนอยู่ใกล้กัน คำตรงข้ามอยู่ไกลกัน และเราเอาระยะพวกนี้ไปใช้งานได้
+</p>
+<p>
+  ตัวอย่างดังในรูป 3.5 ของเล่มคือ "ทำให้เป็นเพศหญิง" เอา vector ของ king ลบส่วนที่เป็นชาย บวกส่วนที่เป็นหญิง แล้วได้ใกล้ queen
+  ทิศทางเดียวกันนี้ใช้กับคู่อื่นได้ด้วย เช่น uncle ไป aunt
+</p>
+<p>
+  ผมลองตั้ง vector สองมิติของเล่นห้าคำ วางให้ man กับ woman ห่างกันในแนวตั้งเท่ากับ king กับ queen และให้ pie อยู่ไกลไปอีกทาง
+  ลองคิดมือก่อน king [3, 0.2] ลบ man [1, 0.1] บวก woman [1, 1] ได้ [3, 1.1] ซึ่งคือ queen ที่ผมตั้งไว้ จากนั้นวัดความใกล้ด้วย <ReadsTerm t={TERMS.cosine} text="cosine similarity" />
+</p>
+
+<ZoomableDiagram caption="vector สองมิติของเล่นที่ผมตั้งเอง ลูกศรประ man→woman กับ king→queen ขนานกัน (ลองรันจริง)">
+  <svg viewBox="10 0 700 330" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="กราฟสองแกน จุดกำเนิดอยู่ล่างซ้าย ลูกศรจากจุดกำเนิดไปห้าคำ man ที่ 1 กับ 0.1 woman ที่ 1 กับ 1 king ที่ 3 กับ 0.2 queen ที่ 3 กับ 1.1 และ pie ที่ -0.5 กับ 2 ชี้ไปทางซ้ายบน ลูกศรประจาก man ขึ้นไป woman และจาก king ขึ้นไป queen ยาวเท่ากันและขนานกัน" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="lw31-vec" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+      <marker id="lw31-fem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <line x1="60" y1={OY} x2="660" y2={OY} style="stroke:var(--rd-line)" stroke-width="1.5" />
+    <line x1={OX} y1={OY + 10} x2={OX} y2="20" style="stroke:var(--rd-line)" stroke-width="1.5" />
+    {TOY.map(([_w, x, y]) => (
+      <line x1={OX} y1={OY} x2={px(x)} y2={py(y)} style="stroke:var(--rd-line-strong)" stroke-width="1.6" marker-end="url(#lw31-vec)" />
+    ))}
+    <line x1={px(1)} y1={py(0.1) - 4} x2={px(1)} y2={py(1) + 6} style="stroke:var(--rd-accent)" stroke-width="2.4" stroke-dasharray="6 4" marker-end="url(#lw31-fem)" />
+    <line x1={px(3)} y1={py(0.2) - 4} x2={px(3)} y2={py(1.1) + 6} style="stroke:var(--rd-accent)" stroke-width="2.4" stroke-dasharray="6 4" marker-end="url(#lw31-fem)" />
+    {TOY.map(([w, x, y]) => (
+      <g>
+        <circle cx={px(x)} cy={py(y)} r="5" style="fill:var(--rd-strong)" />
+        <text x={px(x) + 14} y={py(y) + (y < 0.5 ? 10 : -8)} font-size="16" font-weight="700" style="fill:var(--rd-strong)">{w}</text>
+      </g>
+    ))}
+    <text x={px(2)} y="240" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">ทิศ "ทำให้เป็นหญิง"</text>
+  </svg>
+</ZoomableDiagram>
+
+<CodeBlock lang="text" title="ลองรันจริง (demo.py ส่วนที่ 2)" code={cosOut} />
+
+<p>
+  king กับ queen ได้ 0.960 ชี้ไปทางเกือบเดียวกัน ส่วน man กับ pie ได้ -0.145 ชี้ไปคนละทาง
+  บรรทัดสุดท้ายหาว่าผลลัพธ์ [3, 1.1] ใกล้คำไหนที่เหลือที่สุด queen ได้ 1.0 คือชี้ทางเดียวกันเป๊ะ
+  ผลออกมาสวยขนาดนี้เพราะผมตั้งตัวเลขให้มันออกมาแบบนี้เอง ใน embedding ของโมเดลจริง ผลลัพธ์แค่ใกล้ queen เล่มเองก็เรียกรูป 3.5 ว่าเป็นภาพสาธิต
+</p>
+<p>
+  ในรูปของเล่ม คำกลุ่มราชวงศ์ทั้งหมดยังรวมตัวกันอยู่มุมหนึ่งด้วย พื้นที่หลายมิติเก็บความสัมพันธ์หลายแบบไว้พร้อมกันได้ ชาย-หญิงไปทางหนึ่ง ราชวงศ์-สามัญไปอีกทาง
+</p>
+<p>
+  ถึงตรงนี้ตอบคำถามต้นตอนได้แล้ว magic, magical และ magician เป็น token คนละตัว เลขประจำตัวไม่เกี่ยวกันเลย
+  แต่ถ้า embedding ของสามคำนี้อยู่ใกล้กันใน semantic space โมเดลก็มีทางรู้ว่ามันเกี่ยวกัน
+</p>
+<p>
+  คำว่า "ถ้า" สำคัญ ไม่มีใครสั่งให้ทิศ "ทำให้เป็นหญิง" หรือกลุ่มคำ magic เกิดขึ้น ตัวเลขพวกนี้โผล่มาระหว่างฝึกเอง
+  เล่มบอกว่ามันเกิดบ่อยและใช้ประโยชน์ได้มาก แต่ไม่มีอะไรรับประกัน (p.36)
+</p>
+<p>
+  และเมื่อตัวเลขพวกนี้มาจากข้อความที่ใช้ฝึก ภาพเหมารวมในข้อความก็ติดมาด้วย เรียกว่า <ReadsTerm t={TERMS.bias} text="bias" />
+  สมมุติว่าในข้อความที่ใช้ฝึก คำว่า engineer (วิศวกร) มักมากับ he มากกว่า she embedding ของ engineer ก็จะเอียงไปทางเดียวกับ man ทั้งที่วิศวกรเป็นเพศไหนก็ได้
+  เล่มยกคู่ doctor กับ nurse เป็นตัวอย่างแบบเดียวกัน (p.36) สิ่งที่อยู่ใน semantic space จึงบอกว่าข้อมูลเขียนไว้ยังไง มากกว่าบอกว่าโลกเป็นยังไง
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'แอปช่วยแปลเอกสารทั้งฉบับจากอังกฤษเป็นไทย ตามเล่ม transformer แบบไหนมักเหมาะที่สุด',
+      choices: [
+        'Encoder-decoder',
+        'Encoder-only',
+        'Decoder-only',
+      ],
+      answer: 0,
+      why: 'เล่มบอกว่า encoder-decoder เก่งงานที่อินพุตกับเอาต์พุตชัดเจนอย่างแปลภาษาและสรุปความ ส่วน encoder-only ไม่ได้สร้างข้อความ และ decoder-only เขียนต่อจากของเดิม',
+    },
+    {
+      q: 'ถ้าให้แต่ละคำมีตัวเลขแค่ตัวเดียว และให้คำตรงข้ามคือการคูณ -1 จะเกิดอะไร',
+      choices: [
+        'คำทุกคำได้เลขเท่ากันหมด จนแยกกันไม่ออก',
+        'debt กับ rare ถูกบังคับให้อยู่ติดกัน',
+        'โมเดลคำนวณช้าลงมากจนใช้งานไม่ได้',
+      ],
+      answer: 1,
+      why: 'stock 5.2 ทำให้ rare ได้ -5.2 และ capital 5.3 ทำให้ debt ได้ -5.3 สองคำนี้ไม่เกี่ยวกันแต่เลขติดกัน ทางแก้คือใช้หลายตัวเลข (หลายมิติ)',
+    },
+    {
+      q: 'จาก vector ของเล่น king - man + woman ได้ queen เป๊ะ สรุปได้ว่าอะไร',
+      choices: [
+        'embedding ของทุกโมเดลได้ผลเป๊ะแบบนี้',
+        'king กับ queen มีเลขประจำตัว token ใกล้กัน',
+        'ผมตั้งตัวเลขให้ออกมาแบบนี้เอง',
+      ],
+      answer: 2,
+      why: 'ตัวเลขของเล่นถูกตั้งให้ได้ผลเป๊ะ ในโมเดลจริงได้แค่ใกล้ และเล่มบอกว่าความสัมพันธ์แบบนี้เกิดบ่อยแต่ไม่มีอะไรรับประกัน ส่วนเลขประจำตัว token ไม่บอกความหมายเลย ความใกล้มาจาก embedding',
+    },
+    {
+      q: 'สมมุติข้อความที่ใช้ฝึกมักเล่าถึงวิศวกรเป็นผู้ชาย embedding ของ engineer น่าจะเป็นยังไง',
+      choices: [
+        'เอียงไปทางเดียวกับ man',
+        'อยู่กลางระหว่าง man กับ woman พอดี',
+        'ไม่เกี่ยวกับ man หรือ woman เลย',
+      ],
+      answer: 0,
+      why: 'embedding สะท้อนข้อความที่ใช้ฝึก ภาพเหมารวมในข้อความจึงติดเข้าไปด้วย เล่มยกคู่ doctor กับ nurse เป็นตัวอย่างแบบเดียวกัน',
+    },
+  ]}
+/>
+
+<style>
+  .lw-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .lw-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+</style>

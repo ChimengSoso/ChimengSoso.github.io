@@ -1,0 +1,360 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 6 ของ How Large Language Models Work · บทที่ 3 "Transformers: How inputs become outputs"
+// 3.2.1 ส่วนตำแหน่ง (Adding positional information) กับ 3.2.2 (p.36-40)
+// หัวข้อเปิดบทถึง word embedding อยู่ chapter-3-1.astro · 3.2.3 ถึงท้ายบทอยู่ chapter-3-3.astro
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด
+// ผลรันมาจาก demo.py และ writer_extra.py ของเรา (numpy 2.5.5 บน Python 3.13, Windows 11, รันเมื่อ 2026-12-04) เล่มไม่มีโค้ดในบทนี้
+// dictionary ราคาเครื่องดื่มกับน้ำหนัก 0.80/0.15/0.05 เป็นตัวอย่างสมมุติของเรา
+// ศัพท์ที่ตอนก่อนแกะแล้ว (embedding, vector, dimension, layer, fuzzy, cosine similarity ฯลฯ) ไม่แกะซ้ำ
+
+// token "to" ตัวเดียวกันที่ตำแหน่ง 0 กับ 2 (ลองรันจริง seed 0 ชุดเดียวกับ demo.py; โค้ดที่แสดงรันซ้ำใน fixer_check.py ได้ผลตรงกัน)
+const posVecCode = `# ต่อจากโค้ดตอนที่แล้ว (rng ตัวเดิม)
+P = rng.normal(0, 1, size=(8, 4))   # ตาราง vector ตำแหน่ง 8 แถว สุ่มเหมือนตาราง token
+to = E[vocab.index("to")]
+print("token 'to' =", to)
+print("position 0 =", P[0])
+print("position 2 =", P[2])
+print("to@0 =", to + P[0])
+print("to@2 =", to + P[2])`;
+
+const posVecOut = `token 'to' = [-0.704 -1.265 -0.623  0.041]
+position 0 = [ 0.903  0.094 -0.743 -0.922]
+position 2 = [-0.159  0.541  0.215  0.355]
+to@0 = [ 0.2   -1.171 -1.367 -0.88 ]
+to@2 = [-0.863 -0.725 -0.409  0.397]`;
+
+// รูป dictionary ที่ไม่ต้องตรงเป๊ะ (สมมุติ)
+const KEYS = [
+  { k: 'coffee', w: 0.8, v: 50 },
+  { k: 'tea', w: 0.15, v: 40 },
+  { k: 'water', w: 0.05, v: 10 },
+];
+const rowY = (i: number): number => 70 + i * 62;
+
+const dictCode = `prices = {"coffee": 50, "tea": 40, "water": 10}
+print(prices.get("coffee"))
+print(prices.get("iced coffee"))
+
+# สมมุติว่า "iced coffee" คล้ายแต่ละ key เท่านี้
+w = {"coffee": 0.80, "tea": 0.15, "water": 0.05}
+print(round(sum(w[k] * prices[k] for k in prices), 2))`;
+
+const dictOut = `50
+None
+46.5`;
+
+const attnCode = `d = 4
+Wq, Wk, Wv = (rng.normal(0, 1, (d, d)) for _ in range(3))   # สุ่มแทนค่าที่โมเดลจริงได้จากการฝึก
+
+def softmax_rows(S):                      # softmax ทีละแถว
+    S = S - S.max(axis=1, keepdims=True)
+    e = np.exp(S)
+    return e / e.sum(axis=1, keepdims=True)
+
+def attn(X):
+    Q, K, V = X @ Wq, X @ Wk, X @ Wv
+    return softmax_rows(Q @ K.T / np.sqrt(d)) @ V
+
+x_plain = E                               # I have to eat this pie (ยังไม่บวกตำแหน่ง)
+x_pos = E + P[:6]                         # บวก vector ตำแหน่ง 0 ถึง 5
+perm = [0, 1, 2, 3, 5, 4]                 # สลับ this กับ pie
+print("outputs of shuffled input equal the shuffled outputs (no positions)?",
+      np.allclose(attn(x_plain)[perm], attn(x_plain[perm])))
+print("with positions added, shuffling changes the outputs?",
+      not np.allclose(attn(x_pos)[perm], attn(x_plain[perm] + P[:6])))`;
+
+const orderOut = `outputs of shuffled input equal the shuffled outputs (no positions)? True
+with positions added, shuffling changes the outputs? True`;
+
+const TERMS = {
+  positional: {
+    term: 'Positional embedding',
+    say: 'โพซิชันนัล เอ็มเบ็ดดิง',
+    meaning: 'vector ที่บอกตำแหน่งของ token ในข้อความ ตำแหน่งแรก ตำแหน่งที่สอง ไปเรื่อย ๆ แต่ละตำแหน่งได้ vector ของตัวเอง',
+  },
+  query: {
+    term: 'Query',
+    say: 'เควียรี',
+    meaning: 'vector ที่บอกว่ากำลังมองหาอะไร',
+    root: 'ละติน <i>quaere</i> แปลว่าจงถาม',
+  },
+  key: {
+    term: 'Key',
+    say: 'คีย์',
+    meaning: 'vector ที่เป็นตัวเลือกให้ query มาจับคู่ เหมือนป้ายชื่อของช่องเก็บของ',
+  },
+  value: {
+    term: 'Value',
+    say: 'แวลู',
+    meaning: 'vector ที่คู่กับ key แต่ละตัว คือของที่ส่งกลับเมื่อ query ตรงกับ key นั้น',
+  },
+  dict: {
+    term: 'Dictionary (dict)',
+    say: 'ดิกชันนารี (ดิกต์)',
+    meaning: 'ชนิดข้อมูลใน Python ที่เก็บคู่ key กับ value หาค่าด้วย key ที่ตรงกันเป๊ะ',
+  },
+  attention: {
+    term: 'Attention',
+    say: 'แอทเทนชัน',
+    meaning: 'กลไกที่ให้น้ำหนักแต่ละ key ตามว่าคล้าย query แค่ไหน ตัวที่คล้ายได้น้ำหนักมาก ตัวที่ไม่เกี่ยวได้เกือบศูนย์',
+    root: 'แปลว่าความใส่ใจ มาจาก <i>attend</i> ที่แปลว่าหันไปสนใจ',
+  },
+  softmax: {
+    term: 'Softmax',
+    say: 'ซอฟต์แม็กซ์',
+    meaning: 'ฟังก์ชันที่แปลงคะแนนชุดหนึ่งให้เป็นสัดส่วนที่รวมกันได้ 1 คะแนนยิ่งห่างกัน ส่วนแบ่งยิ่งต่างกันมากขึ้นเรื่อย ๆ ตัวที่คะแนนต่ำกว่ามากถูกบีบเหลือเกือบศูนย์',
+    root: 'เป็น <i>max</i> (เลือกตัวมากสุด) แบบนุ่ม (<i>soft</i>) ตัวอื่นยังได้ส่วนแบ่งบ้าง ไม่ได้ศูนย์เป๊ะ',
+  },
+  dot: {
+    term: 'Dot product',
+    say: 'ด็อต โปรดักต์',
+    meaning: 'เอา vector สองตัวมาคูณกันทีละช่องแล้วบวกรวม ได้ตัวเลขตัวเดียว ยิ่งสอง vector ชี้ไปทางเดียวกัน ตัวเลขยิ่งมาก',
+    root: 'ชื่อมาจากจุด (dot) ที่ใช้เขียนแทนการคูณแบบนี้ในสูตร',
+  },
+  matrix: {
+    term: 'Matrix',
+    say: 'เมทริกซ์',
+    meaning: 'ตารางตัวเลขหลายแถวหลายคอลัมน์ vector หลายตัววางซ้อนกันก็เป็น matrix',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  <i>I have to eat this pie</i> กับ <i>I have this pie to eat</i> ใช้คำชุดเดียวกันทุกคำ แต่เล่าคนละเรื่อง
+  ประโยคแรกฟังเหมือนต้องฝืนกินพายที่แม่ยายอบมาให้ในวันขอบคุณพระเจ้า (Thanksgiving เทศกาลของอเมริกา) เพราะไม่อยากเสียมารยาท ประโยคหลังแค่บอกว่ามีพายอยู่ชิ้นหนึ่งให้กิน อาจเป็นของเหลือจากเมื่อคืน (สองฉากนี้มาจากรูป 3.6 ของเล่ม)
+  ถ้าเรียงคำผิดแบบสุ่ม ประโยคก็กลายเป็นภาษาที่อ่านไม่รู้เรื่อง
+</p>
+<p class="lw-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" ผมยกเอง ผลที่ขึ้นป้ายว่าลองรันจริง ผมรันเองในเครื่องด้วย numpy บน Python 3.13 ตัวเลขในนั้นเป็นของเล่น ไม่ได้มาจากโมเดลจริง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>transformer ไม่รู้ลำดับคำ</h2>
+<p class="lw-where">Section 3.2.1, Adding positional information · p.36-38</p>
+<p>
+  transformer แบบมาตรฐานไม่เข้าใจลำดับ ถ้าสลับ token ในประโยคไปทุกแบบ มันมองทุกแบบเป็นของเดียวกัน (ท้ายตอนนี้จะลองรันให้เห็น)
+  ตอนที่แล้ว embedding layer ให้ vector ตามว่าเป็น token อะไรเท่านั้น <i>pie</i> อยู่ต้นหรือท้ายประโยคก็ได้ vector เดียวกัน
+</p>
+<p>
+  ทางแก้ทำแบบเดียวกับที่ทำกับ token คือให้ทุกตำแหน่ง (ตำแหน่งแรก ตำแหน่งที่สอง ตำแหน่งที่สาม ...) มี vector ของตัวเอง เรียกว่า <ReadsTerm t={TERMS.positional} text="positional embedding" />
+  token แต่ละตัวจึงได้ vector สองตัว ตัวหนึ่งบอกว่าเป็นคำอะไร อีกตัวบอกว่าอยู่ตำแหน่งไหน แล้วเอาสองตัวนี้<strong>บวกกันตรง ๆ</strong> ได้ vector เดียวที่มีทั้งสองเรื่อง
+</p>
+<p>
+  รูป 3.7 ของเล่มวาดขั้นนี้กับ <i>I'm running</i> และบอกว่าถ้ามีคำซ้ำ ค่าสุดท้ายของสองตัวจะต่างกันเล็กน้อย เพราะอยู่คนละตำแหน่ง
+  ผมลองกับคำว่า <i>to</i> ที่อยู่ทั้งตำแหน่ง 0 และ 2 ในข้อความ <i>to eat to</i> ตาราง token เป็นชุดของเล่นจากตอนที่แล้ว ส่วนตาราง vector ตำแหน่งผมก็สุ่มขึ้นมาเหมือนกัน
+</p>
+
+<CodeBlock lang="python" title="ต่อจากโค้ดตอนที่แล้ว" code={posVecCode} />
+<CodeBlock lang="text" title="ลองรันจริง (numpy 2.5.5, ตัวเลขของเล่น seed 0)" code={posVecOut} />
+
+<p>
+  <code>to@0</code> คือ vector ของ <i>to</i> บวก vector ของตำแหน่ง 0 ส่วน <code>to@2</code> บวก vector ของตำแหน่ง 2
+  ทั้งสองที่ใช้ vector ของ token ตัวเดียวกันเป๊ะ (บรรทัดแรก) แต่ผลรวมไม่เท่ากันแล้ว โมเดลจึงแยกได้ว่า <i>to</i> ตัวไหนมาก่อน
+</p>
+<p>
+  อ่านถึงตรงนี้อาจสงสัยว่า ทำไมไม่บวกเลข 0, 1, 2 เข้าไปตรง ๆ ต้องใช้ vector ทั้งชุดทำไม สำหรับคน ตำแหน่งก็แค่เลขตัวเดียว
+  เล่มตอบในหมายเหตุว่า vector หลายมิติช่วยให้โมเดลเรียนตำแหน่งแบบเทียบกัน (คำนี้อยู่ห่างคำนั้นกี่คำ) ได้ง่ายกว่า ถึงในสายตาคนจะดูเกินจำเป็นก็ตาม
+</p>
+<p>
+  การเอาสอง vector มาบวกกันเฉย ๆ แบบนี้ดูง่ายเกินไปหน่อย ซึ่งเล่มเองก็ยอมรับ แต่มันใช้ได้ดีพอจนกลายเป็นวิธีที่ใช้กันทั่วไป รวมถึงในโมเดลภาพและวิดีโอ (p.38)
+</p>
+
+<h2>dictionary ที่ไม่ต้องตรงเป๊ะ</h2>
+<p class="lw-where">Section 3.2.2 · p.38-39</p>
+<p>
+  ทีนี้ถึงตัว transformer layer เล่มเทียบกับ layer รุ่นก่อน ๆ ซึ่งส่วนมากฝังสมมติฐานของคนออกแบบไว้ในตัวว่างานนี้ควรทำแบบไหน
+  สมมุติว่าคนออกแบบเชื่อว่าคำที่อยู่ติดกันสำคัญที่สุด ก็สร้าง layer ที่ดูแค่คำข้างเคียง ถ้าสมมติฐานถูก โมเดลก็เรียนเก่งได้ด้วยข้อมูลน้อย
+</p>
+<p>
+  transformer เลือกทางตรงข้าม ไม่ฝังสมมติฐานแบบนั้น เป็นกลไกกลาง ๆ ที่เรียนได้หลายงาน ขอแค่มีข้อมูลมากพอ (ตรงกับหัวข้อ "ใหญ่ขึ้น แทนที่จะฉลาดขึ้น" ในบทที่ 1)
+</p>
+<p>
+  กลไกนั้นใช้ของสามอย่าง คือ <ReadsTerm t={TERMS.query} text="query" />, <ReadsTerm t={TERMS.key} text="key" /> และ <ReadsTerm t={TERMS.value} text="value" /> ทั้งสามเป็น vector
+  เล่มบอกว่าสามชื่อนี้เทียบได้กับ key และ value ของ <ReadsTerm t={TERMS.dict} text="dict" /> ใน Python
+  สมมุติว่ามีราคาเครื่องดื่มเก็บไว้ใน dict แล้วถามหาของที่ไม่มีชื่อตรงกันเป๊ะ ในตัวอย่างนี้ key เป็นคำ value เป็นราคา เพื่อให้เห็นภาพง่าย ๆ ของจริงเป็น vector ทั้งหมด
+</p>
+
+<CodeBlock lang="python" title="dict ของ Python กับน้ำหนักสมมุติ" code={dictCode} />
+<CodeBlock lang="text" title="ลองรันจริง (Python 3.13)" code={dictOut} />
+
+<p>
+  dict ของ Python ต้องตรงกันทุกตัวอักษร ถาม <code>"iced coffee"</code> (กาแฟเย็น) ได้ <code>None</code> กลับมา ทั้งที่มี coffee อยู่ในนั้น
+  transformer ไม่ได้หา key ตัวเดียว มันเทียบ query กับ<strong>ทุก key</strong> ให้คะแนนตามความคล้าย แล้วเอา value ของทุกตัวมาเฉลี่ยแบบถ่วงน้ำหนัก ผลจึงไม่ว่าง ได้อะไรสักอย่างกลับมาทุกครั้ง
+</p>
+
+<ZoomableDiagram caption="query เทียบกับทุก key แล้วเฉลี่ย value ตามความคล้าย (สมมุติ น้ำหนักผมตั้งเอง)">
+  <svg viewBox="-8 0 700 300" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="ซ้ายคือ query iced coffee เส้นสามเส้นไปหา key สามตัว coffee น้ำหนัก 0.80 เส้นหนาที่สุด tea น้ำหนัก 0.15 และ water น้ำหนัก 0.05 เส้นบางที่สุด แต่ละ key คู่กับ value 50 40 และ 10 ทั้งสามรวมเข้ากล่องผลลัพธ์ 46.5 ด้านล่างเขียนว่า 0.80 คูณ 50 บวก 0.15 คูณ 40 บวก 0.05 คูณ 10 เท่ากับ 46.5" font-family="Sarabun, sans-serif">
+    <text x="85" y="34" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">query</text>
+    <text x="300" y="34" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">key · ความคล้าย</text>
+    <text x="445" y="34" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">value</text>
+    <text x="610" y="34" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ค่าเฉลี่ยถ่วงน้ำหนัก</text>
+    <rect x="14" y={rowY(1) - 22} width="142" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="85" y={rowY(1) + 6} text-anchor="middle" font-size="16" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">iced coffee</text>
+    {KEYS.map((k, i) => (
+      <g>
+        <line x1="158" y1={rowY(1)} x2="226" y2={rowY(i)} style="stroke:var(--rd-accent)" stroke-width={1 + k.w * 7} />
+        <rect x="228" y={rowY(i) - 20} width="144" height="40" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="240" y={rowY(i) + 6} font-size="15" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">{k.k}</text>
+        <text x="362" y={rowY(i) + 6} text-anchor="end" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">{k.w.toFixed(2)}</text>
+        <line x1="374" y1={rowY(i)} x2="408" y2={rowY(i)} style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <rect x="410" y={rowY(i) - 20} width="70" height="40" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="445" y={rowY(i) + 6} text-anchor="middle" font-size="16" style="fill:var(--rd-ink)">{k.v}</text>
+        <line x1="482" y1={rowY(i)} x2="546" y2={rowY(1)} style="stroke:var(--rd-accent)" stroke-width={1 + k.w * 7} />
+      </g>
+    ))}
+    <rect x="550" y={rowY(1) - 24} width="120" height="48" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2.4" />
+    <text x="610" y={rowY(1) + 8} text-anchor="middle" font-size="20" font-weight="700" style="fill:var(--rd-strong)">46.5</text>
+    <text x="350" y="250" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">0.80 × 50 + 0.15 × 40 + 0.05 × 10 = 46.5</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ได้ 46.5 ใกล้ราคากาแฟ เพราะ coffee คล้าย iced coffee มากที่สุด การเทียบ query กับทุก key แล้วเฉลี่ย value ตามน้ำหนักแบบนี้ เรียกว่า <ReadsTerm t={TERMS.attention} text="attention" />
+  ในของจริง query, key และ value เป็น vector ที่คำนวณจาก embedding ของแต่ละ token และคะแนนความคล้ายก็คำนวณจาก vector พวกนั้น (วิธีคำนวณอยู่ในหัวข้อสูตรด้านล่าง)
+</p>
+
+<h2>attention: เลือกว่าจะฟังใคร</h2>
+<p class="lw-where">Section 3.2.2 · p.38-39</p>
+<p>
+  น้ำหนัก 0.80, 0.15, 0.05 ในรูปผมตั้งเอง ในของจริง น้ำหนักมาจากคะแนนความคล้าย แล้วถูกบีบให้ key ที่ไม่เกี่ยวเหลือเกือบศูนย์ (ตัวบีบคือ softmax ในหัวข้อสูตร)
+  เหมือนตอนเราตั้งใจฟังเรื่องสำคัญและปล่อยผ่านเรื่องที่ไม่เกี่ยว ถ้าไม่บีบแบบนี้ ตัวที่ไม่เกี่ยวทั้งหลายจะมาปนจนคำตอบเพี้ยน โดยเฉพาะตอนที่มี key ที่ตรงจริงอยู่ตัวเดียว
+</p>
+<p>
+  attention ยังปรับตามสิ่งรอบตัวด้วย ตัวไหนสำคัญขึ้นกับว่ามีตัวเลือกอะไรอยู่บ้าง หัวหน้ากำลังสั่งงานของสัปดาห์ เราก็ฟังหัวหน้า แต่พอสัญญาณไฟไหม้ดัง ความสนใจย้ายไปที่สัญญาณทันที
+</p>
+<p>
+  ตอนจะสร้าง token ถัดไป transformer เอา query ของ token ปัจจุบันไปเทียบกับ key ของ<strong>ทุก token ก่อนหน้า</strong> ได้น้ำหนักของแต่ละตัว แล้วรวม value ตามน้ำหนักนั้น
+  รูป 3.9 ของเล่มวาดประโยค <i>I have to eat this ___</i> คำปัจจุบัน <i>this</i> เป็น query ส่วนสี่คำก่อนหน้าเป็น key แต่ละตัวมี value ของตัวเอง ผลรวมออกมาใกล้คำว่า <i>pie</i>
+</p>
+<p>
+  pie ไม่ได้อยู่ในประโยค แล้วผลรวมไปใกล้ pie ได้ยังไง เล่มอธิบายว่า value ของแต่ละคำคือสิ่งที่คำนั้นเสนอว่าควรช่วยอะไรกับคำถัดไป (p.39) ตัว value ไม่ต้องเป็นคำที่มีความหมายในตัวเอง
+  ตัวเลขพวกนี้ถูกปรับระหว่างฝึกจนผลรวมออกมาใกล้ token ที่ควรมาต่อ (การฝึกอยู่บทที่ 4)
+</p>
+
+<h2>สูตรของ attention ในไม่กี่บรรทัด</h2>
+<p class="lw-where">Section 3.2.2, What is the math of attention? · p.40</p>
+<p>
+  เล่มไม่ลงคณิตศาสตร์เต็ม ๆ (ส่งไปบทที่ 11 ของ <i>Inside Deep Learning</i> หนังสือเล่มก่อนของผู้เขียน) แต่ให้สูตรหลักไว้สำหรับคนอยากรู้
+</p>
+<p class="lw-formula">Attention = Softmax( Q·K / √d ) · V</p>
+<p>
+  Q, K, V คือ query, key, value ของทุก token วางซ้อนกันเป็น <ReadsTerm t={TERMS.matrix} text="matrix" /> การคูณ matrix ทำให้ attention เร็วบน GPU เพราะ GPU คูณเลขได้ทีละมาก ๆ พร้อมกัน
+  จุดใน Q·K คือ <ReadsTerm t={TERMS.dot} text="dot product" /> ของ query กับ key ทุกคู่ ได้คะแนนความคล้าย
+</p>
+<p>
+  ตัว d คือจำนวนมิติ การหารด้วย √d กันไม่ให้คะแนนโตเกินไปเมื่อ vector ยาวขึ้น (เล่มไม่ได้อธิบาย d ข้อนี้ผมเติม)
+  ส่วน <ReadsTerm t={TERMS.softmax} text="softmax" /> คือหัวใจของการ "ใส่ใจ" มันแปลงคะแนนความคล้ายให้เป็นน้ำหนักที่รวมกันได้ 1 และกดตัวที่ไม่เกี่ยวให้เกือบเป็นศูนย์ ตอนหน้าจะเห็นว่ามันทำงานยังไงทีละขั้น
+</p>
+<p>
+  ผมเขียนสูตรนี้เป็น numpy ต่อจากโค้ด vector ตำแหน่ง ในโค้ด <code>@</code> คือคูณ matrix และ <code>.T</code> คือพลิกแถวเป็นคอลัมน์ ส่วน Q, K, V ได้จากการเอา embedding ไปคูณกับ matrix สามตัว <code>Wq</code>, <code>Wk</code>, <code>Wv</code>
+  โมเดลจริงได้สาม matrix นี้มาจากการฝึก ผมใช้ค่าสุ่ม
+</p>
+<p>
+  แล้วกลับไปเรื่องพายต้นตอน ผมไม่ได้ใช้คู่ประโยคของเล่มตรง ๆ แต่เอา <i>I have to eat this pie</i> มาสลับ <i>this</i> กับ <i>pie</i> (ได้ <i>I have to eat pie this</i>) ซึ่งก็เป็นการสลับลำดับแบบหนึ่ง แล้วป้อนเข้า attention ตัวนี้ ทั้งแบบไม่มีและมี vector ตำแหน่ง
+</p>
+
+<CodeBlock lang="python" title="ต่อจากโค้ด vector ตำแหน่ง" code={attnCode} />
+<CodeBlock lang="text" title="ลองรันจริง (numpy 2.5.5, ค่าสุ่ม seed 0)" code={orderOut} />
+
+<p>
+  บรรทัดแรก True: ถ้าไม่มีตำแหน่ง ผลของประโยคที่สลับคำก็คือผลเดิมที่แค่สลับแถวกัน ตัวเลขทุกตัวเหมือนเดิม attention ไม่รู้เลยว่าลำดับเปลี่ยน
+  บรรทัดที่สอง True: พอบวก vector ตำแหน่งเข้าไป ผลเปลี่ยนจริง นี่คือเหตุผลที่ต้องมีขั้นบวกตำแหน่งก่อนเข้า transformer layer
+</p>
+
+<details class="expander">
+  <summary>เกร็ดจากเล่ม: สูตรเต็มของหนึ่ง transformer layer</summary>
+  <div class="expander-body">
+    <p>
+      เล่มให้อีกบรรทัดคือ Output = x + Norm(Attention(x)) + Norm(Feedforward(x)) แล้วบอกแค่ชื่อของสามอย่างที่อยู่ในนั้น
+      layer normalization (ปรับขนาดตัวเลขให้อยู่ในช่วงพอดี) linear layer (คูณ matrix อีกชั้น) และ skip connection (บวก x เดิมกลับเข้าไป ตรงตัว x + ข้างหน้า)
+      คำอธิบายในวงเล็บผมเติมเอง เล่มบอกว่าไม่รู้ศัพท์พวกนี้ก็อ่านเล่มต่อได้
+    </p>
+  </div>
+</details>
+
+<h2>หลายสิบชั้นซ้อนกัน</h2>
+<p class="lw-where">Section 3.2.2 · p.40</p>
+<p>
+  transformer model หนึ่งตัวมี transformer layer หลายสิบชั้น ทุกชั้นทำงานแบบเดียวกับรูป 3.9 ชั้นหนึ่งรับ vector ของทุก token เข้ามา แล้วส่ง vector ชุดใหม่ขนาดเท่าเดิมต่อให้ชั้นถัดไป
+  เหมือน <code>attn(X)</code> ข้างบนที่รับ matrix 6 แถว 4 คอลัมน์ แล้วคืนขนาดเดิม มีแค่ผลของชั้นสุดท้ายที่ถูกเอาไปทำนาย token
+</p>
+<p>
+  กลไกนี้ไม่ผูกกับงานไหน พอซ้อนกันหลายชั้น โมเดลก็เรียนงานซับซ้อนได้ เล่มยกตัวอย่าง sorting (เรียงลำดับ) stacking (ซ้อน) และการแปลงอินพุตยาก ๆ แบบอื่น
+  ทำไมชั้นที่กลไกเหมือนกันถึงทำงานต่างกันได้ เพราะแต่ละชั้นมี <code>Wq</code>, <code>Wk</code>, <code>Wv</code> ชุดของตัวเองที่ได้จากการฝึก (ข้อนี้ผมเติม)
+</p>
+<p>
+  พอผ่านชั้นสุดท้ายแล้ว สิ่งที่ได้ยังเป็น vector อยู่ ยังไม่ใช่คำ ขั้นที่เปลี่ยน vector นั้นเป็น token หนึ่งตัว คือขั้น 5 กับ 6 ที่เหลืออยู่
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ถ้าเอา vector ตำแหน่งออก แล้วป้อน I have to eat this pie กับ I have to eat pie this ผลของ attention จะเป็นยังไง',
+      choices: [
+        'ต่างกันมาก เพราะคำอยู่คนละที่',
+        'ตัวเลขเหมือนเดิม แค่สลับแถว',
+        'โปรแกรมล้ม เพราะไม่มีตำแหน่ง',
+      ],
+      answer: 1,
+      why: 'ลองรันจริงแล้ว ไม่มีตำแหน่ง ผลของประโยคที่สลับคือผลเดิมที่สลับแถวเท่านั้น attention ไม่รู้ลำดับเลย ต้องบวก vector ตำแหน่งจึงต่างกัน',
+    },
+    {
+      q: 'token "to" สองตัวในประโยคเดียวกัน ได้ vector ต่างกันได้ยังไง',
+      choices: [
+        'embedding layer สุ่ม vector ใหม่ทุกครั้งที่เจอ',
+        'tokenizer ให้เลขประจำตัวคนละเลข',
+        'บวก vector ของตำแหน่งที่ต่างกันเข้าไป',
+      ],
+      answer: 2,
+      why: 'เลขประจำตัวและ vector ของ token เท่ากันเป๊ะ ที่ต่างคือ vector ตำแหน่ง 0 กับตำแหน่ง 2 ซึ่งบวกเข้าไปตรง ๆ',
+    },
+    {
+      q: 'dict ของ Python ถาม "iced coffee" ได้ None แต่ transformer จะได้อะไร',
+      choices: [
+        'ค่าเฉลี่ยถ่วงน้ำหนักของ value ทุกตัว',
+        'None เหมือนกัน เพราะไม่มี key ที่ตรงเป๊ะ',
+        'value ของ key ตัวแรกในรายการ',
+      ],
+      answer: 0,
+      why: 'transformer เทียบ query กับทุก key แล้วรวม value ตามน้ำหนักความคล้าย จึงได้คำตอบกลับมาทุกครั้ง ในตัวอย่างสมมุติได้ 46.5 ใกล้ราคากาแฟ',
+    },
+    {
+      q: 'softmax ทำอะไรใน attention',
+      choices: [
+        'เรียงคำในประโยคให้ถูกลำดับ',
+        'แปลงคะแนนเป็นน้ำหนักที่รวมกันได้ 1',
+        'เลือก key ที่ตรงเป๊ะตัวเดียว ตัวอื่นเป็นศูนย์พอดี',
+      ],
+      answer: 1,
+      why: 'softmax แปลงคะแนนความคล้ายเป็นน้ำหนักที่รวมกันได้ 1 และกดตัวที่ไม่เกี่ยวจนเกือบศูนย์ แต่ไม่ถึงศูนย์พอดี ส่วนลำดับคำมาจาก vector ตำแหน่ง ไม่ใช่ softmax',
+    },
+  ]}
+/>
+
+<style>
+  .lw-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .lw-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  .lw-formula{
+    margin:1rem 0;
+    padding:0.7rem 1rem;
+    text-align:center;
+    font-family:ui-monospace, monospace;
+    font-size:1rem;
+    color:var(--rd-strong);
+    background:var(--rd-surface-2);
+    border-radius:10px;
+  }
+</style>
