@@ -1571,6 +1571,19 @@ splitChapter(howLlmsWork, 1, [
 // ร่าง ยังไม่มีวิดีโอ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz) หาร 1050
 written(howLlmsWork, 'chapter-1-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [] });
 written(howLlmsWork, 'chapter-1-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [] });
+// บทที่ 2 (p.14-28) แตกสองตอน: หัวข้อเปิดบทถึง 2.2.3 token, สี่ขั้น, normalization, BPE, 2.2.4 ถึงท้ายบท ความเสี่ยงและสิ่งที่ token ทำให้ LLM พลาด
+splitChapter(howLlmsWork, 2, [
+  [
+    'token: LLM อ่านข้อความเป็นตัวเลข',
+    'ข้อความถูกหั่นเป็น token ที่มีเลขประจำตัว สี่ขั้นของ tokenization ทำไมเลิกแปลงเป็นตัวพิมพ์เล็ก BPE รวมตัวอักษรเป็นชิ้นยังไง และลองรันจริงกับ tokenizer ของ OpenAI สามชุด',
+  ],
+  [
+    'token พาพังตรงไหน: เกมคำ เลข และภาษาไทยที่จ่ายแพงกว่า',
+    'ประโยคสั้นกว่าอาจได้ token มากกว่า ตัวอักษรหน้าเหมือนที่หลอกโมเดล ทำไม LLM นับตัวอักษรกับบวกเลขพลาด และประโยคไทยใช้ token มากกว่าอังกฤษ 1.6 ถึง 8 เท่า',
+  ],
+]);
+written(howLlmsWork, 'chapter-2-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 11, videos: [] });
+written(howLlmsWork, 'chapter-2-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [] });
 
 /** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
 export const readEpisodes: ReadEpisode[] = [

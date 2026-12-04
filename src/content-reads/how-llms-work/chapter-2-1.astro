@@ -1,0 +1,643 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 3 ของ How Large Language Models Work · บทที่ 2 "Tokenizers: How large language models see the world"
+// หัวข้อเปิดบท, 2.1-2.2.3 (p.14-22) · 2.2.4 ถึงท้ายบทอยู่ chapter-2-2.astro
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด
+// ผลรันทุกชิ้นมาจาก tiktoken 0.14.0 บน Python 3.13 (Windows 11) รันเมื่อ 2026-12-04 เป็นของเราเอง เล่มไม่มีโค้ดให้รัน
+// แผนที่ความครบของบทอยู่ที่ docs/reads/how-llms-work/coverage/chapter-2.md
+
+const helloCode = `import tiktoken
+
+enc = tiktoken.get_encoding("cl100k_base")
+ids = enc.encode("Hello World!")
+print(ids)
+print([enc.decode([i]) for i in ids])
+print(enc.decode(ids))`;
+
+const helloOut = `[9906, 4435, 0]
+['Hello', ' World', '!']
+Hello World!`;
+
+const splitCode = `print("hello world".split(" "))
+print("hello, world".split(" "))
+print("ผมชอบกินข้าวมาก".split(" "))
+print("我喜欢大型语言模型".split(" "))`;
+
+const splitOut = `['hello', 'world']
+['hello,', 'world']
+['ผมชอบกินข้าวมาก']
+['我喜欢大型语言模型']`;
+
+const disOut = `           cl100k_base   gpt2
+'Dis'      4944          7279
+' dis'     834           595
+'dis'      4338          6381`;
+
+const caseOut =`LLMs  ->  LL + Ms   [4178, 22365]
+LLms  ->  LL + ms   [4178, 1026]
+llms  ->  ll + ms   [657, 1026]
+Bill  ->  28576
+bill  ->  30742`;
+
+const bpeOut = `merge 1: 'i' + 'n'      (11 ครั้ง) -> 'in'
+merge 2: 'in' + 'g'     (10 ครั้ง) -> 'ing'
+merge 3: 'a' + 't'      (3 ครั้ง)  -> 'at'
+merge 4: 'at' + 'ing'   (3 ครั้ง)  -> 'ating'
+merge 5: 'e' + 'ating'  (3 ครั้ง)  -> 'eating'
+merge 6: 'k' + 'ing'    (2 ครั้ง)  -> 'king'
+merge 7: 's' + 'ing'    (2 ครั้ง)  -> 'sing'
+...
+ผลสุดท้าย: eating, drinking, king, sing เป็นชิ้นเดียว
+           ring    = r + ing
+           running = r + u + nning`;
+
+const nyOut = `                 ก่อนรวม (หั่นตามช่องว่าง)   ผล token          เลข
+gpt2             ['New', ' York']          'New' + ' York'   [3791, 1971]
+cl100k_base      ['New', ' York']          'New' + ' York'   [3648, 4356]
+o200k_base       ['New', ' York']          'New' + ' York'   [3443, 6175]`;
+
+const specialCode = `import tiktoken
+
+enc = tiktoken.get_encoding("cl100k_base")
+print(enc.encode("<|endoftext|>", allowed_special="all"))
+print(enc.encode("<|endoftext|>", disallowed_special=()))`;
+
+const specialOut = `[100257]
+[27, 91, 8862, 728, 428, 91, 29]`;
+
+// ภาพสี่ขั้น: ซ้ายคือตัวอย่างของเล่ม (รูป 2.2) ขวาคือที่ cl100k_base ทำจริง
+const STEPS = [
+  { n: '1', name: 'รับข้อความ', book: '"Hello World!"', real: '"Hello World!"' },
+  { n: '2', name: 'normalization', book: '"hello world"', real: 'ไม่แปลงอะไรเลย' },
+  { n: '3', name: 'segmentation', book: '["hello", "world"]', real: '["Hello", " World", "!"]' },
+  { n: '4', name: 'ใส่เลขประจำตัว', book: '[0, 1]', real: '[9906, 4435, 0]' },
+];
+const STEP_Y0 = 70;
+const STEP_H = 62;
+
+// ภาพ BPE: คำว่า eating ในคลังข้อความจิ๋วของเรา ถูกรวมทีละคู่จนเหลือชิ้นเดียว
+const BPE_ROWS: { label: string; pieces: string[]; merged: number }[] = [
+  { label: 'เริ่มจากตัวอักษร', pieces: ['e', 'a', 't', 'i', 'n', 'g'], merged: -1 },
+  { label: 'รวม i + n (11 ครั้ง)', pieces: ['e', 'a', 't', 'in', 'g'], merged: 3 },
+  { label: 'รวม in + g (10 ครั้ง)', pieces: ['e', 'a', 't', 'ing'], merged: 3 },
+  { label: 'รวม a + t (3 ครั้ง)', pieces: ['e', 'at', 'ing'], merged: 1 },
+  { label: 'รวม at + ing (3 ครั้ง)', pieces: ['e', 'ating'], merged: 1 },
+  { label: 'รวม e + ating (3 ครั้ง)', pieces: ['eating'], merged: 0 },
+];
+const BPE_X0 = 250;
+const BPE_Y0 = 30;
+const BPE_ROW_H = 46;
+const pieceW = (s: string): number => 22 + s.length * 13;
+const bpeLayout = BPE_ROWS.map((row, r) => {
+  let x = BPE_X0;
+  const boxes = row.pieces.map((p, k) => {
+    const w = pieceW(p);
+    const box = { p, x, w, hot: k === row.merged };
+    x += w + 8;
+    return box;
+  });
+  return { ...row, y: BPE_Y0 + r * BPE_ROW_H, boxes };
+});
+
+// ศัพท์ของตอนนี้ เรียงตามลำดับที่โผล่ ศัพท์ที่บทที่ 1 แกะแล้ว (LLM, neural network, parameter ฯลฯ) ไม่แกะซ้ำ
+const TERMS = {
+  token: {
+    term: 'Token',
+    say: 'โทเคน',
+    meaning: 'ชิ้นข้อความหนึ่งชิ้นที่ LLM ใช้เป็นหน่วยอ่าน อาจเป็นทั้งคำ ส่วนของคำ หรือเครื่องหมาย แต่ละชิ้นมีเลขประจำตัว',
+    root: 'อังกฤษเก่า <i>tācen</i> แปลว่าเครื่องหมาย ของที่ใช้แทนอย่างอื่น แบบเหรียญโทเคนที่ใช้แทนเงินหยอดตู้เกม',
+  },
+  tokenizer: {
+    term: 'Tokenizer',
+    say: 'โทเคไนเซอร์',
+    meaning: 'โปรแกรมที่หั่นข้อความเป็น token แล้วแปลงเป็นเลข และแปลงเลขกลับเป็นข้อความได้',
+    note: 'งานหั่นนี้เรียกว่า <i>tokenization</i> (โทเคไนเซชัน)',
+  },
+  tiktoken: {
+    term: 'tiktoken',
+    say: 'ทิกโทเคน',
+    meaning: 'ไลบรารี Python ของ OpenAI ที่เปิดซอร์ส ใช้หั่นข้อความแบบเดียวกับโมเดลของ OpenAI',
+    note: 'ในนั้นมี tokenizer หลายชุด เรียกว่า <i>encoding</i> แต่ละชุดมีรายการ token ของตัวเอง',
+  },
+  dyslexia: {
+    term: 'Dyslexia',
+    say: 'ดิสเล็กเซีย',
+    meaning: 'ภาวะอ่านหนังสือลำบากแต่กำเนิด สมองแปลงตัวอักษรเป็นเสียงและคำได้ช้ากว่าคนทั่วไป ไม่เกี่ยวกับความฉลาด',
+    root: 'กรีก <i>dys</i> (ยาก, ผิดปกติ) กับ <i>lexis</i> (คำ)',
+  },
+  subword: {
+    term: 'Subword',
+    say: 'ซับเวิร์ด',
+    meaning: 'ส่วนของคำ เล็กกว่าคำแต่ใหญ่กว่าตัวอักษร เช่น <i>school</i> กับ <i>house</i> ใน <i>schoolhouse</i>',
+    root: '<i>sub</i> แปลว่าย่อย หรือใต้ แบบ <i>subway</i>',
+  },
+  semanticDecomposition: {
+    term: 'Semantic decomposition',
+    say: 'ซีแมนติก ดีคอมโพสิชัน',
+    meaning: 'การแตกคำใหม่ที่ไม่เคยเห็นออกเป็นส่วนที่รู้จัก แล้วเดาความหมายจากส่วนพวกนั้น',
+    root: '<i>semantic</i> มาจากกรีก <i>sēma</i> (เครื่องหมาย) หมายถึงเรื่องความหมาย ส่วน <i>decompose</i> คือแยกส่วน',
+  },
+  featureEngineering: {
+    term: 'Feature engineering',
+    say: 'ฟีเจอร์ เอนจิเนียริง',
+    meaning: 'การแปลงข้อมูลดิบให้อยู่ในรูปที่อัลกอริทึมใช้ง่าย และตรงกับงานที่อยากให้มันทำ',
+    note: '<i>feature</i> ในที่นี้คือค่าที่วัดจากข้อมูลแล้วส่งให้อัลกอริทึม เช่นจำนวนครั้งที่ตัวอักษรหนึ่งโผล่',
+  },
+  normalization: {
+    term: 'Normalization',
+    say: 'นอร์มัลไลเซชัน',
+    meaning: 'การปรับข้อความให้อยู่ในรูปมาตรฐานก่อนหั่น เช่นแปลงเป็นตัวพิมพ์เล็ก หรือตัดเครื่องหมายวรรคตอน',
+    root: 'ละติน <i>norma</i> คือไม้ฉากของช่างไม้ ของที่ใช้วัดว่าอะไรตรงตามแบบ',
+  },
+  segmentation: {
+    term: 'Segmentation',
+    say: 'เซกเมนเทชัน',
+    meaning: 'การหั่นข้อความเป็นชิ้น ๆ ซึ่งก็คือ token',
+    root: 'ละติน <i>segmentum</i> แปลว่าชิ้นที่ตัดออกมา จาก <i>secare</i> ที่แปลว่าตัด',
+  },
+  vocabulary: {
+    term: 'Vocabulary',
+    say: 'โวแคบิวลารี',
+    meaning: 'รายการ token ทั้งหมดที่ tokenizer รู้จัก แต่ละตัวผูกกับเลขของมัน ขนาดของ vocabulary คือจำนวน token ในรายการ',
+    root: 'ละติน <i>vocabulum</i> แปลว่าชื่อเรียก จาก <i>vocare</i> ที่แปลว่าเรียก',
+  },
+  encoder: {
+    term: 'Encoder',
+    say: 'เอ็นโค้ดเดอร์',
+    meaning: 'ตัวแปลงข้อมูลจากรูปหนึ่งเป็นอีกรูปหนึ่งตามรหัสที่ตกลงกันไว้ ในที่นี้คือแปลงข้อความเป็นเลข',
+  },
+  gptNeoX: {
+    term: 'GPT-NeoX',
+    say: 'จีพีที นีโอเอ็กซ์',
+    meaning: 'LLM ที่เปิดให้ทุกคนดาวน์โหลดได้ สร้างโดยกลุ่มวิจัย EleutherAI (อีลูเธอร์เอไอ)',
+  },
+  oov: {
+    term: 'Out-of-vocabulary (OOV)',
+    say: 'เอาต์ ออฟ โวแคบิวลารี',
+    meaning: 'ปัญหาที่ข้อความมีคำซึ่งแทนด้วย token ที่มีอยู่ไม่ได้เลย โมเดลจึงไม่ได้ข้อมูลส่วนนั้น',
+  },
+  bert: {
+    term: 'BERT',
+    say: 'เบิร์ต',
+    meaning: 'language model ของ Google ปี 2018 รุ่นก่อนหน้า LLM แบบ ChatGPT',
+    note: 'ชื่อเต็ม Bidirectional Encoder Representations from Transformers',
+  },
+  bpe: {
+    term: 'Byte pair encoding (BPE)',
+    say: 'ไบต์ แพร์ เอ็นโค้ดดิง (บีพีอี)',
+    meaning: 'อัลกอริทึมสร้าง vocabulary โดยเริ่มจากตัวอักษร แล้วรวมคู่ที่อยู่ติดกันบ่อยที่สุดเป็นชิ้นใหม่ซ้ำไปเรื่อย ๆ',
+    root: 'เดิมเป็นวิธีบีบอัดข้อมูล แทนคู่ไบต์ที่เจอบ่อยด้วยไบต์ตัวใหม่ตัวเดียว ชื่อจึงแปลตรงตัวว่าการเข้ารหัสคู่ไบต์',
+  },
+  heuristic: {
+    term: 'Heuristic',
+    say: 'ฮิวริสติก',
+    meaning: 'วิธีลัดที่ได้คำตอบดีพอในเวลาสั้น แต่ไม่รับประกันว่าดีที่สุด',
+    root: 'กรีก <i>heuriskein</i> แปลว่าค้นพบ รากเดียวกับ <i>eureka</i> ที่อาร์คิมิดีสตะโกน',
+  },
+  corpus: {
+    term: 'Corpus',
+    say: 'คอร์ปัส',
+    meaning: 'คลังข้อความที่รวบรวมไว้ใช้ศึกษาหรือฝึกโมเดล',
+    root: 'ละติน แปลว่าร่างกาย เหมือนว่าเป็นตัวของข้อความทั้งก้อน',
+  },
+  unicode: {
+    term: 'Unicode',
+    say: 'ยูนิโค้ด',
+    meaning: 'มาตรฐานที่ให้เลขประจำตัวกับตัวอักษรทุกภาษาในโลก รวมถึงไทย อีโมจิ และตัวพิเศษที่มองไม่เห็น',
+    root: '<i>uni</i> (หนึ่งเดียว) กับ <i>code</i> (รหัส) รหัสชุดเดียวใช้ได้ทุกภาษา',
+  },
+  specialToken: {
+    term: 'Special token',
+    say: 'สเปเชียล โทเคน',
+    meaning: 'token ที่ไม่ได้แทนชิ้นข้อความ แต่เป็นสัญญาณบอกโมเดล เช่นข้อความจบตรงนี้ หรือส่วนนี้มาจากระบบ',
+  },
+  multimodal: {
+    term: 'Multimodal',
+    say: 'มัลติโมดัล',
+    meaning: 'โมเดลที่รับข้อมูลหลายชนิดพร้อมกัน เช่นข้อความกับภาพ',
+    root: '<i>multi</i> (หลาย) กับ <i>mode</i> (รูปแบบ)',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนจบบทที่แล้ว เราค้างคำถามไว้ว่า คอมพิวเตอร์สรุปย่อหน้าเปิดบทของหนังสือได้ยังไง
+  ผู้เขียนเริ่มตอบจากปลายทางที่ง่ายที่สุดก่อน คือ<strong>ของที่ป้อนเข้าไป</strong>
+</p>
+<p>
+  คนเราอ่านประโยคด้วยกระบวนการที่ซับซ้อน หลายอย่างเกิดพร้อมกัน และเปลี่ยนไปตามอายุ
+  ส่วน LLM ใช้วิธีที่ง่ายกว่านั้นมาก และของที่ป้อนเข้าไปก็กำหนดว่ามันทำอะไรได้ ตอนนี้จะดูว่าข้อความที่เราพิมพ์ ถูกแปลงเป็นอะไรก่อนถึงตัวโมเดล
+</p>
+<p class="lw-tone">ผลที่ขึ้นป้ายว่าลองรันจริง ผมรันเองในเครื่องด้วย tiktoken 0.14.0 บน Python 3.13 คำตัวอย่างที่ไม่มีในเล่มก็เป็นของผม ที่เหลือเล่าตามเล่ม</p>
+
+<h2>ข้อความต้องกลายเป็นตัวเลขก่อน</h2>
+<p class="lw-where">Section 2.1 · p.15</p>
+<p>
+  neural network ทำงานกับตัวเลขเท่านั้น ข้อความของคนจึงต้องแปลงเป็นตัวเลขก่อน
+  วิธีแปลงคือหั่นข้อความเป็นชิ้น ๆ แต่ละชิ้นเรียกว่า <ReadsTerm t={TERMS.token} text="token" /> และแต่ละ token มีเลขประจำตัวหนึ่งตัว
+  โปรแกรมที่ทำหน้าที่นี้เรียกว่า <ReadsTerm t={TERMS.tokenizer} text="tokenizer" />
+</p>
+<p>
+  OpenAI เปิดซอร์ส (เปิดให้ทุกคนดูและใช้โค้ดได้ฟรี) tokenizer ของตัวเองไว้ในไลบรารีชื่อ <ReadsTerm t={TERMS.tiktoken} text="tiktoken" /> เล่มพูดถึงมันที่ p.22
+  ในนั้นมี tokenizer หลายชุด แต่ละชุดเรียกว่า <i>encoding</i> มีรายการชิ้นและเลขของตัวเอง ตลอดบทนี้ผมใช้สามชุด
+</p>
+<ul>
+  <li><code>gpt2</code> ชุดของ GPT-2</li>
+  <li><code>cl100k_base</code> ชุดของ GPT-3.5 และ GPT-4</li>
+  <li><code>o200k_base</code> ชุดของ GPT-4o</li>
+</ul>
+<p>
+  เริ่มจากป้อน <code>Hello World!</code> ให้ชุด cl100k_base
+</p>
+
+<CodeBlock lang="python" title="hello.py" code={helloCode} />
+<CodeBlock lang="text" title="ลองรันจริง (tiktoken 0.14.0, cl100k_base)" code={helloOut} />
+
+<p>
+  ข้อความ 12 ตัวอักษรกลายเป็นเลขสามตัว <code>Hello</code> คือ 9906, <code>" World"</code> คือ 4435 (ช่องว่างข้างหน้าติดไปกับคำด้วย) และ <code>!</code> คือ 0
+  สิ่งที่โมเดลได้รับมีแค่ <code>[9906, 4435, 0]</code> ไม่เคยเห็นตัวอักษรสักตัว และพอได้เลขชุดนั้นคืน tokenizer ก็แปลงกลับเป็นข้อความเดิมได้ครบ
+</p>
+<p>
+  token จึงเหมือนอะตอมของข้อความ คือหน่วยเล็กที่สุดที่ LLM ประมวลผล ทีนี้ถามต่อว่า อะตอมนี้ควรใหญ่แค่ไหน
+  ตอนเราอ่านหนังสือ สมองใช้อะไรเป็นหน่วยเล็กที่สุด ตัวอักษรหรือคำ
+  ฟังดูเหมือนตัวอักษร เพราะคำก็ประกอบจากตัวอักษร แต่เราไม่ได้อ่านทุกตัวในทุกคำ เล่มลองให้อ่านประโยคนี้
+</p>
+
+<blockquote class="lw-quote">
+  <p lang="en">In fbct, yoy cn probbly unrestand ths sentnce ever through we diddt sue th ryght cpellng or l3ttrs.</p>
+  <cite>Raff, Farris and Biderman · p.15</cite>
+</blockquote>
+
+<p>
+  สะกดผิดเกือบทุกคำ แต่ยังอ่านออก เพราะเรามองคำเด่น ๆ กับส่วนของคำ แล้วเติมที่เหลือเอง
+  (ผู้เขียนคนหนึ่งเป็น <ReadsTerm t={TERMS.dyslexia} text="dyslexia" /> จึงออกตัวว่าคำเปรียบนี้ไม่ครอบคลุมสมองทุกคน)
+  หลักที่ว่าอ่านจากส่วนของคำ คือหลักเดียวกับที่ใช้สร้าง LLM
+</p>
+<p>
+  ลองรันจริงเพิ่ม: ประโยคเดียวกันฉบับสะกดถูกทุกคำ cl100k_base หั่นได้ 21 token ส่วนฉบับสะกดผิดได้ 34 token เพราะคำที่ผิดแตกเป็นเศษแปลก ๆ อย่าง <code>" fb"</code>, <code>"ct"</code>, <code>" cn"</code>
+  ความหมายเดิม แต่จำนวน token ไม่เท่ากัน
+</p>
+
+<h2>ชิ้นที่เล็กกว่าคำ แต่ใหญ่กว่าตัวอักษร</h2>
+<p class="lw-where">Section 2.2 · p.15-16</p>
+<p>
+  ผู้ใหญ่ที่พูดภาษาอังกฤษรู้จักคำราว 30,000 คำ ส่วน GPT-3 มี token 50,257 ตัว (เล่มเรียก GPT-3 ว่าโมเดลแรกของ ChatGPT แต่ที่จริง ChatGPT เปิดตัวบน GPT-3.5 ซึ่งต่อยอดจาก GPT-3)
+  token เหล่านี้ส่วนมากเป็น <ReadsTerm t={TERMS.subword} text="subword" /> คือส่วนของคำ อยู่ระหว่างตัวอักษรกับคำ
+  แต่ละชิ้นพยายามจับหน่วยที่เล็กที่สุดที่ยังมีความหมาย
+</p>
+<p>
+  เล่มยกตัวอย่าง <i>schoolhouse</i> (อาคารเรียน) ที่มักถูกหั่นเป็น <i>school</i> กับ <i>house</i> และ <i>thoughtful</i> (ใส่ใจ) เป็น <i>thought</i> กับ <i>ful</i>
+  ผมลองกับ tokenizer ของ OpenAI สามชุด ทุกชุดหั่นตรงตามเล่ม
+  ข้อดีคือคำที่เจอบ่อยได้ token ของตัวเอง ส่วนคำที่ไม่เคยเห็นก็ยังประกอบจากชิ้นที่รู้จักได้
+  คนเราก็ทำแบบเดียวกัน เจอคำใหม่ก็แยกเป็นส่วนที่รู้จักแล้วเดาความหมาย เรียกว่า <ReadsTerm t={TERMS.semanticDecomposition} text="semantic decomposition" />
+</p>
+
+<details class="expander">
+  <summary>เกร็ด: ขนาดของสามชุดที่ผมใช้ และชุดของ GPT-3</summary>
+  <div class="expander-body">
+    <ul>
+      <li><code>gpt2</code> มี 50,257 token เท่ากับตัวเลขของ GPT-3 ในเล่ม (tiktoken ผูก GPT-3 ไว้กับชุดชื่อ <code>r50k_base</code> ผมเช็กแล้ว รายการ token และกฎหั่นของสองชุดนี้เหมือนกันทุกตัว)</li>
+      <li><code>cl100k_base</code> มี 100,277 token</li>
+      <li><code>o200k_base</code> มี 200,019 token</li>
+    </ul>
+    <p>ชื่อรุ่นที่ผูกกับแต่ละชุด ผมเช็กจากคำสั่ง <code>tiktoken.encoding_for_model</code> ในเครื่อง</p>
+  </div>
+</details>
+
+<p>
+  การเลือกว่าจะแทนข้อความเป็นเลขแบบไหน คือการเตรียมข้อมูลให้โมเดล
+  ตัวอย่างในเล่ม: ถ้าจะเขียนโปรแกรมเดาว่าเอกสารเป็นภาษาอะไร ให้นับว่าแต่ละตัวอักษรโผล่กี่ครั้ง แล้วส่งตัวเลขพวกนั้นให้โปรแกรม
+  ถ้า <i>é</i> โผล่บ่อย เอกสารนั้นน่าจะเป็นภาษาสเปนหรือฝรั่งเศสมากกว่ารัสเซียหรือจีน
+  การแปลงข้อมูลดิบให้อยู่ในรูปที่อัลกอริทึมใช้ง่ายและตรงกับงานแบบนี้ เล่มเรียกว่า <ReadsTerm t={TERMS.featureEngineering} text="feature engineering" />
+</p>
+<p>
+  สำหรับ LLM การหั่นข้อความเป็น token ก็คือ feature engineering และสำคัญมาก เพราะ token เป็นข้อมูลอย่างเดียวที่โมเดลได้รับ
+  แต่ละ token เป็นของแยกชิ้น ความสัมพันธ์ระหว่างมันต้องเรียนรู้จากข้อมูลทีหลังทั้งหมด
+</p>
+
+<h3>Dis กับ dis ในสายตาโมเดล</h3>
+<p>
+  รูป 2.1 ของเล่มให้ <code>Dis</code> เป็นเลข 4944 และ <code>dis</code> เป็นเลข 834
+  สำหรับคน สองคำนี้ต่างกันแค่ตัว D ตัวใหญ่ แต่โมเดลเห็นแค่เลข 4944 กับ 834 ซึ่งไม่มีอะไรบอกเลยว่าเกี่ยวกัน
+</p>
+<p>
+  ลองรันจริงแล้วเลขทั้งสองตรงกับชุด cl100k_base โดย 834 คือ <code>" dis"</code> ที่มีช่องว่างนำหน้า
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (tiktoken 0.14.0)" code={disOut} />
+
+<p>
+  ช่องว่างนำหน้าก็ทำให้ได้เลขคนละตัว และชุด gpt2 ให้เลขชุดอื่นไปเลย แปลว่าเลขของ token ขึ้นกับว่าใช้ tokenizer ชุดไหน
+</p>
+
+<h2>สี่ขั้นของ tokenization</h2>
+<p class="lw-where">Section 2.2-2.2.1 · p.16-18</p>
+<p>
+  tokenization คือการแปลงข้อความทั้งก้อนเป็นลำดับของ token
+  ใครเคยทำงานสาย NLP น่าจะเคยเห็นแบบง่ายที่สุด คือหั่นตามช่องว่าง แต่แบบนั้นสร้าง subword ไม่ได้ และใช้กับภาษาที่ไม่เว้นวรรคระหว่างคำอย่างภาษาจีนไม่ได้
+  เล่มแบ่งงานนี้เป็นสี่ขั้น
+</p>
+<ol>
+  <li><strong>รับข้อความ</strong> เป็นสตริง จากผู้ใช้ จากเว็บ หรือจากที่ไหนก็ได้</li>
+  <li><strong>แปลงสตริง</strong> เช่นทำเป็นตัวพิมพ์เล็กให้หมด ลบส่วนที่ดูเหมือนตั้งใจป้อนมาเพื่อโจมตีระบบ (เมื่อข้อความมาจากผู้ใช้ที่เราไม่รู้จัก) หรือตัดความต่างที่ไม่สำคัญออก ขั้นนี้เรียกว่า <ReadsTerm t={TERMS.normalization} text="normalization" /></li>
+  <li><strong>หั่นเป็นชิ้น</strong> แยกสตริงเป็นลำดับของชิ้นย่อย ขั้นนี้เรียกว่า <ReadsTerm t={TERMS.segmentation} text="segmentation" /></li>
+  <li><strong>ใส่เลขประจำตัว</strong> ให้แต่ละชิ้น มักเป็นเลขจำนวนเต็ม ซึ่งเป็นรูปที่ LLM ใช้ได้</li>
+</ol>
+
+<ZoomableDiagram caption="ตัวอย่างในเล่มเทียบกับ cl100k_base จริง (ปรับจากรูป 2.2 ของ Raff, Farris และ Biderman)">
+  <svg viewBox="0 0 700 380" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="ตารางสี่แถว แถวที่ 1 รับข้อความ ทั้งสองฝั่งคือ Hello World! แถวที่ 2 normalization ฝั่งเล่มได้ hello world ตัวเล็กไม่มีเครื่องหมาย ฝั่ง cl100k_base ไม่แปลงอะไรเลย แถวที่ 3 segmentation ฝั่งเล่มได้ hello กับ world ฝั่งจริงได้ Hello, ช่องว่าง World และ ! แถวที่ 4 ใส่เลข ฝั่งเล่มได้ 0 กับ 1 ฝั่งจริงได้ 9906, 4435, 0" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="lw21-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <text x="330" y="40" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ตัวอย่างในเล่ม</text>
+    <text x="568" y="40" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">ลองรันจริง · cl100k_base</text>
+    <line x1="34" y1="96" x2="34" y2="290" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#lw21-arr)" />
+    {STEPS.map((s, i) => (
+      <g>
+        <circle cx="34" cy={STEP_Y0 + i * STEP_H + 22} r="13" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x="34" y={STEP_Y0 + i * STEP_H + 27} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">{s.n}</text>
+        <text x="58" y={STEP_Y0 + i * STEP_H + 27} font-size="15" style="fill:var(--rd-ink)">{s.name}</text>
+        <rect x="210" y={STEP_Y0 + i * STEP_H} width="240" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="330" y={STEP_Y0 + i * STEP_H + 27} text-anchor="middle" font-size="15" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">{s.book}</text>
+        <rect x="462" y={STEP_Y0 + i * STEP_H} width="212" height="44" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="1.5" />
+        <text x="568" y={STEP_Y0 + i * STEP_H + 27} text-anchor="middle" font-size={i === 1 ? 15 : 14} font-family={i === 1 ? 'Sarabun, sans-serif' : 'ui-monospace, monospace'} style={i === 1 ? 'fill:var(--rd-muted)' : 'fill:var(--rd-ink)'}>{s.real}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ขั้นแรกกับขั้นสุดท้ายแทบไม่มีอะไรให้เลือก ต้องมีข้อความเข้ามา และต้องมีเลขประจำตัวไว้เก็บและเรียกข้อมูลของแต่ละ token
+  ทางเลือกจริง ๆ อยู่สองขั้นกลาง คือ normalization กับ segmentation
+  cl100k_base แทบไม่ normalize เลย
+</p>
+<p>
+  tokenizer ไม่ได้มีมาเอง คนสร้างมันจากข้อความกองหนึ่ง และขั้นสุดท้ายคือที่มาของ <ReadsTerm t={TERMS.vocabulary} text="vocabulary" />
+  สมมุติข้อความที่ใช้สร้างคือ <code>hello world hello</code> หั่นแล้วได้ token ไม่ซ้ำสองตัวคือ hello กับ world ก็ให้เลข 0 กับ 1 ตามลำดับที่เจอ
+  กฎก็มีแค่นี้ ตั้งตัวนับไว้ที่ 0 เจอ token ใหม่เมื่อไรก็ให้เลขถัดไป เลขในรูปฝั่งเล่มจึงเป็น 0 กับ 1 ส่วน cl100k_base มี token เป็นแสนตัว เลขจึงไปได้ถึงหลักหมื่นหลักแสน
+  ทำจบแล้วก็ได้ tokenizer ซึ่งทำงานเป็น <ReadsTerm t={TERMS.encoder} text="encoder" /> รับข้อความเข้าไป ส่งเลขที่ LLM ใช้ได้ออกมา (และแปลงกลับได้ด้วย)
+</p>
+
+<h2>vocabulary ใหญ่ไปก็หนัก เล็กไปก็อ่านไม่ออก</h2>
+<p class="lw-where">Section 2.2.1-2.2.2 · p.18-19</p>
+<p>
+  เด็กขวบเดียวรู้คำไม่กี่สิบคำ ยังสื่อสารได้ไม่ดี (ไม่เป็นไร เขายังมีเวลาเรียนอีกเยอะ)
+  vocabulary ก็เหมือนกัน ยิ่งใหญ่ โมเดลยิ่งเข้าใจได้มาก แต่โมเดลก็ใหญ่ขึ้นตามไปด้วย
+  ผลคือช้าลงเพราะต้องคำนวณมากขึ้น กินหน่วยความจำและที่ดิสก์ และย้ายไปลงเครื่องอื่นหรือใส่ในแอปได้ยากขึ้น
+</p>
+<p>
+  เล่มยกตัวอย่าง <ReadsTerm t={TERMS.gptNeoX} text="GPT-NeoX" /> ว่าใช้ที่ราว 10 GB แค่เก็บ vocabulary
+  ใหญ่จนเก็บบนการ์ด micro-SD แล้วช้าเกินใช้ เอาไปรันบนมือถือได้ยาก และต้องโหลดลงแรมทั้งก้อนก่อนจะหั่นข้อความได้
+  (ผมไม่ได้โหลด GPT-NeoX มาดู ส่วนไฟล์ที่ tiktoken โหลดมาเก็บในเครื่องสำหรับสามชุดข้างบน ใหญ่สุดยังไม่ถึง 4 MB)
+</p>
+<p>
+  แต่ vocabulary ก็ต้องใหญ่พอ ถ้าคำหนึ่งไม่อยู่ใน vocabulary และประกอบจาก token ที่มีก็ไม่ได้ ข้อมูลส่วนนั้นหายไปเลย
+  เช่น tokenizer ที่รู้จักแค่ตัวอักษรอังกฤษ เจอคำไทยหรืออีโมจิก็ไม่มีชิ้นไหนประกอบได้ ปัญหานี้เรียกว่า <ReadsTerm t={TERMS.oov} text="out-of-vocabulary" />
+  ขนาด vocabulary เป็นส่วนหนึ่งของขนาดโมเดล การคุมขนาดนี้จึงเป็นเรื่องใหญ่ ตัวคุมคือวิธี normalize กับวิธีหั่น เริ่มจาก normalize ก่อน
+</p>
+
+<h3>ทำเป็นตัวพิมพ์เล็กดีไหม</h3>
+<p>
+  normalization แบบคลาสสิกคือแปลงทุกตัวเป็นตัวพิมพ์เล็กและลบเครื่องหมายวรรคตอน (รูป 2.3 ของเล่ม: <code>"Hello World!"</code> กลายเป็น <code>"hello world"</code>)
+  vocabulary เล็กลงทันที เพราะไม่ต้องเก็บ <i>Hello</i> กับ <i>hello</i> แยกกัน ทุกคำที่ขึ้นต้นประโยคด้วยตัวใหญ่จะไม่สร้าง token ซ้ำอีกชุด
+  ยังช่วยเรื่องพิมพ์ผิดด้วย ตอนเขียนเล่ม ผู้เขียนพิมพ์ <i>LLMs</i> เป็น <i>LLms</i> และ <i>llms</i> อยู่หลายที่ ทำเป็นตัวเล็กหมดก็กลายเป็นคำเดียว
+</p>
+<p>
+  แต่ตัวพิมพ์บางทีก็มีความหมาย <i>Bill</i> น่าจะเป็นชื่อคน ส่วน <i>bill</i> น่าจะเป็นใบแจ้งหนี้ (หรือความหมายอื่นของคำนี้)
+  ตัวพิมพ์ยังช่วยให้เห็นว่าตรงไหนพิมพ์ผิด ผู้เขียนให้เหตุผลว่าโมเดลที่ดีควรรู้ว่า LLms คือพิมพ์ผิดแล้วแก้เป็น LLMs ได้ ซึ่งต้องเห็นตัวพิมพ์ใหญ่เล็กก่อนถึงจะรู้ว่าผิดตรงไหน
+  เล่มบอกว่า ChatGPT ทำแบบนั้นได้ จึงต้องเก็บตัวพิมพ์ไว้ในโมเดล (p.19)
+  ลองรันจริงกับ cl100k_base เห็นว่ามันเก็บทุกแบบแยกกันจริง
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (cl100k_base)" code={caseOut} />
+
+<p>
+  เล่มเล่าว่าโมเดลรุ่นเก่าอย่าง <ReadsTerm t={TERMS.bert} text="BERT" /> แทบแก้คำพิมพ์ผิดเองไม่ได้ ถ้าไม่ได้สร้างมาเพื่องานนั้นโดยเฉพาะ คนจึงทุ่มแรงกับ normalization มาก
+  กับ LLM ทุกวันนี้งานส่วนนั้นถูกทิ้งไปเยอะ (p.19) เพราะ vocabulary ที่ใหญ่ขึ้นทำให้โมเดลเก่งพอจะเรียนรู้ความผิดพลาดเอง ต้องแลกกันระหว่างขนาด vocabulary กับความแม่นของโมเดล
+</p>
+
+<h2>หั่นตามช่องว่าง: ง่าย แต่ภาษาไทยไม่เว้นวรรคระหว่างคำ</h2>
+<p class="lw-where">Section 2.2.3 · p.20</p>
+<p>
+  normalization กับ segmentation สองขั้นนี้กำหนดขนาด vocabulary เป็นส่วนใหญ่
+  segmentation ที่ง่ายที่สุดคือเจอช่องว่างเมื่อไรก็หั่น ใน Python ก็แค่ <code>"hello world".split(" ")</code> เหมือนที่คนอ่านทีละคำ
+  ผมลองเพิ่มภาษาไทยเข้าไปด้วย
+</p>
+
+<CodeBlock lang="python" title="split.py" code={splitCode} />
+<CodeBlock lang="text" title="ลองรันจริง (Python 3.13)" code={splitOut} />
+
+<p>
+  ปัญหาแรกคือเครื่องหมาย <i>hello,</i> ที่มีจุลภาคติดมากลายเป็นอีก token แยกจาก <i>hello</i> ทั้งที่เป็นคำเดียวกัน
+  วิธีแบบเก่าแก้ด้วยการลบเครื่องหมาย หรือเขียนกฎหั่นที่ซับซ้อนขึ้น แต่ปัญหาที่สองแก้ด้วยกฎยาก
+  เล่มยกภาษาจีนที่ไม่เว้นวรรคระหว่างคำ ภาษาไทยก็เหมือนกัน <i>ผมชอบกินข้าวมาก</i> มีห้าคำ แต่ทั้งประโยคกลายเป็นชิ้นเดียว
+</p>
+
+<h2>BPE: ให้เครื่องหาชิ้นที่เจอบ่อยเอง</h2>
+<p class="lw-where">Section 2.2.3 · p.20-21</p>
+<p>
+  แนวทางของ LLM คือให้คนออกแรง feature engineering น้อยลง แล้วให้อัลกอริทึมทำงานหนักแทน
+  วิธีที่นิยมใช้หั่นข้อความคือ <ReadsTerm t={TERMS.bpe} text="byte pair encoding (BPE)" /> มันหาลำดับตัวอักษรที่เจอบ่อยแล้วให้เป็น subword และทุกวันนี้แทบไม่ normalize เลย
+  (ชื่อมี byte เพราะ BPE เดิมเป็นวิธีบีบอัดที่รวมคู่ไบต์ ส่วนตัวอย่างข้างล่างผมเล่าเป็นตัวอักษรให้ดูง่าย สำหรับภาษาอังกฤษ หนึ่งตัวอักษรก็คือหนึ่งไบต์อยู่แล้ว)
+</p>
+<p>
+  การหาชุด subword ที่ดีที่สุดจริง ๆ ใช้การคำนวณมหาศาล BPE จึงใช้ <ReadsTerm t={TERMS.heuristic} text="heuristic" /> เป็นทางลัด
+  เริ่มจากถือว่าตัวอักษรแต่ละตัวเป็น token หาคู่ที่อยู่ติดกันบ่อยที่สุด รวมเป็นชิ้นใหม่ แล้วทำซ้ำกับชิ้นใหม่ไปเรื่อย ๆ จนได้ vocabulary ขนาดที่ต้องการ
+</p>
+<p>
+  ผมลองเขียน BPE ตัวจิ๋วแล้วรันบน <ReadsTerm t={TERMS.corpus} text="corpus" /> เล็ก ๆ ของผมเอง คือข้อความ <code>eating drinking running singing sing ring king eating eating</code> ให้รวม 12 รอบ
+  รอบแรกนับคู่ i ตามด้วย n ได้ 11 ครั้ง: eating สามคำคำละ 1, drinking 2, running 1, singing 2, sing, ring, king คำละ 1 ไม่มีคู่ไหนมากกว่านี้ จึงรวมเป็น in ก่อน
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (BPE ตัวจิ๋วของผม, Python 3.13)" code={bpeOut} />
+
+<ZoomableDiagram caption="BPE รวมคู่ที่เจอบ่อยทีละรอบ จน eating เหลือ token เดียว (ลองรันจริงบนข้อความจิ๋วของผม)">
+  <svg viewBox="-52 0 700 340" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="หกแถว แถวบนสุดคำว่า eating แยกเป็นหกตัวอักษร e a t i n g แต่ละแถวถัดลงมารวมคู่ที่เจอบ่อยหนึ่งคู่ ได้ in แล้ว ing แล้ว at แล้ว ating จนแถวล่างสุดเหลือกล่องเดียวคือ eating ชิ้นที่เพิ่งรวมในแต่ละแถวเป็นกล่องสีเน้น" font-family="Sarabun, sans-serif">
+    {bpeLayout.map((row) => (
+      <g>
+        <text x="230" y={row.y + 25} text-anchor="end" font-size="15" style="fill:var(--rd-ink)">{row.label}</text>
+        {row.boxes.map((b) => (
+          <g>
+            <rect x={b.x} y={row.y} width={b.w} height="36" rx="6" style={b.hot ? 'fill:var(--rd-surface);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width={b.hot ? 2.5 : 1.2} />
+            <text x={b.x + b.w / 2} y={row.y + 24} text-anchor="middle" font-size="16" font-family="ui-monospace, monospace" style={b.hot ? 'fill:var(--rd-accent-text)' : 'fill:var(--rd-ink)'}>{b.p}</text>
+          </g>
+        ))}
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ลำดับการรวมขึ้นกับข้อความที่ใช้ เล่มยกตัวอย่างที่ n กับ g เจอคู่กันบ่อยกว่า จึงได้ ng ก่อนแล้วค่อยเป็น ing ปลายทางเหมือนกัน
+  BPE ได้ <i>ing</i> เป็น token เร็วมาก แล้วเอาไปต่อกับตัวอื่นเป็น <i>king</i>, <i>sing</i> และ <i>eating</i> ที่เจอบ่อยได้เป็น token ทั้งคำ ตรงกับที่เล่มเล่า
+  (<i>drinking</i> ก็ได้ทั้งคำ แต่เพราะรอบท้าย ๆ เหลือคู่ให้รวมน้อย ไม่ใช่เพราะเจอบ่อย มันโผล่แค่ครั้งเดียว)
+</p>
+<p>
+  แต่ <i>running</i> ออกมาเป็น <code>r + u + nning</code> เพราะรอบท้าย ๆ หลายคู่เจอบ่อยเท่ากัน โปรแกรมของผมเลยเลือกตามลำดับตัวอักษร ข้อความจิ๋วแบบนี้ให้ชิ้นแปลกได้ง่าย
+</p>
+<p>
+  ในงานจริง BPE ต้องอ่านข้อมูลซ้ำหลายรอบเพื่อนับคู่ จึงแพงมาก
+  เล่มบอกว่า LLM ฝึกบนข้อความเกิน 500 ล้านหน้า บางตัวถึงพันล้านหน้า แต่ tokenizer มักสร้างจากข้อความแค่ส่วนเล็ก ๆ บางทีขนาดราวนิยายเล่มเดียว
+</p>
+
+<details class="expander">
+  <summary>เกร็ด: ตัวอักษรที่มองไม่เห็นถูกลบทิ้ง</summary>
+  <div class="expander-body">
+    <p>
+      ผู้เขียนลองแล้วพบว่า ผลิตภัณฑ์แบบ ChatGPT หลายตัวลบตัวอักษร <ReadsTerm t={TERMS.unicode} text="Unicode" /> บางตัวที่ไม่แสดงผลออกไป นอกนั้นรับข้อความไปตามที่พิมพ์ ถือเป็น normalization แบบเบามาก
+      ผู้เขียนมองว่าควร normalize ข้อความให้ LLM แบบไหนถึงดี ยังเป็นคำถามที่ไม่มีใครตอบได้
+      ตอนหน้าจะเห็นว่าตัวที่มองไม่เห็นพวกนี้ก่อเรื่องอะไรได้
+    </p>
+  </div>
+</details>
+
+<h2>New York ได้กี่ token</h2>
+<p class="lw-where">Section 2.2.3 · p.21-22</p>
+<p>
+  มองอีกมุม BPE คือวิธีหาสตริงที่เจอบ่อยใน corpus คำที่เจอบ่อยส่วนใหญ่จะได้ token ของตัวเอง ส่วนคำหายากจะแตกเป็นหลาย subword
+  เล่มยกตัวอย่าง <i>New York</i> ว่า BPE แทบทุกครั้งจะเรียนรู้ให้เป็น token เดียว เพราะชื่อรัฐและชื่อเมืองนี้โผล่บ่อยมาก และการได้ทั้งก้อนเป็น token เดียวช่วยให้ใช้ข้อมูลนั้นง่ายขึ้น
+</p>
+<p>
+  เล่มพูดถึง BPE ทั่วไป ไม่ได้บอกว่าใช้ tokenizer ตัวไหน แต่ tokenizer สามชุดของ OpenAI ที่ผมลอง ให้ <i>New York</i> เป็น <strong>สอง token</strong> คือ <code>"New"</code> กับ <code>" York"</code>
+  เพราะทั้งสามชุดหั่นข้อความตามช่องว่างก่อนเป็นรอบแรก (ช่องว่างติดไปกับคำหลัง) แล้ว BPE ค่อยรวมเป็น subword ได้แค่ภายในแต่ละชิ้น จึงไม่มีทางได้ token ที่คร่อมจากคำหนึ่งไปอีกคำ
+  คอลัมน์ "ก่อนรวม" ข้างล่างคือผลของรอบแรกนั้น ผมดึงจากกฎหั่นที่อยู่ในแต่ละชุดมารันเอง
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (tiktoken 0.14.0)" code={nyOut} />
+
+<p>
+  tokenizer แบบอื่นที่ไม่หั่นตามช่องว่างก่อนรวม รวมคำที่เจอคู่กันบ่อยเป็น token เดียวได้ ตามที่เล่มเล่า
+</p>
+<p>
+  ส่วนคำหายาก เล่มยก <i>loquacious</i> (โลเควเชียส แปลว่าช่างพูด) ว่า GPT-4 หั่นเป็น <code>lo</code>, <code>qu</code>, <code>acious</code> ข้อนี้ลองรันจริงตรงกับเล่ม (cl100k_base ได้เลข 385, 447, 19995 และอีกสองชุดก็หั่นแบบเดียวกัน)
+  ผู้เขียนมองว่าทั้งสำเร็จและล้มเหลวในคำเดียว สำเร็จเพราะ <i>-acious</i> เป็นส่วนท้ายคำ (suffix) มาจากละติน แปลว่ามีนิสัยชอบทำอะไรสักอย่าง โมเดลจึงพอเดาคำแปลก ๆ ได้
+  ล้มเหลวเพราะ <i>loqu</i> ซึ่งเป็นแกนของคำ มาจากละตินที่แปลว่าพูด ถูกหั่นเป็นสองชิ้น ทำให้เรียนรู้ยากขึ้น
+</p>
+
+<h2>token ที่คนใส่เพิ่มเอง และเครื่องมือหลายเจ้า</h2>
+<p class="lw-where">Section 2.2.3 · p.22</p>
+<p>
+  หลังได้ vocabulary จาก BPE แล้ว ผู้สร้างโมเดลมักเติม token เองอีก เช่นคำสำคัญของสาขาเฉพาะทาง เพราะบางสาขามี token ที่ถูกต้องแล้วจับความหมายละเอียดได้ดีกว่า
+  และเติม <ReadsTerm t={TERMS.specialToken} text="special token" /> ที่ใช้บอกข้อมูลเสริมกับโมเดล
+  เล่มยกตัวอย่าง <code>[UNK]</code> (unknown) สำหรับตอนที่หั่นสัญลักษณ์ไม่สำเร็จ และ <code>[SYSTM]</code> สำหรับแยกคำสั่งที่ผู้ให้บริการใส่ไว้ล่วงหน้า (system prompt) ออกจากข้อความของผู้ใช้
+</p>
+<p>
+  ชื่อสองตัวนี้เป็นตัวอย่างทั่วไป แต่ละ tokenizer ตั้งชื่อเอง ลองรันจริงแล้ว ชุดของ OpenAI ไม่มี special token สองชื่อนี้
+  จำปัญหา out-of-vocabulary ข้างบนได้ไหม ชุดของ OpenAI เลี่ยงมันได้ จึงไม่ต้องมี <code>[UNK]</code>
+  เพราะทุกตัวอักษรเก็บในคอมพิวเตอร์เป็นไบต์ (ตัวอักษรอังกฤษ 1 ไบต์ ตัวอักษรไทย 3 ไบต์) และไบต์ทั้ง 256 แบบมี token ของตัวเอง ถ้าหาชิ้นที่ใหญ่กว่าไม่เจอ มันถอยลงไปหั่นทีละไบต์ได้เสมอ
+  ส่วน special token จริงของ cl100k_base มี 5 ตัว ตัวที่ใช้บ่อยคือ <code>&lt;|endoftext|&gt;</code> ที่บอกว่าข้อความจบตรงนี้ (อีกสี่ตัวคือ <code>&lt;|fim_prefix|&gt;</code>, <code>&lt;|fim_middle|&gt;</code>, <code>&lt;|fim_suffix|&gt;</code>, <code>&lt;|endofprompt|&gt;</code>)
+</p>
+
+<CodeBlock lang="python" title="special.py" code={specialCode} />
+<CodeBlock lang="text" title="ลองรันจริง (cl100k_base)" code={specialOut} />
+
+<p>
+  ข้อความเดียวกันอ่านได้สองแบบ จึงต้องบอก tiktoken ว่าจะเอาแบบไหน
+  ถ้าบอกว่าให้ถือเป็น special token มันได้เลขเดียวคือ 100257 แต่ถ้าให้อ่านเป็นข้อความธรรมดา ก็ได้ token ธรรมดา 7 ตัว
+  และถ้าไม่บอกอะไรเลย tiktoken จะหยุดด้วย error ค่าเริ่มต้นแบบนี้กันไม่ให้ข้อความที่ผู้ใช้พิมพ์มากลายเป็นสัญญาณพิเศษโดยไม่ตั้งใจ
+  โมเดล <ReadsTerm t={TERMS.multimodal} text="multimodal" /> ที่รับทั้งข้อความและภาพ ก็ใช้ special token บอกว่าตรงไหนเปลี่ยนเป็นข้อมูลภาพ
+</p>
+<p>
+  วิธีสร้าง vocabulary ยังมีแบบอื่นอีก เช่น WordPiece (เวิร์ดพีซ) กับ SentencePiece (เซนเทนซ์พีซ) ของ Google เล่มเล่าความต่างไว้สั้น ๆ เช่น SentencePiece แบบหนึ่งอ่านทั้งประโยคโดยนับช่องว่างเป็นส่วนของข้อความด้วย ซึ่งอาจช่วยโมเดลที่ทำงานหลายภาษา
+  แต่ BPE ใช้กว้างที่สุด และ LLM รุ่นหลังของ Google เองก็หันมาใช้ BPE อย่างเดียว
+  ไม่ว่าใช้วิธีไหน ขนาด vocabulary เป็นค่าสำคัญของโมเดลที่คนสร้าง tokenizer ต้องเลือกเอง
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'เราพิมพ์ "Hello World!" ให้โมเดลที่ใช้ cl100k_base สิ่งที่ตัวโมเดลได้รับจริงคืออะไร',
+      choices: [
+        'ตัวอักษร 12 ตัว เรียงตามที่พิมพ์',
+        'เลข 3 ตัว คือ 9906, 4435, 0',
+        'คำว่า hello world ที่ถูกแปลงเป็นตัวพิมพ์เล็กแล้ว',
+      ],
+      answer: 1,
+      why: 'tokenizer หั่นเป็น Hello, " World", ! แล้วแปลงเป็นเลข โมเดลเห็นแค่เลข และ cl100k_base ไม่แปลงเป็นตัวพิมพ์เล็กด้วย',
+    },
+    {
+      q: 'Dis ได้เลข 4944 และ " dis" ได้เลข 834 โมเดลรู้ได้ยังไงว่าสองตัวนี้เกี่ยวกัน',
+      choices: [
+        'ต้องเรียนรู้เองจากข้อความที่เห็นตอนฝึก',
+        'เลขสองตัวนี้ใกล้กัน โมเดลจึงรู้ว่าเป็นคำเดียวกัน',
+        'tokenizer แปะป้ายบอกโมเดลว่าเป็นคำเดียวกันแต่ตัวพิมพ์ต่างกัน',
+      ],
+      answer: 0,
+      why: 'เลข token เป็นแค่ป้ายชื่อ ไม่มีความหมายในตัว ความสัมพันธ์ระหว่าง token ต้องเรียนรู้จากข้อมูลทั้งหมด',
+    },
+    {
+      q: 'ทำไม LLM ทุกวันนี้เลิกแปลงข้อความเป็นตัวพิมพ์เล็กก่อนหั่น ทั้งที่ทำให้ vocabulary เล็กลง',
+      choices: [
+        'เพราะคอมพิวเตอร์ทุกวันนี้มีหน่วยความจำเหลือเฟือ ขนาด vocabulary จึงไม่สำคัญแล้ว',
+        'เพราะ BPE ทำงานกับตัวพิมพ์เล็กไม่ได้ ข้อความจึงต้องคงตัวพิมพ์เดิมไว้',
+        'เพราะตัวพิมพ์มีความหมาย และช่วยให้โมเดลเห็นคำพิมพ์ผิด',
+      ],
+      answer: 2,
+      why: 'Bill กับ bill ความหมายต่างกัน และโมเดลที่ใหญ่พอแก้ LLms เป็น LLMs เองได้ ส่วนขนาด vocabulary ยังสำคัญ เล่มเพิ่งเล่าว่ามันทำให้โมเดลหนักและช้า',
+    },
+    {
+      q: 'BPE ตัดสินใจยังไงว่าจะรวมตัวไหนเป็น token ใหม่',
+      choices: [
+        'ใช้พจนานุกรมภาษาอังกฤษแยกรากศัพท์ออกจากปัจจัย',
+        'รวมคู่ที่อยู่ติดกันบ่อยที่สุดในข้อความที่ใช้ฝึก แล้วทำซ้ำ',
+        'ให้คนเลือกคำสำคัญใส่เข้าไปทีละคำ',
+      ],
+      answer: 1,
+      why: 'BPE นับอย่างเดียว ไม่รู้เรื่องรากศัพท์ จึงหั่น loquacious ผ่ากลาง loqu ได้ ส่วนการที่คนเติม token เองเป็นขั้นหลังจาก BPE ทำงานเสร็จ',
+    },
+  ]}
+/>
+
+<style>
+  .lw-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .lw-quote{
+    margin:1.3rem 0 0.9rem;
+    padding:0.75rem 1rem 0.7rem 1.1rem;
+    border-left:3px solid var(--rd-accent);
+    border-radius:0 10px 10px 0;
+    background:var(--rd-surface-2);
+  }
+  .lw-quote p{
+    margin:0;
+    font-size:1rem;
+    line-height:1.6;
+    font-style:italic;
+    color:var(--rd-strong);
+  }
+  .lw-quote cite{
+    display:block;
+    margin-top:0.4rem;
+    font-size:0.78rem;
+    font-style:normal;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+  }
+  .lw-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

@@ -1,0 +1,525 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 4 ของ How Large Language Models Work · บทที่ 2 "Tokenizers: How large language models see the world"
+// 2.2.4-2.5 กับสรุปท้ายบท (p.22-28) · หัวข้อเปิดบทถึง 2.2.3 อยู่ chapter-2-1.astro
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด
+// ผลรันทุกชิ้นมาจาก tiktoken 0.14.0 บน Python 3.13 (Windows 11) รันเมื่อ 2026-12-04 เป็นของเราเอง
+// ประโยคภาษาอื่นในหัวข้อภาษา เราแปลเองแบบคร่าว ๆ นับแค่จำนวน token ไม่ได้วัดคุณภาพคำแปล
+// แผนที่ความครบของบทอยู่ที่ docs/reads/how-llms-work/coverage/chapter-2.md
+
+// รูป 2.6 ของเล่ม: ตัวเลขตรงกับชุด gpt2 ทุกตัว (ลองรันจริง)
+const RUN_ROWS = [
+  { text: "I'm running", chars: 11, toks: [['I', '40'], ["'m", '1101'], ['␣running', '2491']] },
+  { text: "I'm runnin", chars: 10, toks: [['I', '40'], ["'m", '1101'], ['␣run', '1057'], ['nin', '35073']] },
+];
+const tokW = (s: string): number => 26 + s.length * 12;
+const runLayout = RUN_ROWS.map((row, r) => {
+  let x = 200;
+  const boxes = row.toks.map(([p, id]) => {
+    const w = Math.max(tokW(p), 60);
+    const b = { p, id, x, w };
+    x += w + 8;
+    return b;
+  });
+  return { ...row, y: 40 + r * 110, boxes };
+});
+
+const homoglyphOut = `ข้อความ          หน้าตา     token (cl100k_base)
+'Hello'          Hello      1 ตัว  [9906]
+'Нello' (Н ซีริลลิก)  Нello  2 ตัว  'Н' + 'ello'   [20807, 4896]
+'apple'          apple      1 ตัว  [23182]
+'аpple' (а ซีริลลิก)  аpple  3 ตัว  'а' + 'pp' + 'le'
+
+'Hello world'                       2 ตัว
+'Hello' + U+200B + ' world'         3 ตัว
+U+200B หลังทุกตัวอักษรของ 'Hello world'   21 ตัว`;
+
+const pineOut = `Pineapple   ->  P + ine + apple     (ทั้งสามชุด)
+pineapple   ->  pine + apple        (ทั้งสามชุด)
+strawberry  ->  st + raw + berry    (gpt2, o200k_base)
+strawberry  ->  str + aw + berry    (cl100k_base)`;
+
+const drugOut = `              Amoxicillin            Amoxicillan
+r50k_base     Am + oxic + illin      Am + oxic + ill + an
+(GPT-3)       [5840, 18047, 32672]   [5840, 18047, 359, 272]
+gpt2          เหมือน r50k_base ทุกตัว
+cl100k_base   Am + oxic + illin      Am + oxic + ill + an
+              [6219, 82329, 61597]   [6219, 82329, 484, 276]
+o200k_base    Am + oxic + illin      Am + oxic + ill + an
+              [6275, 46520, 91754]   [6275, 46520, 492, 270]`;
+
+const digitOut = `                gpt2                 cl100k_base และ o200k_base
+123456          123 + 456            123 + 456
+1 2 3 4 5 6     1, ␣2, ␣3, ␣4, ␣5, ␣6   1, ␣, 2, ␣, 3, ␣, 4, ␣, 5, ␣, 6
+                (6 ตัว)              (11 ตัว)
+1234567890      123 + 45 + 678 + 90  123 + 456 + 789 + 0
+2024            20 + 24              202 + 4`;
+
+const thaiCode = `import tiktoken
+
+en = "Large language models read text as tokens. The same meaning can cost a different number of tokens in different languages."
+th = "โมเดลภาษาขนาดใหญ่อ่านข้อความเป็นโทเคน ความหมายเดียวกันอาจใช้จำนวนโทเคนต่างกันในแต่ละภาษา"
+
+for name in ["gpt2", "cl100k_base", "o200k_base"]:
+    enc = tiktoken.get_encoding(name)
+    print(name, len(enc.encode(en)), len(enc.encode(th)))`;
+
+const thaiOut = `gpt2 22 175
+cl100k_base 22 90
+o200k_base 22 35`;
+
+const thaiPieces = `cl100k_base (10 ชิ้นแรกจาก 90)
+'�' '�' 'ม' 'เ' 'ด' 'ล' '�' '�' 'า' '�' ...
+
+o200k_base (ชิ้นแรก ๆ จาก 35)
+'โม' 'เด' 'ล' 'ภ' 'าษ' 'าข' 'นาด' 'ให' 'ญ' '่อ' '่าน' 'ข้อความ' 'เป็น' ...`;
+
+// ประโยคสั้น "Hello, how are you today?" กับคำแปลของเรา (ลองรันจริง)
+const LANGS: [string, number, number, number][] = [
+  ['อังกฤษ (ฐาน)', 7, 7, 7],
+  ['เยอรมัน', 12, 8, 8],
+  ['อิตาลี', 10, 8, 8],
+  ['บัลแกเรีย', 23, 12, 9],
+  ['จีน', 19, 10, 5],
+  ['ญี่ปุ่น', 24, 11, 9],
+  ['ไทย', 55, 25, 10],
+];
+const ratio = (n: number): string => (n / 7).toFixed(1);
+
+// ภาพแท่ง: ประโยคยาวคู่เดียวกัน อังกฤษ 22 token ทุกชุด ไทยแล้วแต่ชุด
+const BARS = [
+  { label: 'อังกฤษ · ทั้งสามชุด', n: 22, th: false },
+  { label: 'ไทย · gpt2', n: 175, th: true },
+  { label: 'ไทย · cl100k_base', n: 90, th: true },
+  { label: 'ไทย · o200k_base', n: 35, th: true },
+];
+const BAR_X = 210;
+const BAR_SCALE = 2.4;
+
+// คำตอบโจทย์รหัส GO + SLOW = STOP (ลองรันจริง ค้นทุกแบบ ได้คำตอบเดียว)
+const CIPHER = { G: 9, O: 5, S: 6, L: 1, P: 3, W: 8, T: 2 };
+const GO = CIPHER.G * 10 + CIPHER.O;
+const SLOW = CIPHER.S * 1000 + CIPHER.L * 100 + CIPHER.O * 10 + CIPHER.W;
+const STOP = GO + SLOW;
+
+// ศัพท์ของตอนนี้ ศัพท์ที่ตอนก่อนแกะแล้ว (token, tokenizer, vocabulary, BPE, Unicode ฯลฯ) ไม่แกะซ้ำ
+const TERMS = {
+  greedy: {
+    term: 'Greedy',
+    say: 'กรีดี้',
+    meaning: 'วิธีที่เลือกทางที่ดูดีที่สุดตรงหน้าทีละขั้น โดยไม่ย้อนกลับไปคิดใหม่',
+    root: 'แปลตรงตัวว่าตะกละ คว้าชิ้นใหญ่สุดที่เห็นก่อนเสมอ',
+  },
+  unitTest: {
+    term: 'Unit test',
+    say: 'ยูนิต เทสต์',
+    meaning: 'โค้ดทดสอบที่เช็กชิ้นส่วนเล็ก ๆ ของโปรแกรมทีละชิ้นว่ายังทำงานถูก',
+  },
+  homoglyph: {
+    term: 'Homoglyph',
+    say: 'โฮโมกลิฟ',
+    meaning: 'ตัวอักษรตั้งแต่สองตัวขึ้นไปที่หน้าตาเหมือนกันบนจอ แต่เป็นคนละตัวในคอมพิวเตอร์ เก็บด้วยไบต์คนละชุด',
+    root: 'กรีก <i>homos</i> (เหมือน) กับ <i>glyphē</i> (รอยสลัก หรือรูปตัวอักษร)',
+  },
+  cyrillic: {
+    term: 'Cyrillic',
+    say: 'ซีริลลิก',
+    meaning: 'ชุดตัวอักษรของภาษารัสเซีย บัลแกเรีย ยูเครน และอีกหลายภาษาในยุโรปตะวันออกและเอเชียกลาง',
+    root: 'ตั้งชื่อตามนักบุญ Cyril (ซีริล) นักบวชในศตวรรษที่ 9',
+  },
+  zwsp: {
+    term: 'Zero width space',
+    say: 'ซีโร่ วิดท์ สเปซ',
+    meaning: 'ตัวอักษร Unicode เลข U+200B เป็นช่องว่างที่กว้างศูนย์ พิมพ์ลงไปแล้วมองไม่เห็นอะไรเลย ใช้บอกจุดที่ตัดบรรทัดได้',
+    note: 'ภาษาไทยที่ไม่เว้นวรรคระหว่างคำ บางโปรแกรมใช้ตัวนี้บอกขอบคำ',
+  },
+  utf8: {
+    term: 'UTF-8',
+    say: 'ยูทีเอฟ เอต',
+    meaning: 'วิธีเก็บตัวอักษร Unicode เป็นไบต์ที่ใช้กันมากที่สุด ตัวอักษรอังกฤษใช้ 1 ไบต์ ตัวอักษรไทยใช้ 3 ไบต์',
+  },
+  symbolic: {
+    term: 'Symbolic reasoning',
+    say: 'ซิมบอลิก รีซันนิง',
+    meaning: 'การคิดที่จัดการกับสัญลักษณ์ตามกฎตายตัว เช่นบวกเลข หรือเดินหมากตามกติกา',
+  },
+  assonance: {
+    term: 'Assonance',
+    say: 'แอสโซแนนซ์',
+    meaning: 'การซ้ำเสียงสระในคำที่อยู่ใกล้กัน คล้ายสัมผัสสระในกลอนไทย',
+  },
+  languageEquity: {
+    term: 'Language equity',
+    say: 'แลงเกวจ เอควิตี้',
+    meaning: 'ความเป็นธรรมระหว่างภาษา คือคนพูดภาษาต่างกันควรได้บริการที่ดีเท่ากันในราคาเท่ากัน',
+    root: 'ละติน <i>aequus</i> แปลว่าเท่ากัน หรือยุติธรรม',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนก่อนเห็นแล้วว่า LLM อ่านข้อความเป็น token ที่หาด้วย BPE ฟังดูเรียบร้อยดี
+  แต่การตัดสินใจตอนหั่นข้อความไปโผล่เป็นปัญหาในที่ที่ไม่น่าเกี่ยว ตั้งแต่ test ที่พังตอนเปลี่ยนรุ่นโมเดล ไปจนถึงค่าบริการที่คนถามเป็นภาษาไทยจ่ายแพงกว่าคนถามเป็นภาษาอังกฤษ
+</p>
+<p class="lw-tone">ผลที่ขึ้นป้ายว่าลองรันจริง ผมรันเองในเครื่องด้วย tiktoken 0.14.0 บน Python 3.13 ประโยคภาษาอื่นในหัวข้อเรื่องภาษาผมแปลเองแบบคร่าว ๆ ที่เหลือเล่าตามเล่ม</p>
+
+<h2>ประโยคยาวกว่า อาจได้ token น้อยกว่า</h2>
+<p class="lw-where">Section 2.2.4 · p.22-23</p>
+<p>
+  เล่มยกสองเรื่องของ BPE ที่ควรระวัง เรื่องแรกคือความยาวประโยคกับจำนวน token
+  รูป 2.6 ของเล่มหั่นสองประโยคด้วย GPT-3: <i>I'm running</i> ยาว 11 ตัวอักษร ได้ 3 token ส่วน <i>I'm runnin</i> สั้นกว่าหนึ่งตัว กลับได้ 4 token
+  ผมลองกับชุด gpt2 ได้เลขตรงกับรูปของเล่มทุกตัว
+</p>
+
+<ZoomableDiagram caption="ตัด g ตัวเดียว token กลับเพิ่ม (ลองรันจริง ชุด gpt2 ตรงกับรูป 2.6 ของ Raff, Farris และ Biderman)">
+  <svg viewBox="0 0 700 280" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="สองแถว แถวบน I'm running 11 ตัวอักษร หั่นเป็นสาม token คือ I เลข 40, 'm เลข 1101 และ ช่องว่างตามด้วย running เลข 2491 แถวล่าง I'm runnin 10 ตัวอักษร หั่นเป็นสี่ token คือ I เลข 40, 'm เลข 1101, ช่องว่างตามด้วย run เลข 1057 และ nin เลข 35073" font-family="Sarabun, sans-serif">
+    {runLayout.map((row) => (
+      <g>
+        <text x="20" y={row.y + 22} font-size="16" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">{row.text}</text>
+        <text x="20" y={row.y + 46} font-size="14" style="fill:var(--rd-muted)">{row.chars} ตัวอักษร</text>
+        {row.boxes.map((b) => (
+          <g>
+            <rect x={b.x} y={row.y} width={b.w} height="36" rx="6" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="1.8" />
+            <text x={b.x + b.w / 2} y={row.y + 24} text-anchor="middle" font-size="16" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">{b.p}</text>
+            <text x={b.x + b.w / 2} y={row.y + 58} text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-accent-text)">{b.id}</text>
+          </g>
+        ))}
+        <text x="680" y={row.y + 24} text-anchor="end" font-size="16" font-weight="700" style="fill:var(--rd-strong)">{row.toks.length} token</text>
+      </g>
+    ))}
+    <text x="20" y="236" font-size="14" style="fill:var(--rd-muted)">␣ = ช่องว่างที่ติดมากับ token · เลขใต้กล่องคือเลขประจำตัว token</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ตอนที่แล้วเราเห็น BPE ตอน<strong>สร้าง</strong> vocabulary พอได้ vocabulary แล้ว การหั่นข้อความใหม่คือเอาชิ้นที่มีใน vocabulary มาประกอบให้ครบ
+  เล่มบอกว่าขั้นนี้ทำแบบ <ReadsTerm t={TERMS.greedy} text="greedy" /> หาชุด token ที่น้อยที่สุด โดยประมาณคือคว้าชิ้นใหญ่ที่มีก่อน
+  <i>running</i> เจอบ่อยในข้อมูลที่ใช้ฝึก จึงได้ token ของตัวเอง ส่วน <i>runnin</i> ที่ไม่มี g แทบไม่เคยโผล่ ไม่มี token ให้ จึงต้องแตกเป็นอย่างน้อยสองชิ้น คือ <i>run</i> กับ <i>nin</i>
+</p>
+<p>
+  เล่มเตือนว่าตรงนี้เป็นแหล่งบั๊กชั้นดี tokenizer คนละตัวหั่นข้อความเดียวกันไม่เหมือนกัน ผลรันของผมยืนยันเรื่องนี้
+  ชุด o200k_base ของ GPT-4o รวม <i>I'm</i> เป็นชิ้นเดียว <i>I'm running</i> จึงได้ 2 token ส่วน <i>I'm runnin</i> ได้ 3
+</p>
+<p>
+  ใครเขียน <ReadsTerm t={TERMS.unitTest} text="unit test" /> ที่นับ token หรือสร้างระบบรอบ LLM ต้องจำไว้ ตอนอัปเกรดหรือเปลี่ยน tokenizer ผลจะเปลี่ยนตาม
+  การวัดผลโมเดล (ให้หลายโมเดลทำข้อสอบชุดเดียวกันแล้วเทียบคะแนน) ก็โดนด้วย เล่มบอกว่าโมเดลหลายตัวไวกับช่องว่างที่เติมเข้ามามาก
+  ข้อสอบชุดเดียวกัน พอผ่าน tokenizer สองชุดก็ได้ลำดับ token ต่างกัน สองโมเดลจึงเห็นข้อสอบคนละแบบ การเทียบคะแนนก็ไม่ได้เทียบของแบบเดียวกัน
+</p>
+
+<h2>ตัวอักษรหน้าเหมือน แต่เป็นคนละตัว</h2>
+<p class="lw-where">Section 2.2.4 · p.24</p>
+<p>
+  เรื่องที่สองคือ <ReadsTerm t={TERMS.homoglyph} text="homoglyph" /> ตัวอักษรที่หน้าตาเหมือนกันบนจอ แต่เก็บด้วยไบต์คนละชุด
+  เล่มยกตัว H ของละตินที่ภาษายุโรปตะวันตกใช้ กับตัว Н ของ <ReadsTerm t={TERMS.cyrillic} text="Cyrillic" /> ที่ใช้ทั่วยุโรปตะวันออกและเอเชียกลาง
+  บนจอสองตัวนี้ดูเหมือนกัน แต่ในคอมพิวเตอร์ H คือเลข U+0048 ส่วน Н คือเลข U+041D
+  ปัญหานี้เจอเมื่อระบบรับหลายภาษา หรือรับข้อความจากใครก็ได้ ซึ่งบางคนตั้งใจหลอกโมเดลให้ทำเรื่องไม่ดี เรียกว่า homoglyph attack
+  เช่นระบบกรองคำต้องห้ามที่มองหาคำหนึ่ง อาจปล่อยคำเดียวกันที่สะกดด้วยตัวซีริลลิกหน้าเหมือนผ่านไป (ตัวอย่างนี้ผมยกเอง)
+</p>
+<p>
+  BPE เห็นไบต์ต่างกันก็ให้ token ต่างกัน เล่มบอกว่า homoglyph จึงทำให้จำนวน token พองขึ้น โมเดลอ่านข้อความผิดไป และค่าคำนวณแพงขึ้น
+  เล่มยกอีกตัวที่ขำกว่า คือ <ReadsTerm t={TERMS.zwsp} text="zero width space" /> (U+200B) ใช้ในงานจัดหน้า แต่ไม่พิมพ์อะไร ไม่แสดงอะไร และไม่เปลี่ยนหน้าตาเอกสารเลย
+  ผมลองพิมพ์ทั้งสองแบบเข้าไป
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (cl100k_base)" code={homoglyphOut} />
+
+<p>
+  <i>Hello</i> สองแบบบนจอเหมือนกันทุกพิกเซล แต่ตัว Н ซีริลลิกใช้ 2 ไบต์ใน <ReadsTerm t={TERMS.utf8} text="UTF-8" /> ส่วน H ละตินใช้ 1 ไบต์
+  ชิ้น <i>Hello</i> เป็น token เดียวเพราะเจอบ่อย พอตัวแรกเป็นไบต์ชุดอื่น ก็ไม่มีชิ้นไหนใน vocabulary ตรงทั้งคำ จึงแตกเป็น 2 token
+  ใน gpt2 หนักกว่านั้น ได้ 3 token เพราะ Н ถูกหั่นเป็นไบต์ดิบสองชิ้นที่แสดงผลไม่ได้
+  ส่วน zero width space ที่แทรกหลังทุกตัวอักษร ทำให้ข้อความสองคำกลายเป็น 21 token ทั้งที่บนจออ่านได้ <i>Hello world</i> เหมือนเดิม
+</p>
+<p>
+  บริการหลายเจ้าจึงมีขั้น normalization ที่ลบตัวแปลก ๆ พวกนี้ และแปลงตัวหน้าเหมือนให้เป็นตัวมาตรฐาน (อะไรที่หน้าเหมือน a ก็ให้เป็น a) เล่มบอกว่าหน้าเว็บ tokenizer ของ OpenAI ตอนนั้นลบ homoglyph ให้
+</p>
+<p>
+  ผมไม่ได้ลองหน้าเว็บนั้น แต่ลองกับ tiktoken ในเครื่องแล้ว ตัวไลบรารีไม่ได้ลบอะไรเลย ผลข้างบนคือที่มันเห็นจริง
+  ผมลองวิธีมาตรฐานของ Unicode ที่แปลงตัวอักษรให้เป็นรูปกลาง (เรียกว่า NFKC) ก็ไม่ได้แปลง Н ซีริลลิกเป็น H ละติน
+  ถ้าจะรัน LLM บนเครื่องตัวเองหรือบนเครื่องผู้ใช้ เรื่องนี้จึงเป็นงานที่ต้องทำเอง
+</p>
+
+<h2>tokenization จำกัดสิ่งที่ LLM ทำได้</h2>
+<p class="lw-where">Section 2.3 · p.24</p>
+<p>
+  ถ้าดูแค่ว่า LLM เขียนได้เหมือนคนแค่ไหน วิธีหั่นข้อความไม่ได้สำคัญเท่าข้อมูลกับกำลังคำนวณ แต่บางงาน tokenization กำหนดว่า LLM ทำได้หรือไม่ได้เลย
+</p>
+
+<h3>เกมคำ</h3>
+<p class="lw-where">Section 2.3.1 · p.25</p>
+<p>
+  คนชอบให้ LLM เล่นเกมคำ รูป 2.7 ของเล่มถาม ChatGPT ว่าตัวอักษรตรงกลางของ <i>Pineapple</i> คือตัวอะไร
+  นับเองได้ไม่ยาก คำนี้มี 9 ตัว ตัวที่ 5 คือ a แต่ ChatGPT ยืนยันว่าเป็น e
+  เล่มอธิบายว่ามันไม่เคยเห็นตัวอักษรเดี่ยว ๆ มันเห็นสาม token คือ <i>P</i>, <i>ine</i>, <i>apple</i> และตัว a ที่ถามอยู่ข้างในก้อน <i>apple</i>
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (tiktoken 0.14.0)" code={pineOut} />
+
+<p>
+  ลองรันจริงได้สาม token ตรงกับเล่ม และถ้าพิมพ์ตัวเล็กหมดก็ได้แค่ <i>pine</i> กับ <i>apple</i> ผมลอง <i>strawberry</i> เพิ่ม ตัว r สามตัวกระจายอยู่ในชิ้นที่ต่างกัน ซึ่งโมเดลมองไม่เห็นเป็นตัวอักษร
+  เกมคำอาจไม่ใช่งานที่เราสนใจ แต่เหตุที่มันพังอาจตรงกับงานของเรา เช่นแต่งกลอนที่ต้องสัมผัส หรือมีการซ้ำเสียงสระ (<ReadsTerm t={TERMS.assonance} text="assonance" />)
+</p>
+<p>
+  ตัวอย่างที่จริงจังกว่าในเล่มคือแอปตอบคำถามเรื่องยาที่ผู้ใช้กินอยู่ ชื่อยามักยาว จำยาก คนสะกดผิดบ่อย และ LLM ไม่เข้าใจตัวอักษร จึงอาจสับสนชื่อยาตัวหนึ่งกับยาอีกตัวที่ชื่อยาวแปลก ๆ เหมือนกัน
+  เล่มยก <i>Amoxicillin</i> (อะม็อกซีซิลลิน ยาปฏิชีวนะตัวหนึ่ง) กับคำสะกดผิดง่าย ๆ อย่าง <i>Amoxicillan</i> ว่าใน GPT-3 สองคำนี้ไม่มี token ร่วมกันเลย (p.25)
+</p>
+<p>
+  ข้อนี้ผลรันของผมไม่ตรงกับเล่ม ผมลองชุด r50k_base ที่ tiktoken ผูกไว้กับ GPT-3 และอีกสามชุด ทุกชุดให้สองคำนี้ใช้ token ร่วมกันสองตัวแรก คือ <code>Am</code> กับ <code>oxic</code> ต่างกันแค่ท้ายคำ
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (tiktoken 0.14.0)" code={drugOut} />
+
+<p>
+  ท้าย <i>Amoxicillin</i> เป็นชิ้น <code>illin</code> ชิ้นเดียว ส่วน <i>Amoxicillan</i> แตกเป็น <code>ill</code> กับ <code>an</code> ตัวอักษรผิดตัวเดียว ท้ายคำก็กลายเป็นชิ้นอื่นและจำนวน token ก็เปลี่ยน
+  งานที่ตอบผิดแล้วเสี่ยงสูงอย่างเรื่องยา จึงต้องทดสอบหนัก ออกแบบระบบรอบมันอย่างระวังมาก หรืออาจไม่ควรใช้ LLM เลย
+</p>
+
+<h3>คณิตศาสตร์</h3>
+<p class="lw-where">Section 2.3.2 · p.26</p>
+<p>
+  ลองบวก 123456 กับ 1 เราเริ่มจากหลักหน่วย แต่ใน GPT-3 เลขนี้กลายเป็นสอง token คือ <code>123</code> กับ <code>456</code> (แบ่งตามความถี่ในข้อมูลที่ใช้สร้าง tokenizer) โมเดลเห็นก้อน 456 เป็นเลขประจำตัวตัวเดียว ไม่เห็นเลข 6 ข้างใน
+  เล่มจึงบอกว่างานที่ต้องคิดแบบ <ReadsTerm t={TERMS.symbolic} text="symbolic reasoning" /> อย่างคณิตศาสตร์กับเกมกระดาน โดน tokenization หนัก และโมเดลที่มี token แยกสำหรับเลขแต่ละหลักมักบวกลบเก่งกว่า
+</p>
+<p>
+  ทางแก้ที่บางระบบใช้คือเว้นวรรคระหว่างทุกหลักเป็น <code>1 2 3 4 5 6</code> เล่มบอกว่าได้ 6 token หนึ่งตัวต่อหนึ่งหลัก ผมลองดู
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (tiktoken 0.14.0)" code={digitOut} />
+
+<p>
+  <code>123456</code> ได้ <code>123</code> กับ <code>456</code> ตรงกับเล่มทั้งสามชุด
+  ส่วนแบบเว้นวรรค gpt2 ได้ 6 token ตรงตามจำนวนที่เล่มบอก แต่ช่องว่างติดไปกับเลข (<code>" 2"</code> ไม่ใช่ <code>"2"</code>) ส่วนสองชุดใหม่ช่องว่างแยกเป็น token ของตัวเอง ได้ 11 token แต่ทั้งสองแบบ เลขแต่ละหลักก็ได้ token ของตัวเอง ทางแก้นี้จึงยังได้ผล
+  สังเกตด้วยว่า gpt2 ตัดเลขยาวเป็นก้อนไม่สม่ำเสมอ (<code>123 + 45 + 678 + 90</code>) ส่วนสองชุดใหม่ตัดทีละสามหลักจากซ้าย
+</p>
+<p>
+  รูป 2.8 ของเล่ม (p.26) เป็นกราฟความผิดพลาดของการคำนวณเลขตลอดช่วงฝึก เทียบสองโมเดลที่ต่างกันแค่ tokenizer ตัวหนึ่งใช้ BPE ปกติ อีกตัวแก้ให้เลขแต่ละหลักเป็น token ของตัวเอง
+  เส้นของตัวที่แยกหลักอยู่ต่ำกว่า คือผิดน้อยกว่า ข้อสรุปของเล่มคือ LLM ที่หั่นเลขทีละหลักเรียนคณิตศาสตร์ได้ดีกว่าและเร็วกว่า
+</p>
+
+<h2>ภาษาไทยจ่ายแพงกว่า</h2>
+<p class="lw-where">Section 2.3.3 · p.26-27</p>
+<p>
+  tokenizer ส่วนใหญ่แทนตัวอักษรได้ทุกตัวใน Unicode ซึ่งครอบตัวอักษรเกือบทุกภาษาในโลก แต่แทน<strong>ได้คุ้มแค่ไหน</strong>ต่างกันมากในแต่ละภาษา
+  เพราะข้อความที่ใช้ฝึก tokenizer มีบางภาษาน้อย คำของภาษาพวกนั้นจึงถูกหั่นเป็นชิ้นเล็กกว่า และใช้ token มากกว่า
+  เล่มเรียกเรื่องนี้ว่าปัญหา <ReadsTerm t={TERMS.languageEquity} text="language equity" />
+</p>
+<p>
+  ผมอยากรู้ว่าภาษาไทยอยู่ตรงไหน จึงเขียนประโยคภาษาอังกฤษสองประโยค แปลเป็นไทยเอง แล้วนับ token ทั้งสองภาษา
+</p>
+
+<CodeBlock lang="python" title="thai.py" code={thaiCode} />
+<CodeBlock lang="text" title="ลองรันจริง (tiktoken 0.14.0, คำแปลของผมเอง)" code={thaiOut} />
+
+<ZoomableDiagram caption="ประโยคเดียวกันสองภาษา นับ token (ลองรันจริง คำแปลของผม)">
+  <svg viewBox="24 0 700 250" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="กราฟแท่งแนวนอนสี่แท่ง ประโยคอังกฤษใช้ 22 token ในทั้งสามชุด คำแปลไทยใช้ 175 token ในชุด gpt2 ใช้ 90 token ในชุด cl100k_base และใช้ 35 token ในชุด o200k_base" font-family="Sarabun, sans-serif">
+    {BARS.map((b, i) => (
+      <g>
+        <text x={BAR_X - 12} y={40 + i * 46 + 19} text-anchor="end" font-size="15" style="fill:var(--rd-ink)">{b.label}</text>
+        <rect x={BAR_X} y={40 + i * 46} width={b.n * BAR_SCALE} height="28" rx="4" style={b.th ? 'fill:var(--rd-accent)' : 'fill:var(--rd-line-strong)'} />
+        <text x={BAR_X + b.n * BAR_SCALE + 8} y={40 + i * 46 + 20} font-size="15" font-weight="700" style="fill:var(--rd-strong)">{b.n}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ใน gpt2 ภาษาไทยใช้ token ราว 8 เท่าของอังกฤษ ใน cl100k_base ราว 4 เท่า และใน o200k_base ราว 1.6 เท่า ดูข้างในว่าทำไมห่างกันขนาดนี้
+</p>
+<p>
+  ตัวอักษรไทยหนึ่งตัวใช้ 3 ไบต์ใน UTF-8 ชุด cl100k_base หั่นภาษาไทยเกือบทีละตัวอักษร และบางตัวอักษรถูกแบ่งเป็นสอง token แต่ละ token ถือไบต์ไม่ครบตัว จึงแสดงผลเองไม่ได้ (ขึ้นเป็น � ข้างล่าง)
+  ส่วน o200k_base มีคำไทยทั้งคำเป็น token เช่น <i>ข้อความ</i>, <i>เป็น</i>, <i>จำนวน</i>, <i>ภาษา</i> ถึงบางชิ้นยังคร่อมสองคำอยู่
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (ชิ้นที่หั่นได้จากประโยคไทยเดียวกัน)" code={thaiPieces} />
+
+<p>
+  ผมลองประโยคสั้นอีกหนึ่งประโยคกับอีกหลายภาษาด้วย คือ <i>Hello, how are you today?</i> (7 token) กับคำแปลคร่าว ๆ ของผม
+</p>
+
+<div class="lw-table-wrap">
+  <table class="lw-table">
+    <caption>จำนวน token ของประโยคทักทายสั้น ๆ (ลองรันจริง คำแปลของผม ประโยคเดียว ไม่ใช่งานวิจัย)</caption>
+    <thead>
+      <tr><th>ภาษา</th><th>gpt2</th><th>cl100k_base</th><th>o200k_base</th></tr>
+    </thead>
+    <tbody>
+      {LANGS.map(([lang, a, b, c]) => (
+        <tr>
+          <td>{lang}</td>
+          <td>{a} <span class="lw-x">({ratio(a)}x)</span></td>
+          <td>{b} <span class="lw-x">({ratio(b)}x)</span></td>
+          <td>{c} <span class="lw-x">({ratio(c)}x)</span></td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+
+<p>
+  ตัวเลขชุดนี้มาจากประโยคเดียว เปลี่ยนคำแปลนิดหน่อยตัวเลขก็ขยับ แต่ทิศทางชัด ภาษาที่ tokenizer เห็นน้อยใช้ token มากกว่า และ tokenizer รุ่นใหม่ที่ vocabulary ใหญ่ขึ้นลดช่องว่างของภาษาไทยลงได้มาก
+</p>
+<p>
+  ทำไม token มากกว่าถึงแพงกว่า เล่มเล่าว่าผู้ให้บริการ LLM อย่าง OpenAI กับ Anthropic คิดเงินต่อ token ทั้งขาเข้า (ที่เราส่งไป) และขาออก (ที่โมเดลตอบ) token ละเศษเสี้ยวของเซนต์ และแอปที่มีคนใช้เยอะอาจผ่านหลายสิบล้าน token ต่อวัน (p.26-27)
+  ถ้าประโยคภาษาไทยใช้ token มากกว่า 4 เท่า ค่าใช้จ่ายและเวลาที่โมเดลใช้ตอบก็มากกว่าราว 4 เท่าตาม ภาษาที่ tokenizer แทนได้คุ้มจึงได้เปรียบทางเศรษฐกิจ
+</p>
+<p>
+  เล่มอ้างงานวิจัยที่ใช้ภาษาอังกฤษเป็นฐาน พบว่าถามคำถามเดียวกันกับ ChatGPT และ GPT-4 เป็นภาษาเยอรมันหรืออิตาลี แพงกว่าราว 50% (p.27)
+  ภาษาที่ต่างจากอังกฤษมาก ๆ แพงกว่านั้นอีก ภาษาทุมบูกา (Tumbuka ในประเทศมาลาวี) กับบัลแกเรียแพงกว่าเท่าตัว ส่วนภาษาซองคา (Dzongkha ภาษาราชการของภูฏาน) โอเดีย (Odia) สันตาลี (Santali สองภาษาในอินเดีย) และภาษาฉาน (Shan) แพงกว่าเกิน 12 เท่า
+  ภาษาฉานในที่นี้คือภาษาไทใหญ่ในรัฐฉานของเมียนมา ญาติใกล้ชิดของภาษาไทย
+</p>
+<p>
+  สรุปบทเรียนของหัวข้อ 2.3 ที่เล่มฝากไว้ ถ้าสร้างแอปบน LLM แล้วติดปัญหาหนัก ให้ลองคิดว่า tokenization เป็นต้นเหตุหรือเปล่า ถ้าใช่ แก้เองได้น้อยมาก อาจต้องหาทางอื่น เช่นเติม token ที่สำคัญกับงานของเราลงใน vocabulary
+</p>
+
+<h2>แบบฝึกหัดท้ายบท</h2>
+<p class="lw-where">Section 2.4 · p.27</p>
+<p>
+  เล่มมีห้าข้อ ข้อ 1 ชวนให้ลองเดาเองก่อนว่าคำเหล่านี้จะถูกหั่นยังไง แล้วค่อยไปลองกับ tokenizer จริง ผมลองให้แล้ว
+</p>
+<ul>
+  <li><i>backstopped</i> ได้ <code>back + stopped</code> ใน cl100k_base แต่ได้ <code>back + st + opped</code> ใน gpt2 กับ o200k_base</li>
+  <li><i>large language models</i> ได้สาม token ตรงตามคำ ทั้งสามชุด</li>
+  <li><i>Schoolhouse</i> ตัว S ใหญ่ ได้ <code>School + house</code> เหมือนตัวเล็ก แต่เป็นเลขคนละตัว</li>
+  <li>ประโยคยาวที่ขึ้นต้นว่า <i>How you process sentences to understand them...</i> (เรื่องการอ่านของคน คล้ายประโยคเปิดบท) ได้ 25 token เท่ากับจำนวนคำพอดีทั้งสามชุด</li>
+</ul>
+<p>
+  ข้อ 2 ให้ลองคำในข้อ 1 อีกรอบด้วยตัวพิมพ์แบบอื่น ประโยคยาวนั้นถ้าเปลี่ยน <i>How</i> เป็น <i>how</i> ยังได้ 25 token เลขเปลี่ยนแค่ตัวแรก (cl100k_base: 4438 กลายเป็น 5269)
+  แต่ตัวพิมพ์ใหญ่ทั้งคำเปลี่ยนเยอะกว่านั้น <i>Hello</i> ได้ token เดียว แต่ <i>HELLO</i> ได้ <code>HEL + LO</code> ใน cl100k_base และสามชิ้นใน gpt2
+</p>
+<p>
+  ข้อ 3 เป็นโจทย์รหัส ให้ตัวอักษรอังกฤษแต่ละตัวแทนเลขหนึ่งหลัก กำหนดว่า W = 8, A = 4, I = 7, T = 2 (WAIT จึงหมายถึง 8472) แล้วถามว่าถ้า GO + SLOW = STOP แล้ว STOP คือเลขอะไร
+  เล่มบอกว่าโจทย์นี้จำลองวิธีที่ LLM คิดเลข ผมมองว่าเหมือนกันตรงที่ LLM ก็ได้เลขมาเป็น token ที่มองไม่เห็นค่าหลักข้างใน แบบที่เราเห็นแค่ตัวอักษร G, O ต้องคำนวณโดยไม่รู้ว่าแต่ละตัวคือเลขอะไร ลองคิดเองก่อนเปิดเฉลย
+</p>
+
+<details class="expander">
+  <summary>เฉลยโจทย์ GO + SLOW = STOP</summary>
+  <div class="expander-body">
+    <p>
+      ผมให้โปรแกรมลองทุกแบบ โดยใช้ W = 8, T = 2 ตามโจทย์ ให้แต่ละตัวอักษรเป็นเลขไม่ซ้ำกัน (ห้ามซ้ำกับ A = 4, I = 7 ด้วย) และหลักแรกห้ามเป็น 0 ได้คำตอบเดียว คือ G = {CIPHER.G}, O = {CIPHER.O}, S = {CIPHER.S}, L = {CIPHER.L}, P = {CIPHER.P}
+    </p>
+    <p>
+      GO = {GO} และ SLOW = {SLOW} บวกกันได้ {STOP} หลักทั้งสี่คือ S = {CIPHER.S}, T = {CIPHER.T}, O = {CIPHER.O}, P = {CIPHER.P} <strong>STOP = {STOP}</strong>
+    </p>
+  </div>
+</details>
+
+<p>
+  ข้อ 4 ถามว่าทำไมภาษาที่ tokenizer แทนได้ไม่คุ้มถึงแพงกว่า คำตอบอยู่ในหัวข้อก่อน โมเดลทำงานทีละ token ยิ่ง token มากก็ยิ่งต้องคำนวณมาก ใช้เวลาและไฟมากขึ้น
+  ข้อ 5 ถามว่าการคิดเงินต่างกันตามภาษาที่คนพูดเป็นปัญหาจริยธรรมไหม และนับเป็นการเลือกปฏิบัติหรือเปล่า ข้อนี้เล่มไม่เฉลย ให้เราคิดเอง
+</p>
+
+<h2>ก่อนไปบทหน้า</h2>
+<p class="lw-where">Section 2.5, Summary · p.27-28</p>
+<p>
+  ถึงตรงนี้ token ยังเป็นแค่เลขที่ไม่มีความหมายในตัว เลข 4944 กับ 834 ไม่ได้บอกโมเดลว่าเป็นคำเดียวกัน
+  บทที่ 3 ของเล่มว่าด้วย transformer ซึ่งรับเลขพวกนี้เข้าไปทำงานต่อ
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ทีมเขียน test ที่นับ token ของข้อความไว้ พอเปลี่ยนจาก GPT-4 ไปใช้ GPT-4o test พัง สาเหตุที่น่าจะเป็นที่สุดคืออะไร',
+      choices: [
+        'GPT-4o นับตัวอักษรแทน token',
+        'โค้ด test เขียนผิดตั้งแต่แรก แค่ไม่เคยมีใครเห็น',
+        'สองรุ่นใช้ tokenizer คนละชุด',
+      ],
+      answer: 2,
+      why: 'GPT-4 ใช้ cl100k_base ส่วน GPT-4o ใช้ o200k_base อย่าง I\'m running ได้ 3 token กับ 2 token ตามลำดับ',
+    },
+    {
+      q: 'Hello ที่ตัว H เป็นตัวซีริลลิก หน้าตาบนจอเหมือนเดิมทุกอย่าง โมเดลเห็นต่างจากเดิมไหม',
+      choices: [
+        'ต่าง เพราะไบต์ต่างกัน จึงได้ token ต่างกันและมากขึ้น',
+        'ไม่ต่าง เพราะ tokenizer แปลงตัวหน้าเหมือนเป็นตัวละตินให้เสมอ',
+        'ไม่ต่าง เพราะโมเดลอ่านจากภาพตัวอักษรบนจอ',
+      ],
+      answer: 0,
+      why: 'cl100k_base ให้ Hello ปกติ 1 token แต่แบบซีริลลิก 2 token ไลบรารี tiktoken ไม่ได้แปลงอะไรให้ งานลบตัวหน้าเหมือนต้องทำแยกต่างหาก',
+    },
+    {
+      q: 'ทำไม LLM ถึงตอบพลาดเมื่อถามว่าตัวอักษรตรงกลางของ Pineapple คือตัวอะไร',
+      choices: [
+        'เพราะมันไม่เคยเห็นคำนี้ในข้อมูลที่ใช้ฝึก',
+        'เพราะมันเห็นเป็นสามก้อน P, ine, apple',
+        'เพราะคำถามมีตัวพิมพ์ใหญ่ปน',
+      ],
+      answer: 1,
+      why: 'ตัว a ที่ถามอยู่ข้างใน token apple โมเดลได้แค่เลขของก้อนนั้น ไม่ได้เห็นตัวอักษรข้างใน',
+    },
+    {
+      q: 'ประโยคความหมายเดียวกัน ภาษาอังกฤษ 22 token ภาษาไทย 90 token (cl100k_base) ถ้าบริการคิดเงินต่อ token ผลคืออะไร',
+      choices: [
+        'จ่ายเท่ากัน เพราะผู้ให้บริการคิดเงินตามจำนวนคำถาม',
+        'ภาษาไทยถูกกว่า เพราะตัวอักษรน้อยกว่า',
+        'ภาษาไทยแพงกว่าราวสี่เท่า และตอบช้ากว่า',
+      ],
+      answer: 2,
+      why: 'บริการคิดเงินต่อ token และโมเดลคำนวณทีละ token 90 หาร 22 ได้ราว 4 เท่า ส่วนชุด o200k_base ลดเหลือราว 1.6 เท่า',
+    },
+  ]}
+/>
+
+<style>
+  .lw-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .lw-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+  .lw-table-wrap{
+    overflow-x:auto;
+    margin:1rem 0 1.2rem;
+  }
+  .lw-table{
+    width:100%;
+    border-collapse:collapse;
+    font-size:0.92rem;
+  }
+  .lw-table caption{
+    caption-side:bottom;
+    padding-top:0.5rem;
+    font-size:0.8rem;
+    color:var(--rd-muted);
+    text-align:left;
+  }
+  .lw-table th,
+  .lw-table td{
+    padding:0.4rem 0.6rem;
+    border-bottom:1px solid var(--rd-line);
+    text-align:right;
+    color:var(--rd-ink);
+  }
+  .lw-table th:first-child,
+  .lw-table td:first-child{
+    text-align:left;
+  }
+  .lw-table th{
+    color:var(--rd-strong);
+    background:var(--rd-surface-2);
+  }
+  .lw-x{
+    color:var(--rd-muted);
+    font-size:0.82rem;
+  }
+</style>
