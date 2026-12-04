@@ -129,6 +129,32 @@ export const readBooks: ReadBook[] = [
     year: 2019,
     desc: 'อ่านคู่กับเล่ม Grokking Bitcoin ทีละบท เริ่มจากสมุดบัญชีคุกกี้ในออฟฟิศ แล้วค่อย ๆ แก้ปัญหาทีละข้อจนกลายเป็นบิตคอยน์ทั้งระบบ ทั้ง hash ลายเซ็น ธุรกรรม บล็อกเชน และการขุด',
   },
+  {
+    id: 'financial-software-genai',
+    kind: 'book',
+    license: 'copyrighted',
+    theme: 'cobalt',
+    title: 'ซอฟต์แวร์การเงินคู่กับ AI',
+    originalTitle: 'Build Financial Software with Generative AI (From Scratch) (Manning)',
+    author: 'Christopher Kardell, Mark Brouwer',
+    year: 2025,
+    desc: 'อ่านคู่กับเล่มนี้ทีละบท สร้าง dashboard รับไฟล์โอนเงิน ACH ตั้งแต่ตัวแกะไฟล์ด้วย Python ไปจนถึง API ฐานข้อมูล และหน้าเว็บ Next.js โดยใช้ ChatGPT กับ Copilot เป็นผู้ช่วยตลอดทาง',
+  },
+];
+
+const FINANCIAL_SOFTWARE_GENAI_CHAPTERS: [string, string][] = [
+  ['FinTech กับ generative AI', 'โปรเจกต์ ACH dashboard ของบริษัท FinTech สมมุติ การทำงานแบบ SAFe และลองใช้ ChatGPT กับ Copilot ช่วยเขียนโค้ดครั้งแรก'],
+  ['แกะไฟล์จ่ายเงิน', 'ไฟล์ ACH มีโครงสร้างยังไง ให้ AI ช่วยเขียนตัวแกะไฟล์ด้วย Python แล้วตรวจด้วยเทสต์ทีละ record'],
+  ['เริ่มต้นกับ Docker', 'รัน API กับฐานข้อมูล Postgres เป็นคอนเทนเนอร์ด้วย docker-compose ความปลอดภัยของคอนเทนเนอร์ และ health check'],
+  ['API ท่อเชื่อมระหว่างชิ้นส่วน', 'ออกแบบ API ก่อนลงมือ เขียนด้วย FastAPI ทำเอกสาร เทสต์ด้วย Postman และยิงโหลดด้วย Locust'],
+  ['เก็บไฟล์ ACH', 'ออกแบบตารางใน Postgres เก็บทุก record ของไฟล์ ACH อัปโหลดไฟล์ และใช้ Pydantic'],
+  ['ก้าวต่อไปกับ Next.js', 'สร้างหน้า dashboard ด้วย Next.js หน้าอัปโหลด ข้อมูลจำลอง หน้า batch และกราฟ scatter plot'],
+  ['MVP ตัวแรก', 'ประกอบ API ของไฟล์และ batch เข้ากับหน้าเว็บ จนได้ minimum viable product'],
+  ['Exceptions', 'ไฟล์ที่ผิดพลาดและคำเตือน แก้ตัวแกะไฟล์ API และหน้าเว็บให้เห็นปัญหา'],
+  ['ค้นหาและตรวจย้อนหลัง', 'ค้นหารายการ ACH และเก็บ audit log ของการใช้งานผ่าน middleware'],
+  ['ข้อมูลบริษัท', 'หน้า dashboard ของบริษัทลูกค้า batch ล่าสุด ไฟล์ที่รอรับ และวงเงิน'],
+  ['ACH ข้ามประเทศและการตรวจ OFAC', 'รายการ IAT ตั้งแต่สร้างจนแกะไฟล์ และการสแกนรายชื่อของ OFAC'],
+  ['ไปต่อจากนี้', 'งานหลังบ้าน โครงสร้างพื้นฐาน หน้าเว็บ และเรื่องการเงินที่ยังไปต่อได้'],
 ];
 
 const GROKKING_BITCOIN_CHAPTERS: [string, string][] = [
@@ -1376,11 +1402,34 @@ written(akkaInAction, 'chapter-16-2/', { draft: true, dateISO: '2026-12-03', rea
 written(akkaInAction, 'chapter-16-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 written(akkaInAction, 'chapter-16-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 9, videos: [] });
 
+const financialSoftwareGenai = chapterEpisodes('financial-software-genai', FINANCIAL_SOFTWARE_GENAI_CHAPTERS);
+// FIN-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
+// บทที่ 1 แตกสามตอน: 1.1 = ต้นบทถึง 1.4.1 p.3-13 (โปรเจกต์ ACH, SAFe, dashboard, เครื่องมือ), 1.2 = 1.5-1.5.3 p.13-21 (เป็ดยาง, Check 21, บั๊ก), 1.3 = 1.5.4-1.5.7 p.21-28 (กราฟ D3, ข้อมูลรั่ว, ข้อมูลเก่า)
+splitChapter(financialSoftwareGenai, 1, [
+  [
+    'FinTech กับโปรเจกต์ ACH dashboard',
+    'เล่มนี้พาสร้างอะไร ACH คือระบบโอนเงินแบบไหนและสำคัญแค่ไหน ทีมวางแผนแบบ SAFe ยังไง และหน้าจอเก่ามีปัญหาอะไรจนต้องทำใหม่ด้วย Python, PostgreSQL, Next.js และ Docker',
+  ],
+  [
+    'generative AI: เป็ดยางที่ตอบกลับได้',
+    'ให้ ChatGPT ช่วยขยายโปรแกรมแรกทีละคำขอ แล้วให้ช่วยหาบั๊กของฟังก์ชันเก็บรายการล่าสุด ซึ่งเรารันจริงทั้งก่อนและหลังแก้ พร้อมเทสต์',
+  ],
+  [
+    'ใช้ AI อย่างระวัง: กราฟ ข้อมูลลูกค้า และข้อมูลที่เก่า',
+    'ทำกราฟแท่ง D3 ในสามคำขอ โค้ดที่ AI เขียนเราต้องเป็นเจ้าของ ข้อมูลแบบไหนห้ามพิมพ์ลงไป และเมื่อข้อมูลของโมเดลตามไม่ทัน',
+  ],
+]);
+// ร่าง ยังไม่มีวิดีโอ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz) หาร 1050
+written(financialSoftwareGenai, 'chapter-1-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [] });
+written(financialSoftwareGenai, 'chapter-1-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 7, videos: [] });
+written(financialSoftwareGenai, 'chapter-1-3/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [] });
+
 /** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
   ...akkaInAction,
   ...grokkingBitcoin,
+  ...financialSoftwareGenai,
 ];
 
 /**
