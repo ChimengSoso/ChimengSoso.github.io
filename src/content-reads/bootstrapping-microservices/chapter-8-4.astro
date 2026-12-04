@@ -1,0 +1,494 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 4 ของบทที่ 8 หัวข้อ 8.9.4 ถึง 8.10 และ Summary หน้า 255-265 ของเล่ม (workflow ที่ deploy, kubeconfig กับ base64, kubectl-action, secrets, github.sha, เพิ่ม secret, หาสาเหตุเมื่อล้ม, act, deploy จาก main อันตราย, ทบทวน)
+// ยังไม่ได้รัน workflow, อาชัวร์ CLI หรือ kubectl เล่าตามเล่ม เช็กกับเอกสารทางการที่ .reads-src/bootstrapping-microservices/ch08-web-check.md
+// ชื่อตอน คำโปรย วันที่ เวลาอ่าน อยู่ใน src/data/reads.ts ที่เดียว
+
+const deployYaml = `name: Deploy microservice
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    env:
+      VERSION: \${{ github.sha }}
+      CONTAINER_REGISTRY: \${{ secrets.CONTAINER_REGISTRY }}
+      REGISTRY_UN: \${{ secrets.REGISTRY_UN }}
+      REGISTRY_PW: \${{ secrets.REGISTRY_PW }}
+
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Build
+        run: ./scripts/build-image.sh
+
+      - name: Publish
+        run: ./scripts/push-image.sh
+
+      - uses: tale/kubectl-action@v1
+        with:
+          base64-kube-config: \${{ secrets.KUBE_CONFIG }}
+          kubectl-version: v1.24.2
+
+      - name: Deploy
+        run: ./scripts/deploy.sh`;
+
+const getCreds = `az login
+az aks get-credentials --resource-group <resource-group-name> --name <cluster-name>
+
+cat ~/.kube/config`;
+
+const checkContexts = `kubectl config get-contexts`;
+
+const backupConfig = `cp ~/.kube/config ~/.kube/config.backup`;
+
+const toBase64 = `cat ~/.kube/config | base64 > ~/kubeconfig.txt`;
+
+const debugStep = `      - name: Debug
+        run: |
+          pwd
+          ls
+          cd scripts
+          ls`;
+
+const actCmd = `cd my-repo
+act -W .github\\workflows\\my-workflow.yml`;
+
+const SECRETS: [string, string][] = [
+  ['CONTAINER_REGISTRY', 'URL ของ registry'],
+  ['REGISTRY_UN', 'username ของ registry (ดูข้อความใต้ตาราง)'],
+  ['REGISTRY_PW', 'รหัสผ่านของ registry'],
+  ['KUBE_CONFIG', 'kubeconfig ที่แปลงเป็น Base64 แล้ว (ไฟล์ kubeconfig.txt ข้างบน)'],
+];
+
+const REVIEW: [string, string][] = [
+  ['on: push: branches: - main', 'รันเมื่อ push เข้า branch main (ตอน 8.2)'],
+  ['workflow_dispatch', 'มีปุ่ม Run workflow ให้กดรันเอง (ตอน 8.2)'],
+  ['runs-on: ubuntu-latest', 'เลือกระบบของ runner (ตอน 8.2)'],
+  ['uses: actions/checkout@v3', 'เรียก action ในที่นี้คือ checkout โค้ดลง runner (ตอน 8.2)'],
+  ['run: ./scripts/deploy.sh', 'รันคำสั่งหรือ shell script (ตอน 8.2)'],
+  ['env:', 'ตั้ง environment variable ให้ทุก step ใน job (ตอน 8.4)'],
+  ['with:', 'ส่งค่าให้ action (ตอน 8.3 และ 8.4)'],
+  ['${{ secrets.NAME }}', 'อ่านค่าจาก GitHub secrets (ตอน 8.4)'],
+  ['${{ github.sha }}', 'hash ของ commit ที่ทำให้ workflow รัน (ตอน 8.4)'],
+];
+
+const TERMS = {
+  kubeconfig: {
+    term: 'kubeconfig',
+    say: 'คิวบ์คอนฟิก',
+    meaning: 'ไฟล์ที่บอก kubectl ว่าต่อคลัสเตอร์ไหน ที่อยู่อะไร และยืนยันตัวด้วยอะไร หนึ่งไฟล์เก็บได้หลายคลัสเตอร์ แต่ละชุดคือหนึ่ง context (ตอน 6.2)',
+    root: 'ย่อจาก <i>kube</i> (Kubernetes) + <i>config</i> (การตั้งค่า)',
+    note: 'ปกติอยู่ที่ <i>~/.kube/config</i>',
+  },
+  entra: {
+    term: 'Microsoft Entra ID',
+    say: 'ไมโครซอฟต์ เอนทรา ไอดี',
+    meaning: 'ระบบบัญชีผู้ใช้และการยืนยันตัวของ Microsoft ที่อาชัวร์ใช้ เดิมชื่อ Azure Active Directory',
+  },
+  servicePrincipal: {
+    term: 'Service principal',
+    say: 'เซอร์วิส พรินซิเพิล',
+    meaning: 'บัญชีสำหรับโปรแกรมใน Microsoft Entra ID ไม่ใช่ของคน มีรหัสของตัวเอง ให้ระบบที่รันเองโดยไม่มีคนเฝ้าใช้ login',
+    root: '<i>principal</i> ในงานความปลอดภัยแปลว่าผู้ที่ขอสิทธิ์ ส่วน <i>service</i> บอกว่าเป็นของโปรแกรม',
+    note: 'เจอครั้งแรกในตอน 7.5 ตอนที่เล่มเลิกใช้มันกับคลัสเตอร์',
+  },
+  base64: {
+    term: 'Base64',
+    say: 'เบสซิกซ์ตีโฟร์',
+    meaning: 'วิธีเขียนข้อมูลอะไรก็ได้ให้เหลือแค่ตัวอักษรธรรมดา 64 ตัว (A-Z, a-z, 0-9, + และ /) จะได้วางในช่องที่รับแต่ข้อความได้ไม่เพี้ยน ถอดกลับได้เสมอ จึงไม่ได้ช่วยซ่อนอะไร',
+    root: '<i>base</i> คือฐานของระบบตัวเลข ระบบเลขฐาน 64',
+  },
+  secret: {
+    term: 'GitHub secrets',
+    say: 'กิตฮับ ซีเคร็ตส์',
+    meaning: 'ที่เก็บค่าลับของ repo หรือขององค์กรบน GitHub เช่นรหัสผ่าน workflow อ่านค่าไปใช้ได้ แต่ใส่แล้วเปิดดูค่าในหน้าเว็บอีกไม่ได้',
+    root: '<i>secret</i> แปลว่าความลับ',
+  },
+  contextVar: {
+    term: 'Context variable',
+    say: 'คอนเท็กซ์ แวริเอเบิล',
+    meaning: 'ตัวแปรที่ GitHub Actions เตรียมไว้ให้ บอกข้อมูลรอบตัวของรอบที่กำลังรัน เช่น repo ไหน ใครสั่ง commit ไหน',
+    note: 'คนละเรื่องกับ context ของ kubectl ในตอน 6.2 คำเดียวกัน แปลว่าบริบทเหมือนกัน แต่เป็นของคนละเครื่องมือ',
+  },
+  hash: {
+    term: 'Commit hash',
+    say: 'คอมมิต แฮช',
+    meaning: 'รหัสยาว 40 ตัวอักษรที่ Git คำนวณจากเนื้อหาของ commit แต่ละ commit ได้รหัสไม่ซ้ำกัน ใช้เป็นชื่อเรียก commit นั้นได้',
+    root: '<i>hash</i> แปลว่าสับให้ละเอียด ข้อมูลยาวแค่ไหนก็ถูกย่อยเป็นรหัสความยาวเท่าเดิม',
+    note: 'ใน Git คำนวณด้วย SHA-1 ชื่อ <i>github.sha</i> มาจากตรงนี้',
+  },
+  act: {
+    term: 'act',
+    say: 'แอ็กต์',
+    meaning: 'เครื่องมือโอเพนซอร์สที่เอาไฟล์ workflow ของ GitHub Actions มารันบนเครื่องเราด้วย Docker',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ถ้าสามสคริปต์จากตอนที่แล้วผ่านบนเครื่องเรา ตอนนี้ก็ให้ GitHub รันสามสคริปต์เดิมทุกครั้งที่ push แต่ runner คือเครื่องเปล่า มันไม่มีรหัสผ่านของ registry ไม่มีสิทธิ์เข้าคลัสเตอร์ และไม่มีใครพิมพ์ export ให้
+  ตอนนี้คือวิธีส่งของพวกนั้นให้มันอย่างปลอดภัย กับสิ่งที่ต้องทำเมื่อรอบแรกล้ม
+</p>
+<p class="bm-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" แต่งให้เห็นภาพ ส่วน GitHub Actions อาชัวร์ และ Kubernetes ในตอนนี้ยังไม่ได้ลองรันเอง เล่าตามเล่มและเช็กกับเอกสารทางการ ตอนนี้อาจปรับปรุงอีกทีเมื่อได้ลองรันจริง</p>
+<!-- RUN-PENDING: BM 8.4 example-3 deploy workflow end to end (secrets, tale/kubectl-action with a current kubectl-version, ubuntu-latest 26.04, envsubst on the runner), az aks get-credentials + base64 kubeconfig, deliberate failures (missing secrets, Permission denied), act -W, registry login with a service principal (see bm8 gpu-rows.md rows 4-7) -->
+
+<h2>workflow ที่ deploy</h2>
+<p class="bm-where">Section 8.9.4 · p.255-256</p>
+<CodeBlock lang="yaml" title="chapter-8-example-3/.github/workflows/deploy.yaml (listing 8.7, p.256)" code={deployYaml} />
+<p>
+  ส่วน <code>on</code> เหมือนตอน 8.2 รันเมื่อ push เข้า main หรือกดปุ่มเอง ส่วน <code>steps</code> คือสิ่งที่เราเพิ่งลองบนเครื่อง checkout แล้วรัน build-image.sh, push-image.sh, deploy.sh ตามลำดับ
+  ต่างกันแค่ตอนนี้ทุกครั้งที่ push GitHub จะเปิด runner มาทำแทน Davis เลยบอกว่าเลิก deploy ด้วยมือได้แล้ว
+</p>
+<p>
+  ของที่ไม่เคยเห็นมีสองเรื่อง เรื่องแรกคือบล็อก <code>env</code> ที่ตั้ง environment variable ให้สคริปต์ แทนบรรทัด export ที่เราพิมพ์เองตอนลองบนเครื่อง ค่าในบล็อกเขียนในรูป <code>{'${{ ... }}'}</code> คือช่องที่ GitHub เติมค่าให้ก่อนรัน
+  เรื่องที่สองคือ step <code>tale/kubectl-action</code> ที่ติดตั้ง kubectl และให้มันเข้าคลัสเตอร์ได้ สองหัวข้อถัดไปเริ่มจากเรื่องที่สองก่อน
+</p>
+<p>
+  อีกข้อที่ไม่มีในไฟล์นี้แต่ต้องพร้อม คือคลัสเตอร์ต้องดึงอิมเมจจาก registry ได้ ซึ่งผูกไว้แล้วในตอน 6.5 (หรือตอน 7.5 ถ้าสร้างด้วย Terraform)
+  และสังเกตว่า workflow นี้ไม่มี step รันเทสต์เลย CI ของตอน 8.3 กับ CD ของตอนนี้เป็นคนละไฟล์ใน repo คนละตัว ในงานจริงจะต่อสองอย่างนี้ให้เทสต์ผ่านก่อนแล้วค่อย deploy
+</p>
+
+<h2>ให้ kubectl บน runner เข้าคลัสเตอร์ได้</h2>
+<p class="bm-where">Section 8.9.5 · p.257-258</p>
+<p>
+  มีหลายทาง เล่มเลือกทางที่ง่ายที่สุด คือก๊อปปี้ <ReadsTerm t={TERMS.kubeconfig} text="kubeconfig" /> บนเครื่องเราไปให้ runner ใช้ ก่อนอื่น kubectl บนเครื่องต้องเข้าคลัสเตอร์ได้ก่อน ถ้าผ่านตอนที่แล้วมาก็ทำไว้แล้ว ถ้ายังก็ทำแบบตอน 6.4
+</p>
+<CodeBlock lang="bash" title="เทอร์มินัล (p.257 ใส่ชื่อ resource group และคลัสเตอร์ของเรา)" code={getCreds} />
+<p>
+  <code>az aks get-credentials</code> เขียน context ของคลัสเตอร์ลงไฟล์ <code>~/.kube/config</code> ใน home ของเรา เปิดดูจะเจอไฟล์ YAML ที่อาจยาวและซับซ้อน ในนั้นมีข้อมูลยืนยันตัวสำหรับเข้าคลัสเตอร์ Davis จึงเตือนให้เก็บไฟล์นี้ให้ดี
+  เพราะใครได้ไฟล์นี้ไปก็สั่งคลัสเตอร์ของเราได้เหมือนเรา
+</p>
+<p>
+  บน Windows ไฟล์อาจอยู่ที่ <code>c:\Users\&lt;username&gt;\.kube\config</code> ถ้าเปิดจาก WSL2 ให้ใช้ path <code>/mnt/c/Users/&lt;username&gt;/.kube/config</code>
+</p>
+<p>
+  ก่อนก๊อปปี้ เช็กก่อนว่าในไฟล์มีแค่คลัสเตอร์เดียว เพื่อความปลอดภัย pipeline ควรเข้าได้แค่คลัสเตอร์ที่มันต้อง deploy เท่านั้น สมมุติไฟล์ยังมี context ของคลัสเตอร์ที่ทำงานอยู่ด้วย ใครได้ secret นี้ไปก็เข้าได้ทั้งสองคลัสเตอร์
+</p>
+<CodeBlock lang="bash" title="เทอร์มินัล (p.257)" code={checkContexts} />
+<p>
+  ถ้าคำสั่งนี้แสดงแค่แถวเดียวก็ไปต่อได้ ถ้ามีหลายแถว เล่มเสนอว่าอาจลบไฟล์ config ทิ้งแล้วสั่ง <code>az aks get-credentials</code> ใหม่ ให้เหลือแค่ชุดเดียว
+  ลบแล้ว context ของคลัสเตอร์อื่นจะหายไปด้วย จึงควรสำรองไฟล์เดิมไว้ก่อน
+</p>
+<CodeBlock lang="bash" title="เทอร์มินัล (สำรองไฟล์ก่อนลบ เติมให้เอง)" code={backupConfig} />
+<p>
+  จากนั้นแปลงไฟล์เป็น <ReadsTerm t={TERMS.base64} text="Base64" /> เพื่อจะส่งผ่าน environment variable ได้ และเขียนผลลงไฟล์จะได้ก๊อปปี้ง่าย
+</p>
+<CodeBlock lang="bash" title="เทอร์มินัล (p.258)" code={toBase64} />
+<p>
+  Base64 แค่ทำให้ไฟล์กลายเป็นตัวอักษรล้วน ๆ ที่วางในช่องข้อความได้ (โปรแกรม base64 บน Linux ตัดขึ้นบรรทัดใหม่ทุก 76 ตัวอักษร ถ้าอยากได้บรรทัดเดียวให้ใส่ <code>-w 0</code>)
+  ใครได้ข้อความนี้ไปก็ถอดกลับได้ทันที มันจึงต้องเก็บเป็นความลับเหมือนไฟล์ต้นฉบับ ซึ่งเป็นงานของ GitHub secrets
+</p>
+<details class="expander">
+  <summary>เกร็ด: ถ้าคลัสเตอร์ใช้ Microsoft Entra ID</summary>
+  <div class="expander-body">
+    <p>
+      เรื่องนี้เล่มไม่ได้พูด เอกสารของ Microsoft บอกว่าคลัสเตอร์ AKS ที่เปิดให้ยืนยันตัวผ่าน <ReadsTerm t={TERMS.entra} text="Microsoft Entra ID" /> ต้องใช้โปรแกรมเสริมชื่อ kubelogin ช่วย kubectl เข้าคลัสเตอร์
+      kubeconfig ที่ก๊อปปี้ไปวางบน runner เฉย ๆ จึงอาจใช้ไม่ได้กับคลัสเตอร์แบบนั้น คลัสเตอร์ของบทที่ 6 และ 7 จะเป็นแบบไหน ต้องรอลองจริง
+    </p>
+  </div>
+</details>
+
+<h2>action สำเร็จรูปติดตั้ง kubectl ให้</h2>
+<p class="bm-where">Section 8.9.6 · p.258</p>
+<p>
+  step <code>uses: tale/kubectl-action@v1</code> เรียก action (ตอน 8.2) ที่คนอื่นเขียนแจก แบบเดียวกับ actions/checkout แต่ตัวนี้ไม่ใช่ของ GitHub
+  มันติดตั้ง kubectl รุ่นที่ระบุใน <code>kubectl-version</code> (เล่มใช้ 1.24.2) ลง runner แล้วอ่าน kubeconfig จาก <code>base64-kube-config</code> ซึ่งรับค่ามาจาก <code>{'${{ secrets.KUBE_CONFIG }}'}</code> ผ่าน <code>with</code> ไม่ได้ผ่าน env
+</p>
+<p>
+  ณ ธันวาคม 2026 action นี้ยังอยู่ ชื่อช่องรับค่ายังตรงกับเล่ม และหน้า repo บอกว่าถ้าไม่ใส่ kubectl-version มันจะใช้รุ่นล่าสุด
+  ส่วนรุ่น 1.24 เก่ามากแล้ว หน้า releases ของ Kubernetes ตอนนี้ดูแลแค่ 1.35 ถึง 1.37 ให้ใช้รุ่นที่ใกล้กับรุ่นของคลัสเตอร์
+</p>
+<p>
+  อีกข้อที่ควรรู้ มันเป็น action ตัวเล็กของคนนอก และได้รับ kubeconfig ของเราไปทั้งก้อน ถ้าวันหนึ่งเจ้าของ repo ถูกแฮ็กแล้วมีคนแก้โค้ดใน tag v1 workflow ของเราจะรันโค้ดนั้นทันที
+  เอกสารเรื่องความปลอดภัยของ GitHub Actions จึงแนะนำให้ระบุ action ด้วย commit hash เต็ม ๆ แทนชื่อ tag เพราะ hash ชี้ไปที่โค้ดชุดเดียวที่แก้ไม่ได้
+</p>
+
+<h2>ค่าลับมาจาก GitHub secrets</h2>
+<p class="bm-where">Section 8.9.7 · p.258-259</p>
+<p>
+  บล็อก <code>env</code> ของ job ดึงค่าจาก <ReadsTerm t={TERMS.secret} text="GitHub secrets" /> มาตั้งเป็น environment variable ด้วยรูป <code>{'${{ secrets.ชื่อ }}'}</code> env ที่ตั้งระดับ job แบบนี้ ทุก step ใน job เห็น สามสคริปต์ของเราจึงได้ค่าครบเหมือนตอนที่เรา export บนเครื่อง
+</p>
+<p>
+  จะเขียนค่าพวกนี้ลงในไฟล์ YAML หรือในสคริปต์ตรง ๆ ก็ได้ แต่เหตุผลที่ Davis ห้ามข้อใหญ่คือ รหัสผ่านที่ commit ลงโค้ด ใครเปิดโค้ดได้ก็อ่านได้ ในบริษัทคือนักพัฒนาทุกคนที่เข้าถึง repo ถ้าเป็นโอเพนซอร์สคือคนทั้งโลก
+  อีกข้อคือไฟล์ YAML กับสคริปต์ที่ไม่มีค่าฝังไว้ ยกไปใช้กับเซอร์วิสตัวอื่นได้ทั้งชุด
+</p>
+<p>
+  นี่คือครึ่งหลังของสิ่งที่ตอน 3.4 สัญญาไว้ ว่าบทที่ 8 จะ login เข้า registry อย่างถูกวิธี รหัสผ่านไม่อยู่ในโค้ดและไม่ค้างในประวัติเทอร์มินัลของใคร
+</p>
+
+<h2>เลขรุ่นมาจาก github.sha</h2>
+<p class="bm-where">Section 8.9.8 · p.259</p>
+<p>
+  ใน env มีแถวเดียวที่ไม่ได้มาจาก secret คือ <code>{'VERSION: ${{ github.sha }}'}</code> ค่านี้มาจาก <ReadsTerm t={TERMS.contextVar} text="context variable" /> ชื่อ github.sha ซึ่งคือ <ReadsTerm t={TERMS.hash} text="commit hash" /> ของ commit ที่ทำให้ workflow รอบนั้นรัน
+</p>
+<p>
+  สมมุติเรา push commit ที่มี hash ขึ้นต้นว่า 3f9a2c อิมเมจรอบนั้นจะชื่อ registry/video-streaming:3f9a2c... ตามด้วยอักษรที่เหลือ push อีกครั้งก็ได้ hash ใหม่และอิมเมจรุ่นใหม่ ไม่มีใครต้องนั่งนับเลขรุ่น
+  นี่คือสิ่งที่ตอน 3.2 และ 6.2 บอกว่าบทที่ 8 จะใส่เลขรุ่นให้เอง
+</p>
+<p>
+  ข้อเสียคือ hash ไม่ได้เรียงตามลำดับ จะรู้ว่ารุ่นไหนใหม่กว่าต้องไปดูประวัติ commit Davis เล่าว่าบางคนใช้วิธีอื่น คือติด tag เลขรุ่นเช่น v1.2.3 ให้ commit แล้วให้การติด tag เป็นตัวสั่ง workflow ซึ่งอ่านลำดับได้ง่ายกว่า
+  context variable ยังมีอีกมาก บอกได้ทั้งข้อมูลของ workflow รอบที่รัน สภาพแวดล้อม และ repo อันไหนมีประโยชน์ก็ดึงมาเป็น environment variable ให้สคริปต์ได้
+</p>
+
+<h2>ใส่ secret สี่ตัว</h2>
+<p class="bm-where">Section 8.9.9 · p.259-261</p>
+<p>
+  ภาพข้างล่างรวมทางเข้าของค่าทั้งหมดที่เพิ่งเล่ามา secret สามตัวกับเลขรุ่นเข้าทาง env ให้ทุก step ส่วน KUBE_CONFIG เข้าทาง with ให้ step ของ kubectl-action อย่างเดียว
+</p>
+
+<ZoomableDiagram caption="ค่าลับกับเลขรุ่นเข้า runner ทางไหน · ภาพประกอบจาก listing 8.7">
+  <svg viewBox="0 0 740 376" role="img" aria-label="ซ้ายบนคือกล่อง GitHub secrets มีสามชื่อ CONTAINER_REGISTRY, REGISTRY_UN และ REGISTRY_PW ลูกศรเขียนว่า env ไปที่กล่อง runner ใต้ลงมาคือกล่อง secret KUBE_CONFIG ลูกศรเขียนว่า with ไปที่ step ที่ 4 tale/kubectl-action โดยตรง ซ้ายล่างคือกล่อง context variable github.sha กลายเป็น VERSION ลูกศรเขียนว่า env ไปที่ runner ใน runner มีห้า step เรียงบนลงล่าง checkout, Build, Publish, tale/kubectl-action และ Deploy step Publish มีลูกศรไปที่ registry ทางขวา step Deploy มีลูกศรไปที่คลัสเตอร์ทางขวา และมีลูกศรจาก registry ลงไปที่คลัสเตอร์ เขียนว่าคลัสเตอร์ดึงอิมเมจ" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:840px">
+    <defs>
+      <marker id="bm84-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="20" y="20" width="220" height="124" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="130" y="44" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">GitHub secrets</text>
+    <text x="40" y="72" font-size="14" font-family="ui-monospace, Consolas, monospace" style="fill:var(--rd-ink)">CONTAINER_REGISTRY</text>
+    <text x="40" y="96" font-size="14" font-family="ui-monospace, Consolas, monospace" style="fill:var(--rd-ink)">REGISTRY_UN</text>
+    <text x="40" y="120" font-size="14" font-family="ui-monospace, Consolas, monospace" style="fill:var(--rd-ink)">REGISTRY_PW</text>
+    <line x1="242" y1="88" x2="278" y2="88" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm84-arr)" />
+    <text x="260" y="78" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">env</text>
+
+    <rect x="20" y="166" width="220" height="70" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="130" y="192" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">secret</text>
+    <text x="130" y="220" text-anchor="middle" font-size="14" font-family="ui-monospace, Consolas, monospace" style="fill:var(--rd-ink)">KUBE_CONFIG</text>
+    <line x1="242" y1="226" x2="294" y2="226" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm84-arr)" />
+    <text x="262" y="216" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">with</text>
+
+    <rect x="20" y="258" width="220" height="70" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="130" y="284" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">context variable</text>
+    <text x="130" y="312" text-anchor="middle" font-size="14" font-family="ui-monospace, Consolas, monospace" style="fill:var(--rd-ink)">github.sha → VERSION</text>
+    <line x1="242" y1="300" x2="278" y2="300" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm84-arr)" />
+    <text x="260" y="290" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">env</text>
+
+    <rect x="280" y="20" width="260" height="310" rx="12" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="410" y="44" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">runner</text>
+    <rect x="296" y="56" width="228" height="40" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="410" y="81" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">1 · checkout</text>
+    <rect x="296" y="106" width="228" height="40" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="410" y="131" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">2 · Build · build-image.sh</text>
+    <rect x="296" y="156" width="228" height="40" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="410" y="181" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">3 · Publish · push-image.sh</text>
+    <rect x="296" y="206" width="228" height="40" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="410" y="231" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">4 · tale/kubectl-action</text>
+    <rect x="296" y="256" width="228" height="40" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="410" y="281" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">5 · Deploy · deploy.sh</text>
+
+    <rect x="580" y="150" width="140" height="52" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="650" y="181" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">registry</text>
+    <line x1="526" y1="176" x2="578" y2="176" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm84-arr)" />
+
+    <rect x="580" y="250" width="140" height="52" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="650" y="281" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">คลัสเตอร์</text>
+    <line x1="526" y1="276" x2="578" y2="276" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm84-arr)" />
+
+    <line x1="650" y1="204" x2="650" y2="248" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#bm84-arr)" />
+    <text x="642" y="224" text-anchor="end" font-size="14" style="fill:var(--rd-muted)">คลัสเตอร์</text>
+    <text x="642" y="242" text-anchor="end" font-size="14" style="fill:var(--rd-muted)">ดึงอิมเมจ</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  secret ใส่ได้หลายระดับ เล่มพูดถึงสองระดับ คือระดับองค์กร (organization บัญชีกลางของบริษัทบน GitHub) เหมาะกับค่าที่หลายเซอร์วิสใช้ร่วมกัน กับระดับ repo เดียว เอกสารของ GitHub ตอนนี้มีระดับ environment เพิ่มมาอีกระดับ
+  ตัวอย่างนี้ใส่ใน fork ของ example-3 ของเรา ใส่ใน repo ของ Davis ไม่ได้เพราะเราไม่มีสิทธิ์แก้การตั้งค่าของเขา
+</p>
+<p>
+  ตามเอกสารของ GitHub ตอนนี้ ทางเข้าคือแท็บ Settings ของ repo แล้วไปที่ Secrets and variables เลือก Actions แล้วกด New repository secret ใส่ชื่อกับค่า แล้วกด Add secret (หน้าจอในเล่มเป็นแบบเก่า หน้าตาจึงไม่ตรงกัน)
+  บันทึกแล้วจะเปิดดูค่าในหน้านั้นอีกไม่ได้ ถ้ายังต้องใช้ค่า (ซึ่ง Davis บอกว่าน่าจะต้อง) ให้เก็บไว้ที่อื่นด้วย เช่นโปรแกรมจัดการรหัสผ่าน
+</p>
+<div class="bm-scroll">
+  <table class="bm-table">
+    <thead><tr><th>ชื่อ secret</th><th>ค่า</th></tr></thead>
+    <tbody>
+      {SECRETS.map(([name, value]) => (
+        <tr><td><code>{name}</code></td><td>{value}</td></tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+<p>
+  REGISTRY_UN กับ REGISTRY_PW ในเล่มคือ username กับรหัสผ่านของ admin user (ตอน 3.4 หรือ output ของ Terraform ในตอน 7.4) ซึ่งตอน 6.5 กับ 7.4 เล่าไว้ว่าตอนนี้ปิดเป็นค่าตั้งต้น
+  ส่วน <code>az acr login</code> ที่ตอน 6.5 แนะนำ เหมาะกับคนที่นั่งหน้าเครื่องและ login อาชัวร์ด้วยบัญชีตัวเอง สิทธิ์ที่ได้อยู่สามชั่วโมง ไม่มีรหัสคู่ไหนให้เก็บไว้เป็น secret
+</p>
+<p>
+  สำหรับ pipeline ที่รันเองโดยไม่มีคนเฝ้า เอกสารของอาชัวร์แนะนำ <ReadsTerm t={TERMS.servicePrincipal} text="service principal" /> ซึ่ง login ด้วย <code>docker login</code> ได้เหมือนเดิม จึงใส่ ID กับรหัสของมันใน REGISTRY_UN กับ REGISTRY_PW แทนได้โดยไม่ต้องแก้สคริปต์ เล่มไม่ได้สอนวิธีสร้าง และเรายังไม่ได้ลอง
+  ถ้าแค่อยากลองตามเล่มกับ registry ของตัวเอง จะเปิด admin user ชั่วคราวแล้วปิดเมื่อเลิกใช้ก็ได้
+</p>
+<p>
+  ถ้าสั่ง workflow ก่อนใส่ secret ครบ มันจะล้ม Davis ชวนให้ลองดูเลย ได้อ่าน error ตอนที่เรารู้สาเหตุอยู่แล้ว ครบแล้วก็ push หรือกดรันใน fork ของเรา Davis บอกว่าถ้าทำทุกขั้นถูกก็ควรผ่าน แต่โอกาสที่จะล้มก็สูงมาก
+</p>
+
+<h2>เมื่อ pipeline ล้ม</h2>
+<p class="bm-where">Section 8.9.10 · p.262-263</p>
+<p>
+  ทุกรอบที่แก้ pipeline บน GitHub ต้อง push แล้วนั่งรอ ลองผิดสิบรอบก็รอสิบรอบ ส่วนใหญ่ที่ล้มคือลืม environment variable สักตัวหรือข้อมูลยืนยันตัวสักชิ้น การล้มหลายรอบกว่าจะผ่านจึงเป็นเรื่องปกติ ไม่ต้องท้อ
+</p>
+<p>
+  ขั้นแรกคือเข้าไปในประวัติของแท็บ Actions แล้วอ่าน error รอบแรกที่ล้มของ Hello world ในตอน 8.2 ก็คือเรื่องนี้ Davis ยอมรับขำ ๆ ว่า pipeline ที่ง่ายที่สุดของเขาก็ยังล้มรอบแรก
+</p>
+<p>
+  error คือ "Permission denied" ที่ <code>index.sh</code> เพราะลืมบันทึกสิทธิ์ executable ไว้ใน Git แก้ด้วย <code>git update-index --chmod=+x</code> แบบที่เล่าไว้ในตอน 8.2 เขาเห็น error นี้มาเป็นสิบครั้งจึงรู้ทันที
+</p>
+<p>
+  error ที่ไม่เคยเห็นจะเจอใหม่เรื่อย ๆ เป็นเรื่องปกติของคนเขียนโปรแกรม ต้องค้นหาความหมายของมันก่อน แล้วถามว่าอะไรเป็นต้นเหตุ ถ้ายังไม่รู้ ลองทำให้ error เดียวกันเกิดบนเครื่องเราได้ไหม
+  ถ้าบนเครื่องผ่าน ให้ไล่ดูว่าเครื่องเรากับ runner ต่างกันตรงไหน environment variable บนเครื่องกับใน workflow ตรงกันไหม ใส่ secret ครบทุกตัวหรือยัง
+</p>
+<p>
+  เราเปิดเทอร์มินัลเข้าไปพิมพ์บน runner ไม่ได้ แต่ใส่คำสั่ง Linux อะไรก็ได้ลงใน workflow สมมุติสงสัยว่าสคริปต์หาไฟล์ไม่เจอ ก็เพิ่ม step ที่รัน <code>pwd</code> กับ <code>ls</code> ดูว่าอยู่โฟลเดอร์ไหนและมีไฟล์อะไร ใช้ <code>cd</code> ย้ายโฟลเดอร์ และ <code>cat</code> เปิดดูไฟล์
+</p>
+<CodeBlock lang="yaml" title="step สำหรับส่องดูใน runner (ตัวอย่างเติมให้เอง)" code={debugStep} />
+<p>
+  ระวังเรื่องหนึ่ง เอกสารของ GitHub บอกว่าแต่ละ <code>run</code> คือ shell ใหม่ <code>cd</code> ใน step หนึ่งจึงไม่ติดไปถึง step ถัดไป ถ้าจะดูหลายโฟลเดอร์ให้ใส่ไว้ใน step เดียวกันแบบข้างบน
+  Davis แนะนำให้ลองเล่นคำสั่งพวกนี้ใน workflow ตั้งแต่ตอนที่มันยังไม่พัง จะได้เห็นว่าข้างในเกิดอะไรขึ้น เรื่องหาสาเหตุทั้งหมดบทที่ 11 จะกลับมาเล่าอีก
+</p>
+<details class="expander">
+  <summary>เกร็ด: รัน workflow บนเครื่องตัวเองด้วย act</summary>
+  <div class="expander-body">
+    <p>
+      ถ้า workflow ซับซ้อนจนรันบน GitHub ไม่ผ่านสักที เล่ม (p.263) แนะนำ <ReadsTerm t={TERMS.act} text="act" /> ซึ่งรัน workflow บนเครื่องเราได้ ทำงานได้ดีที่สุดกับ workflow ที่รันบน Linux แบบในเล่มนี้ สั่งรัน workflow ไฟล์เดียวด้วย <code>-W</code>
+    </p>
+    <CodeBlock lang="bash" title="เทอร์มินัล (p.263 เล่มพิมพ์ path แบบ Windows)" code={actCmd} />
+    <p>
+      ตามหน้า repo ของ act ตอนนี้ (github.com/nektos/act) มันยังพัฒนาต่ออยู่ และต้องมี Docker ในเครื่อง ส่วน <code>-W</code> ยังไม่ได้เช็กกับรุ่นปัจจุบัน ลองดูด้วย <code>act --help</code>
+    </p>
+  </div>
+</details>
+
+<h2>deploy จาก main ตรง ๆ อันตราย</h2>
+<p class="bm-where">Section 8.9.11 · p.263-264</p>
+<p>
+  สมมุติบ่ายวันศุกร์มีคน merge งานที่เทสต์ยังไม่ครอบคลุมเข้า main ด้วย workflow ของบทนี้ โค้ดนั้นจะขึ้น production ภายในไม่กี่นาที ก่อนใครจะทันได้ดู
+  Davis เตือนว่าการ deploy ทุกครั้งที่ push เข้า main อันตรายมาก เพราะ main คือที่ที่งานของทั้งทีมมารวมกัน (integration) และงานที่เพิ่งรวมยังต้องเทสต์ให้ดีก่อนถึงมือลูกค้า บทนี้ทำแบบนี้เพื่อให้ง่าย
+</p>
+<p>
+  แผนในบทที่ 12 คือแยก branch ให้ main รัน CI อย่างเดียว เทสต์โค้ดทุกครั้งที่ทีมรวมงาน อีก branch สำหรับ production เป็นตัวสั่ง CD และอาจเปิด branch protection (กติกาที่กันไม่ให้ใครแก้ branch นั้นตรง ๆ) ไว้ด้วย
+  ระหว่าง main กับ branch production จึงมีประตูให้คนเทสต์และตรวจด้วยมือก่อนรวมเข้า production กันความผิดพลาดและโค้ดที่ตั้งใจทำร้ายระบบไม่ให้หลุดขึ้นไปถึงลูกค้า
+</p>
+
+<h2>ทบทวน</h2>
+<p class="bm-where">Section 8.9.12, 8.10, Summary · p.264-265</p>
+<p>
+  ตอน 1.1 สัญญาไว้ว่าพอถึงบทที่ 8 งาน deploy จะจางหายไปเหมือนเวทมนตร์ ตอนนี้เรามีเซอร์วิสหนึ่งตัวที่แก้โค้ดแล้ว push เมื่อไร ก็ขึ้น production เอง Davis บอกว่ามันดูเหมือนเวทมนตร์ จนกว่าเราจะรู้ว่าข้างในทำงานยังไง ซึ่งตอนนี้เรารู้แล้ว
+  เล่มสรุปว่าโค้ดถูกเทสต์แล้วค่อย deploy ซึ่งจะจริงเมื่อต่อ CI ของตอน 8.3 เข้ากับ workflow นี้ตามที่บอกไว้ต้นตอน ทุกอย่างในโฟลเดอร์ scripts ของ example-3 ปรับให้ใช้ซ้ำกับเซอร์วิสตัวอื่นได้ บทที่ 12 จะขยายสูตรนี้ไปทั้งแอป
+</p>
+<p>ไวยากรณ์ของ workflow ที่ใช้ทั้งบท</p>
+<div class="bm-scroll">
+  <table class="bm-table">
+    <thead><tr><th>ในไฟล์ workflow</th><th>ใช้ทำอะไร</th></tr></thead>
+    <tbody>
+      {REVIEW.map(([syntax, use]) => (
+        <tr><td><code>{syntax}</code></td><td>{use}</td></tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+<p>
+  CI ของตอน 8.3 มีบรรทัด <code>npm test</code> ที่เรียกเทสต์ซึ่ง Davis เขียนเตรียมไว้ใน example-2 แต่เรายังไม่ได้เปิดดูว่าข้างในเขียนยังไง บทที่ 9 คือวิธีเขียนเทสต์ที่จะไปอยู่ใน pipeline นี้ ตั้งแต่ unit test ไปจนถึงเทสต์ที่เปิดหน้าเว็บจริง
+</p>
+<details class="expander">
+  <summary>เกร็ด: อ่านต่อที่ไหน</summary>
+  <div class="expander-body">
+    <p>
+      Davis แนะนำหนังสือทั้งเล่มเรื่องการ deploy อัตโนมัติ คือ Grokking Continuous Delivery ของ Christie Wilson (คริสตี้ วิลสัน, Manning, 2022) และแนะนำเอกสารของ GitHub Actions เอง โดยเฉพาะหน้า Quickstart กับ Understanding GitHub Actions ที่ docs.github.com/en/actions
+    </p>
+  </div>
+</details>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ก่อนแปลง ~/.kube/config เป็น Base64 ทำไม Davis ให้เช็กว่ามีแค่คลัสเตอร์เดียว',
+      choices: [
+        'เพราะ tale/kubectl-action รับไฟล์ที่มีหลาย context ไม่ได้',
+        'เพราะใครได้ secret ไป จะได้เข้าคลัสเตอร์อื่นไม่ได้',
+        'เพราะ Base64 แปลงไฟล์ที่ยาวกว่าหนึ่งคลัสเตอร์ไม่ได้ จะได้ข้อความที่ถอดกลับไม่ออก',
+      ],
+      answer: 1,
+      why: 'เหตุผลในเล่มคือความปลอดภัย ไฟล์นี้คือกุญแจเข้าคลัสเตอร์ ใส่หลายคลัสเตอร์ไว้ ใครได้ secret ไปก็เข้าได้ทุกตัว ส่วน Base64 แปลงข้อมูลยาวแค่ไหนก็ได้',
+    },
+    {
+      q: 'แถว VERSION ใน env ได้ค่ามาจากไหน',
+      choices: [
+        'hash ของ commit ที่ทำให้ workflow รอบนั้นรัน',
+        'secret ชื่อ VERSION ที่เราใส่ไว้ใน Settings ของ repo แล้วต้องคอยแก้ทุกรอบ',
+        'เลขที่ envsubst นับเพิ่มให้เองทีละหนึ่งทุกครั้งที่ deploy',
+      ],
+      answer: 0,
+      why: 'VERSION มาจาก context variable github.sha คือ hash ของ commit ที่สั่งรัน ไม่ซ้ำกันทุก commit จึงไม่ต้องนับเลขเอง envsubst แค่เติมค่า ไม่ได้นับอะไร',
+    },
+    {
+      q: 'สมมุติลืมใส่ secret REGISTRY_PW แล้ว push สคริปต์ไหนน่าจะล้มเป็นตัวแรก',
+      choices: [
+        'build-image.sh',
+        'deploy.sh',
+        'push-image.sh',
+      ],
+      answer: 2,
+      why: 'REGISTRY_PW ใช้ตอน login ใน push-image.sh build-image.sh ใช้แค่ CONTAINER_REGISTRY กับ VERSION จึงผ่านไปก่อน และ deploy.sh ไม่ได้รันเพราะ step ก่อนหน้าล้มแล้ว',
+    },
+    {
+      q: 'ทำไมการ deploy ขึ้น production ทุกครั้งที่ push เข้า main ถึงอันตราย',
+      choices: [
+        'เพราะงานที่เพิ่งรวมเข้า main ยังไม่ได้ผ่านการเทสต์และตรวจ',
+        'เพราะ GitHub Actions รันกับ branch main ได้วันละครั้ง',
+        'เพราะ secrets ของ repo อ่านได้เฉพาะจาก branch อื่นที่ไม่ใช่ main',
+      ],
+      answer: 0,
+      why: 'งานที่เพิ่งรวมเข้า main ยังต้องเทสต์ให้ดีก่อน บทที่ 12 จะแยก branch production ไว้สั่ง CD เพื่อให้มีประตูตรวจด้วยมือก่อนขึ้นจริง',
+    },
+  ]}
+/>
+
+<style>
+  .bm-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bm-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  /* layout ให้พื้น expander เป็นสีตายตัวของ vault จึงชี้กลับมาที่ token ของเล่ม */
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  .bm-scroll{
+    margin:1rem 0 0.4rem;
+    overflow-x:auto;
+  }
+  .bm-table{
+    border-collapse:collapse;
+    font-size:0.95rem;
+    color:var(--rd-ink);
+  }
+  .bm-table th,
+  .bm-table td{
+    padding:0.45rem 1.1rem 0.45rem 0;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+  }
+  .bm-table th{
+    font-weight:700;
+    color:var(--rd-strong);
+  }
+</style>

@@ -744,6 +744,91 @@ written(bootstrappingMicroservices, 'chapter-5-5/', {
   videos: [],
 });
 
+// บทที่ 6 แตกห้าตอน: 6.1 p.169-176 (ทำไม Kubernetes, โหนด พ็อด Deployment Service), 6.2 p.176-184 (Kubernetes ในเครื่อง, deploy.yaml, context), 6.3 p.184-187 (apply, ทดสอบ, ลบ, ทำไมไม่ใช้ตอนพัฒนา), 6.4 p.187-193 (คลัสเตอร์บนอาชัวร์, อาชัวร์ CLI), 6.5 p.193-202 (registry, ขึ้นจริง, ทบทวน)
+splitChapter(bootstrappingMicroservices, 6, [
+  [
+    'ทางสู่ production: ทำไม Kubernetes และศัพท์สี่คำ',
+    'ทำไมควรขึ้น production ตั้งแต่แอปยังเล็ก ทำไมเลือก Kubernetes และโหนด พ็อด Deployment กับ Service คืออะไร',
+  ],
+  [
+    'ทางสู่ production: เปิด Kubernetes ในเครื่องแล้วเขียน deploy.yaml',
+    'เปิด Kubernetes ใน Docker Desktop เช็ก kubectl build อิมเมจโดยไม่ต้องใช้ registry อ่าน deploy.yaml ทีละท่อน และต่อ kubectl ให้ถูกคลัสเตอร์',
+  ],
+  [
+    'ทางสู่ production: deploy ทดสอบ แล้วลบ',
+    'ส่งไฟล์ให้คลัสเตอร์ด้วย kubectl apply ดูพ็อด Deployment กับ Service เปิดวิดีโอ ลบทิ้ง และทำไม Davis ไม่ใช้ Kubernetes ในเครื่องตอนพัฒนา',
+  ],
+  [
+    'ทางสู่ production: เช่าคลัสเตอร์บนอาชัวร์',
+    'คลิกสร้างคลัสเตอร์ AKS ในหน้าเว็บอาชัวร์ ลงและ login อาชัวร์ CLI เลือก subscription แล้วต่อ kubectl เข้าคลัสเตอร์บนคลาวด์',
+  ],
+  [
+    'ทางสู่ production: ขึ้นคลัสเตอร์จริงผ่าน registry',
+    'push อิมเมจขึ้น registry ผูก registry กับคลัสเตอร์ ไฟล์ deploy ฉบับขึ้นจริงต่างตรงไหน หาที่อยู่ IP แล้วเก็บกวาดให้ไม่เสียเงิน',
+  ],
+]);
+// ร่าง ยังไม่มีวิดีโอ ยังไม่ได้รัน Kubernetes และอาชัวร์ เล่าตามเล่ม เช็กกับเอกสารทางการ (ดู ch06-web-check.md)
+written(bootstrappingMicroservices, 'chapter-6-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(bootstrappingMicroservices, 'chapter-6-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(bootstrappingMicroservices, 'chapter-6-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(bootstrappingMicroservices, 'chapter-6-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(bootstrappingMicroservices, 'chapter-6-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+
+// บทที่ 7 แตกห้าตอน: 7.1 p.203-209 (โค้ดแทนการคลิก, เลือกรุ่น Kubernetes, HCL กับ provider, ลง Terraform), 7.2 p.210-215 (resource group, ล็อกรุ่น provider, init, apply), 7.3 p.215-219 (state, destroy), 7.4 p.220-225 (registry, output, ค่า sensitive, ตัวแปร), 7.5 p.225-231 (คลัสเตอร์, AcrPull, ลอง deploy, ทบทวน)
+splitChapter(bootstrappingMicroservices, 7, [
+  [
+    'โครงสร้างพื้นฐานเป็นโค้ด: Terraform คืออะไร',
+    'ทำไมเขียนโค้ดสร้างของบนคลาวด์แทนการคลิก เลือกรุ่น Kubernetes ที่อาชัวร์ยังมี ภาษา HCL กับ provider และหน้าตาโปรเจกต์ Terraform',
+  ],
+  [
+    'โครงสร้างพื้นฐานเป็นโค้ด: resource group ในสามบรรทัด',
+    'เขียนไฟล์ .tf แรก ล็อกรุ่นของ provider ให้ terraform init โหลดของ แล้วอ่านแผนของ terraform apply ก่อนพิมพ์ yes',
+  ],
+  [
+    'โครงสร้างพื้นฐานเป็นโค้ด: state และการลบแล้วสร้างใหม่',
+    'เปิดดู terraform.tfstate ทำไม Terraform ต้องจดเองว่าสร้างอะไรไว้ แล้วลองลบทั้งหมดด้วย destroy และสร้างกลับด้วย apply',
+  ],
+  [
+    'โครงสร้างพื้นฐานเป็นโค้ด: registry ค่าลับ และตัวแปร',
+    'สร้าง registry ด้วยโค้ด ให้ Terraform เรียงลำดับเอง ดูว่ารหัสผ่านที่ซ่อนด้วย sensitive ยังไปโผล่ที่ไหน และย้ายค่าซ้ำไปเป็นตัวแปร',
+  ],
+  [
+    'โครงสร้างพื้นฐานเป็นโค้ด: คลัสเตอร์จากโค้ด แล้วลองขึ้น',
+    'สร้างคลัสเตอร์ AKS กับสิทธิ์ดึงอิมเมจด้วย Terraform ลอง deploy เซอร์วิสหนึ่งตัว ลบทั้งหมดเมื่อเลิกใช้ และทบทวนคำสั่ง',
+  ],
+]);
+// ร่าง ยังไม่มีวิดีโอ ยังไม่ได้รัน Terraform และอาชัวร์ เล่าตามเล่ม เช็กกับเอกสารทางการ (ดู ch07-web-check.md)
+written(bootstrappingMicroservices, 'chapter-7-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(bootstrappingMicroservices, 'chapter-7-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(bootstrappingMicroservices, 'chapter-7-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(bootstrappingMicroservices, 'chapter-7-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(bootstrappingMicroservices, 'chapter-7-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+
+// บทที่ 8 แตกสี่ตอน: 8.1 p.232-239 (repo สามตัว, fork, CI, CD, delivery กับ deployment, ทำไมต้องอัตโนมัติ), 8.2 p.239-247 (GitHub Actions, workflow/job/step/runner, example-1), 8.3 p.247-255 (CI ของ example-2, envsubst, สคริปต์ build/push/deploy), 8.4 p.255-265 (workflow ที่ deploy, kubeconfig, secrets, github.sha, เมื่อล้ม, ทบทวน)
+splitChapter(bootstrappingMicroservices, 8, [
+  [
+    'deploy อัตโนมัติ: CI, CD และทำไมต้องทำ',
+    'fork โค้ดสาม repo ของบท CI เตือนตั้งแต่โค้ดเพิ่งพัง CD คือ CI ที่ deploy ต่อให้ delivery กับ deployment ต่างกันตรงไหน และทำไมไมโครเซอร์วิสขาดการ deploy อัตโนมัติไม่ได้',
+  ],
+  [
+    'deploy อัตโนมัติ: workflow แรกบน GitHub Actions',
+    'workflow, job, step และ runner คืออะไร อ่าน hello-world.yaml ทีละท่อน push แล้วไปดูผลที่แท็บ Actions กดรันเองด้วยปุ่ม และทำไมสคริปต์ต้องมีสิทธิ์ executable ใน Git',
+  ],
+  [
+    'deploy อัตโนมัติ: รันเทสต์ทุก push และสคริปต์ deploy',
+    'CI สองคำสั่ง npm ci กับ npm test เว้นช่องใน deploy.yaml ให้ envsubst เติม แล้วลองสคริปต์ build, push และ deploy บนเครื่องตัวเองก่อนให้เครื่องทำ',
+  ],
+  [
+    'deploy อัตโนมัติ: ให้ GitHub Actions ขึ้น Kubernetes เอง',
+    'workflow ที่ deploy ส่งไฟล์ kubeconfig ผ่าน Base64 เก็บรหัสผ่านใน GitHub secrets ใช้ github.sha เป็นเลขรุ่น หาสาเหตุเมื่อรอบแรกล้ม และทำไมไม่ควร deploy จาก main ตรง ๆ',
+  ],
+]);
+// ร่าง ยังไม่มีวิดีโอ ยังไม่ได้รัน GitHub Actions อาชัวร์ และ Kubernetes เล่าตามเล่ม เช็กกับเอกสารทางการ (ดู ch08-web-check.md)
+written(bootstrappingMicroservices, 'chapter-8-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(bootstrappingMicroservices, 'chapter-8-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(bootstrappingMicroservices, 'chapter-8-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(bootstrappingMicroservices, 'chapter-8-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+
 // บทที่ 9 แตกหกตอน (เขียนล่วงหน้าก่อนบทที่ 6-8): 9.1 p.266-270 (ทำไม สามระดับ พีระมิด), 9.2 p.270-280 (Jest), 9.3 p.280-286 (unit test), 9.4 p.286-292 (integration test), 9.5 p.292-297 (end-to-end: Playwright กับ fixture API), 9.6 p.297-305 (เขียนและรัน end-to-end, pipeline, ทบทวน)
 splitChapter(bootstrappingMicroservices, 9, [
   [
@@ -808,6 +893,101 @@ written(bootstrappingMicroservices, 'chapter-9-6/', {
   readingMinutes: 7,
   videos: [],
 });
+
+// บทที่ 10 แตกห้าตอน: 10.1 p.306-312 (ไม่มีเครื่องมือใหม่, เซอร์วิสทั้งเจ็ด, monorepo), 10.2 p.312-317 (เปิดเซอร์วิสเดี่ยวและทั้งแอป, Jest, Playwright), 10.3 p.317-323 (fixture, mock-storage, gateway), 10.4 p.324-332 (หน้าเว็บ, เส้นทางสตรีมและอัปโหลด), 10.5 p.332-343 (Kubernetes บนเครื่อง, ขึ้นจริงด้วยมือ, pipeline แยกตามเซอร์วิส, อนาคต)
+splitChapter(bootstrappingMicroservices, 10, [
+  [
+    'ส่ง FlixTube ขึ้นจริง: ทั้งแอปหน้าตาเป็นยังไง',
+    'บทนี้ไม่มีเครื่องมือใหม่ เซอร์วิสทั้งเจ็ดของ FlixTube ทำอะไร เซอร์วิสทุกตัวจัดไฟล์เหมือนกัน และทำไมทั้งหมดอยู่ใน monorepo เดียวแต่ยัง deploy แยกกันได้',
+  ],
+  [
+    'ส่ง FlixTube ขึ้นจริง: รันและเทสต์ทั้งแอปบนเครื่อง',
+    'เปิดเซอร์วิสตัวเดียวแล้วเจอว่าขาดอะไร เปิดทั้งแอปด้วย Docker Compose คำสั่งเดียว รัน Jest กับ Playwright และทำไม npm test คำเดียวเรียกคนละเครื่องมือ',
+  ],
+  [
+    'ส่ง FlixTube ขึ้นจริง: fixture, mock-storage และ gateway',
+    'fixture ใช้ได้มากกว่าเทสต์ เปลี่ยน azure-storage ทั้งตัวเป็น mock-storage ให้แอปอยู่บนเครื่องเดียว และ gateway ประตูเดียวของแอปกับแบบแผน backends for frontends',
+  ],
+  [
+    'ส่ง FlixTube ขึ้นจริง: หน้าเว็บ ดูวิดีโอ และอัปโหลด',
+    'หน้าเว็บแบบ MPA ประกอบที่ gateway ด้วย Handlebars ตามวิดีโอจากคลาวด์ผ่านสามเซอร์วิสถึงจอ และตามไฟล์ที่อัปโหลดย้อนทางกลับไปถึงคลาวด์',
+  ],
+  [
+    'ส่ง FlixTube ขึ้นจริง: จาก Kubernetes บนเครื่องถึง pipeline',
+    'ซ้อม deploy บน Kubernetes ในเครื่อง ขึ้นคลัสเตอร์บนอาชัวร์ด้วยมือ แล้วให้ GitHub Actions deploy ทีละเซอร์วิสด้วย paths ใน monorepo และ FlixTube จะโตไปทางไหน',
+  ],
+]);
+// ร่าง ยังไม่มีวิดีโอ ยังไม่ได้รันโค้ดของบทนี้ (Compose, Jest, Playwright, Kubernetes, อาชัวร์, GitHub Actions) เล่าตามเล่ม เช็กกับเอกสารทางการ (ดู ch10-web-check.md)
+written(bootstrappingMicroservices, 'chapter-10-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(bootstrappingMicroservices, 'chapter-10-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(bootstrappingMicroservices, 'chapter-10-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(bootstrappingMicroservices, 'chapter-10-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(bootstrappingMicroservices, 'chapter-10-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+
+// บทที่ 11 แตกห้าตอน: 11.1 p.344-352 (เซอร์วิสที่แข็งแรง, log ตอนพัฒนา, error ที่ไม่ได้คาด, log ของ Compose), 11.2 p.352-358 (kubectl logs, Stern, dashboard, รวม log, เครื่องมือองค์กร, observability), 11.3 p.358-361 (readiness กับ liveness probe), 11.4 p.361-370 (หาบั๊กเจ็ดขั้น, หาบั๊กบน production), 11.5 p.370-380 (ตั้งรับ, ปกป้องข้อมูล, replica, กั้นความเสียหาย, timeout, retry, job queue, circuit breaker)
+splitChapter(bootstrappingMicroservices, 11, [
+  [
+    'เซอร์วิสที่แข็งแรง: log และ error ที่ไม่ได้คาด',
+    'เซอร์วิสที่แข็งแรงต้องมีอะไร ควร log อะไรและไม่ควร log อะไร error ที่ไม่มีใครจับควรให้ล้มแล้วเริ่มใหม่หรือเดินต่อ และเก็บ log ของทั้งแอปลงไฟล์ด้วย tee',
+  ],
+  [
+    'เซอร์วิสที่แข็งแรง: ดู log บนคลัสเตอร์ และ observability',
+    'ดึง log ของพ็อดด้วย kubectl กับ Stern dashboard ที่วันนี้ถูกเก็บเข้ากรุ ชุดเครื่องมือเฝ้าดูระดับองค์กร และ trace ที่บอกว่าเซอร์วิสไหนเป็นต้นเหตุ',
+  ],
+  [
+    'เซอร์วิสที่แข็งแรง: readiness กับ liveness probe',
+    'ให้ Kubernetes ถามเซอร์วิสว่าพร้อมหรือยังและยังดีอยู่ไหม probe สองแบบให้ผลต่างกันยังไง และทำไมเอกสารวันนี้เตือนไม่ให้ผูก liveness กับ RabbitMQ',
+  ],
+  [
+    'เซอร์วิสที่แข็งแรง: หาบั๊กเจ็ดขั้น และหาบน production',
+    'triage เก็บหลักฐาน ให้ลูกค้าใช้ได้ก่อน ทำให้เกิดซ้ำ บีบวงด้วยการผ่าครึ่ง แล้วไล่ปัญหาบนคลัสเตอร์ด้วย logs --previous, describe, exec และ port-forward',
+  ],
+  [
+    'เซอร์วิสที่แข็งแรง: ทนทานและฟื้นตัวได้',
+    'โค้ดและเทสต์แบบตั้งรับ ปกป้องข้อมูลต้นทาง สามสำเนาด้วย replicas กั้นความเสียหายที่ gateway timeout retry job queue และ circuit breaker',
+  ],
+]);
+// ร่าง ยังไม่มีวิดีโอ ยังไม่ได้รันโค้ดของบทนี้ (Compose, Kubernetes, Axios, retry) เล่าตามเล่ม เช็กกับเอกสารทางการ (ดู ch11-web-check.md)
+written(bootstrappingMicroservices, 'chapter-11-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(bootstrappingMicroservices, 'chapter-11-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(bootstrappingMicroservices, 'chapter-11-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(bootstrappingMicroservices, 'chapter-11-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 10, videos: [] });
+written(bootstrappingMicroservices, 'chapter-11-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 10, videos: [] });
+
+// บทที่ 12 แตกหกตอน (ตอนสุดท้ายของเล่ม): 12.1 p.381-389 (หลายทีม, repo แยก, meta-repo), 12.2 p.389-394 (หลาย environment, branch ละชุด, repo config), 12.3 p.394-403 (ขยายคลัสเตอร์ เซอร์วิส ฐานข้อมูล, อย่ารีบขยาย), 12.4 p.403-410 (rolling update, blue-green, ความปลอดภัยพื้นฐาน), 12.5 p.410-416 (แยกโมโนลิธ, สเปกตรัม, แบบผสม), 12.6 p.417-421 (งบน้อย, ปิดเล่ม)
+splitChapter(bootstrappingMicroservices, 12, [
+  [
+    'เส้นทางสู่การขยาย: หลายทีม หลาย repo และ meta-repo',
+    'สูตร repo เดียวทีมเดียวติดขัดตรงไหนเมื่อทีมโต แบ่งทีมตามเซอร์วิส อยู่กับ monorepo จนเจ็บจริงค่อยแยก repo แล้วรวมกลับด้วย meta-repo',
+  ],
+  [
+    'เส้นทางสู่การขยาย: development, test, production',
+    'กั้นโค้ดที่ยังไม่พร้อมด้วยสามชุด ใช้ Terraform ชุดเดียวสร้างทุกชุดด้วยตัวแปร environment ให้ branch ละชุดเป็นตัวสั่ง deploy และเมื่อไรควรแยก config ของทั้งแอปไว้อีก repo',
+  ],
+  [
+    'เส้นทางสู่การขยาย: ขยายคลัสเตอร์ เซอร์วิส และฐานข้อมูล',
+    'เครื่องใหญ่ขึ้นหรือเครื่องมากขึ้น เพิ่มสำเนาเซอร์วิส ให้ขยายเองอัตโนมัติ (พร้อมสิ่งที่เอกสารวันนี้เปลี่ยนไป) ขยายฐานข้อมูล และทำไมไม่ควรรีบขยาย',
+  ],
+  [
+    'เส้นทางสู่การขยาย: เปลี่ยนแบบไม่ล่ม และความปลอดภัยพื้นฐาน',
+    'ประตูก่อนถึง production, rolling update ที่เปลี่ยนทีละสำเนา, blue-green ที่สลับด้วย DNS, ไว้ใจกันภายในหรือ zero trust และค่าลับเก็บที่ไหน',
+  ],
+  [
+    'เส้นทางสู่การขยาย: แยกโมโนลิธ และไม่ต้องไปให้สุดทาง',
+    'แยกโมโนลิธเดิมทีละชิ้นโดยแอปยังใช้ได้ตลอด เตรียมอะไรก่อน แยกตรงไหนก่อน แล้วทำไม Davis บอกว่าไม่มีโมโนลิธปะทะไมโครเซอร์วิส และเลือกแบบผสมเป็นทางตั้งต้น',
+  ],
+  [
+    'เส้นทางสู่การขยาย: งบน้อยก็เริ่มได้ และปิดเล่ม',
+    'ทางลัดทั้งเล่มสำหรับทีมเล็กงบน้อยในตารางเดียว มองย้อนเส้นทางจากเซอร์วิสตัวเดียวถึง Kubernetes บนคลาวด์ หนังสืออ่านต่อ และทั้งบทในตารางเดียว',
+  ],
+]);
+// ร่าง ยังไม่มีวิดีโอ ยังไม่ได้รันส่วนที่มีโค้ดของบทนี้ (Terraform, GitHub Actions, Kubernetes, git filter-branch, meta) เล่าตามเล่ม เช็กกับเอกสารทางการ (ดู ch12-web-check.md)
+written(bootstrappingMicroservices, 'chapter-12-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(bootstrappingMicroservices, 'chapter-12-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(bootstrappingMicroservices, 'chapter-12-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(bootstrappingMicroservices, 'chapter-12-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(bootstrappingMicroservices, 'chapter-12-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(bootstrappingMicroservices, 'chapter-12-6/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
 
 const akkaInAction = chapterEpisodes('akka-in-action', AKKA_IN_ACTION_CHAPTERS);
 // บทที่ 1 (p.1-26) แตกห้าตอน: 1.1-1.3 ปัญหาและโจทย์, 1.4 ทางเดิม, 1.5 ทางของ Akka, 1.6 สี่อย่างที่แอคเตอร์ทำได้, 1.7 ข้างในของ Akka + โค้ดที่รันจริง

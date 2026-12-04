@@ -1,0 +1,360 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 4 ของบทที่ 12 หัวข้อ 12.4 ถึง 12.5.2 หน้า 403-410 ของเล่ม (เทสต์และ deploy อัตโนมัติ, branch protection, test environment, rolling update, blue-green, ความปลอดภัยพื้นฐาน, trust model, ค่าลับ)
+// ยังไม่ได้รัน (Kubernetes, GitHub) เล่าตามเล่ม เช็กกับเอกสารทางการที่ .reads-src/bootstrapping-microservices/ch12-web-check.md
+// ชื่อตอน คำโปรย วันที่ เวลาอ่าน อยู่ใน src/data/reads.ts ที่เดียว
+
+const rollingYaml = `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: gateway
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    --snip--`;
+
+const undoCmd = `kubectl rollout status deployment/gateway
+kubectl rollout undo deployment/gateway`;
+
+// แต่ละคอลัมน์ของรูป rolling update: [หัว, บรรทัดใต้ 1, บรรทัดใต้ 2, สำเนา]
+// สำเนา: 'v1' = รุ่นเก่า, 'v2' = รุ่นใหม่ที่พร้อมแล้ว, 'v2?' = รุ่นใหม่ที่ยังรอ readiness
+const STAGES: [string, string, string, string[]][] = [
+  ['เริ่ม', 'v1 สามตัว', 'รับคำขออยู่', ['v1', 'v1', 'v1']],
+  ['ขั้น 1', 'เพิ่ม v2 หนึ่งตัว', 'รอผ่าน readiness', ['v1', 'v1', 'v1', 'v2?']],
+  ['ขั้น 2', 'v2 พร้อมแล้ว', 'ค่อยปิด v1 หนึ่งตัว', ['v1', 'v1', 'v2']],
+  ['ทำซ้ำจนครบ', 'v2 สามตัว', 'มีตัวรับคำขอตลอดทาง', ['v2', 'v2', 'v2']],
+];
+
+// รูป blue-green: [x เริ่มของครึ่ง, หัว, DNS ชี้ไปตัวไหน (0 = blue, 1 = green)]
+const HALVES: [number, string, number][] = [
+  [10, 'ก่อนสลับ', 0],
+  [370, 'หลังสลับ DNS', 1],
+];
+
+const TERMS = {
+  branchProtection: {
+    term: 'Branch protection',
+    say: 'บรานช์ โพรเทกชัน',
+    meaning: 'กติกาบน GitHub ที่กันไม่ให้ใคร push เข้า branch นั้นตรง ๆ ต้องเปิด pull request ที่ผ่านเทสต์และมีคนรีวิวก่อนถึงจะรวมได้',
+    root: '<i>protection</i> แปลว่าการคุ้มกัน',
+  },
+  rollingUpdate: {
+    term: 'Rolling update',
+    say: 'โรลลิง อัปเดต',
+    meaning: 'การอัปเดตเซอร์วิสที่มีหลายสำเนาทีละตัว ตัวใหม่พร้อมแล้วค่อยปิดตัวเก่า ระหว่างทางจึงยังมีสำเนารับคำขออยู่เสมอ',
+    root: '<i>rolling</i> แปลว่ากลิ้งไปเรื่อย ๆ คือค่อย ๆ ไล่ไปทีละตัวจนครบ',
+  },
+  authentication: {
+    term: 'Authentication',
+    say: 'ออเทนทิเคชัน',
+    meaning: 'การยืนยันตัวตน เช็กว่าคนที่เข้ามาคือคนที่อ้างจริงไหม เช่นด้วยรหัสผ่าน',
+    root: 'รากกรีก <i>authentikos</i> แปลว่าของแท้',
+  },
+  authorization: {
+    term: 'Authorization',
+    say: 'ออเธอไรเซชัน',
+    meaning: 'การให้สิทธิ์ เช็กว่าคนที่ยืนยันตัวแล้วทำเรื่องนี้ได้ไหม เช่นลบวิดีโอของคนอื่นได้หรือเปล่า',
+    root: '<i>authorize</i> แปลว่ามอบอำนาจ',
+  },
+  encryption: {
+    term: 'Encryption',
+    say: 'เอ็นคริปชัน',
+    meaning: 'การเข้ารหัสข้อมูล คนที่ไม่มีกุญแจเห็นแต่ข้อมูลที่อ่านไม่ออก',
+    root: 'มาจาก <i>crypt</i> ที่แปลว่าซ่อน รากกรีก <i>kryptos</i>',
+  },
+  https: {
+    term: 'HTTPS',
+    say: 'เอชทีทีพีเอส',
+    meaning: 'HTTP ที่เข้ารหัสระหว่างเครื่องผู้ใช้กับเว็บ คนกลางทางแอบอ่านหรือแก้ข้อมูลไม่ได้',
+    root: 'ตัว S ย่อจาก <i>secure</i> แปลว่าปลอดภัย',
+  },
+  zeroTrust: {
+    term: 'Zero trust',
+    say: 'ซีโร ทรัสต์',
+    meaning: 'แบบความปลอดภัยที่ไม่ไว้ใจใครโดยอัตโนมัติ ทุกการเชื่อมต่อต้องยืนยันตัวตน ทั้งจากข้างนอกและระหว่างเซอร์วิสข้างใน',
+    root: 'แปลตรงตัวว่าไว้ใจเป็นศูนย์',
+  },
+  k8sSecret: {
+    term: 'Secret (Kubernetes)',
+    say: 'ซีเคร็ต',
+    meaning: 'ชนิดของของใน Kubernetes ไว้เก็บค่าลับ เช่นรหัสผ่านหรือ token แยกจากไฟล์ Deployment แล้วส่งให้พ็อดใช้',
+    root: '<i>secret</i> แปลว่าความลับ',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  สมมุติมีคนแก้ gateway แล้วพิมพ์ชื่อ environment variable ผิดตัวเดียว เทสต์บนเครื่องผ่านเพราะเครื่องเขามีค่าเก่าค้างอยู่ push แล้วหน้าเว็บของลูกค้าขาวทั้งแอป
+  ปัญหาแบบนี้เราส่งขึ้นไปเอง ตอนนี้คือวิธีจับมันก่อนถึงลูกค้า และความปลอดภัยพื้นฐานที่ทุกแอปต้องมี
+</p>
+<p class="bm-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" แต่งให้เห็นภาพ ส่วน Kubernetes และการตั้งค่าบน GitHub ในตอนนี้ยังไม่ได้ลองรันเอง เล่าตามเล่มและเช็กกับเอกสารทางการ ตอนนี้อาจปรับปรุงอีกทีเมื่อได้ลองรันจริง</p>
+<!-- RUN-PENDING: BM 12.4 rolling update maxSurge 1 / maxUnavailable 0 with a bad image, kubectl rollout status/undo; blue-green with two environments and a DNS switch; Kubernetes Secret create and read back (see bm12 gpu-rows.md rows 10-12) -->
+
+<h2>ปัญหามาจากไหน</h2>
+<p class="bm-where">Section 12.4 · p.403</p>
+<p>
+  ตอน 11.4 เล่าวิธีหาและแก้ปัญหาที่โผล่บน production ปัญหาพวกนั้นซ่อนอยู่เงียบ ๆ จนวันที่เงื่อนไขครบมันถึงแสดงตัว Davis ถามต่อว่าแล้วมันเข้ามาได้ยังไง และจับได้เร็วกว่านั้นได้ไหม ยิ่งจับเร็วยิ่งแก้ถูก และลูกค้าไม่ต้องเจอ
+</p>
+<p>
+  บางอย่างเราคุมไม่ได้ เครื่อง เครือข่าย หรือผู้ให้บริการคลาวด์จะมีปัญหาเมื่อไรก็ได้ แต่ปัญหาจำนวนมากมาจากโค้ดเสียที่คนในทีม push ขึ้น production เอง พวกนี้จับได้ตั้งแต่ตอน push
+</p>
+
+<h2>ด่านก่อนถึง production</h2>
+<p class="bm-where">Section 12.4.1, 12.4.2, 12.4.3 · p.403-404</p>
+<p>
+  ด่านแรกคือเทสต์และ deploy อัตโนมัติ เราทำ deploy อัตโนมัติเพื่อส่งของใหม่ถึงลูกค้าบ่อย ๆ อย่างปลอดภัย พอ pipeline แน่นหนา การ deploy จะกลายเป็นเรื่องที่เราไม่ต้องคิดถึงอีก
+  การขยายไมโครเซอร์วิสขาดสองอย่างนี้ไม่ได้ เซอร์วิสยิ่งเยอะ ยิ่งเทสต์ด้วยมือไม่ทัน
+</p>
+<p>
+  เทสต์ใน pipeline คือด่านที่ปิดเองได้ โค้ดของเซอร์วิสไหน build ไม่ผ่านหรือเทสต์ล้ม โค้ดล่าสุดของตัวนั้นก็ไม่ถูก deploy
+</p>
+<p>
+  ด่านที่สองคือ <ReadsTerm t={TERMS.branchProtection} text="branch protection" /> บน branch production ที่ตอน 8.4 เกริ่นไว้ GitHub ตั้งได้ว่าห้าม push เข้า branch นี้ตรง ๆ
+  ทุกคนต้องเปิด pull request ซึ่งต้องผ่านเทสต์อัตโนมัติ และมีเพื่อนร่วมทีมอย่างน้อยหนึ่งคนรีวิวก่อนถึงจะ merge ได้ ได้จุดตรวจอีกด่านก่อนโค้ดถึงลูกค้า
+</p>
+<p>
+  ด่านที่สามคือ test environment จากตอน 12.2 ถ้าห้าม push ตรงเข้า production แล้วคนในทีมจะลองโค้ดที่ไหน คำตอบคือชุด test ทุกงานต้องผ่านการทดสอบอย่างหนักในนั้นก่อนจะเข้าใกล้ production
+  Davis บอกว่าถ้าไม่มีชุดนี้ บั๊กอีกมากที่โผล่เฉพาะบนระบบหน้าตาแบบ production จะหลุดไปถึงลูกค้า
+</p>
+
+<h2>rolling update เปลี่ยนทีละสำเนา</h2>
+<p class="bm-where">Section 12.4.4 · p.404-405</p>
+<p>
+  สมมุติ gateway มีสามสำเนาตามตอน 11.5 แล้วเราจะขึ้นรุ่นใหม่ ถ้าปิดทั้งสามแล้วเปิดรุ่นใหม่พร้อมกัน ระหว่างนั้นไม่มีใครรับคำขอ และถ้ารุ่นใหม่พัง ก็พังทั้งสามตัว
+  Kubernetes มี <ReadsTerm t={TERMS.rollingUpdate} text="rolling update" /> ไว้ค่อย ๆ เปลี่ยนทีละตัว คือเพิ่มสำเนารุ่นใหม่หนึ่งตัว รอให้พร้อม แล้วปิดตัวเก่าหนึ่งตัว ทำซ้ำจนครบสามตัว
+  ถ้ารุ่นใหม่ตัวแรกมีปัญหา เราสั่งถอยกลับได้ก่อนลูกค้าส่วนใหญ่จะรู้สึก (วิธีสั่งอยู่ข้างล่าง)
+</p>
+
+<ZoomableDiagram caption="ตัวใหม่ต้องพร้อมก่อน ตัวเก่าถึงจะถูกปิด สำเนาที่รับคำขอจึงไม่ต่ำกว่าสามตัวตลอดทาง (ภาพของเรา ตามค่าใน listing 12.10)">
+  <svg viewBox="0 0 720 302" role="img" aria-label="สี่ช่องเรียงจากซ้ายไปขวา ช่องแรกชื่อเริ่ม มีรุ่น v1 สามตัว ช่องที่สองชื่อขั้น 1 มี v1 สามตัวและ v2 หนึ่งตัวที่ยังรอผ่าน readiness ช่องที่สามชื่อขั้น 2 v2 พร้อมแล้วจึงปิด v1 หนึ่งตัว เหลือ v1 สองตัวกับ v2 หนึ่งตัว ช่องสุดท้ายชื่อทำซ้ำจนครบ มี v2 สามตัว" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <defs>
+      <marker id="c12e4-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    {STAGES.map(([title, cap1, cap2, pods], c) => (
+      <g>
+        <text x={92 + c * 180} y="28" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{title}</text>
+        {pods.map((p, s) => (
+          <g>
+            <rect x={32 + c * 180} y={44 + s * 42} width="120" height="34" rx="8"
+              style={p === 'v1'
+                ? 'fill:var(--rd-surface);stroke:var(--rd-line-strong)'
+                : p === 'v2'
+                  ? 'fill:var(--rd-good-soft);stroke:var(--rd-good)'
+                  : 'fill:var(--rd-surface-2);stroke:var(--rd-accent)'}
+              stroke-width="1.5" stroke-dasharray={p === 'v2?' ? '5 4' : undefined} />
+            <text x={92 + c * 180} y={66 + s * 42} text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">{p === 'v2?' ? 'v2 ยังไม่พร้อม' : p}</text>
+          </g>
+        ))}
+        <text x={92 + c * 180} y="232" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{cap1}</text>
+        <text x={92 + c * 180} y="252" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{cap2}</text>
+      </g>
+    ))}
+    {[0, 1, 2].map((c) => (
+      <line x1={156 + c * 180} y1="95" x2={206 + c * 180} y2="95" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#c12e4-arr)" />
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<CodeBlock lang="yaml" title="เปิด rolling update ให้ gateway (listing 12.10, p.404-405)" code={rollingYaml} />
+<ul class="bm-steps">
+  <li><code>strategy.type: RollingUpdate</code> บอกว่าตอนเปลี่ยนรุ่น ให้เปลี่ยนแบบทีละส่วน</li>
+  <li><code>maxSurge: 1</code> ระหว่างเปลี่ยน สร้างพ็อดเกินจำนวน replicas ได้ทีละหนึ่งตัว</li>
+  <li><code>maxUnavailable: 0</code> ห้ามมีพ็อดที่ใช้งานไม่ได้เลยสักตัวระหว่างเปลี่ยน ตัวเก่าจึงต้องรอให้ตัวใหม่พร้อมก่อนถึงจะถูกปิด</li>
+</ul>
+<p>
+  คำว่าพร้อมคือผ่าน readiness probe ของตอน 11.3 ถ้าตัวใหม่ไม่ผ่านสักที การเปลี่ยนรุ่นจะหยุดค้างอยู่ตรงนั้น สามตัวเก่ายังรับคำขอต่อ เราก็หาสาเหตุตามตอน 11.4 แล้วอาจถอยกลับรุ่นเดิม
+</p>
+<p>
+  เช็กกับเอกสารของ Kubernetes แล้ว ค่าทั้งสองตรงตามเล่ม ถ้าไม่ตั้งเอง ค่าตั้งต้นคือ 25% ทั้งคู่ และตั้งเป็น 0 พร้อมกันทั้งสองช่องไม่ได้
+  สิ่งที่เล่มไม่ได้บอกคือการเปลี่ยนที่ค้าง Kubernetes แค่ตีธงว่าเกินเวลา (ProgressDeadlineExceeded ตั้งต้นที่ 600 วินาที) แต่ไม่ถอยกลับให้เอง เราต้องสั่งเอง
+</p>
+<CodeBlock lang="bash" title="ดูความคืบหน้า และถอยกลับรุ่นก่อน (ไม่ได้อยู่ในเล่ม)" code={undoCmd} />
+
+<h2>blue-green สองชุดสลับกัน</h2>
+<p class="bm-where">Section 12.4.5 · p.405-407</p>
+<p>
+  rolling update ดูแลการเปลี่ยนรุ่นของเซอร์วิส แต่การเปลี่ยนโครงสร้างอย่างวิธีขยายในตอน 12.3 เสี่ยงกว่านั้นมาก พลาดทีเดียวคลัสเตอร์ล่มได้ทั้งตัว
+  ตอน 7.5 บอกว่าวิธีเปลี่ยนของที่มีคนใช้อยู่โดยเสี่ยงน้อยเก็บไว้บทนี้ คำตอบคือ blue-green deployment ที่ตอน 4.2 เกริ่นไว้
+</p>
+
+<ZoomableDiagram caption="แก้ DNS ทีเดียว ลูกค้าย้ายชุด ทีมย้ายไปทำงานบนชุดที่ว่าง (ปรับจากรูป 12.19 และ 12.20)">
+  <svg viewBox="0 0 720 346" role="img" aria-label="สองครึ่ง ครึ่งซ้ายชื่อก่อนสลับ ลูกค้าเข้า www.company.com ซึ่ง DNS ชี้ไปชุด blue ส่วนทีมพัฒนาทำงานบนชุด green ครึ่งขวาชื่อหลังสลับ DNS ชื่อเว็บเดิมชี้ไปชุด green ลูกค้าจึงใช้ green และทีมย้ายไปทำงานบนชุด blue" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <defs>
+      <marker id="c12e4-acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+      <marker id="c12e4-mut" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-muted)" />
+      </marker>
+    </defs>
+    <line x1="360" y1="14" x2="360" y2="300" style="stroke:var(--rd-line)" stroke-width="1.5" stroke-dasharray="5 5" />
+    {HALVES.map(([x0, title, live]) => (
+      <g>
+        <text x={x0 + 170} y="26" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{title}</text>
+        <rect x={x0 + 110} y="40" width="120" height="34" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+        <text x={x0 + 170} y="62" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">ลูกค้า</text>
+        <line x1={x0 + 170} y1="76" x2={x0 + 170} y2="94" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#c12e4-acc)" />
+        <rect x={x0 + 70} y="96" width="200" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+        <text x={x0 + 170} y="121" text-anchor="middle" font-size="14" font-family="ui-monospace, Consolas, monospace" style="fill:var(--rd-strong)">www.company.com</text>
+        <line x1={x0 + 170} y1="138" x2={live === 0 ? x0 + 90 : x0 + 250} y2="178" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#c12e4-acc)" />
+        {[0, 1].map((k) => (
+          <g>
+            <rect x={x0 + 10 + k * 170} y="180" width="150" height="50" rx="10" style={k === live ? 'fill:var(--rd-surface-2);stroke:var(--rd-accent)' : 'fill:var(--rd-surface);stroke:var(--rd-line-strong)'} stroke-width="2" />
+            <text x={x0 + 85 + k * 170} y="203" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{k === 0 ? 'blue' : 'green'}</text>
+            <text x={x0 + 85 + k * 170} y="222" text-anchor="middle" font-size="14" style={k === live ? 'fill:var(--rd-accent-text)' : 'fill:var(--rd-muted)'}>{k === live ? 'ลูกค้าใช้อยู่' : 'ทีมลองของใหม่'}</text>
+          </g>
+        ))}
+        <rect x={(live === 0 ? x0 + 180 : x0 + 10) + 20} y="266" width="110" height="34" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={live === 0 ? x0 + 255 : x0 + 85} y="288" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ทีมพัฒนา</text>
+        <line x1={live === 0 ? x0 + 255 : x0 + 85} y1="264" x2={live === 0 ? x0 + 255 : x0 + 85} y2="234" style="stroke:var(--rd-muted)" stroke-width="2" marker-end="url(#c12e4-mut)" />
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เราสร้าง production สองชุด ตั้งชื่อว่า blue กับ green (ชื่อไม่สำคัญ จะเรียกอะไรก็ได้) ทำได้ง่ายเพราะ Terraform ของเรารับชื่อชุดเป็นตัวแปรแล้วตั้งแต่ตอน 12.2
+  ลูกค้าเข้าแอปผ่านชื่อเว็บ เช่น www.company.com ซึ่ง DNS record (ข้อมูลที่บอกว่าชื่อเว็บนี้ชี้ไปเครื่องไหน) ชี้ไปที่ชุด blue เราไม่แตะโครงสร้างของ blue ที่เสี่ยงเลย ส่วนการอัปเดตเซอร์วิสทีละตัวตามปกติยังทำได้ เพราะไม่ได้กระทบโครงสร้าง
+</p>
+<p>
+  งานเสี่ยงหรืองานทดลอง เช่นลองวิธีขยายแบบใหม่ ทำบนชุด green ที่สร้างขึ้นมาใหม่ทั้งชุด ทีมพัฒนาและคนเทสต์ทำงานบน green ลูกค้าบน blue ไม่รู้เรื่องเลย
+  พอ green เสร็จ เทสต์แล้ว และมั่นใจว่าดี ก็แก้ DNS ให้ชื่อเว็บชี้ไป green ลูกค้าย้ายไปใช้ green ทีมก็ย้ายไปทำงานบน blue ต่อ รอบหน้าก็สลับกลับ วนไปแบบนี้
+  ถ้า green มีปัญหา ก็แก้ DNS กลับไป blue ลูกค้าได้ของที่ใช้ได้คืนมา
+</p>
+<p>
+  วิธีนี้ใช้ได้จริงเมื่อคลัสเตอร์ stateless (ไม่เก็บข้อมูลไว้ในตัวเอง ตามที่ตอน 4.2 วางไว้) ข้อมูลของลูกค้าอยู่ในฐานข้อมูลที่ผู้ให้บริการดูแลนอกคลัสเตอร์ ไฟล์อยู่บนที่เก็บบนคลาวด์
+  สลับชุดจึงไม่ต้องก๊อปปี้ข้อมูลข้ามคลัสเตอร์ และไม่เสี่ยงทำข้อมูลลูกค้าหายหรือเสียระหว่างทาง
+</p>
+
+<h2>ความปลอดภัยพื้นฐาน</h2>
+<p class="bm-where">Section 12.5 · p.407-408</p>
+<p>
+  Davis ยอมรับว่าเล่มแตะเรื่องความปลอดภัยแค่ผ่าน ๆ ทั้งที่มันสำคัญตั้งแต่วันแรก สำคัญจนควรมีหนังสือของมันเอง เขาแนะนำ Microservices Security in Action ของ Prabath Siriwardena กับ Nuwan Dias (Manning, 2020)
+</p>
+<p>
+  ทุกแอปต้องมีความปลอดภัยระดับหนึ่ง ข้อมูลไม่ลับก็ไม่อยากให้ใครมาแก้มั่ว ระบบไม่สำคัญก็ไม่อยากให้ใครมาป่วน
+  เครื่องมือหลักคือ <ReadsTerm t={TERMS.authentication} text="authentication" /> <ReadsTerm t={TERMS.authorization} text="authorization" /> และ <ReadsTerm t={TERMS.encryption} text="encryption" /> บางที่ยังต้องจัดข้อมูลให้ปกป้องความเป็นส่วนตัวของลูกค้าตามกฎหมายของแต่ละประเทศด้วย
+</p>
+<p>FlixTube ยังไม่มีพวกนี้เลย แต่ระวังไว้แล้วสองเรื่อง</p>
+<ul class="bm-steps">
+  <li>เซอร์วิสตัวเดียวที่เปิดสู่โลกภายนอก (จึงโดนโจมตีได้) คือ gateway ตั้งใจออกแบบไว้แบบนี้ เซอร์วิสข้างในเรียกจากนอกคลัสเตอร์ไม่ได้ นี่คือเครื่องมือความปลอดภัยที่ตอน 4.2 บอกว่าบทนี้จะเล่าต่อ</li>
+  <li>ช่วงทดลอง เราเคยเปิด RabbitMQ กับ MongoDB ให้ข้างนอกเข้าได้ แล้วก็ปิดไปเร็ว Davis ย้ำว่าอย่าเปิดของสำคัญแบบนี้สู่ข้างนอก ถ้าไม่มั่นใจเต็มร้อยว่ากันการโจมตีได้</li>
+</ul>
+<p>
+  ขั้นต่อไปที่ Davis อยากเติมให้ FlixTube อย่างน้อยคือระบบยืนยันตัวตนที่ gateway และ <ReadsTerm t={TERMS.https} text="HTTPS" /> ระหว่างลูกค้ากับแอป ข้อหลังทำได้เร็วด้วยบริการภายนอกอย่าง Cloudflare (บริษัทที่ให้บริการด้านเครือข่ายและความปลอดภัยของเว็บ)
+  แต่ความปลอดภัยต้องพอดีกับสิ่งที่ปกป้อง FlixTube ต้องการน้อยกว่าแอปธนาคารหรือเว็บของรัฐมาก
+  คำถามที่ตอน 6.5 ฝากไว้ว่าการผูก registry เข้ากับคลัสเตอร์ปลอดภัยพอไหม เล่มไม่ได้กลับมาตอบตรง ๆ หลักข้อนี้คือคำตอบที่ใกล้ที่สุด ดูว่าแอปของเราต้องการความปลอดภัยระดับไหน
+</p>
+<p>
+  ความปลอดภัยต้องมาจากทั้งสองฝั่งขององค์กร บริษัทต้องมีนโยบายที่ตรงกับธุรกิจและลูกค้า และนักพัฒนาทุกคนต้องคิดและทำตามมาตรฐานนั้น เขียนโค้ดง่ายแต่ปลอดภัย และตั้งรับแบบเดียวกับ defensive programming ในตอน 11.5
+  คำถามแรกที่ Davis ให้ถามตัวเองตอนสร้างเซอร์วิสคือ ถ้าเราเป็นคนร้าย จะโจมตีระบบนี้ยังไง ถามตอนนี้ได้คำตอบก่อนโดนโจมตีจริง
+</p>
+
+<h2>เซอร์วิสไว้ใจกันแค่ไหน</h2>
+<p class="bm-where">Section 12.5.1 · p.408-409</p>
+<p>
+  ความปลอดภัยที่ FlixTube ต้องการไม่สูง จึงใช้แบบง่ายสุดที่เรียกว่าไว้ใจกันภายใน (<i>internal trust</i> หรือ <i>trust the network</i>) ยืนยันตัวตนที่ประตูทางเข้าทีเดียว คือ gateway เซอร์วิสข้างในคลัสเตอร์ไว้ใจกันหมดโดยไม่ต้องถาม และพึ่งเครือข่ายของคลัสเตอร์กันคนนอก (รูป 12.21 ในเล่ม)
+</p>
+<p>
+  แบบนี้ง่าย และ Davis บอกว่าเรื่องความปลอดภัย ง่ายมักดีกว่าซับซ้อน เพราะมีที่ให้ช่องโหว่ซ่อนน้อยกว่า การเพิ่มความปลอดภัยที่ซับซ้อนบางทีกลับเปิดช่องโหว่ใหม่ ทำให้แย่ลง และทำให้ลูกค้าใช้ยากขึ้นด้วย
+</p>
+<p>
+  แต่ถ้าแอปต้องการความปลอดภัยสูงกว่า FlixTube หรือมีหลายคลัสเตอร์ที่เซอร์วิสต้องคุยข้ามกัน แบบนี้ไม่พอ ให้ดูแบบ <ReadsTerm t={TERMS.zeroTrust} text="zero trust" /> (หรือ <i>trust nothing</i>) ทุกการเชื่อมต่อต้องยืนยันตัวตน ทั้งจากข้างนอกและระหว่างเซอร์วิสข้างใน (รูป 12.22 ในเล่ม)
+  เพราะคิดไว้ก่อนว่าเซอร์วิสตัวไหนก็อาจถูกยึดได้ โดยเฉพาะตัวที่อยู่ในคลัสเตอร์อื่น
+</p>
+
+<h2>ค่าลับเก็บที่ไหน</h2>
+<p class="bm-where">Section 12.5.2 · p.409-410</p>
+<p>
+  ตอน 8.4 เราเก็บรหัสผ่านของ registry กับไฟล์สำหรับเข้า Kubernetes ไว้ใน GitHub secrets แอปที่โตขึ้นจะมีรหัสผ่าน token และ API key อีกมาก
+  เขียนไว้ในโค้ดเลยก็สะดวก แต่ใครได้โค้ดไปก็ได้ข้อมูลที่ใช้ป่วนหรือล้มแอปของเราไปด้วย ตอน 2.3 บอกว่าส่งรหัสผ่านทาง environment variable ดีกว่าเขียนในโค้ด แต่ค่านั้นก็ต้องเก็บไว้ที่ไหนสักแห่งอยู่ดี
+</p>
+<ul class="bm-steps">
+  <li><strong>GitHub secrets</strong> หรือของคล้ายกันของเครื่องมือ CD ที่ใช้ เป็นทางที่ดี</li>
+  <li>อยากได้ที่เก็บที่ไม่ผูกกับที่เก็บโค้ดหรือเครื่องมือ CD Kubernetes มีที่เก็บค่าลับของตัวเองชื่อ <ReadsTerm t={TERMS.k8sSecret} text="Secret" /></li>
+  <li>ยังไม่พอ ก็มีผลิตภัณฑ์เฉพาะทาง เช่น Vault ของ HashiCorp บริษัทเดียวกับที่ทำ Terraform (เอกสารตอนนี้อยู่ที่ developer.hashicorp.com/vault)</li>
+</ul>
+<p>
+  เอกสารของ Kubernetes เตือนเรื่องหนึ่งที่ต้องรู้ก่อนใช้ Secret ค่าข้างในแค่แปลงเป็น Base64 (วิธีเขียนข้อมูลใด ๆ ให้เป็นตัวอักษรธรรมดา แบบเดียวกับที่ตอน 8.4 ใช้ส่ง kubeconfig) ไม่ได้เข้ารหัส และโดยค่าตั้งต้นถูกเก็บในที่เก็บข้อมูลของคลัสเตอร์แบบไม่เข้ารหัส
+  ใครอ่านค่านั้นได้ก็ถอดกลับได้ทันที เอกสารจึงแนะนำให้เปิดการเข้ารหัสตอนเก็บ จำกัดคนที่อ่านได้ให้น้อยที่สุด หรือใช้ที่เก็บภายนอก
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ตั้ง maxSurge: 1 และ maxUnavailable: 0 ให้ gateway สามสำเนา แล้วพ็อดรุ่นใหม่ไม่ผ่าน readiness probe สักที จะเกิดอะไรขึ้น',
+      choices: [
+        'ค้างอยู่ ตัวเก่ายังรับคำขอ เราต้องสั่งถอยกลับเอง',
+        'Kubernetes รอครบ 600 วินาทีแล้วถอยกลับรุ่นเดิมให้อัตโนมัติ',
+        'ตัวเก่าถูกปิดทีละตัวจนเหลือแต่รุ่นใหม่ที่พัง',
+      ],
+      answer: 0,
+      why: 'ตัวเก่าถูกปิดได้เมื่อตัวใหม่พร้อมเท่านั้น ตัวใหม่ไม่พร้อมจึงไม่มีตัวเก่าตัวไหนถูกปิด Kubernetes แค่ตีธงว่าเกินเวลา การถอยกลับต้องสั่ง kubectl rollout undo เอง',
+    },
+    {
+      q: 'สลับ DNS จาก blue ไป green แล้วพบปัญหา ทางแก้ของ blue-green คืออะไร',
+      choices: [
+        'ลบ green แล้วสร้างใหม่จากศูนย์',
+        'ก๊อปปี้ข้อมูลลูกค้าจาก green กลับไป blue',
+        'แก้ DNS ให้ชี้กลับไป blue',
+      ],
+      answer: 2,
+      why: 'blue ยังอยู่ครบ แก้ DNS กลับลูกค้าก็ได้ของที่ใช้ได้คืน และไม่ต้องย้ายข้อมูล เพราะข้อมูลอยู่นอกคลัสเตอร์ทั้งคู่',
+    },
+    {
+      q: 'แบบไว้ใจกันภายใน (internal trust) ที่ FlixTube ใช้ ยืนยันตัวตนตรงไหน',
+      choices: [
+        'ทุกการเชื่อมต่อ ทั้งข้างนอกและระหว่างเซอร์วิส',
+        'ที่ gateway จุดเดียว เซอร์วิสข้างในไว้ใจกัน',
+        'ที่ฐานข้อมูลของแต่ละเซอร์วิส',
+      ],
+      answer: 1,
+      why: 'ยืนยันที่ประตูทางเข้าแล้วพึ่งเครือข่ายของคลัสเตอร์ ส่วนการยืนยันทุกการเชื่อมต่อคือ zero trust',
+    },
+    {
+      q: 'เก็บรหัสผ่านฐานข้อมูลใน Secret ของ Kubernetes โดยไม่ตั้งอะไรเพิ่ม ปลอดภัยแค่ไหน',
+      choices: [
+        'ปลอดภัยเต็มที่ เพราะ Kubernetes เข้ารหัสค่าให้ตั้งแต่ตอนสร้าง Secret แล้ว',
+        'อ่านไม่ได้เลย แม้แต่พ็อดที่ใช้',
+        'แค่แปลงเป็น Base64 ใครอ่าน Secret ได้ก็ถอดกลับได้',
+      ],
+      answer: 2,
+      why: 'Base64 เป็นการแปลงรูปแบบ ไม่ใช่การเข้ารหัส และค่าตั้งต้นเก็บแบบไม่เข้ารหัส เอกสารของ Kubernetes จึงแนะนำให้ตั้งเพิ่ม',
+    },
+  ]}
+/>
+
+<style>
+  .bm-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bm-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  .bm-steps{
+    padding-left:1.375rem;
+    font-size:0.97rem;
+    color:var(--rd-ink);
+  }
+</style>

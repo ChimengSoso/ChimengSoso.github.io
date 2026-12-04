@@ -1,0 +1,360 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 1 ของบทที่ 11 หัวข้อ 11.1 ถึง 11.2.3 หน้า 344-352 ของเล่ม (เซอร์วิสที่แข็งแรง, log ตอนพัฒนา, รับมือ error ที่ไม่ได้คาด, log ของ Compose)
+// บทนี้ในเล่มไม่มีโค้ดบน GitHub ส่วนคำสั่ง Compose ยังไม่ได้รัน เล่าตามเล่ม เช็กกับเอกสารทางการที่ .reads-src/bootstrapping-microservices/ch11-web-check.md
+// ชื่อตอน คำโปรย วันที่ เวลาอ่าน อยู่ใน src/data/reads.ts ที่เดียว
+// ศัพท์ที่แกะไปแล้วในตอนก่อน (replica, load balancer, crash, exit code, dashboard ฯลฯ) ไม่แกะซ้ำ
+
+const logLines = `console.log("Useful information goes here");    // ท่อปกติ
+console.error("Useful information goes here");  // ท่อของ error`;
+
+const resumeCode = `process.on("uncaughtException", err => {
+  console.error("Uncaught exception:");
+  console.error(err && err.stack || err);
+});`;
+
+const restartCode = `process.on("uncaughtException", err => {
+  console.error("Uncaught exception:");
+  console.error(err && err.stack || err);
+  process.exit(1);
+});`;
+
+const teeCmd = `docker compose up --build 2>&1 | tee debug.log`;
+
+const TECHNIQUES: [string, string][] = [
+  ['Log', 'ให้เซอร์วิสพิมพ์บอกว่ากำลังทำอะไร ตอนที่มันทำอยู่'],
+  ['รับมือ error', 'วางแผนไว้ก่อนว่า error เกิดแล้วจะทำยังไง และกลับมาทำงานต่อยังไง'],
+  ['Observability', 'ส่งข้อมูลเชิงลึกออกมาเก็บ ไว้ดูว่าเซอร์วิสคุยกันยังไง (ตอน 11.2 log บนคลัสเตอร์)'],
+  ['health check อัตโนมัติ', 'ตั้งให้ Kubernetes ตรวจเองว่าเซอร์วิสไหนมีปัญหา (ตอน 11.3 probe)'],
+];
+
+const ERRORS: string[] = [
+  'error ตอนรัน: มี exception หลุดออกมาจนเซอร์วิสล้ม',
+  'ข้อมูลที่เข้ามาเสีย เช่นเซนเซอร์เพี้ยน หรือคนพิมพ์ผิด',
+  'โค้ดถูกเรียกใช้ในแบบหรือในลำดับที่ไม่เคยคิดไว้',
+  'ของที่เราพึ่งล่ม เช่น RabbitMQ',
+  'บริการภายนอกล่ม เช่น Azure Storage',
+];
+
+const TERMS = {
+  telemetry: {
+    term: 'Telemetry',
+    say: 'เทเลเมทรี',
+    meaning: 'ข้อมูลที่ระบบวัดแล้วส่งออกมาให้คนที่อยู่ห่างออกไปดู เช่น log เหตุการณ์ และตัวเลขต่าง ๆ ของเซอร์วิส',
+    root: 'กรีก <i>tele</i> (ไกล) ต่อด้วย <i>metron</i> (การวัด) แปลตรงตัวว่าวัดจากที่ไกล',
+  },
+  triage: {
+    term: 'Triage',
+    say: 'ทรีอาจ',
+    meaning: 'การคัดแยกว่าเรื่องไหนหนักสุดต้องทำก่อน',
+    root: 'มาจากฝรั่งเศส <i>trier</i> แปลว่าคัดแยก วงการแพทย์ใช้เรียกการคัดผู้ป่วยตามความเร่งด่วน ซึ่งบทนี้จะกลับมาเล่าในตอน 11.4 (หาบั๊ก)',
+  },
+  log: {
+    term: 'Log',
+    say: 'ล็อก',
+    meaning: 'บันทึกเหตุการณ์ที่โปรแกรมพิมพ์ออกมาเรียงตามเวลา',
+    root: 'ยืมจาก <i>logbook</i> สมุดบันทึกการเดินเรือ ชาวเรือสมัยก่อนโยนท่อนไม้ (<i>log</i>) ผูกเชือกลงน้ำเพื่อวัดความเร็วเรือ แล้วจดผลลงสมุดเล่มนั้น',
+  },
+  stdout: {
+    term: 'Standard output / Standard error',
+    say: 'สแตนดาร์ด เอาต์พุต / สแตนดาร์ด เออเรอร์',
+    meaning: 'ท่อส่งข้อความออกสองท่อที่ทุกโปรเซสมีให้ตั้งแต่เกิด ท่อแรกไว้สำหรับข้อความปกติ ท่อที่สองไว้สำหรับ error',
+    note: 'มักย่อว่า <i>stdout</i> กับ <i>stderr</i> ในเชลล์ stdout คือท่อหมายเลข 1 และ stderr คือท่อหมายเลข 2',
+  },
+  exception: {
+    term: 'Exception',
+    say: 'เอ็กเซ็ปชัน',
+    meaning: 'error ที่โค้ดโยน (<i>throw</i>) ออกมา ถ้าไม่มี <code>try/catch</code> ตัวไหนรับไว้ มันจะหลุดออกไปจนถึงตัวโปรเซส',
+    root: 'แปลตรงตัวว่าข้อยกเว้น คือกรณีที่ไม่เป็นไปตามทางปกติ',
+  },
+  tee: {
+    term: 'tee',
+    say: 'ที',
+    meaning: 'คำสั่งของ Unix ที่รับข้อความเข้ามา แล้วส่งออกสองทางพร้อมกัน ทางหนึ่งขึ้นจอ อีกทางลงไฟล์',
+    root: 'ตั้งชื่อตามข้อต่อท่อน้ำรูปตัว T ที่แยกน้ำจากท่อเดียวออกเป็นสองทาง',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  FlixTube ขึ้น production แล้ว และวันหนึ่งต้องมีอะไรพังแน่ ๆ โค้ดมีบั๊ก ฮาร์ดแวร์เสีย เครือข่ายหลุด เรื่องพวกนี้เกิดกับแอปทุกแบบ รวมถึงไมโครเซอร์วิส
+  แต่ยิ่งเซอร์วิสเยอะ โอกาสที่สักตัวกำลังรวนอยู่ตอนนี้ก็ยิ่งสูง และยิ่งหาสาเหตุยาก
+</p>
+<p>
+  Davis บอกว่าห้ามปัญหาไม่ได้ แต่ลดความเสียหายได้ แอปที่ออกแบบดีจะคาดไว้ก่อนว่าต้องมีปัญหา แม้ไม่รู้ว่าจะมาในรูปไหน
+  บทนี้ในเล่มไม่มีโค้ดบน GitHub ให้ทำตาม เขาให้มองเป็นกล่องเครื่องมือ ไว้หยิบใช้วันที่แอปของเราโตขึ้น
+</p>
+<p class="bm-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" แต่งให้เห็นภาพ ส่วนคำสั่ง Docker Compose และโค้ด uncaughtException ในตอนนี้ยังไม่ได้ลองรันเอง เล่าตามเล่มและเช็กกับเอกสารทางการ ตอนนี้อาจปรับปรุงอีกทีเมื่อได้ลองรันจริง</p>
+<!-- RUN-PENDING: BM 11.1 docker compose up --build 2>&1 | tee debug.log on the chapter-10 FlixTube compose file and the two uncaughtException handlers of p.350 (see bm11 gpu-rows.md row 1) -->
+
+<h2>เซอร์วิสที่แข็งแรงหน้าตาเป็นยังไง</h2>
+<p class="bm-where">Section 11.1 · p.345-346</p>
+<p>
+  เซอร์วิสที่แข็งแรงคือตัวที่ไม่ล้ม ไม่มีบั๊กโผล่ CPU ไม่ทำงานเกินกำลัง และหน่วยความจำไม่หมด แอปที่แข็งแรงก็คือแอปที่เซอร์วิสทุกตัวแข็งแรง
+  จะรู้ได้ต้องทำสี่อย่าง
+</p>
+<ol class="bm-steps">
+  <li>เฝ้าดูพฤติกรรมของเซอร์วิส ให้รู้ทั้งตอนนี้และที่ผ่านมา</li>
+  <li>ลงมือทันทีเมื่อเกิดปัญหา เพื่อปกป้องลูกค้า</li>
+  <li><ReadsTerm t={TERMS.triage} text="triage" /> ปัญหา จัดการตัวที่หนักที่สุดก่อน</li>
+  <li>หาสาเหตุ (debug) แล้วแก้</li>
+</ol>
+<p>
+  ภาพที่เล่มวางไว้เป็นต้นแบบคือ metadata บน production มีสามสำเนา (replica จากตอน 1.2) อยู่หลัง load balancer ตัวแบ่งคำขอให้แต่ละสำเนาเท่า ๆ กัน ตัวไหนล้ม อีกสองตัวรับงานแทนระหว่างที่ตัวนั้นถูกเปิดใหม่
+</p>
+<p>
+  Kubernetes คอยตรวจสุขภาพของแต่ละตัวให้อัตโนมัติ ส่วนเซอร์วิสก็พิมพ์ log และตัวเลขอย่าง CPU หรือจำนวนคำขอ ส่งไปให้บริการ <ReadsTerm t={TERMS.telemetry} text="telemetry" /> เก็บไว้ คนดูแลเปิดดูได้ และมีเสียงเตือนเมื่อเกิดเรื่องหนัก
+</p>
+<p>
+  ข้อแรก เฝ้าดู ต้องมีเครื่องมือ เพราะเซอร์วิสมีปัญหาได้โดยไม่ต้องล้มให้เห็น Davis เทียบกับหมอ ก่อนรักษาต้องวัดไข้คนไข้ให้เป็นก่อน
+  เครื่องวัดไข้ที่บทนี้สอนมีสี่ชิ้น
+</p>
+<div class="bm-scroll">
+  <table class="bm-table">
+    <thead><tr><th>เครื่องมือ</th><th>ทำอะไร</th></tr></thead>
+    <tbody>
+      {TECHNIQUES.map(([name, what]) => (
+        <tr><td>{name}</td><td>{what}</td></tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+<p>
+  ส่วนข้อสามกับข้อสี่ คือ triage แล้วสืบหาสาเหตุ เล่มสอนเป็นขั้นตอนในตอน 11.4 (หาบั๊ก)
+</p>
+
+<h2>log ตอนพัฒนา</h2>
+<p class="bm-where">Section 11.2, 11.2.1 · p.346-348</p>
+<p>
+  เอาแอปขึ้น production ได้เป็นแค่ขั้นแรก หลังจากนั้นต้องรู้ตลอดว่ามันยังทำงานอยู่ไหม โดยเฉพาะตอนที่ปล่อยโค้ดรุ่นใหม่ขึ้นไป ถ้ามองไม่เห็นว่าข้างในเกิดอะไร ก็แก้ปัญหาที่ไม่รู้ว่ามีอยู่ไม่ได้
+</p>
+<p>
+  เครื่องมือพื้นฐานที่สุดคือ <ReadsTerm t={TERMS.log} text="log" /> ที่พิมพ์ลงคอนโซล ข้อความที่ไหลออกมาตลอดชีวิตของแอปคือประวัติของมัน ว่าเคยเกิดอะไรขึ้นบ้าง ตอนพัฒนา ข้อความพวกนี้ขึ้นจอตรงหน้าเรา
+</p>
+<p>
+  ทุกโปรเซสมีท่อพิมพ์ออกสองท่อ ท่อ (stream) ในที่นี้คือทางส่งข้อความออกจากโปรแกรม สองท่อนั้นคือ <ReadsTerm t={TERMS.stdout} text="standard output และ standard error" /> ใน JavaScript ส่งข้อความเข้าท่อแรกด้วย <code>console.log</code> และเข้าท่อ error ด้วย <code>console.error</code> ภาษาอื่นก็มีคำสั่งของมันเอง
+</p>
+<CodeBlock lang="js" title="สองท่อของ log (p.347)" code={logLines} />
+<p>
+  แค่นี้ก็พอแล้ว นักพัฒนาหลายคนใช้ไลบรารี log ที่ซับซ้อน แต่ Davis ว่าไม่จำเป็น พิมพ์ลงคอนโซลตรง ๆ ง่ายและได้ผลดี
+</p>
+
+<h3>ควร log อะไร</h3>
+<p>
+  log ต้องเขียนเพิ่มเองทุกบรรทัด เราจึงต้องเลือก Davis แนะนำให้ log เหตุการณ์สำคัญพร้อมรายละเอียด และผลว่างานสำคัญสำเร็จหรือล้มเหลว
+  ส่วนที่ไม่ควร log มีสามแบบ ของที่หาจากที่อื่นได้ง่ายอยู่แล้ว ความลับ และข้อมูลส่วนตัวของผู้ใช้
+</p>
+<p>
+  สมมุติเซอร์วิสอัปโหลด log ว่า "อัปโหลดวิดีโอ id 5d9e690 สำเร็จ" แบบนี้ดี แต่ถ้าพิมพ์รหัสผ่านหรืออีเมลของคนอัปโหลดลงไปด้วย log ไปถึงมือใคร ข้อมูลนั้นก็ไปด้วย
+</p>
+<p>
+  Davis เอียงไปทางมากดีกว่าน้อย เพราะตอนตามหาปัญหาบน production เราต้องไล่ log ย้อนหลังเพื่อดูว่าเกิดอะไรก่อนหลัง
+  หลังเกิดเรื่องแล้วย้อนไปเติม log ไม่ได้ ต้องรอให้ปัญหาเกิดซ้ำ ซึ่งบางทีก็ไม่เกิดอีกเลย
+</p>
+<p>
+  log ที่มากแล้วไม่ช่วยอะไรก็ตัดได้ เส้นแบ่งคือ log รกจนอ่านไม่ไหวเมื่อไร ให้ไล่ถามทีละบรรทัดว่าขาดมันไปแล้วยังตามปัญหาได้ไหม ถ้าได้ก็ลบ
+</p>
+
+<h2>error ที่ไม่ได้คาดไว้: ล้มแล้วเริ่มใหม่ หรือเดินต่อ</h2>
+<p class="bm-where">Section 11.2.2 · p.348-351</p>
+<p>Davis ว่า error เกิดแน่ และเกิดแล้วผู้ใช้เดือดร้อน ตัวอย่างที่เขายกมา</p>
+<ul class="bm-steps">
+  {ERRORS.map((e) => <li>{e}</li>)}
+</ul>
+<p>
+  error ที่คาดไว้ เราดักไว้ในโค้ด (เช่นด้วย <code>try/catch</code>) แล้วรู้ว่าจะทำอะไรต่อ เช่นลองใหม่ แก้แล้วเริ่มงานใหม่ แจ้งผู้ใช้ หรือแจ้งทีมที่ดูแลระบบ
+  แต่บาง error เราไม่รู้ว่ามีอยู่ หรือเกิดยากมากจนไม่คุ้มเขียนโค้ดรับเฉพาะ เช่นฮาร์ดดิสก์เสีย เราจึงต้องมีแผนสำรองสำหรับ error ที่นึกไม่ถึงด้วย
+</p>
+<p>สำหรับโปรเซสใดก็ตาม แผนสำรองนี้มีสองทางให้เลือก</p>
+
+<ZoomableDiagram caption="error ที่ไม่มีใครจับ: ล้มแล้วเริ่มใหม่ หรือเดินต่อ (ปรับจากรูป 11.3)">
+  <svg viewBox="0 0 720 322" role="img" aria-label="สองแถว แถวบนชื่อ abort and restart กล่อง metadata มี error ที่ไม่มีใครจับ ลูกศรไปกล่อง metadata ตัวใหม่ เขียนว่าโปรเซสจบ แล้ว Kubernetes เปิดตัวใหม่ แถวล่างชื่อ resume กล่อง metadata มี error ที่ไม่มีใครจับ ลูกศรไปกล่อง metadata ตัวเดิม เขียนว่าจับไว้ พิมพ์ error แล้วเดินต่อ กล่องปลายทางเขียนว่าอาจค้างสภาพที่เสียหาย" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <defs>
+      <marker id="bm111-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <text x="20" y="36" font-size="16" font-weight="700" style="fill:var(--rd-strong)">1. abort and restart (ล้มแล้วเริ่มใหม่)</text>
+    <rect x="20" y="52" width="200" height="76" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-bad)" stroke-width="2" stroke-dasharray="6 5" />
+    <text x="120" y="84" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">metadata</text>
+    <text x="120" y="110" text-anchor="middle" font-size="14" style="fill:var(--rd-bad)">error ที่ไม่มีใครจับ</text>
+    <line x1="222" y1="90" x2="476" y2="90" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm111-arr)" />
+    <text x="349" y="78" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">โปรเซสจบ</text>
+    <text x="349" y="112" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">Kubernetes เปิดตัวใหม่</text>
+    <rect x="480" y="52" width="220" height="76" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-good)" stroke-width="2" />
+    <text x="590" y="84" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">metadata ตัวใหม่</text>
+    <text x="590" y="110" text-anchor="middle" font-size="14" style="fill:var(--rd-good)">เริ่มจากสภาพสะอาด</text>
+
+    <text x="20" y="182" font-size="16" font-weight="700" style="fill:var(--rd-strong)">2. resume (จับไว้แล้วเดินต่อ)</text>
+    <rect x="20" y="198" width="200" height="76" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-bad)" stroke-width="2" />
+    <text x="120" y="230" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">metadata</text>
+    <text x="120" y="256" text-anchor="middle" font-size="14" style="fill:var(--rd-bad)">error ที่ไม่มีใครจับ</text>
+    <line x1="222" y1="236" x2="476" y2="236" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm111-arr)" />
+    <text x="349" y="224" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">จับไว้ พิมพ์ error</text>
+    <text x="349" y="258" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">แล้วเดินต่อ</text>
+    <rect x="480" y="198" width="220" height="76" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="590" y="230" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">metadata ตัวเดิม</text>
+    <text x="590" y="256" text-anchor="middle" font-size="14" style="fill:var(--rd-note)">อาจค้างสภาพที่เสียหาย</text>
+  </svg>
+</ZoomableDiagram>
+
+<h3>ทางแรก ล้มแล้วเริ่มใหม่</h3>
+<p>
+  ทางนี้ง่ายที่สุด เพราะแทบไม่ต้องทำอะไร <ReadsTerm t={TERMS.exception} text="exception" /> ไหนที่ไม่มี <code>try/catch</code> รับไว้ Node.js จะจบโปรเซสให้เอง
+  บน production พอเซอร์วิสล้ม Kubernetes ก็เปิดตัวใหม่ให้ ซึ่งเป็นค่าตั้งต้นของมัน (และปรับได้)
+</p>
+<p>
+  นี่คือเรื่องที่ตอน 4.1 ทิ้งไว้ ตอนพัฒนาเราตั้ง <code>restart: "no"</code> ใน Compose ให้เซอร์วิสที่ล้มค้างไว้ให้เห็น ส่วนบน production เราอยากได้กลับกัน ล้มแล้วกลับมาเอง และคนที่ทำให้คือ Kubernetes
+</p>
+
+<h3>ทางที่สอง จับไว้แล้วเดินต่อ</h3>
+<p>
+  ถ้าอยากให้โปรเซสไม่ล้ม ใน Node.js ทำได้ด้วยการรับเหตุการณ์ <code>uncaughtException</code> ของ <code>process</code> พอเราเขียนตัวรับเอง Node.js ก็ไม่จบโปรเซสตามปกติ
+  โปรเซสเดินต่อเท่าที่ทำได้ และเราได้แต่หวังว่า error นั้นไม่ได้ทิ้งสภาพเสียหายไว้ข้างใน
+</p>
+<CodeBlock lang="js" title="resume operation (p.350)" code={resumeCode} />
+<p>
+  การพิมพ์ error ลงท่อ stderr ทำให้ระบบเก็บ log บน production (ตอน 11.2 log บนคลัสเตอร์) เก็บไปด้วย ทีมดูแลจะเห็น error ไม่ให้มันเงียบหายไป
+</p>
+
+<h3>ล้มแล้วเริ่มใหม่ รุ่นสอง</h3>
+<p>
+  เอาสองทางมารวมกัน รับ <code>uncaughtException</code> เอง พิมพ์ error ให้เห็นชัด แล้วจบโปรเซสเองด้วย <code>process.exit</code>
+</p>
+<CodeBlock lang="js" title="abort and restart: version 2 (p.350)" code={restartCode} />
+<p>
+  เลข <code>1</code> คือ exit code (จากตอน 9.2) ธรรมเนียมคือเลขที่ไม่ใช่ศูนย์แปลว่าโปรเซสจบเพราะ error และจะใช้เลขบวกต่าง ๆ แยกชนิดของ error ก็ได้
+</p>
+
+<h3>เลือกทางไหน</h3>
+<p>
+  นักพัฒนาหลายคนยึดทางล้มแล้วเริ่มใหม่ และส่วนใหญ่ก็ถูก เพราะเซอร์วิสที่ฝืนเดินต่อหลังพังอาจทำงานต่อแบบผิด ๆ ถูก ๆ ในสภาพเสียหาย
+  อีกข้อดีคือเรานับได้ว่าเซอร์วิสไหนล้มบ่อย จะได้รู้ว่าตัวไหนต้องแก้ ถ้าคู่กับการรายงาน error ที่ดี Davis ว่าใช้เป็นค่าตั้งต้นได้เลย
+</p>
+<p>
+  แต่บางเซอร์วิสต้องคิดก่อน เช่น video-upload ณ วินาทีหนึ่งมันอาจกำลังรับวิดีโอจากผู้ใช้หลายคนพร้อมกัน ถ้าล้มตอนนั้น ไฟล์ของทุกคนหายหมด
+  Davis ว่าแบบนี้รับไม่ได้ ทางเดินต่อก็ไม่ได้รับประกันว่าไฟล์ที่เหลือจะปลอดภัย เพราะสภาพข้างในอาจเสียไปแล้ว จึงเป็นการชั่งว่าอะไรแย่กว่ากัน และถ้าเป็นเซอร์วิสของเรา จะคิดต่างก็ได้
+  เขาแนะนำให้เริ่มที่ล้มแล้วเริ่มใหม่ไว้ก่อน แล้วค่อยใช้ทางเดินต่อในบางที่ที่เหมาะกว่า
+</p>
+
+<h2>รวม log ของทุกเซอร์วิสด้วย Compose</h2>
+<p class="bm-where">Section 11.2.3 · p.351-352</p>
+<p>
+  ตอนพัฒนาด้วย Docker Compose เราเห็น log ของทุกเซอร์วิสไหลรวมกันในเทอร์มินัลเดียวอยู่แล้ว (ตอน 4.1) เบื้องหลังคือ Docker เก็บข้อความจากท่อ stdout และ stderr ของแต่ละคอนเทนเนอร์ แล้วรวมเป็นสายเดียว
+  ดูภาพรวมได้ดีว่าทั้งแอปกำลังทำอะไรอยู่
+</p>
+<p>
+  Davis มีลูกเล่นที่เขาใช้บ่อย คือเก็บสายนี้ลงไฟล์ไปด้วย ด้วยคำสั่ง <ReadsTerm t={TERMS.tee} text="tee" />
+</p>
+<CodeBlock lang="bash" title="เทอร์มินัล (ปรับจาก p.352)" code={teeCmd} />
+<ul class="bm-steps">
+  <li><code>docker compose up --build</code> คำสั่งเดิมที่ใช้มาตั้งแต่บทที่ 4</li>
+  <li><code>2&gt;&amp;1</code> ส่งท่อหมายเลข 2 (stderr) ของคำสั่ง <code>docker compose</code> ไปรวมกับท่อหมายเลข 1 (stdout) ข้อความที่ Compose ส่งออกทาง stderr จะได้ลงไฟล์ด้วย</li>
+  <li><code>| tee debug.log</code> ต่อท่อไปให้ tee ซึ่งพิมพ์ขึ้นจอเหมือนเดิม และเขียนลงไฟล์ <code>debug.log</code> พร้อมกัน</li>
+</ul>
+<p>
+  เล่มพิมพ์คำสั่งเป็น <code>docker-compose</code> ซึ่งเป็นเครื่องมือรุ่นแรก เอกสารของ Docker บอกว่ารุ่นนั้นเลิกซัพพอร์ตแล้ว ตอนนี้ใช้ <code>docker compose</code> แบบเว้นวรรค ส่วน <code>2&gt;&amp;1</code> กับ <code>tee</code> เป็นของเชลล์ ไม่เกี่ยวกับ Docker
+</p>
+<p>
+  เล่มบอกแค่ว่า <code>2&gt;&amp;1</code> รวมสองท่อเข้าด้วยกัน (p.352) ส่วน log ของคอนเทนเนอร์ที่ Compose เอามาพิมพ์รวม ออกทางท่อไหนของ Compose เอกสารของ Docker ไม่ได้บอกไว้ ใส่ <code>2&gt;&amp;1</code> ไว้จึงแน่ใจได้ว่าทุกอย่างที่ขึ้นจอจะลงไฟล์ด้วย
+</p>
+<p>
+  ได้ไฟล์แล้วก็เปิดใน VS Code ค่อย ๆ อ่าน และค้นได้ สมมุติสงสัยว่าปัญหาอยู่ที่ฐานข้อมูล ก็ค้นคำว่า database
+  Davis ยังชอบใส่รหัสสั้น ๆ นำหน้า log ของแต่ละระบบย่อยหรือแต่ละเซอร์วิส จะได้ค้นหรือกรองเฉพาะ log ที่สนใจได้ง่าย
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'เซอร์วิสหนึ่งจะ log อะไรได้ โดยไม่ขัดกับคำแนะนำของ Davis',
+      choices: [
+        'อีเมลและรหัสผ่านของผู้ใช้ที่ login เข้ามา',
+        'ว่าการบันทึกวิดีโอใหม่ลงฐานข้อมูลสำเร็จหรือล้มเหลว',
+        'ทุกอย่างที่หาจากที่อื่นได้อยู่แล้ว เผื่อไว้ก่อน',
+      ],
+      answer: 1,
+      why: 'ผลของงานสำคัญคือสิ่งที่ควร log ส่วนความลับ ข้อมูลส่วนตัว และของที่หาจากที่อื่นได้ง่ายอยู่ในกลุ่มที่ไม่ควร log',
+    },
+    {
+      q: 'ใส่ตัวรับ uncaughtException ที่พิมพ์ error อย่างเดียว ไม่มี process.exit จะเกิดอะไรเมื่อมี error ที่ไม่มีใครจับ',
+      choices: [
+        'โปรเซสเดินต่อ อาจค้างสภาพที่เสียหายไว้',
+        'Node.js จบโปรเซส แล้ว Kubernetes เปิดตัวใหม่',
+        'Node.js เปิดโปรเซสใหม่ให้เอง',
+      ],
+      answer: 0,
+      why: 'พอเรารับเหตุการณ์นี้เอง Node.js ก็ไม่จบโปรเซสตามปกติ นี่คือทาง resume ถ้าอยากล้มแล้วเริ่มใหม่ ต้องเติม process.exit(1) เอง',
+    },
+    {
+      q: 'ทำไม Davis ถึงลังเลที่จะให้ video-upload ล้มแล้วเริ่มใหม่',
+      choices: [
+        'เพราะ Kubernetes เปิด video-upload ใหม่ไม่ได้',
+        'เพราะตอนล้มมันจะไม่ทิ้ง log ไว้ให้ดู',
+        'เพราะตอนล้มอาจกำลังรับไฟล์ของผู้ใช้อยู่ ไฟล์จะหาย',
+      ],
+      answer: 2,
+      why: 'เซอร์วิสที่ถือข้อมูลของลูกค้าอยู่ระหว่างทำงานต้องคิดผลของการล้มก่อน ทางเดินต่ออาจเหมาะกว่าในกรณีนี้',
+    },
+    {
+      q: 'ใน docker compose up --build 2>&1 | tee debug.log ส่วน 2>&1 ทำอะไร',
+      choices: [
+        'บอก Compose ให้รันสองเซอร์วิสพร้อมกัน',
+        'ส่ง stderr ไปรวมกับ stdout ให้ tee ได้รับด้วย',
+        'แยกเก็บ log ไว้สองไฟล์ ไฟล์ละท่อ',
+      ],
+      answer: 1,
+      why: 'stderr คือท่อหมายเลข 2 และ stdout คือท่อหมายเลข 1 ท่อ | ส่งต่อให้ tee เฉพาะ stdout ถ้าไม่รวมกันก่อน อะไรที่ docker compose พิมพ์ออกทาง stderr จะขึ้นจออย่างเดียว ไม่ลงไฟล์',
+    },
+  ]}
+/>
+
+<style>
+  .bm-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bm-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+  .bm-steps{
+    padding-left:1.375rem;
+    font-size:0.97rem;
+    color:var(--rd-ink);
+  }
+  .bm-scroll{
+    margin:1rem 0 0.4rem;
+    overflow-x:auto;
+  }
+  .bm-table{
+    border-collapse:collapse;
+    font-size:0.95rem;
+    color:var(--rd-ink);
+  }
+  .bm-table th,
+  .bm-table td{
+    padding:0.45rem 1.1rem 0.45rem 0;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+  }
+  .bm-table th{
+    font-weight:700;
+    color:var(--rd-strong);
+  }
+</style>
