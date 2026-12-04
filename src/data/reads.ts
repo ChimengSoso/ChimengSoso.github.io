@@ -1495,6 +1495,24 @@ splitChapter(promptEngineeringInPractice, 1, [
 // ร่าง ยังไม่มีวิดีโอ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz) หาร 1050
 written(promptEngineeringInPractice, 'chapter-1-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [] });
 written(promptEngineeringInPractice, 'chapter-1-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [] });
+// บทที่ 2 (p.21-42) แตกสามตอน: เปิดบท + 2.1-2.3 หกชิ้นส่วน คำสั่งและข้อจำกัด, 2.4-2.5 บริบทและพารามิเตอร์ขาเข้า, 2.6-2.8 รูปแบบคำตอบ ตัวคั่น และการประกอบ
+splitChapter(promptEngineeringInPractice, 2, [
+  [
+    'หกชิ้นส่วนของ prompt: เริ่มจากคำสั่งกับข้อจำกัด',
+    'prompt ที่มีป้ายกำกับครบหกชิ้น คำสั่งที่บอกงาน คนอ่าน และขอบเขต ผ่านตัวอย่างรีวิวโค้ดที่มีช่องโหว่ SQL injection และข้อจำกัดที่ตรวจได้ด้วยการนับ',
+  ],
+  [
+    'บริบทกับพารามิเตอร์ขาเข้า: เบื้องหลังของงาน และช่องสำหรับของที่เปลี่ยน',
+    'บริบทสองประโยคที่กลายเป็นแกนของสรุป ADR เทมเพลตวิเคราะห์ error log ที่ใช้ซ้ำได้ทุกเหตุ ปีกกาเดี่ยวกับปีกกาคู่ และ release note ที่ได้ไม่ครบ',
+  ],
+  [
+    'รูปแบบคำตอบ ตัวคั่น และการประกอบทั้งหกชิ้น',
+    'checklist ที่หน้าตาคงที่ ตัวคั่นแบบ backtick กับแท็ก XML ตอนที่ runbook มี backtick อยู่แล้ว prompt injection และสรุป GO หรือ NO-GO ที่ความยาวไม่ผ่านข้อจำกัด',
+  ],
+]);
+written(promptEngineeringInPractice, 'chapter-2-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [] });
+written(promptEngineeringInPractice, 'chapter-2-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [] });
+written(promptEngineeringInPractice, 'chapter-2-3/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [] });
 
 /** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
 export const readEpisodes: ReadEpisode[] = [
