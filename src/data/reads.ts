@@ -151,6 +151,17 @@ export const readBooks: ReadBook[] = [
     year: 2027,
     desc: 'อ่านคู่กับเล่มนี้ทีละบท มอง prompt เป็นงานออกแบบที่มีโครง มีภาษา มีแพตเทิร์นและเทมเพลต ไปจนถึงเทคนิคขั้นสูง ความปลอดภัย และการดูแล prompt ในระบบจริง',
   },
+  {
+    id: 'how-llms-work',
+    kind: 'book',
+    license: 'copyrighted',
+    theme: 'signal',
+    title: 'LLM ทำงานยังไง',
+    originalTitle: 'How Large Language Models Work (Manning)',
+    author: 'Edward Raff, Drew Farris, Stella Biderman',
+    year: 2025,
+    desc: 'อ่านคู่กับเล่มนี้ทีละบท เข้าใจ LLM จากข้างใน ตั้งแต่ token transformer การเรียนรู้ ไปจนถึงข้อจำกัด ความเข้าใจผิด และจริยธรรมของการใช้งาน',
+  },
 ];
 
 const FINANCIAL_SOFTWARE_GENAI_CHAPTERS: [string, string][] = [
@@ -180,6 +191,18 @@ const PROMPT_ENGINEERING_IN_PRACTICE_CHAPTERS: [string, string][] = [
   ['แพตเทิร์นขั้นสูง', 'เทคนิค prompt ขั้นสูงสำหรับงานที่ซับซ้อน'],
   ['ความปลอดภัย', 'prompt injection และวิธีป้องกัน'],
   ['ดูแล prompt ในโปรดักชัน', 'ทดสอบ วัดผล และจัดการเวอร์ชันของ prompt ในระบบจริง'],
+];
+
+const HOW_LLMS_WORK_CHAPTERS: [string, string][] = [
+  ['ภาพใหญ่: LLM คืออะไร', 'generative AI อยู่ตรงไหน คนกับเครื่องแทนภาษาต่างกันยังไง และทำไม LLM ถึงเก่ง'],
+  ['tokenizer: LLM มองโลกยังไง', 'ข้อความกลายเป็น token ยังไง และทำไม token ทำให้ LLM อ่อนเรื่องเกมคำ เลข และบางภาษา'],
+  ['transformer: จากอินพุตเป็นเอาต์พุต', 'ชั้น embedding transformer และ unembedding กับการแลกระหว่างความคิดสร้างสรรค์และการตอบตรงเรื่อง'],
+  ['LLM เรียนรู้ยังไง', 'loss function กับ gradient descent การเลียนแบบข้อความของคน และงานแปลกใหม่ที่ LLM ทำไม่ได้'],
+  ['คุมพฤติกรรมของ LLM', 'วิธีจำกัดและปรับพฤติกรรมของโมเดล'],
+  ['ไกลกว่าภาษา', 'LLM กับข้อมูลชนิดอื่นนอกจากภาษา'],
+  ['ความเข้าใจผิดและข้อจำกัด', 'สิ่งที่คนมักเข้าใจผิดเกี่ยวกับ LLM ข้อจำกัด และความสามารถที่โผล่ขึ้นมาเอง'],
+  ['ออกแบบระบบด้วย LLM', 'เมื่อไรควรใช้ LLM และออกแบบระบบรอบมันยังไง'],
+  ['จริยธรรม', 'ประเด็นจริยธรรมของการสร้างและใช้ LLM'],
 ];
 
 const GROKKING_BITCOIN_CHAPTERS: [string, string][] = [
@@ -1532,6 +1555,23 @@ written(promptEngineeringInPractice, 'chapter-3-1/', { draft: true, dateISO: '20
 written(promptEngineeringInPractice, 'chapter-3-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 5, videos: [] });
 written(promptEngineeringInPractice, 'chapter-3-3/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [] });
 
+const howLlmsWork = chapterEpisodes('how-llms-work', HOW_LLMS_WORK_CHAPTERS);
+// LLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
+// บทที่ 1 (p.1-13) แตกสองตอน: หัวข้อเปิดบทกับ 1.1-1.3 generative AI, LLM ใหญ่แค่ไหน และเล่มสอนอะไร, 1.4-1.8 ปัญญา คำเปรียบ คนกับเครื่องเรียนภาษา ใหญ่ขึ้นแทนฉลาดขึ้น และความเสี่ยง
+splitChapter(howLlmsWork, 1, [
+  [
+    'generative AI กับ LLM: ใหญ่แค่ไหนถึงเรียกว่า large',
+    'generative AI สร้างของใหม่จากข้อมูลที่เคยเห็น language model มีมาตั้งแต่ยุค 1940 สิ่งที่ใหม่คือขนาด พารามิเตอร์ 7 TB ต้องใช้การ์ด GPU 88 ใบแค่ให้มีที่เก็บ และเล่มนี้สอนอะไร ให้ใคร',
+  ],
+  [
+    'AI ฉลาดจริงไหม: คำเปรียบที่พาหลง และทำไมใหญ่กว่าถึงชนะ',
+    'ปัญญาไม่มีนิยามชัด ทำไมงานหาแมวในรูปเขียนเป็นกฎไม่ได้ คนเรียนภาษาไปพร้อมการคุย ส่วน LLM เรียนจบก่อนแล้วค่อยคุย ทำไมทำให้ใหญ่ถึงชนะคิดให้ฉลาด และทำไมพลาดแค่ 0.01% ก็ยังน่ากลัว',
+  ],
+]);
+// ร่าง ยังไม่มีวิดีโอ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz) หาร 1050
+written(howLlmsWork, 'chapter-1-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [] });
+written(howLlmsWork, 'chapter-1-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [] });
+
 /** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
@@ -1539,6 +1579,7 @@ export const readEpisodes: ReadEpisode[] = [
   ...grokkingBitcoin,
   ...financialSoftwareGenai,
   ...promptEngineeringInPractice,
+  ...howLlmsWork,
 ];
 
 /**
