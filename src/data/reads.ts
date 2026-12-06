@@ -1681,6 +1681,35 @@ written(promptEngineeringInPractice, 'chapter-10-2/', { draft: true, dateISO: '2
 written(promptEngineeringInPractice, 'chapter-10-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
 written(promptEngineeringInPractice, 'chapter-10-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
 written(promptEngineeringInPractice, 'chapter-10-5/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+// บทที่ 11 (p.191-218) แตกห้าตอน: เปิดบท + 11.1 ทำไมต้องจัดการ prompt และหกเสา, 11.2 สี่ขั้นของการจัดการ, 11.3 เจ็ดช่วงของวงจรชีวิต,
+// 11.4-11.5 governance กับสัญญาณที่ใช้เลือกว่าจะแก้ตัวไหน, 11.6 สิบ anti-pattern + โจทย์ + 11.7 + ปิดเล่ม
+splitChapter(promptEngineeringInPractice, 11, [
+  [
+    'ทำไม prompt ต้องมีคนดูแล',
+    'prompt สามตัวที่กลายเป็น 37 ตัวในหกสัปดาห์ ไล่บั๊ก 4 ชั่วโมงแต่แก้ 11 นาที สามแบบที่ทีมพัง หกเสาของการจัดการ และ prompt ทักทายสี่ฉบับที่ไม่มีเจ้าของ',
+  ],
+  [
+    'สี่ขั้นของการจัดการ prompt',
+    'เครื่องมือสุดสัปดาห์ที่ไม่มีใครเล่าประวัติ prompt ได้ จากฝังในโค้ด ไฟล์ใน version control prompt store จนถึง PMS งานปรับน้ำเสียง 45 นาทีที่กินสามวัน และเวอร์ชัน 8 ที่ไม่มีใครอนุมัติ',
+  ],
+  [
+    'เจ็ดช่วงของชีวิต prompt',
+    'ร่างที่เพื่อนเอาไปทดสอบต่อไม่ได้ ร่าง ทดสอบ อนุมัติ deploy เฝ้าดู ปรับปรุง ปลดระวาง action items ที่หายเพราะแก้คำเดียว และแอปที่เรียกผ่านป้ายแทนเลขเวอร์ชัน',
+  ],
+  [
+    'ใครแก้อะไรได้ และสัญญาณว่าควรแก้ตัวไหน',
+    'บอตที่น้ำเสียงไหลตั้งแต่เลิกให้คนที่สองอนุมัติ สี่บทบาท สามแบบของการอนุมัติ ถอยกลับในไม่กี่วินาที สัญญาณสี่กลุ่ม รีวิวประจำไตรมาส และชุดทดสอบที่หยุดโตมา 18 เดือน',
+  ],
+  [
+    'สิบอาการที่ทีมเจอบ่อย และปิดเล่ม',
+    'คำที่ผิดคำเดียวแต่ค้างทั้งสุดสัปดาห์ สิบ anti-pattern ในสี่กลุ่มพร้อมทางแก้ โจทย์ลองทำเอง และมองย้อนจากวงจรสี่ช่วงในบทที่ 1 มาถึงเจ็ดช่วงในบทสุดท้าย',
+  ],
+]);
+written(promptEngineeringInPractice, 'chapter-11-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+written(promptEngineeringInPractice, 'chapter-11-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 9, videos: [] });
+written(promptEngineeringInPractice, 'chapter-11-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [] });
+written(promptEngineeringInPractice, 'chapter-11-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [] });
+written(promptEngineeringInPractice, 'chapter-11-5/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
 
 const howLlmsWork = chapterEpisodes('how-llms-work', HOW_LLMS_WORK_CHAPTERS);
 // LLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
