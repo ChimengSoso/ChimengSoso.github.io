@@ -1,0 +1,303 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 15 ของ Prompt Engineering in Practice · บทที่ 6 "Prompt types" ช่วงแรก
+// เปิดบท + 6.1 Chat model architecture หน้า 96-100 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม ไม่ใช่เลขหน้า PDF)
+// บทนี้ไม่มีการรัน (เจ้าของตัดสิน 2026-12-04) เราไม่ได้ส่ง prompt ไปถามโมเดล คำตอบของโมเดลที่พูดถึงเป็นของเล่มทั้งหมด
+// prompt ของเล่มย่อเป็นโครงสั้น หัวข้อคงไว้ ใต้หัวเป็นป้ายไม่กี่คำ คำตอบของโมเดลเล่าเป็นโครงย่อ
+// รายการข้อความแบบ JSON เราแต่งเอง (ขึ้นต้นว่าสมมุติ) ใช้รูปแบบ role/content ของ OpenAI Chat Completions
+// ข้อสังเกตเรื่อง API ของ Anthropic (ช่อง system แยกจากรายการข้อความ) เป็นของเรา ไม่อยู่ในเล่ม
+// ศัพท์ที่แกะไปแล้ว (system prompt, prompt caching, monolith, delimiter, placeholder, token, API key, template ฯลฯ) ไม่แกะซ้ำ
+
+const chatRequest = `[
+  { "role": "system",    "content": "(system prompt: บทบาท คำสั่ง ข้อจำกัด)" },
+  { "role": "user",      "content": "(ข้อความแรกของผู้ใช้)" },
+  { "role": "assistant", "content": "(คำตอบแรกของโมเดล)" },
+  { "role": "user",      "content": "(ข้อความที่สองของผู้ใช้)" }
+]`;
+
+const supportSystem = `# Role Assignment
+[บทบาท: ผู้ช่วยซัพพอร์ต เชี่ยวชาญการแก้ปัญหา API]
+# Instructions
+[ขอข้อความ error กับ endpoint ก่อนเสนอทางแก้]
+# Constraints
+[น้ำเสียงมืออาชีพ ใจเย็น]`;
+
+const incidentTemplate = `# Incident Report
+\`\`\`text
+{{incident_report}}
+\`\`\``;
+
+const TERMS = {
+  completion: {
+    term: 'Completion',
+    say: 'คอมพลีชัน',
+    meaning: 'การให้โมเดลเขียนข้อความต่อจากที่เราให้ไป API แบบนี้รับข้อความก้อนเดียว แล้วส่งส่วนที่เขียนต่อกลับมา',
+    root: '<i>complete</i> แปลว่าทำให้ครบ คือเติมประโยคที่ค้างอยู่ให้จบ',
+  },
+  multiturn: {
+    term: 'Multiturn',
+    say: 'มัลติเทิร์น',
+    meaning: 'บทสนทนาที่โต้ตอบกันหลายรอบ ผู้ใช้พูด โมเดลตอบ แล้วผู้ใช้พูดต่อจากคำตอบนั้น',
+    root: '<i>multi</i> แปลว่าหลาย <i>turn</i> คือตาของแต่ละฝ่ายเวลาผลัดกันพูด',
+  },
+  endpoint: {
+    term: 'Endpoint',
+    say: 'เอนด์พอยต์',
+    meaning: 'ที่อยู่ปลายทางของ API แต่ละตัว ที่โปรแกรมส่งคำขอไปหา เช่น <code>/api/v2/customers</code>',
+    root: '<i>end</i> (ปลาย) กับ <i>point</i> (จุด) คือจุดปลายทางของการเรียก',
+  },
+  statusCode: {
+    term: 'Status code',
+    say: 'สเตตัส โค้ด',
+    meaning: 'ตัวเลขสามหลักที่เซิร์ฟเวอร์ตอบกลับมาบอกผลของคำขอ ขึ้นต้นด้วย 4 แปลว่าคำขอฝั่งเรามีปัญหา ขึ้นต้นด้วย 5 แปลว่าเซิร์ฟเวอร์มีปัญหา',
+  },
+  curl: {
+    term: 'curl',
+    say: 'เคิร์ล',
+    meaning: 'โปรแกรมบรรทัดคำสั่งสำหรับยิงคำขอ HTTP ตรง ๆ ไม่ผ่านโค้ดของแอป จึงใช้แยกได้ว่าปัญหาอยู่ที่ API หรือที่โค้ดของเรา',
+    root: 'ย่อมาจาก <i>client URL</i>',
+  },
+  fewShot: {
+    term: 'Few-shot prompting',
+    say: 'ฟิว ช็อต พรอมต์ติง',
+    meaning: 'การใส่ตัวอย่างคำถามกับคำตอบไว้ใน prompt ไม่กี่คู่ ให้โมเดลดูแล้วทำตามแบบ',
+    root: '<i>few</i> แปลว่าไม่กี่ <i>shot</i> ในที่นี้คือตัวอย่างหนึ่งชิ้นที่ให้โมเดลดู',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  สมมุติเรามี prompt รีวิวโค้ดที่ใช้ดีมาก ข้างบนเป็นบทบาท คำสั่ง และรูปแบบคำตอบ ข้างล่างเป็น diff ของวันนี้
+  พรุ่งนี้มี diff ใหม่ เราก็ก๊อปปี้ทั้งก้อนมาวาง แล้วเปลี่ยนแค่ส่วนท้าย ทำแบบนี้ทุกวัน
+</p>
+<p>
+  เล่มเรียก prompt แบบนี้ว่า <strong>monolithic prompt</strong> (prompt ก้อนเดียว คำเดียวกับ monolith ใน<a href="/reads/prompt-engineering-in-practice/chapter-4-1/">ตอนที่ 9</a>)
+  มันปนของสองอย่างไว้ด้วยกัน คำสั่งที่คงที่ทุกครั้ง กับข้อมูลที่เปลี่ยนทุกครั้ง
+  โมเดลแบบแชตให้เราแยกสองอย่างนี้ออกเป็น system prompt กับ user prompt ทั้งบทนี้ว่าด้วยการแยกนั้น
+</p>
+<p class="pe-tone">
+  ช่วงที่ขึ้นต้นว่า "สมมุติ" ผมแต่งเองให้เห็นภาพ ที่เหลือเล่าตามเล่ม
+  เราไม่ได้ส่ง prompt ไปถามโมเดลเอง คำตอบของโมเดลที่พูดถึงเป็นของเล่มทั้งหมด prompt ของเล่มเราย่อเหลือแค่โครง
+</p>
+
+<h2>จากเขียนต่อประโยค มาเป็นบทสนทนา</h2>
+<p class="pe-where">Section 6.1 · p.97</p>
+<p>
+  API ของ LLM ยุคแรกทำได้อย่างเดียว คือเขียนข้อความต่อ (เล่มเรียกว่า <ReadsTerm t={TERMS.completion} text="completion engine" />)
+  พิมพ์ไปว่า "The capital of France is" โมเดลเติมให้ว่า "Paris" แล้วจบ คำขอแต่ละครั้งเป็นข้อความที่ขาดจากกัน
+</p>
+<p>
+  โมเดลสมัยนี้มักเปิดให้โปรแกรมเรียกใช้ผ่าน chat API ซึ่งรับรายการข้อความแทนข้อความก้อนเดียว แต่ละข้อความติดป้ายบอกว่าเป็นของใคร ป้ายมีสามแบบ คือ <code>system</code>, <code>user</code> และ <code>assistant</code>
+  OpenAI และ Anthropic ใช้แนวเดียวกัน (ต่างกันที่รายละเอียดนิดหน่อย ดูท้ายหัวข้อนี้)
+  โครงนี้แยกคำสั่งที่ต้องอยู่ตลอด ออกจากสิ่งที่ผู้ใช้ส่งมาแต่ละรอบ และทำให้คุยต่อกันได้หลายรอบ (<ReadsTerm t={TERMS.multiturn} text="multiturn" />)
+</p>
+<p>
+  แอปแชตที่เราพิมพ์คุยกันทุกวันไม่โชว์ป้ายพวกนี้ ตั้งแต่บทนี้ตัวอย่างในเล่มจึงย้ายจาก ChatGPT ไปใช้ OpenAI Playground (หน้าเว็บสำหรับลอง prompt ของ OpenAI) ซึ่งมีช่อง system, user และ assistant แยกให้เห็น
+</p>
+<p>สมมุติเราคุยกับโมเดลมาแล้วหนึ่งรอบ และกำลังจะส่งข้อความที่สอง รายการที่โปรแกรมส่งไปจะหน้าตาประมาณนี้ (แต่ละบรรทัดคือหนึ่งข้อความ <code>role</code> คือป้าย <code>content</code> คือเนื้อความ)</p>
+
+<CodeBlock lang="json" title="รายการข้อความในคำขอรอบที่สอง · สมมุติ (รูปแบบ role/content ของ OpenAI)" code={chatRequest} />
+
+<p>
+  โมเดลไม่จำอะไรข้ามคำขอ รอบที่สองจึงต้องส่งข้อความเก่าทั้งหมดไปพร้อมข้อความใหม่
+  ข้อความทั้งหมดที่โมเดลเห็นในคำขอหนึ่ง เรียกว่า <strong>context</strong> (บริบท) ของคำขอนั้น เป็นคำเดียวกับ context window ใน<a href="/reads/prompt-engineering-in-practice/chapter-1-2/">ตอนที่ 2</a>
+</p>
+<p>
+  ข้อสังเกตของเรา: ใน API ของ Anthropic ข้อความ system แยกไปอยู่ในช่อง <code>system</code> ของคำขอ ในรายการเหลือแค่ user กับ assistant หน้าที่ของมันเหมือนเดิม
+</p>
+
+<h2>ข้อความสามชนิด</h2>
+<p class="pe-where">Section 6.1.1 · p.97-99</p>
+<ul>
+  <li><strong>system</strong> กติกาที่คงที่ทุกรอบ เช่นบทบาท คำสั่ง รูปแบบคำตอบ น้ำเสียง เขียนครั้งเดียว มีผลกับทุกคำตอบ</li>
+  <li><strong>user</strong> สิ่งที่ผู้ใช้ส่งมาในรอบนั้น คำถาม คำขอ หรือข้อมูลให้ทำงาน เปลี่ยนทุกรอบ</li>
+  <li><strong>assistant</strong> คำตอบของโมเดล เราไม่ได้เขียนเอง และมันกลายเป็นส่วนหนึ่งของ context ในรอบถัดไป</li>
+</ul>
+
+<h3>ตัวอย่าง: ผู้ช่วยแก้ปัญหา API คุยสองรอบ</h3>
+<p>ตัวอย่างของเล่มเป็นผู้ช่วยฝ่ายซัพพอร์ต system prompt สั้นมาก มีสามหัว</p>
+
+<CodeBlock lang="markdown" title="system prompt ของผู้ช่วยซัพพอร์ต · โครงย่อจากเล่ม p.97-98 (ไม่ใช่คำแปล)" code={supportSystem} />
+
+<p>
+  <strong>รอบที่ 1</strong> ผู้ใช้พิมพ์มากว้าง ๆ ว่าเรียก API แล้วพังตลอด จะแก้ยังไง
+  คำตอบในเล่มยังไม่เดา มันขอข้อมูลสี่อย่าง (ข้อความ error, <ReadsTerm t={TERMS.endpoint} text="endpoint" /> ที่เรียก, หน้าตาคำขอ, ภาษาและเครื่องมือที่ใช้) แล้วไล่สาเหตุที่พบบ่อยตาม<ReadsTerm t={TERMS.statusCode} text="รหัสสถานะ (status code)" />
+  ตรงกับคำสั่งใน system ที่ให้ถามข้อมูลก่อนเสนอทางแก้
+</p>
+<p>
+  <strong>รอบที่ 2</strong> ผู้ใช้ตอบว่าเจอ "401 Unauthorized" ตอนเรียก <code>/api/v2/customers</code> และใส่ API key ไว้ใน header (ส่วนหัวของคำขอ ที่ใช้แนบ key) แล้ว
+  คำตอบในเล่มบอกว่า 401 คือเซิร์ฟเวอร์ไม่รับการยืนยันตัวตน ให้เช็กรูปแบบ header ก่อน แล้วเช็กตัว key แล้วลองยิงคำขอสั้น ๆ ด้วย<ReadsTerm t={TERMS.curl} text="curl" /> ถ้าผ่าน ปัญหาน่าจะอยู่ที่โค้ดของแอป
+</p>
+<p>
+  จุดที่เล่มชี้คือรอบที่สอง ผู้ใช้ไม่ต้องเล่าปัญหาใหม่ทั้งหมด คำตอบก็พูดถึง <code>/api/v2/customers</code> และเรื่องยืนยันตัวตนต่อได้เลย
+  เพราะข้อความก่อนหน้าทุกข้อความยังอยู่ใน context แอปส่งประวัติทั้งหมดไปใหม่ทุกรอบ โดยมี system อยู่บนสุดคอยคุมบทบาท
+</p>
+
+<ZoomableDiagram caption="ทุกรอบส่งประวัติทั้งหมดไปใหม่ และ system อยู่บนสุดเสมอ (ปรับจากรูป 6.1)">
+  <svg viewBox="0 0 700 420" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="สองคอลัมน์ คอลัมน์ซ้าย คำขอรอบที่ 1 มี system กับ user 1 โมเดลตอบเป็น assistant 1 ซึ่งถูกนำไปใส่ในคอลัมน์ขวา คำขอรอบที่ 2 มี system, user 1, assistant 1, user 2 แล้วโมเดลตอบเป็น assistant 2" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="pe61a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+
+    <text x="170" y="34" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">คำขอรอบที่ 1</text>
+    <text x="530" y="34" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">คำขอรอบที่ 2</text>
+
+    <rect x="40" y="50" width="260" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="170" y="78" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">system · บทบาทผู้ช่วยซัพพอร์ต</text>
+    <rect x="40" y="104" width="260" height="44" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="170" y="132" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">user 1 · เรียก API แล้วพังตลอด</text>
+
+    <line x1="170" y1="148" x2="170" y2="187" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe61a-arr)" />
+    <rect x="40" y="190" width="260" height="44" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="170" y="218" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">โมเดลตอบ · assistant 1</text>
+
+    <rect x="400" y="50" width="260" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="530" y="78" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">system · บทบาทผู้ช่วยซัพพอร์ต</text>
+    <rect x="400" y="104" width="260" height="44" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="530" y="132" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">user 1 · เรียก API แล้วพังตลอด</text>
+    <rect x="400" y="158" width="260" height="44" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="530" y="186" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">assistant 1 · ขอข้อมูลสี่อย่าง</text>
+    <rect x="400" y="212" width="260" height="44" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="530" y="240" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">user 2 · 401 ที่ /api/v2/customers</text>
+
+    <line x1="530" y1="256" x2="530" y2="297" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe61a-arr)" />
+    <rect x="400" y="300" width="260" height="44" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="530" y="328" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">โมเดลตอบ · assistant 2</text>
+
+    <path d="M300 212 C 350 212, 350 180, 397 180" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe61a-arr)" />
+    <text x="350" y="240" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ส่งไปด้วย</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>สองชนิดที่เราออกแบบ</h2>
+<p class="pe-where">Section 6.1.2 · p.99</p>
+<p>
+  ในสามชนิดนั้น เราออกแบบเองสองชนิด คือ system prompt กับ user prompt พอส่งไปจริงใน API มันกลายเป็นข้อความ system กับข้อความ user
+  คำว่า prompt จึงหมายถึงสิ่งที่เราออกแบบ ส่วน message (ข้อความ) คือสิ่งที่ถูกส่งไปจริง
+</p>
+<p>
+  ข้อความ assistant ปกติโมเดลเป็นคนเขียน แต่ตอนออกแบบ prompt เราเขียนข้อความ assistant เองได้ เพื่อทำเป็นตัวอย่างบทสนทนาให้โมเดลดู
+  เทคนิคนี้เรียกว่า <ReadsTerm t={TERMS.fewShot} text="few-shot prompting" /> เล่มเก็บไว้สอนในบทที่ 7
+</p>
+
+<h3>ช่องตัวแปรอยู่ฝั่ง user</h3>
+<p>
+  <a href="/reads/prompt-engineering-in-practice/chapter-5-1/">ตอนที่ 13</a> เราสร้างเทมเพลตที่มีช่องอย่าง <code>{'{{feature_name}}'}</code> พอย้ายมาใช้กับโมเดลแบบแชต ช่องพวกนี้มักอยู่ใน user prompt และครอบด้วยตัวคั่น
+</p>
+
+<CodeBlock lang="markdown" title="user prompt ที่มีช่องตัวแปร · ตามเล่ม p.99" code={incidentTemplate} />
+
+<p>
+  เหตุผลคือรายงานเหตุขัดข้อง (incident report) เปลี่ยนทุกคำขอ ส่วนวิธีวิเคราะห์รายงานคงที่ จึงไปอยู่ใน system prompt
+  เล่มให้ครอบช่องตัวแปรใน user prompt ด้วยตัวคั่นเป็นค่าตั้งต้น
+  และ system prompt ทำงานเองไม่ได้ ทุกบทสนทนาต้องมีข้อความ user อย่างน้อยหนึ่งข้อความ โมเดลจึงเริ่มตอบ
+</p>
+
+<h3>system ที่ไม่เปลี่ยน ช่วยให้ถูกลง</h3>
+<p>
+  ใน<a href="/reads/prompt-engineering-in-practice/chapter-3-3/">ตอนที่ 8</a> เราเจอ prompt caching ไปแล้ว คือผู้ให้บริการจำส่วนต้นของ prompt ที่ส่งซ้ำ ๆ ไว้ รอบหลังจึงคิดเงินส่วนนั้นถูกลง
+  ตามเล่ม API เชิงพาณิชย์ของ OpenAI และ Anthropic แคชข้อความ system ได้ และคำขอที่ใช้แคชถูกกว่าคำขอที่ไม่ได้แคช 50% ถึง 90%
+</p>
+<p>
+  แคชใช้ได้เฉพาะส่วนต้นที่เหมือนกับที่จำไว้ ถ้าแก้ system แม้คำเดียว ข้อความตั้งแต่จุดนั้นลงไปก็ไม่ตรงกับที่จำไว้แล้ว
+  สมมุติเราใส่ชื่อทีมลงใน system prompt ว่า "เป็นผู้ช่วยของทีม <code>{'{{team_name}}'}</code>" ทีม A กับทีม B จะได้ system คนละข้อความตั้งแต่บรรทัดแรก ส่วนต้นที่จำไว้จึงใช้ซ้ำข้ามทีมไม่ได้
+  ถ้าย้ายชื่อทีมไปไว้ใน user prompt ส่วน system ของทุกทีมก็เหมือนกันทุกตัวอักษร
+</p>
+
+<ZoomableDiagram caption="system ที่เหมือนกันทุกคำขอ ใช้ส่วนที่แคชไว้ซ้ำได้ (วาดเอง)">
+  <svg viewBox="-90 0 700 340" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="สองแถว แถวบน ชื่อทีมอยู่ใน system ทีม A กับทีม B ได้ system คนละข้อความ ส่วนต้นต่างกัน ใช้แคชซ้ำไม่ได้ แถวล่าง ชื่อทีมอยู่ใน user ทั้งสองคำขอมี system เหมือนกัน ส่วนต้นเหมือนกัน ใช้แคชซ้ำได้" font-family="Sarabun, sans-serif">
+    <text x="20" y="32" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">ชื่อทีมอยู่ใน system</text>
+    <rect x="20" y="46" width="200" height="40" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="120" y="72" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">system · ทีม A</text>
+    <rect x="226" y="46" width="130" height="40" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="291" y="72" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">user</text>
+    <rect x="20" y="96" width="200" height="40" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="120" y="122" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">system · ทีม B</text>
+    <rect x="226" y="96" width="130" height="40" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="291" y="122" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">user</text>
+    <text x="390" y="84" font-size="15" style="fill:var(--rd-ink)">ส่วนต้นต่างกัน</text>
+    <text x="390" y="108" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ใช้แคชซ้ำไม่ได้</text>
+
+    <text x="20" y="182" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">ชื่อทีมอยู่ใน user</text>
+    <rect x="20" y="196" width="200" height="40" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="120" y="222" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">system (เหมือนกัน)</text>
+    <rect x="226" y="196" width="130" height="40" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="291" y="222" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">user · ทีม A</text>
+    <rect x="20" y="246" width="200" height="40" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="120" y="272" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">system (เหมือนกัน)</text>
+    <rect x="226" y="246" width="130" height="40" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="291" y="272" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">user · ทีม B</text>
+    <text x="390" y="234" font-size="15" style="fill:var(--rd-ink)">ส่วนต้นเหมือนกัน</text>
+    <text x="390" y="258" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ใช้แคชซ้ำได้</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มจึงให้เขียน system prompt แบบคงที่ ไม่มีช่อง <code>{'{{...}}'}</code> ถ้าทำได้ และย้ายข้อมูลที่เปลี่ยนไปไว้ใน user prompt
+  เงื่อนไขของแคชแต่ละเจ้าไม่เหมือนกัน และโมเดล open source ไม่มีแคชแบบอัตโนมัติให้
+</p>
+
+<Quiz
+  questions={[
+    {
+      q: 'ในตัวอย่างผู้ช่วยซัพพอร์ต รอบที่สองโมเดลพูดถึง /api/v2/customers และการยืนยันตัวตนได้เลย ทั้งที่ผู้ใช้ไม่ได้เล่าปัญหาใหม่ เพราะอะไร',
+      choices: [
+        'เพราะข้อความรอบแรกทั้งหมดถูกส่งไปพร้อมคำขอรอบที่สองด้วย',
+        'เพราะ system prompt สั่งให้จำทุกอย่างที่ผู้ใช้เคยพูด',
+        'เพราะ endpoint นี้อยู่ในข้อมูลที่โมเดลเรียนมาแล้ว',
+      ],
+      answer: 0,
+      why: 'ตามรูป 6.1 ของเล่ม ประวัติทั้งหมดถูกส่งไปกับคำขอทุกครั้ง ทั้ง system ข้อความ user และข้อความ assistant ก่อนหน้า ส่วน system prompt ในตัวอย่างมีแค่บทบาท คำสั่งให้ถามข้อมูลก่อน และน้ำเสียง',
+    },
+    {
+      q: 'ข้อความชนิดไหนที่ปกติเราไม่ได้เขียนเอง แต่ตอนทำ few-shot prompting เราเขียนเองได้',
+      choices: [
+        'system',
+        'user',
+        'assistant',
+      ],
+      answer: 2,
+      why: 'assistant คือคำตอบของโมเดล ในบทสนทนาปกติโมเดลเป็นคนเขียน แต่ตอนออกแบบ prompt เราเขียนข้อความ assistant เองได้ เพื่อทำเป็นตัวอย่างบทสนทนา เล่มสอนเรื่องนี้ในบทที่ 7',
+    },
+    {
+      q: 'สมมุติทีมหนึ่งใส่ {{customer_tier}} ไว้ใน system prompt เพราะอยากให้โมเดลรู้ระดับลูกค้า ตามเล่ม ควรย้ายไปไหน และได้อะไร',
+      choices: [
+        'ย้ายไปไว้ท้าย system prompt ให้ส่วนต้นยังเหมือนกัน และเลิกครอบด้วยตัวคั่น',
+        'ย้ายไป user prompt ครอบด้วยตัวคั่น system จึงเหมือนกันทุกคำขอ แคชได้ผลดีขึ้น',
+        'คงไว้ที่เดิม เพราะข้อมูลลูกค้าเป็นคำสั่งที่ต้องมีผลกับทุกคำตอบ',
+      ],
+      answer: 1,
+      why: 'เล่มให้ช่องตัวแปรอยู่ใน user prompt ครอบด้วยตัวคั่นเป็นค่าตั้งต้น และให้ system prompt คงที่ไม่มีช่อง {{...}} ถ้าทำได้ เพื่อให้แคชทำงานได้ดีที่สุด ระดับลูกค้าเปลี่ยนตามคำขอ จึงนับเป็นข้อมูลที่ผู้ใช้ส่งมา',
+    },
+  ]}
+/>
+
+<style>
+  .pe-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .pe-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+  li strong{
+    color:var(--rd-strong);
+  }
+</style>

@@ -1590,6 +1590,24 @@ splitChapter(promptEngineeringInPractice, 5, [
 ]);
 written(promptEngineeringInPractice, 'chapter-5-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
 written(promptEngineeringInPractice, 'chapter-5-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+// บทที่ 6 (p.96-120) แตกสามตอน: เปิดบท + 6.1 ข้อความสามชนิดของโมเดลแบบแชต, 6.2-6.3 system prompt กับ user prompt และตัวอย่าง Linear กับ Harvest, 6.4 + แบบฝึกหัด คำถามข้อเดียวที่ใช้แยก prompt
+splitChapter(promptEngineeringInPractice, 6, [
+  [
+    'system, user, assistant: ข้อความสามชนิดของโมเดลแบบแชต',
+    'prompt ก้อนเดียวที่ต้องก๊อปปี้ทุกครั้ง จากเขียนต่อประโยคมาเป็นรายการข้อความ ผู้ช่วยแก้ API ที่ตอบเรื่อง 401 ได้โดยไม่ต้องเล่าซ้ำ ช่องตัวแปรที่อยู่ฝั่ง user และ system ที่คงที่จนแคชได้',
+  ],
+  [
+    'system prompt กับ user prompt: อะไรคงที่ อะไรเปลี่ยน',
+    'system prompt คือใบบรรยายงานของโมเดล คำว่า "หรือ" ที่บอกให้แยก หกชิ้นส่วนไปอยู่ฝั่งไหน issue ใน Linear ที่มาตรฐานอยู่ที่เดียว user prompt สามแบบ และรายงานประจำวันสำหรับ Harvest',
+  ],
+  [
+    'แยก prompt ด้วยคำถามข้อเดียว และเมื่อไรไม่ต้องแยก',
+    'ผ่า prompt รีวิวแผน rollout ทีละขั้น ข้อตัดสินเร็ว อีเมลขอโทษไม่กี่ฉบับกับหลายพันฉบับต่อวัน ความผิดพลาดสี่แบบ และหกโจทย์ลองทำเอง',
+  ],
+]);
+written(promptEngineeringInPractice, 'chapter-6-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
+written(promptEngineeringInPractice, 'chapter-6-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
+written(promptEngineeringInPractice, 'chapter-6-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
 
 const howLlmsWork = chapterEpisodes('how-llms-work', HOW_LLMS_WORK_CHAPTERS);
 // LLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
