@@ -1,0 +1,363 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 22 ของ Prompt Engineering in Practice · บทที่ 9 "Advanced prompt patterns" ช่วงแรก
+// เปิดบท + 9.1 Chain of thought (9.1.1 Deployment risk reasoning) หน้า 148-154 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม ไม่ใช่เลขหน้า PDF)
+// บทนี้ไม่มีการรัน (เจ้าของตัดสิน 2026-12-04) เราไม่ได้ส่ง prompt ไปถามโมเดล คำตอบของโมเดลทุกชิ้นเป็นของเล่ม
+// prompt ของเล่มย่อเป็นโครง: หัวข้อ Markdown คงไว้ตามเล่ม เนื้อหาในวงเล็บเหลี่ยมเป็นป้ายไม่กี่คำของเรา
+// สมมุติของเรา: ทีมที่เรียกโมเดลแบบเปิดโหมดคิดไว้แล้ว (h3 โมเดลที่คิดเองอยู่แล้ว) และโจทย์ใน quiz
+// ศัพท์ที่แกะไปแล้วและเตือนสั้น ๆ พร้อมลิงก์: canary, rollback ตอนที่ 5, connection pool ตอนที่ 4, timeout ตอนที่ 7,
+// critical path ตอนที่ 10, chain of thought เคยผ่านตาในตอนที่ 10 และ 19, few-shot ตอนที่ 19, zero-shot ตอนที่ 18, token ตอนที่ 6
+
+const directPrompt = `# Role Assignment
+[บทบาท: release engineer ที่ประเมิน canary]
+# Instructions
+[ให้ GO หรือ NO-GO ว่าจะปล่อยต่อไหม]
+# Deployment Signals
+[canary 20%, ปล่อยมา 8 นาที และสัญญาณสามตัว
+ ตามตารางข้างบน]
+# Output Format
+[GO หรือ NO-GO พร้อมเหตุผลหนึ่งประโยค]`;
+
+const zeroShotCot = `# Role Assignment
+[บทบาทเดิม]
+# Instructions
+[คิดทีละสัญญาณ เทียบแต่ละตัวกับเกณฑ์ของมัน
+ ก่อนสรุปรวม]                      ← เปลี่ยน
+# Deployment Signals
+[ข้อมูลชุดเดิม]
+# Output Format
+[ประเมินทีละสัญญาณ แล้วบอก GO หรือ NO-GO
+ กับสิ่งที่ชี้ขาดหนึ่งประโยค]          ← เปลี่ยน`;
+
+const fewShotCot = `# Role Assignment
+[บทบาทเดิม]
+# Instructions
+[คิดทีละสัญญาณตามแบบใน Reference Example
+ บอก GO หรือ NO-GO พร้อมชื่อสัญญาณที่ชี้ขาด]
+# Reference Example
+Signals:
+[rollout อีกรอบหนึ่ง: canary กับสัญญาณสามตัว]
+Reasoning:
+[ไล่ทีละสัญญาณ ตัวไหนชี้ขาด ตัวไหนไม่
+ แล้วสรุป NO-GO]
+---
+# Target Input
+Signals:
+[ข้อมูลชุดเดียวกับตารางข้างบน]
+# Output Format
+[ประเมินตามแบบของ Reference Example
+ บอกชื่อสัญญาณที่ชี้ขาด]`;
+
+const TERMS = {
+  chainOfThought: {
+    term: 'Chain of thought (CoT)',
+    say: 'เชน ออฟ ธอต (ซีโอที)',
+    meaning: 'ให้โมเดลเขียนขั้นคิดระหว่างทางออกมาก่อน แล้วค่อยสรุป แทนที่จะตอบผลทันที',
+    root: '<i>chain</i> แปลว่าโซ่ <i>thought</i> แปลว่าความคิด คือความคิดที่ร้อยต่อกันทีละข้อ เหมือนข้อโซ่',
+  },
+  auditable: {
+    term: 'Auditable',
+    say: 'ออดิเทเบิล',
+    meaning: 'ตรวจย้อนได้ ทุกขั้นเปิดให้คนอื่นตามดู แย้ง หรือแก้ได้',
+    root: 'มาจาก <i>audit</i> ที่แปลว่าตรวจสอบ คำเดียวกับ audit log ใน<a href="/reads/prompt-engineering-in-practice/chapter-3-1/">ตอนที่ 6</a>',
+  },
+  releaseEngineer: {
+    term: 'Release engineer',
+    say: 'รีลีส เอนจิเนียร์',
+    meaning: 'วิศวกรที่ดูแลการปล่อยซอฟต์แวร์เวอร์ชันใหม่ขึ้นระบบจริง ตัดสินว่าจะปล่อยต่อ หยุด หรือถอยกลับ',
+    root: '<i>release</i> แปลว่าปล่อยออกไป',
+  },
+  reasoningModel: {
+    term: 'Reasoning model / thinking model',
+    say: 'รีสันนิง โมเดล / ธิงกิง โมเดล',
+    meaning: 'โมเดลที่คิดเป็นขั้นอยู่ข้างในเองก่อนตอบ เปิดใช้ด้วยการตั้งค่าของโมเดลหรือ API ไม่ต้องสั่งใน prompt',
+  },
+  trainingDistribution: {
+    term: 'Training distribution',
+    say: 'เทรนนิง ดิสทริบิวชัน',
+    meaning: 'ขอบเขตของข้อมูลที่โมเดลเคยเห็นตอนฝึก ของที่อยู่นอกขอบเขตนี้ เช่นกติกาเฉพาะของทีมเรา โมเดลเดาเองไม่ถูก',
+    root: '<i>distribution</i> แปลว่าการกระจาย คือข้อมูลฝึกกระจายอยู่ครอบคลุมเรื่องไหนบ้าง',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  เวอร์ชันใหม่ถูกปล่อยแบบ canary (<a href="/reads/prompt-engineering-in-practice/chapter-2-3/">ตอนที่ 5</a>) คือส่งทราฟฟิกส่วนน้อยไปที่เวอร์ชันใหม่ก่อน รอบนี้ 20% มาได้ 8 นาที แล้วตัวเลขเริ่มไม่สวย
+  error rate ของ checkout-api ขึ้นมาเป็น 3.2% connection pool ถูกใช้ไป 78% และบริการแจ้งเตือน (notifications-service) timeout เป็นพัก ๆ
+  <ReadsTerm t={TERMS.releaseEngineer} text="release engineer" /> ต้องตัดสินว่าจะปล่อยต่อ (GO) หรือหยุด (NO-GO) จึงถามโมเดล ได้คำตอบว่า NO-GO พร้อมเหตุผลประโยคเดียว (p.151)
+</p>
+<p>
+  คำตอบนี้ถูก แต่ทีมเวรจะเห็นด้วยหรือค้านอย่างมั่นใจได้ ต้องรู้ว่ามันชั่งอะไรไว้ และถ้าวันหนึ่งมันผิด ก็ต้องย้อนดูได้ว่าพลาดตรงไหน
+  ตอนที่ 22 นี้ว่าด้วยวิธีให้โมเดลเขียนขั้นคิดออกมาให้ตรวจได้ เป็นเรื่องแรกของบทที่ 9 "Advanced prompt patterns"
+</p>
+<p class="pe-tone">
+  ช่วงที่ขึ้นต้นว่า "สมมุติ" กับข้อสังเกตของเรา บอกไว้ตรงนั้น ที่เหลือเล่าตามเล่ม คำตอบของโมเดลทุกชิ้นเป็นของเล่ม (เราไม่ได้ส่ง prompt ไปถามเอง) และ prompt ของเล่มย่อเหลือแค่โครง
+</p>
+
+<h2>บทนี้ขยับขึ้นไปอีกชั้น</h2>
+<p class="pe-where">Chapter 9 · p.148-149</p>
+<p>
+  บทที่ 2 ถึง 8 ทำให้คำตอบต่อหนึ่งคำขอดีขึ้น ทั้งโครงของ prompt ภาษาที่ใช้ เทมเพลต ตัวอย่าง และการถามหลายครั้งแล้วรวมผล
+  บทนี้มีสามแพตเทิร์นที่ไปจัดวิธีคิดหรือวิธีสร้างคำตอบเอง
+</p>
+<ul>
+  <li><ReadsTerm t={TERMS.chainOfThought} text="chain of thought" /> หรือ CoT (เคยผ่านตาใน<a href="/reads/prompt-engineering-in-practice/chapter-4-2/">ตอนที่ 10</a>) ให้โมเดลเขียนขั้นคิดออกมาให้คนตรวจ (ตอนที่ 22 นี้) ต่อยอดจากการใส่ตัวอย่างใน prompt (<a href="/reads/prompt-engineering-in-practice/chapter-7-2/">ตอนที่ 19</a>)</li>
+  <li>meta prompting ใช้ prompt หนึ่งตัวช่วยออกแบบ prompt อีกตัว (<a href="/reads/prompt-engineering-in-practice/chapter-9-2/">ตอนที่ 23</a>) ใช้ชิ้นส่วนและแพตเทิร์นของบทที่ 2 ถึง 5</li>
+  <li>ReAct ให้โมเดลสลับกันคิดกับลงมือหาข้อมูล แล้วเอาผลที่ได้กลับมาคิดต่อ (<a href="/reads/prompt-engineering-in-practice/chapter-9-3/">ตอนที่ 24</a>) ต่อจากการแยก system prompt กับ user prompt (<a href="/reads/prompt-engineering-in-practice/chapter-6-1/">ตอนที่ 15</a>)</li>
+</ul>
+
+<h2>ถามตรง ๆ: ได้ผล แต่ไม่เห็นขั้นคิด</h2>
+<p class="pe-where">Section 9.1.1 · p.151</p>
+<p>
+  เล่มใช้สัญญาณชุดเดียวตลอดหัวข้อนี้ แล้วเปลี่ยนแค่วิธีถาม
+  ตัวแรก error rate เกินเกณฑ์ rollback (<a href="/reads/prompt-engineering-in-practice/chapter-2-3/">ตอนที่ 5</a>) มานิดเดียว เกณฑ์คือเกิน 3% นาน 5 นาทีขึ้นไป รอบนี้ 3.2% มา 8 นาทีแล้ว จึงเกินทั้งสองเงื่อนไข
+</p>
+<p>
+  ตัวที่สอง connection pool (<a href="/reads/prompt-engineering-in-practice/chapter-2-2/">ตอนที่ 4</a>) สูงแต่ยังไม่ถึงจุดเตือน 85%
+  ตัวที่สาม timeout (<a href="/reads/prompt-engineering-in-practice/chapter-3-2/">ตอนที่ 7</a>) เกิดกับ notifications-service ซึ่งอยู่นอก <a href="/reads/prompt-engineering-in-practice/chapter-4-2/">critical path</a> คือไม่ได้อยู่บนทางที่ผู้ใช้ต้องรอ
+</p>
+
+<ZoomableDiagram caption="สัญญาณสามตัวที่ต้องชั่ง ตัวหนึ่งเกินเกณฑ์ ตัวหนึ่งใกล้ ตัวหนึ่งอยู่นอกทางหลัก (วาดเอง)">
+  <svg viewBox="0 0 720 320" style="display:block;margin:0 auto;max-width:860px" role="img" aria-label="หัวตารางเขียนว่า canary 20% ปล่อยมาแล้ว 8 นาที ตารางสามคอลัมน์ สัญญาณ ค่าตอนนี้ และเกณฑ์ แถวแรก error rate ของ checkout-api 3.2% จากปกติ 0.8% เกณฑ์ rollback คือเกิน 3% นาน 5 นาทีขึ้นไป แถวสอง connection pool ของฐานข้อมูล 78% เกณฑ์เตือนที่ 85% แถวสาม notifications-service บริการแจ้งเตือน timeout เป็นพัก ๆ ไม่มีเกณฑ์ตัวเลข อยู่นอก critical path" font-family="Sarabun, sans-serif">
+    <text x="360" y="30" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">canary 20% · ปล่อยมาแล้ว 8 นาที</text>
+
+    <rect x="20" y="46" width="680" height="40" rx="6" style="fill:var(--rd-surface-3)" />
+    <g font-size="15" font-weight="700" style="fill:var(--rd-strong)">
+      <text x="30" y="72">สัญญาณ</text>
+      <text x="270" y="72">ค่าตอนนี้</text>
+      <text x="460" y="72">เกณฑ์</text>
+    </g>
+
+    <rect x="20" y="92" width="680" height="56" rx="6" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="30" y="116" font-size="15" style="fill:var(--rd-ink)">error rate</text>
+    <text x="30" y="138" font-size="14" style="fill:var(--rd-muted)">checkout-api</text>
+    <text x="270" y="116" font-size="15" style="fill:var(--rd-ink)">3.2%</text>
+    <text x="270" y="138" font-size="14" style="fill:var(--rd-muted)">ปกติ 0.8%</text>
+    <text x="460" y="116" font-size="15" style="fill:var(--rd-ink)">เกิน 3% นาน 5 นาที</text>
+    <text x="460" y="138" font-size="14" style="fill:var(--rd-muted)">ขึ้นไป → rollback</text>
+
+    <rect x="20" y="154" width="680" height="56" rx="6" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="30" y="178" font-size="15" style="fill:var(--rd-ink)">connection pool</text>
+    <text x="30" y="200" font-size="14" style="fill:var(--rd-muted)">ของฐานข้อมูล</text>
+    <text x="270" y="178" font-size="15" style="fill:var(--rd-ink)">78%</text>
+    <text x="460" y="178" font-size="15" style="fill:var(--rd-ink)">เตือนที่ 85%</text>
+
+    <rect x="20" y="216" width="680" height="56" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="30" y="240" font-size="15" style="fill:var(--rd-ink)">notifications-service</text>
+    <text x="30" y="262" font-size="14" style="fill:var(--rd-muted)">บริการแจ้งเตือน</text>
+    <text x="270" y="240" font-size="15" style="fill:var(--rd-ink)">timeout</text>
+    <text x="270" y="262" font-size="14" style="fill:var(--rd-muted)">เป็นพัก ๆ</text>
+    <text x="460" y="240" font-size="15" style="fill:var(--rd-ink)">ไม่มีเกณฑ์ตัวเลข</text>
+    <text x="460" y="262" font-size="14" style="fill:var(--rd-muted)">อยู่นอก critical path</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>แบบแรก ถามตรง ๆ ให้ตอบผลอย่างเดียว</p>
+
+<CodeBlock lang="markdown" title="ถามตรง ๆ · โครงตามเล่ม p.151" code={directPrompt} />
+
+<p>
+  เล่มได้ NO-GO โดยอ้าง error rate ผลถูก แต่ไม่รู้เลยว่าโมเดลชั่ง connection pool กับ timeout ไว้ยังไง หรือมองข้ามไป
+  ถ้าวันหนึ่งผลผิด ก็ไม่มีอะไรให้ย้อนดู
+</p>
+
+<h2>สั่งให้คิดทีละสัญญาณ (zero-shot CoT)</h2>
+<p class="pe-where">Section 9.1 · p.149 และ 9.1.1 · p.152</p>
+<p>
+  แบบที่สองแก้แค่สองหัวข้อ ส่วนคำสั่งบอกให้เทียบสัญญาณแต่ละตัวกับเกณฑ์ของมันก่อน แล้วค่อยสรุปรวม
+  ส่วนรูปแบบคำตอบบอกให้เขียนผลประเมินทีละตัวออกมา ที่เหลือเหมือนเดิมทุกตัวอักษร
+</p>
+
+<CodeBlock lang="markdown" title="zero-shot CoT · โครงตามเล่ม p.152" code={zeroShotCot} />
+
+<p>
+  คำตอบของเล่มไล่ทีละสัญญาณ แล้วสรุป NO-GO เหมือนเดิม แต่คราวนี้เห็นทุกขั้น
+  เห็นว่า pool ถูกชั่งแล้วและถูกวางเป็นเรื่องรอง ส่วน timeout ถูกมองว่าไม่ขวางการปล่อย
+</p>
+<p>
+  การสั่งให้เขียนขั้นคิดระหว่างทางก่อนสรุปแบบนี้คือ chain of thought (CoT) ที่เปิดบทไว้
+  ส่วนคำว่า zero-shot (<a href="/reads/prompt-engineering-in-practice/chapter-7-1/">ตอนที่ 18</a>) หมายถึงสั่งเฉย ๆ ยังไม่มีตัวอย่างให้ดู
+</p>
+<p>
+  เล่มให้เหตุผลสองข้อ งานหลายขั้นที่โมเดลเขียนขั้นคิดออกมาก่อน ข้อสรุปมักดีขึ้น
+  และคำตอบ <ReadsTerm t={TERMS.auditable} text="auditable" /> คือคนอ่านตรวจย้อนได้ทีละขั้น
+</p>
+<p>
+  ขั้นคิดที่เขียนออกมาเป็นความคิดจริงของโมเดลไหม เล่มไม่ได้พูดถึง
+  ข้อสังเกตของเรา: งานวิจัยบางชิ้น (เช่น Turpin และคณะ ปี 2023) พบว่าเหตุผลที่โมเดลเขียนไม่ได้ตรงกับสิ่งที่ทำให้มันตอบแบบนั้นเสมอ
+  จึงควรอ่านขั้นคิดเป็นเหตุผลที่โมเดลเขียนให้ตรวจ ประโยชน์ของมันคือเราเห็นว่าแต่ละสัญญาณถูกจัดไว้ยังไง และชี้ขั้นที่ไม่เห็นด้วยได้
+</p>
+
+<h3>โมเดลที่คิดเองอยู่แล้ว</h3>
+<p class="pe-where">Section 9.1 · p.149</p>
+<p>
+  สมมุติทีมเราเรียกโมเดลแบบเปิดโหมดคิดไว้แล้ว แล้วยังเขียนว่า "คิดทีละขั้น" ลงใน prompt อีก
+  NOTE ของเล่มบอกว่าไม่ต้อง <ReadsTerm t={TERMS.reasoningModel} text="reasoning model" /> อย่าง OpenAI o3, Claude ที่เปิด extended thinking หรือ Gemini Flash Thinking คิดเป็นขั้นอยู่ข้างในเองแล้ว
+  ให้เปิดโหมดนี้ที่การตั้งค่าของโมเดลหรือ API แทน คำสั่งให้คิดใน prompt ไม่ได้อะไรเพิ่ม มีแต่ <a href="/reads/prompt-engineering-in-practice/chapter-3-1/">token</a> ที่ต้องจ่ายเพิ่ม
+</p>
+<p>
+  แต่เล่มบอกว่าหลายทีมยังใช้โมเดลธรรมดาอยู่ เช่นเพราะค่าใช้จ่าย CoT ที่เขียนเองจึงยังเหมาะในสองกรณี กรณีแรกคือใช้โมเดลที่ไม่มีโหมดคิด
+  กรณีที่สองคือวิธีคิดนั้นเป็นของเฉพาะวงการหรือของทีม อยู่นอก <ReadsTerm t={TERMS.trainingDistribution} text="training distribution" /> ของโมเดล กรณีนี้ตัวอย่างที่คิดให้ดูช่วยได้ ซึ่งคือแบบถัดไป
+</p>
+
+<h2>ใส่ตัวอย่างวิธีคิดของทีม (few-shot CoT)</h2>
+<p class="pe-where">Section 9.1.1 · p.152-154</p>
+<p>
+  ทีมนี้มีวิธีชั่งของตัวเอง เช่นต้องบอกชื่อสัญญาณที่ชี้ขาดทุกครั้ง กติกาแบบนี้เขียนเป็นคำสั่งให้ครบยาก
+  เล่มจึงใส่ตัวอย่างที่คิดให้ดูหนึ่งรอบไว้ใน prompt ในหัวข้อ Reference Example แบบเดียวกับการใส่ตัวอย่างแบบ few-shot ใน<a href="/reads/prompt-engineering-in-practice/chapter-7-2/">ตอนที่ 19</a>
+</p>
+
+<CodeBlock lang="markdown" title="few-shot CoT · โครงตามเล่ม p.153" code={fewShotCot} />
+
+<p>
+  ตัวอย่างเป็น rollout อีกรอบหนึ่ง ในรอบนั้นการใช้หน่วยความจำ (memory) เกินจุดเตือนและเป็นตัวชี้ขาด ส่วน error rate ยังต่ำกว่าเกณฑ์จึงไม่ชี้ขาด
+  ข้อมูลของรอบจริงวางไว้ใต้เส้นคั่น ในหัวข้อ Target Input
+</p>
+<p>
+  คำตอบของเล่มเรียงตามแบบของทีม ไล่สัญญาณทีละตัว เรียก error rate ว่า "สัญญาณชี้ขาด" เรียก connection pool ว่า "แรงกดดันรอง"
+  แล้วสรุป NO-GO พร้อมบอกชื่อสัญญาณชี้ขาด
+</p>
+<p>
+  ข้อสังเกตของเรา ในตัวอย่าง memory ชี้ขาดและ error rate ไม่ชี้ขาด แต่รอบจริงกลับกัน โมเดลก็ยังตอบถูก
+  แปลว่าสิ่งที่มันหยิบจากตัวอย่างคือวิธีชั่ง เล่มอธิบายว่าตัวอย่างส่งวิธีคิดที่เขียนเป็นคำสั่งให้แม่นได้ยากไปให้โมเดลได้ในเคสเดียว
+</p>
+
+<ZoomableDiagram caption="สัญญาณชุดเดียว ถามสามแบบ ผลเหมือนกัน เห็นขั้นคิดไม่เท่ากัน (วาดเอง)">
+  <svg viewBox="0 0 720 360" style="display:block;margin:0 auto;max-width:860px" role="img" aria-label="สามคอลัมน์ ถามตรง ๆ zero-shot CoT และ few-shot CoT แถวแรกคือสิ่งที่เพิ่มใน prompt ถามตรง ๆ สั่งให้ตอบ GO หรือ NO-GO zero-shot CoT เพิ่มคำสั่งให้คิดทีละสัญญาณ few-shot CoT เพิ่มตัวอย่างที่คิดให้ดูหนึ่งรอบ แถวสองคือคำตอบ NO-GO กับประโยคเดียว ทีละสัญญาณแล้ว NO-GO และตามแบบของทีมพร้อมชื่อสัญญาณชี้ขาด แถวสามคือสิ่งที่เห็น แค่ผล เห็นทุกขั้น และเห็นทุกขั้นเรียงตามแบบของทีม" font-family="Sarabun, sans-serif">
+    <g font-size="14" style="fill:var(--rd-muted)">
+      <text x="20" y="104">prompt</text>
+      <text x="20" y="184">คำตอบ</text>
+      <text x="20" y="264">ที่เห็น</text>
+    </g>
+
+    <rect x="100" y="20" width="190" height="290" rx="12" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="195" y="50" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ถามตรง ๆ</text>
+    <rect x="112" y="72" width="166" height="60" rx="8" style="fill:var(--rd-surface-2)" />
+    <text x="195" y="98" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">สั่งให้ตอบ</text>
+    <text x="195" y="119" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">GO หรือ NO-GO</text>
+    <rect x="112" y="152" width="166" height="60" rx="8" style="fill:var(--rd-surface-2)" />
+    <text x="195" y="178" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">NO-GO</text>
+    <text x="195" y="199" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">กับประโยคเดียว</text>
+    <rect x="112" y="232" width="166" height="60" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="195" y="268" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-ink)">แค่ผล</text>
+
+    <rect x="310" y="20" width="190" height="290" rx="12" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="405" y="50" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">zero-shot CoT</text>
+    <rect x="322" y="72" width="166" height="60" rx="8" style="fill:var(--rd-surface-2)" />
+    <text x="405" y="98" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">+ คำสั่งให้คิด</text>
+    <text x="405" y="119" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ทีละสัญญาณ</text>
+    <rect x="322" y="152" width="166" height="60" rx="8" style="fill:var(--rd-surface-2)" />
+    <text x="405" y="178" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ทีละสัญญาณ</text>
+    <text x="405" y="199" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">แล้ว NO-GO</text>
+    <rect x="322" y="232" width="166" height="60" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="405" y="268" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-ink)">เห็นทุกขั้น</text>
+
+    <rect x="520" y="20" width="190" height="290" rx="12" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="615" y="50" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">few-shot CoT</text>
+    <rect x="532" y="72" width="166" height="60" rx="8" style="fill:var(--rd-surface-2)" />
+    <text x="615" y="98" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">+ ตัวอย่างที่คิดให้ดู</text>
+    <text x="615" y="119" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">หนึ่งรอบ</text>
+    <rect x="532" y="152" width="166" height="60" rx="8" style="fill:var(--rd-surface-2)" />
+    <text x="615" y="178" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ตามแบบของทีม</text>
+    <text x="615" y="199" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">บอกชื่อสัญญาณชี้ขาด</text>
+    <rect x="532" y="232" width="166" height="60" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="615" y="258" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-ink)">เห็นทุกขั้น</text>
+    <text x="615" y="280" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">เรียงตามแบบของทีม</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>เมื่อไรควรใช้ CoT</h2>
+<p class="pe-where">Section 9.1.1 · p.154</p>
+<p>ใช้ CoT เมื่อ</p>
+<ul>
+  <li>ใช้โมเดลที่ไม่มีโหมดคิด และขั้นคิดต้องตรวจย้อนได้</li>
+  <li>งานมีเกณฑ์ ตัวเลขเพดาน หรือวิธีถ่วงน้ำหนักเฉพาะทาง ที่โมเดลเดาจากคำสั่งเองไม่ได้ (ใส่ตัวอย่างที่คิดให้ดูด้วย)</li>
+</ul>
+<p>ไม่ต้องใช้ CoT เมื่อ</p>
+<ul>
+  <li>คำตอบขั้นเดียวจบ และไม่มีใครต้องตรวจขั้นคิด (ถามตรง ๆ ก็พอ)</li>
+  <li>เปิดโหมดคิดที่ตัวโมเดลหรือ API ได้ (ใช้ reasoning model แทน)</li>
+</ul>
+<p>
+  CoT คิดจากข้อมูลที่ใส่ไว้ใน prompt ตั้งแต่ต้นเท่านั้น ถ้าข้อมูลที่ต้องใช้ยังไม่มีในมือ ต้องไปหามาทีละอย่าง ก็ต้องใช้ ReAct ใน<a href="/reads/prompt-engineering-in-practice/chapter-9-3/">ตอนที่ 24</a>
+</p>
+
+<Quiz
+  questions={[
+    {
+      q: 'ถามตรง ๆ ได้ NO-GO ส่วน zero-shot CoT ก็ได้ NO-GO เหมือนกัน แล้ว CoT ได้อะไรเพิ่ม',
+      choices: [
+        'เห็นว่าแต่ละสัญญาณถูกชั่งยังไง จึงแย้งได้ทีละขั้น',
+        'ได้ผลที่แม่นกว่า เพราะโมเดลใช้เวลาคิดนานขึ้น',
+        'ได้ผลที่ไม่ต้องให้คนตรวจซ้ำ เพราะโมเดลตรวจตัวเองไปแล้ว',
+      ],
+      answer: 0,
+      why: 'ในตัวอย่างของเล่มผลเหมือนกัน สิ่งที่เพิ่มคือขั้นคิดที่ตรวจย้อนได้ เห็นว่า pool ถูกวางเป็นเรื่องรองและ timeout ไม่ขวาง เล่มบอกว่าข้อสรุปของงานหลายขั้น "มัก" ดีขึ้น ไม่ได้บอกว่าแม่นกว่าเสมอ และ CoT ทำให้คนตรวจได้ ไม่ได้ทำให้ไม่ต้องตรวจ',
+    },
+    {
+      q: 'สมมุติทีมเรียกโมเดลผ่าน API โดยเปิดโหมด extended thinking ไว้แล้ว ควรเติม "คิดทีละขั้น" ลงใน prompt ไหม',
+      choices: [
+        'ควรเติม คำสั่งซ้อนกับโหมดคิดช่วยให้โมเดลคิดละเอียดขึ้นอีกชั้น',
+        'ควรเติม แล้วปิดโหมดคิดไว้ จะได้เห็นขั้นคิดในคำตอบแทน',
+        'ไม่ต้อง โมเดลคิดเป็นขั้นอยู่แล้ว เติมไปก็เปลือง token เปล่า ๆ',
+      ],
+      answer: 2,
+      why: 'NOTE ของเล่มบอกว่ากับ reasoning model ให้เปิดโหมดคิดที่ระดับโมเดลหรือ API แทน คำสั่ง CoT ใน prompt ไม่จำเป็น และเพิ่มค่า token โดยไม่ได้ประโยชน์',
+    },
+    {
+      q: 'ทำไมแบบ few-shot CoT ต้องใส่ตัวอย่างที่คิดให้ดูหนึ่งรอบ ทั้งที่แบบ zero-shot ก็ได้ NO-GO แล้ว',
+      choices: [
+        'เพื่อบอกคำตอบที่ถูกล่วงหน้า โมเดลจะได้ตอบตาม',
+        'เพื่อส่งวิธีชั่งของทีม ที่เขียนเป็นคำสั่งให้ครบได้ยาก',
+        'เพื่อให้ prompt ยาวพอที่โมเดลจะเปิดโหมดคิดข้างในเอง',
+      ],
+      answer: 1,
+      why: 'เล่มบอกว่าตัวอย่างส่งวิธีคิดเฉพาะทางที่เขียนเป็นคำสั่งให้แม่นได้ยาก ทั้งขั้นคิดและเกณฑ์ตัดสิน ตัวอย่างไม่ได้บอกคำตอบ ตัวชี้ขาดในตัวอย่างคือ memory แต่ในรอบจริงคือ error rate',
+    },
+    {
+      q: 'สัญญาณไหนที่คำตอบแบบ few-shot CoT ของเล่มเรียกว่า "แรงกดดันรอง"',
+      choices: [
+        'connection pool ที่ 78%',
+        'error rate ของ checkout-api ที่ 3.2%',
+        'timeout ของ notifications-service',
+      ],
+      answer: 0,
+      why: 'pool สูงแต่ยังไม่ถึงจุดเตือน จึงเป็นเรื่องรองที่ไม่ชี้ขาดด้วยตัวเอง error rate คือสัญญาณชี้ขาด ส่วน timeout อยู่นอกทางหลักจึงไม่ขวางการปล่อย',
+    },
+    {
+      q: 'สมมุติทีมถามโมเดลว่า "แปลงเวลา 14:00 UTC เป็นเวลาไทย" ใช้โมเดลธรรมดา ไม่มีใครต้องตรวจขั้นคิด ควรใช้แบบไหน',
+      choices: [
+        'few-shot CoT เพราะโมเดลธรรมดาควรมีตัวอย่างที่คิดให้ดู',
+        'zero-shot CoT เพราะไม่มี reasoning model จึงต้องให้เขียนขั้นคิดออกมา',
+        'ถามตรง ๆ เพราะขั้นเดียวจบ และไม่มีใครต้องตรวจขั้นคิด',
+      ],
+      answer: 2,
+      why: 'เล่มให้ใช้ prompt ตรง ๆ เมื่อคำตอบขั้นเดียวพอและไม่ต้องตรวจย้อน CoT บนโมเดลธรรมดาใช้เมื่อขั้นคิดต้องตรวจย้อนได้',
+    },
+  ]}
+/>
+
+<style>
+  .pe-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .pe-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

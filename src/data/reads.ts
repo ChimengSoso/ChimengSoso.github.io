@@ -1634,6 +1634,24 @@ splitChapter(promptEngineeringInPractice, 8, [
 ]);
 written(promptEngineeringInPractice, 'chapter-8-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
 written(promptEngineeringInPractice, 'chapter-8-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
+// บทที่ 9 (p.148-164) แตกสามตอน: เปิดบท + 9.1 chain of thought, 9.2 meta prompting, 9.3 ReAct + รูป 9.1 + โจทย์ + สรุปบท
+splitChapter(promptEngineeringInPractice, 9, [
+  [
+    'chain of thought: ให้โมเดลเขียนขั้นคิดให้ตรวจได้',
+    'canary ที่ error rate เพิ่งเกินเกณฑ์ ถามตรง ๆ ได้ NO-GO แต่ไม่เห็นขั้นคิด สั่งให้คิดทีละสัญญาณ ใส่ตัวอย่างวิธีชั่งของทีม เมื่อไรไม่ต้องสั่งเพราะโมเดลคิดเองอยู่แล้ว และเมื่อไรถามตรง ๆ ก็พอ',
+  ],
+  [
+    'meta prompting: ให้ prompt ช่วยเขียน prompt',
+    'คำบรรยายงานที่กว้างได้เทมเพลตกว้าง meta prompt ที่มีกฎหกข้อ เทมเพลตประเมินความเสี่ยงของ pull request ที่ได้ในรอบเดียว PR #847 ที่ได้ High เพราะทางเสี่ยงสุดไม่มี integration test และเมื่อไรควรเขียนเทมเพลตเอง',
+  ],
+  [
+    'ReAct: คิด ลงมือหา แล้วคิดใหม่',
+    'dashboard ค้างหกชั่วโมงครึ่งที่ alert ไม่บอกว่าพังขั้นไหน วง Thought Action Observation system prompt ที่มีเงื่อนไขหยุด สามรอบจนเจอ null ใน user_segment ReAct หรือ CoT เลือกแพตเทิร์นจากรูป 9.1 และห้าโจทย์ลองทำเอง',
+  ],
+]);
+written(promptEngineeringInPractice, 'chapter-9-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
+written(promptEngineeringInPractice, 'chapter-9-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
+written(promptEngineeringInPractice, 'chapter-9-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
 
 const howLlmsWork = chapterEpisodes('how-llms-work', HOW_LLMS_WORK_CHAPTERS);
 // LLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)

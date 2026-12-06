@@ -1,0 +1,418 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 24 ของ Prompt Engineering in Practice · บทที่ 9 "Advanced prompt patterns" ช่วงท้าย
+// 9.3 ReAct (9.3.1 data pipeline staleness, 9.3.2 hands-on) + รูป 9.1 (p.150) + Summary หน้า 158-164 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// บทนี้ไม่มีการรัน (เจ้าของตัดสิน 2026-12-04) Thought, Action, Conclusion ทุกรอบเป็นของเล่ม ข้อมูลประวัติงานและ log ก็เป็นของเล่ม เราเล่าเป็นภาพและประโยคของเรา
+// prompt ของเล่มย่อเป็นโครง: หัวข้อ Markdown และป้าย Thought/Action/Conclusion คงไว้ตามเล่ม เนื้อหาในวงเล็บเหลี่ยมเป็นป้ายไม่กี่คำของเรา
+// สมมุติของเรา: โจทย์ใน quiz · คำตอบโจทย์ข้อ 5 เป็นความเห็นของเรา บอกไว้ตรงนั้น
+// ศัพท์ที่แกะไปแล้วและเตือนสั้น ๆ พร้อมลิงก์: PagerDuty ตอนที่ 8, system prompt ตอนที่ 5, runtime ตอนที่ 13, schema ตอนที่ 9,
+// null ตอนที่ 7, self-consistency ตอนที่ 21, SLA ตอนที่ 12, prompt injection ตอนที่ 5, triage ตอนที่ 17, root cause ตอนที่ 21
+
+const triagePrompt = `# Role Assignment
+[agent คัดแยกปัญหาของ data pipeline]
+# Instructions
+[สืบจากหลักฐาน ขอข้อมูลก่อนสรุป]
+ทุกรอบ: **Thought:** [...]  **Action:** [ขอหนึ่งอย่าง]
+หลักฐานพอแล้ว: **Thought:** [...]  **Conclusion:** [ต้นเหตุ + ทำอะไรทันที]
+## Constraints
+[ขอทีละอย่าง · ไม่เดาเกินที่เห็น
+ · หยุดเมื่อมีหลักฐานอิสระสองชิ้น]`;
+
+const turnShape = `Thought: [dashboard ค้างตั้งแต่ 02:47 พังได้ทั้งสามขั้น
+          ต้องรู้ก่อนว่าขั้นไหนผ่านครั้งสุดท้าย]
+Action:  [ขอประวัติการรันของทุกขั้น ช่วง 02:00 ถึง 09:14]
+             (วิศวกรไปหามาแปะ)
+Observation: [ประวัติการรัน ตามรูปข้างล่าง]`;
+
+const TERMS = {
+  stale: {
+    term: 'Stale',
+    say: 'สเตล',
+    meaning: 'ข้อมูลค้าง ไม่สด คือยังโชว์ของรอบเก่าอยู่ ทั้งที่ควรอัปเดตไปแล้ว',
+    root: 'คำเดียวกับขนมปังค้างคืนที่แข็งแล้ว (<i>stale bread</i>)',
+  },
+  dataPipeline: {
+    term: 'Data pipeline',
+    say: 'ดาตา ไปป์ไลน์',
+    meaning: 'ชุดงานที่ส่งต่อข้อมูลกันเป็นทอด ๆ ตามรอบเวลา งานหนึ่งเสร็จ ส่งผลให้งานถัดไปทำต่อ',
+    root: '<i>pipeline</i> คือท่อส่งที่ต่อกันเป็นสาย ของไหลจากต้นทางไปปลายทาง',
+  },
+  ingestion: {
+    term: 'Ingestion',
+    say: 'อินเจสชัน',
+    meaning: 'ขั้นดึงข้อมูลดิบจากต้นทางเข้ามาเก็บในระบบของเรา',
+    root: 'มาจาก <i>ingest</i> ที่แปลว่ากลืนกินเข้าไป',
+  },
+  react: {
+    term: 'ReAct',
+    say: 'รีแอกต์',
+    meaning: 'แพตเทิร์นที่ให้โมเดลสลับกันคิด (reasoning) กับลงมือทำ (acting) แล้วเอาผลของการทำกลับมาคิดต่อ วนจนได้ข้อสรุป',
+    root: 'ย่อจาก <i>Reasoning and Acting</i> และพ้องกับคำว่า <i>react</i> ที่แปลว่าตอบสนองต่อสิ่งที่เห็น',
+  },
+  agentic: {
+    term: 'Agent / agentic workflow',
+    say: 'เอเจนต์ / เอเจนติก เวิร์กโฟลว์',
+    meaning: 'งานที่โมเดลไม่ได้ตอบครั้งเดียวจบ แต่ตัดสินใจเองว่าจะทำอะไรต่อทีละขั้น เช่นเปิด log เรียก API แล้วดูผล',
+    root: '<i>agent</i> แปลว่าตัวแทนที่ลงมือทำแทนเรา คำเดียวกับเอเจนต์ขายประกัน',
+  },
+  toolCall: {
+    term: 'Tool call',
+    say: 'ทูล คอล',
+    meaning: 'การที่โมเดลตอบออกมาเป็นคำขอแบบมีโครงว่าอยากเรียกเครื่องมือตัวไหนด้วยค่าอะไร แล้วโปรแกรมที่ครอบอยู่เป็นคนเรียกจริงและส่งผลกลับมาให้',
+  },
+  upstream: {
+    term: 'Upstream',
+    say: 'อัปสตรีม',
+    meaning: 'ระบบต้นทางที่ส่งข้อมูลมาให้เรา ถ้าต้นทางส่งของเพี้ยนมา ทุกขั้นที่อยู่ถัดไปก็โดนด้วย',
+    root: '<i>up</i> + <i>stream</i> คือต้นน้ำ',
+  },
+  nullCoalescing: {
+    term: 'Null-coalescing',
+    say: 'นัลล์ โคอะเลสซิง',
+    meaning: 'กติกาที่บอกว่าถ้าค่าเป็น null ให้ใช้ค่าตั้งต้นแทน เช่นใส่ "unknown" ไว้ งานถัดไปจะได้ไม่ล้ม',
+    root: '<i>coalesce</i> แปลว่ารวมเข้าเป็นหนึ่ง คือเลือกค่าแรกที่ไม่ว่างจากหลายตัวเลือก',
+  },
+  trajectory: {
+    term: 'Trajectory',
+    say: 'แทรเจกทอรี',
+    meaning: 'เส้นทางการสืบหนึ่งเส้น ตั้งแต่ Thought แรกจนถึงข้อสรุป',
+    root: 'แปลว่าวิถีโค้งของลูกที่ถูกขว้างออกไป',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  09:14 UTC (เวลาสากล) <a href="/reads/prompt-engineering-in-practice/chapter-3-3/">PagerDuty</a> (บริการแจ้งเตือนคนเข้าเวร ตอนที่ 8) แจ้งเตือนวิศวกรข้อมูลคนหนึ่ง dashboard วิเคราะห์ลูกค้าโชว์ข้อมูลล่าสุดของ 02:47
+  ทั้งที่ควรอัปเดตทุกชั่วโมง ข้อมูล <ReadsTerm t={TERMS.stale} text="ค้าง (stale)" /> มาราวหกชั่วโมงครึ่ง และเมื่อคืนไม่มีใครแตะระบบ
+</p>
+<p>
+  ข้อมูลผ่าน <ReadsTerm t={TERMS.dataPipeline} text="data pipeline" /> สามขั้น ขั้นแรก <ReadsTerm t={TERMS.ingestion} text="ingestion" /> ดึงข้อมูลเข้า ขั้นสอง transformation แปลงข้อมูล ขั้นสาม export ส่งออกไปที่ dashboard
+  พังที่ขั้นไหน alert ไม่ได้บอก (p.160)
+</p>
+<p>
+  CoT ใน<a href="/reads/prompt-engineering-in-practice/chapter-9-1/">ตอนที่ 22</a> คิดเก่งแค่ไหนก็คิดได้จากของที่อยู่ใน prompt เท่านั้น
+  แต่ของที่ต้องใช้รอบนี้ยังไม่มีใครถือไว้ ต้องไปเปิดประวัติงาน เปิด log ทีละอย่าง และจะเปิดอะไรต่อ ก็แล้วแต่ว่าอย่างแรกบอกอะไร
+  ตอนที่ 24 นี้คือแพตเทิร์นสุดท้ายของบท สำหรับงานแบบนี้ แล้วปิดบทด้วยวิธีเลือกว่างานไหนควรใช้แพตเทิร์นไหน
+</p>
+<p class="pe-tone">
+  ข้อสังเกตของเรา บอกไว้ตรงนั้น ที่เหลือเล่าตามเล่ม Thought, Action และ Conclusion ทุกรอบ รวมทั้งประวัติงานกับ log เป็นของเล่ม (เราไม่ได้ส่ง prompt ไปถามเอง) เราเล่าเป็นภาพและประโยคของเรา และ prompt ของเล่มย่อเหลือแค่โครง
+</p>
+
+<h2>คิด ทำ เห็น แล้วคิดใหม่</h2>
+<p class="pe-where">Section 9.3 · p.158-160</p>
+<p>
+  <ReadsTerm t={TERMS.react} text="ReAct" /> เป็นแพตเทิร์นของ <ReadsTerm t={TERMS.agentic} text="agentic workflow" /> โมเดลสลับระหว่างคิดกับลงมือทำ แล้วเอาผลมาคิดต่อในรอบถัดไป หนึ่งรอบมีสามส่วน
+</p>
+<ul>
+  <li><strong>Thought</strong> รู้อะไรแล้ว ยังขาดอะไร</li>
+  <li><strong>Action</strong> ขอหรือทำหนึ่งอย่าง เช่นขอประวัติการรัน หรือขอ log</li>
+  <li><strong>Observation</strong> ผลที่ได้กลับมา ป้อนให้โมเดลเป็นข้อมูลใหม่</li>
+</ul>
+<p>
+  CoT คิดจากข้อมูลชุดเดียวที่ให้ไว้ตั้งแต่ต้น ส่วน ReAct ได้ข้อมูลใหม่ทุกรอบ ความไม่แน่ใจจึงแคบลงเรื่อย ๆ (แถบใต้รูป)
+  จากตอนแรกที่เป็นได้หลายสาเหตุ จนหลักฐานชี้ไปทางเดียวกันพอจะสรุปได้
+</p>
+
+<ZoomableDiagram caption="ทุกรอบได้ข้อมูลใหม่หนึ่งชิ้น วนจนหลักฐานพอแล้วค่อยสรุป (ปรับจากรูป 9.2)">
+  <svg viewBox="0 0 720 340" style="display:block;margin:0 auto;max-width:860px" role="img" aria-label="วงสามจุด Thought คิดว่ารู้อะไร ขาดอะไร ลูกศรไป Action ขอหรือทำหนึ่งอย่าง ลูกศรไป Observation ผลที่ส่งกลับมา ลูกศรกลับไป Thought จาก Thought มีลูกศรออกขวาเขียนว่าหลักฐานพอ ไปกล่อง Conclusion สรุปต้นเหตุ ใต้ภาพมีแถบจากซ้ายไปขวา เป็นได้หลายสาเหตุ ไปถึง หลักฐานชี้ทางเดียวกัน" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="pe93a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="170" y="20" width="200" height="66" rx="12" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="270" y="47" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">Thought</text>
+    <text x="270" y="72" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">รู้อะไร ขาดอะไร</text>
+
+    <rect x="330" y="170" width="200" height="66" rx="12" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="430" y="197" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">Action</text>
+    <text x="430" y="222" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ขอหรือทำหนึ่งอย่าง</text>
+
+    <rect x="20" y="170" width="200" height="66" rx="12" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="120" y="197" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">Observation</text>
+    <text x="120" y="222" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ผลที่ส่งกลับมา</text>
+
+    <path d="M340 86 L410 166" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe93a-arr)" />
+    <path d="M330 203 L224 203" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe93a-arr)" />
+    <path d="M140 170 L200 90" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe93a-arr)" />
+
+    <path d="M370 53 L536 53" style="fill:none;stroke:var(--rd-good)" stroke-width="2" marker-end="url(#pe93a-arr)" />
+    <text x="453" y="43" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">หลักฐานพอ</text>
+    <rect x="540" y="20" width="160" height="66" rx="12" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="2" />
+    <text x="620" y="47" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">Conclusion</text>
+    <text x="620" y="72" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">สรุปต้นเหตุ</text>
+
+    <line x1="40" y1="278" x2="676" y2="278" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe93a-arr)" />
+    <text x="40" y="268" font-size="14" style="fill:var(--rd-muted)">เป็นได้หลายสาเหตุ</text>
+    <text x="680" y="268" text-anchor="end" font-size="14" style="fill:var(--rd-muted)">หลักฐานชี้ทางเดียวกัน</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ในระบบจริง โมเดลตอบ Action เป็นคำขอแบบมีโครงที่เรียกว่า <ReadsTerm t={TERMS.toolCall} text="tool call" /> แล้ว <a href="/reads/prompt-engineering-in-practice/chapter-5-1/">runtime</a> (โปรแกรมที่ครอบโมเดลอยู่) เป็นคนเรียกเครื่องมือจริงและส่งผลกลับมาเป็น Observation
+  ในแชตธรรมดา คนเป็นฝ่ายไปหาผลมาแปะเอง เล่มสาธิตด้วยแบบแชต เพราะเห็นวงชัดโดยไม่ต้องเขียนโค้ด
+</p>
+<p>
+  แปะผลเองแบบนี้ยังนับเป็น ReAct ไหม ข้อสังเกตของเรา: นับ เพราะโมเดลยังเป็นคนเลือก Action เองจากผลรอบก่อน คนแค่ทำหน้าที่แทนเครื่องมือ
+</p>
+
+<h2>ตัวอย่าง: dashboard ค้างหกชั่วโมงครึ่ง</h2>
+<p class="pe-where">Section 9.3.1 · p.160-162</p>
+<p>
+  วงจะวนได้ ต้องมีคนบอกโมเดลว่าแต่ละรอบตอบหน้าตาแบบไหน และหยุดเมื่อไร เล่มใส่ไว้ใน <a href="/reads/prompt-engineering-in-practice/chapter-2-3/">system prompt</a>
+  ซึ่งคงที่ทุกรอบ ส่วน alert และผลที่หามาได้แต่ละรอบเข้ามาฝั่ง user แบบที่แยกไว้ในบทที่ 6 (<a href="/reads/prompt-engineering-in-practice/chapter-6-2/">ตอนที่ 16</a>)
+</p>
+
+<CodeBlock lang="markdown" title="system prompt ของ agent · โครงตามเล่ม p.160" code={triagePrompt} />
+
+<p>
+  ข้อจำกัดสามข้อในโครงคุมวงไว้ ข้อสุดท้ายคือเงื่อนไขหยุด เขียนเป็นของที่นับได้ คนอ่านคำตอบจึงตรวจได้ว่าครบหรือยัง
+  เล่มไม่ได้อธิบายคำว่าอิสระ ข้อสังเกตของเรา: อ่านได้ว่าหลักฐานแต่ละชิ้นได้มาจากคนละที่ ชิ้นเดียวอาจบังเอิญ สองชิ้นจากคนละแหล่งที่ชี้ทางเดียวกันจึงน่าเชื่อกว่า (เล่มไม่ได้บอกว่าทำไมต้องสองพอดี)
+</p>
+
+<h3>รอบที่ 1 และ 2: หาว่าขั้นไหนพัง</h3>
+<p>วิศวกรส่ง alert เข้าไป รอบแรกหน้าตาตามโครงนี้</p>
+
+<CodeBlock lang="markdown" title="รอบที่ 1 · ย่อด้วยคำของเรา จากเล่ม p.160-161" code={turnShape} />
+
+<ZoomableDiagram caption="ประวัติการรันของ pipeline ที่วิศวกรแปะกลับมา (วาดเอง)">
+  <svg viewBox="0 0 720 260" style="display:block;margin:0 auto;max-width:860px" role="img" aria-label="ตารางรอบรันสองคอลัมน์ รอบ 02:00 และรอบ 03:00 ถึง 09:00 ทุกชั่วโมง แถว ingestion ผ่านทั้งสองช่อง แถว transformation ผ่านที่ 02:00 แล้วพัง exit code 1 ทุกรอบตั้งแต่ 03:00 แถว export ผ่านที่ 02:00 แล้วไม่ได้รัน ทุกรอบตั้งแต่ 03:00" font-family="Sarabun, sans-serif">
+    <g font-size="15" font-weight="700" style="fill:var(--rd-strong)" text-anchor="middle">
+      <text x="310" y="34">รอบ 02:00</text>
+      <text x="560" y="34">รอบ 03:00 ถึง 09:00 ทุกชั่วโมง</text>
+    </g>
+
+    <text x="20" y="77" font-size="15" style="fill:var(--rd-ink)">ingestion</text>
+    <text x="20" y="137" font-size="15" style="fill:var(--rd-ink)">transformation</text>
+    <text x="20" y="197" font-size="15" style="fill:var(--rd-ink)">export</text>
+
+    <g font-size="14" text-anchor="middle">
+      <rect x="220" y="52" width="180" height="40" rx="6" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+      <text x="310" y="77" style="fill:var(--rd-ink)">ผ่าน</text>
+      <rect x="420" y="52" width="280" height="40" rx="6" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+      <text x="560" y="77" style="fill:var(--rd-ink)">ผ่านทุกรอบ</text>
+
+      <rect x="220" y="112" width="180" height="40" rx="6" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+      <text x="310" y="137" style="fill:var(--rd-ink)">ผ่าน</text>
+      <rect x="420" y="112" width="280" height="40" rx="6" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+      <text x="560" y="137" style="fill:var(--rd-ink)">พังทุกรอบ (exit code 1)</text>
+
+      <rect x="220" y="172" width="180" height="40" rx="6" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+      <text x="310" y="197" style="fill:var(--rd-ink)">ผ่าน</text>
+      <rect x="420" y="172" width="280" height="40" rx="6" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="5 4" />
+      <text x="560" y="197" style="fill:var(--rd-ink)">ไม่ได้รันทุกรอบ</text>
+    </g>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  exit code 1 คือรหัสที่โปรแกรมส่งออกมาตอนจบเพื่อบอกว่าล้มเหลว (0 คือสำเร็จ) และ export ไม่ได้รันเพราะขั้นก่อนหน้าไม่เสร็จ
+</p>
+<p>
+  รอบที่ 2 Thought อ่านตารางนี้ได้ว่า ingestion ผ่านทุกชั่วโมง ต้นทางจึงยังส่งข้อมูลมาตามปกติ จุดที่พังคือ transformation ตั้งแต่ 03:00
+  และรอบที่ผ่านครบครั้งสุดท้ายคือ 02:00 ตรงกับ 02:47 บน dashboard Action ถัดไปจึงขอ log error ของ transformation รอบ 03:00
+</p>
+
+<h3>รอบที่ 3: log บอกว่าทำไม</h3>
+<p>
+  log บอกว่างานโหลด event (บันทึกเหตุการณ์แต่ละรายการที่ส่งมาจากต้นทาง) เข้ามา 142,847 รายการ แล้วล้มที่การตรวจ <a href="/reads/prompt-engineering-in-practice/chapter-4-1/">schema</a> (โครงที่กำหนดว่าแต่ละช่องต้องเป็นข้อมูลชนิดไหน ตอนที่ 9)
+  ช่อง <code>user_segment</code> ควรเป็นข้อความ (ชนิด STRING) แต่มาเป็น <a href="/reads/prompt-engineering-in-practice/chapter-3-2/">null</a> (ไม่มีค่า ตอนที่ 7) อยู่ 3,241 รายการ ระบบเปิดการตรวจแบบเข้มไว้ งานทั้งรอบจึงหยุด
+</p>
+<p>
+  รอบที่ 3 Thought เอาสองรอบมาต่อกัน ต้นทางยังส่งข้อมูลมาจริง แต่ตอนนี้เห็นเนื้อข้อมูลแล้วว่าของที่ส่งมาเปลี่ยนไป ปัญหาจึงอยู่ที่ข้อมูลจากต้นทาง ไม่ใช่ตัว pipeline
+  หลักฐานชิ้นแรกมาจากประวัติการรัน (transformation พังที่จุดเดิมทุกรอบตั้งแต่ 03:00) ชิ้นที่สองมาจาก log (error ของ schema ระบุช่อง <code>user_segment</code>) ครบเงื่อนไขหยุด โมเดลจึงตอบ Conclusion แทน Action
+</p>
+<p>
+  Conclusion ของเล่มบอกว่าต้นเหตุคือข้อมูลจาก <ReadsTerm t={TERMS.upstream} text="ต้นทาง (upstream)" /> เปลี่ยน ให้แก้ชั่วคราวเพื่อให้ transformation ผ่าน เช่นเพิ่มกติกา <ReadsTerm t={TERMS.nullCoalescing} text="null-coalescing" /> แล้วสั่งรันใหม่หนึ่งรอบ ส่วนทีมต้นทางให้ถามแยกอีกเรื่อง
+</p>
+
+<details class="expander">
+  <summary>ข้อสังเกตของเรา: รอบสองบอกแค่ว่าต้นทางยังส่งมา</summary>
+  <div class="expander-body">
+    <p>
+      Thought รอบสองของเล่มเขียนว่าปัญหาไม่ได้อยู่ที่ต้นทาง แต่รอบสามกลับสรุปว่าต้นเหตุอยู่ที่ข้อมูลจากต้นทาง สองรอบนี้ไม่ได้ขัดกัน แต่ละรอบรู้แค่เท่าที่เห็น
+      รอบสองเห็นแค่ว่า ingestion ผ่าน จึงตัดได้แค่ว่าต้นทางยังส่งมา รอบสามได้เห็นเนื้อข้อมูล ความเชื่อจึงขยับตาม Observation ใหม่ ซึ่ง CoT ที่คิดจากข้อมูลชุดเดียวทำแบบนี้ไม่ได้
+    </p>
+    <p>
+      อีกจุดหนึ่ง เล่มบอกว่า error ของ schema ระบุช่องเดิม "ทุกครั้ง" แต่ log ที่ขอมามีแค่รอบ 03:00 คำว่าทุกครั้งจึงเกินจากที่เห็นไปนิดหนึ่ง
+    </p>
+  </div>
+</details>
+
+<p>เล่มสรุปวงนี้ว่าทุก Thought ใช้ Observation ล่าสุด แล้วชี้ว่าต้องรู้อะไรต่อ</p>
+
+<h3>ReAct หรือ CoT</h3>
+<p class="pe-where">Section 9.3.1 · p.162</p>
+<ul>
+  <li>ใช้ ReAct เมื่อต้องเอาข้อมูลจากโลกจริงมาประกอบก่อนสรุป ข้อมูลที่ต้องใช้ให้ครบตั้งแต่ต้นไม่ได้ และจะสืบไปทางไหนขึ้นกับว่าแต่ละขั้นเจออะไร</li>
+  <li>ใช้ CoT หรือถามตรง ๆ เมื่อมีข้อมูลครบตั้งแต่ต้น และคิดจากข้อมูลชุดนั้นอย่างเดียวก็พอ</li>
+</ul>
+<p>
+  เล่มบอกว่าเส้นแบ่งของสองแพตเทิร์นนี้คือคำถามเรื่องข้อมูลอยู่ในมือไหม สัญญาณ canary ใน<a href="/reads/prompt-engineering-in-practice/chapter-9-1/">ตอนที่ 22</a> ใส่ไว้ได้ตั้งแต่ต้น CoT จึงพอ และไม่เพิ่มความยุ่งตอนรัน
+  ส่วน dashboard ค้างต้องดูผลขั้นก่อนถึงรู้ว่าจะไปทางไหน จึงต้องใช้ ReAct
+</p>
+<p>
+  เล่มเสริมว่าในระบบจริงมักใช้ ReAct คู่กับการถามหลายครั้งของบทที่ 8 คือให้ agent สืบแยกกันหลาย <ReadsTerm t={TERMS.trajectory} text="trajectory" /> แล้วเลือกข้อสรุปที่ลงตรงกันมากที่สุด
+  คล้าย self-consistency ใน<a href="/reads/prompt-engineering-in-practice/chapter-8-2/">ตอนที่ 21</a> เล่มบอกไว้แค่นี้ ไม่ได้สอนต่อ
+</p>
+
+<h2>เลือกแพตเทิร์นไหนดี</h2>
+<p class="pe-where">Figure 9.1 · p.150 และ Summary · p.163-164</p>
+<p>
+  ครบทั้งสามตัวแล้ว รูป 9.1 ของเล่มให้เลือกจากสองคำถาม เรารู้อะไรอยู่แล้ว และต้องไปหาอะไรเพิ่ม
+  ข้อมูลครบตั้งแต่ต้นและต้องตรวจย้อนได้ ใช้ CoT ที่เขียนขั้นคิดให้ตรวจย้อนได้ เหมาะกับงานที่ต้องโปร่งใสและการตัดสินใจหลายขั้น
+  ต้องการเทมเพลตที่ใช้ซ้ำ ใช้ meta prompting (<a href="/reads/prompt-engineering-in-practice/chapter-9-2/">ตอนที่ 23</a>) ให้ prompt ออกแบบ prompt เหมาะกับการทำ prompt มาตรฐานเดียวกันทั้งทีม
+  ต้องได้ข้อมูลจากการลงมือหา ใช้ ReAct คิด ทำ เห็น วนจนหลักฐานพอ เหมาะกับงานสืบปัญหาและงานที่ต้องคุยกับระบบภายนอก
+</p>
+
+<ZoomableDiagram caption="เลือกตามสิ่งที่รู้อยู่แล้ว กับสิ่งที่ต้องไปหาเพิ่ม (ปรับจากรูป 9.1)">
+  <svg viewBox="0 0 720 300" style="display:block;margin:0 auto;max-width:860px" role="img" aria-label="สามคอลัมน์ ซ้าย ข้อมูลครบตั้งแต่ต้น ลูกศรลงไป CoT เขียนขั้นคิดให้ตรวจย้อนได้ เหมาะกับงานที่ต้องโปร่งใสและตัดสินใจหลายขั้น กลาง ต้องการเทมเพลตที่ใช้ซ้ำ ลูกศรลงไป meta prompting ให้ prompt ออกแบบ prompt เหมาะกับ prompt มาตรฐานเดียวกันทั้งทีม ขวา ต้องได้ข้อมูลจากการลงมือหา ลูกศรลงไป ReAct คิด ทำ เห็น วนจนหลักฐานพอ เหมาะกับงานสืบปัญหาและระบบภายนอก" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="pe93b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <g font-size="15" text-anchor="middle">
+      <rect x="20" y="20" width="210" height="56" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+      <text x="125" y="54" style="fill:var(--rd-ink)">ข้อมูลครบตั้งแต่ต้น</text>
+      <rect x="255" y="20" width="210" height="56" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+      <text x="360" y="54" style="fill:var(--rd-ink)">ต้องการเทมเพลตที่ใช้ซ้ำ</text>
+      <rect x="490" y="20" width="210" height="56" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+      <text x="595" y="44" style="fill:var(--rd-ink)">ต้องได้ข้อมูล</text>
+      <text x="595" y="66" style="fill:var(--rd-ink)">จากการลงมือหา</text>
+    </g>
+
+    <line x1="125" y1="76" x2="125" y2="108" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe93b-arr)" />
+    <line x1="360" y1="76" x2="360" y2="108" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe93b-arr)" />
+    <line x1="595" y1="76" x2="595" y2="108" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe93b-arr)" />
+
+    <rect x="20" y="112" width="210" height="140" rx="12" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="125" y="142" text-anchor="middle" font-size="17" font-weight="700" style="fill:var(--rd-accent-text)">CoT</text>
+    <text x="125" y="170" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">เขียนขั้นคิด</text>
+    <text x="125" y="190" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ให้ตรวจย้อนได้</text>
+    <text x="125" y="218" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">งานที่ต้องโปร่งใส</text>
+    <text x="125" y="241" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ตัดสินใจหลายขั้น</text>
+
+    <rect x="255" y="112" width="210" height="140" rx="12" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="360" y="142" text-anchor="middle" font-size="17" font-weight="700" style="fill:var(--rd-accent-text)">meta prompting</text>
+    <text x="360" y="170" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ให้ prompt</text>
+    <text x="360" y="190" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ออกแบบ prompt</text>
+    <text x="360" y="218" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">prompt มาตรฐาน</text>
+    <text x="360" y="241" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">เดียวกันทั้งทีม</text>
+
+    <rect x="490" y="112" width="210" height="140" rx="12" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="595" y="142" text-anchor="middle" font-size="17" font-weight="700" style="fill:var(--rd-accent-text)">ReAct</text>
+    <text x="595" y="170" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">คิด ทำ เห็น</text>
+    <text x="595" y="190" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">วนจนหลักฐานพอ</text>
+    <text x="595" y="218" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">งานสืบปัญหา</text>
+    <text x="595" y="241" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ระบบภายนอก</text>
+  </svg>
+</ZoomableDiagram>
+
+<h3>ลองทำเอง: ห้าโจทย์ท้ายบท</h3>
+<p class="pe-where">Section 9.3.2 · p.162-163</p>
+<p>เล่มให้โจทย์ห้าข้อ ข้อละเรื่อง</p>
+<ol>
+  <li>zero-shot CoT ตัดสิน GO หรือ NO-GO แล้วเทียบกับถามตรง ๆ</li>
+  <li>few-shot CoT กับงานเฉพาะทาง เช่นเช็กว่าเหตุขัดข้องผิด <a href="/reads/prompt-engineering-in-practice/chapter-4-4/">SLA</a> (ข้อตกลงระดับบริการ ตอนที่ 12) ไหม</li>
+  <li>meta prompting ให้งานที่ทีมทำซ้ำ เช่นรีวิว <a href="/reads/prompt-engineering-in-practice/chapter-1-2/">postmortem</a> (รายงานสรุปหลังเกิดเหตุ ตอนที่ 2)</li>
+  <li>จำลองวง ReAct สองรอบ</li>
+  <li>เลือกแพตเทิร์นให้สี่งาน พร้อมเหตุผลหนึ่งประโยค</li>
+</ol>
+<p>สี่งานในข้อ 5 ย่อได้ดังนี้ เล่มบอกว่างาน ง เลือกได้มากกว่าหนึ่งแบบ</p>
+<ul>
+  <li>งาน ก ประเมินการผิด SLA ที่คนเวรต้องตรวจย้อนได้</li>
+  <li>งาน ข เทมเพลตใช้ซ้ำสำหรับจัดความเสี่ยงของ PR</li>
+  <li>งาน ค หาต้นเหตุของเหตุขัดข้อง ที่ต้องดึงข้อมูลทีละขั้น</li>
+  <li>งาน ง ประเมินความเสี่ยงของการ deploy ที่สัญญาณครบตั้งแต่ต้น แต่กติกาถ่วงน้ำหนักต่างกันตามความสำคัญของแต่ละบริการ และไม่มีใครเขียนไว้</li>
+</ul>
+<p>คำตอบของเรา</p>
+<ul>
+  <li>งาน ก ใช้ CoT เพราะข้อมูลครบ และต้องตรวจย้อนได้</li>
+  <li>งาน ข ใช้ meta prompting เพราะโจทย์คือเทมเพลตที่ใช้ซ้ำ</li>
+  <li>งาน ค ใช้ ReAct เพราะต้องไปหาข้อมูลทีละขั้น</li>
+  <li>งาน ง ข้อมูลครบจึงไม่ต้อง ReAct แต่โมเดลเดากติกาที่ไม่มีใครเขียนเองไม่ได้ เราเลือก few-shot CoT ที่มีตัวอย่างหนึ่งรอบต่อระดับบริการ แบบ Reference Example ในตอนที่ 22 ซึ่งบังคับให้ทีมเขียนกติกาในหัวออกมาก่อน ถ้ามองว่าโจทย์จริงคือต้องมี prompt หลายตัวสำหรับหลายระดับ meta prompting ก็มีเหตุผล</li>
+</ul>
+<p>
+  บทที่ 10 เปลี่ยนจากวิธีสร้างคำตอบไปเป็นการวางระบบป้องกัน ทั้ง <a href="/reads/prompt-engineering-in-practice/chapter-2-3/">prompt injection</a> jailbreaking คำสั่งที่ขัดกันเอง และวิธีทำ prompt ให้แข็งแรงขึ้น
+</p>
+
+<Quiz
+  questions={[
+    {
+      q: 'ทำไมงาน dashboard ค้างของเล่มถึงใช้ CoT อย่างเดียวไม่ได้',
+      choices: [
+        'เพราะยังไม่มีข้อมูลในมือ และจะหาอะไรต่อขึ้นกับผลขั้นก่อน',
+        'เพราะ CoT ต้องใช้กับโมเดลที่เปิดโหมดคิดข้างในไว้',
+        'เพราะ CoT ตอบได้แค่ GO หรือ NO-GO แบบตัวอย่าง canary',
+      ],
+      answer: 0,
+      why: 'CoT คิดจากข้อมูลที่ใส่ไว้ตั้งแต่ต้น ตอนได้ alert ยังไม่มีใครรู้ว่าขั้นไหนพัง ต้องดูประวัติการรันก่อน แล้วค่อยรู้ว่าต้องเปิด log ของ transformation เล่มเรียกเส้นแบ่งนี้ว่าคำถามเรื่องข้อมูลอยู่ในมือไหม',
+    },
+    {
+      q: 'ใน system prompt ของ agent ข้อไหนเป็นเงื่อนไขหยุด',
+      choices: [
+        'หยุดเมื่อครบสามรอบ ตามจำนวนรอบที่ตั้งไว้',
+        'หยุดเมื่อโมเดลบอกว่ามั่นใจพอแล้ว',
+        'หยุดเมื่อมีหลักฐานอิสระอย่างน้อยสองชิ้น',
+      ],
+      answer: 2,
+      why: 'เล่มเขียนเงื่อนไขหยุดเป็นของที่ตรวจได้ คือหลักฐานอิสระอย่างน้อยสองชิ้น ตัวอย่างจบที่สามรอบ แต่ system prompt ไม่ได้กำหนดจำนวนรอบ',
+    },
+    {
+      q: 'หลังรอบที่ 2 โมเดลขอ log error ของ transformation รอบ 03:00 เพราะอะไร',
+      choices: [
+        'เพราะ system prompt กำหนดให้ขอ log เป็นอย่างที่สอง',
+        'เพราะ ingestion ผ่านทุกรอบ แต่ transformation พังตั้งแต่ 03:00',
+        'เพราะ ingestion พังที่ 03:00 จึงต้องดูต่อว่า transformation ได้ข้อมูลไหม',
+      ],
+      answer: 1,
+      why: 'Thought รอบสองใช้ Observation ที่เพิ่งได้ ingestion ผ่านทุกชั่วโมง transformation พังตั้งแต่ 03:00 จึงเจาะไปที่รอบแรกที่พัง system prompt ไม่ได้กำหนดลำดับของ Action',
+    },
+    {
+      q: 'ในระบบจริงที่มี tool call ใครเป็นคนเปิด log ตาม Action ของโมเดล',
+      choices: [
+        'โมเดลเปิดระบบ log เองโดยตรง ไม่ผ่านโปรแกรมอื่น',
+        'วิศวกรเวร ซึ่งต้องเปิดให้เองแม้ระบบจะมี tool call',
+        'runtime ที่ครอบโมเดล เรียกเครื่องมือแล้วส่งผลกลับมา',
+      ],
+      answer: 2,
+      why: 'เล่มบอกว่าโมเดลตอบเป็นคำขอแบบมีโครง แล้ว runtime เป็นคนเรียกจริงและส่งผลกลับเข้าบทสนทนา ถ้าคุยในแชตที่ไม่มี tool call วิศวกรจึงเป็นคนไปหาผลมาแปะเอง',
+    },
+    {
+      q: 'สมมุติทีมมีสัญญาณครบทุกตัวของการ deploy ตั้งแต่ต้น และอยากให้คนเวรตรวจขั้นคิดได้ ควรใช้แพตเทิร์นไหน',
+      choices: [
+        'CoT เพราะข้อมูลครบแล้ว และต้องตรวจขั้นคิดได้',
+        'ReAct เพราะการ deploy เป็นงานของระบบจริง ต้องเรียกเครื่องมือ',
+        'meta prompting เพราะงานประเมินควรได้เทมเพลตที่ใช้ซ้ำก่อน',
+      ],
+      answer: 0,
+      why: 'ข้อมูลครบตั้งแต่ต้น ไม่ต้องไปหาเพิ่ม และต้องตรวจย้อนได้ ตรงกับ CoT ตามรูป 9.1 ReAct ใช้เมื่อต้องลงมือหาข้อมูล meta prompting ใช้เมื่อโจทย์คือต้องการเทมเพลตที่ใช้ซ้ำ',
+    },
+  ]}
+/>
+
+<style>
+  .pe-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .pe-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>
