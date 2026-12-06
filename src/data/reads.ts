@@ -1501,6 +1501,36 @@ written(financialSoftwareGenai, 'chapter-2-2/', { draft: true, dateISO: '2026-12
 written(financialSoftwareGenai, 'chapter-2-3/', { draft: true, dateISO: '2026-12-04', readingMinutes: 7, videos: [] });
 written(financialSoftwareGenai, 'chapter-2-4/', { draft: true, dateISO: '2026-12-04', readingMinutes: 5, videos: [] });
 written(financialSoftwareGenai, 'chapter-2-5/', { draft: true, dateISO: '2026-12-04', readingMinutes: 7, videos: [] });
+// บทที่ 3 แตกห้าตอน: 3.1 = ต้นบทถึง 3.2.1 p.65-71 (เริ่มตรงไหน, compose, CloudBeaver), 3.2 = 3.2.2-3.2.4 p.72-77 (postgres, Dockerfile, nginx, พอร์ต),
+// 3.3 = 3.3-3.4.1 p.77-83 (ต่อฐานข้อมูล, error, CORS), 3.4 = 3.5-3.6.3 p.83-89 (ความปลอดภัย, ขนาด image, layer), 3.5 = 3.7-3.8 + Summary p.89-93 (env_file, health check)
+// รันจริงบน Windows 11, Docker Engine 29.6.2, Docker Compose v5.3.1 พอร์ตเลื่อนเป็นช่วง 18000 Dockerfile สคริปต์ SQL และ endpoint เป็นของเราประกอบตามที่เล่มบรรยาย
+splitChapter(financialSoftwareGenai, 3, [
+  [
+    'Docker Compose กับ container แรก',
+    'งานหลายชิ้นจะเริ่มตรงไหน ไฟล์ compose ที่ ChatGPT ให้มาสี่ service แล้วถอยมาเปิด CloudBeaver ตัวเดียว พอร์ตที่จับคู่และพอร์ตที่ถูกจองไปแล้ว',
+  ],
+  [
+    'ฐานข้อมูล API และหน้าเว็บ',
+    'PostgreSQL ที่มีข้อมูลหนึ่งแถวตั้งแต่เกิดตามหลัก YAGNI สี่คำสั่ง build up stop down Dockerfile ตัวแรกของ API tag latest และ nginx บนพอร์ต 3000:80',
+  ],
+  [
+    'ต่อสายทุก container และ CORS',
+    'API อ่านตารางผ่านเครือข่ายของ compose ด้วยชื่อ service, error ที่ต่อไม่ติดรวมถึงชื่อผู้ใช้ที่เล่มเขียนไม่ตรงกันเอง และหน้าเว็บที่โดน CORS เพราะเบราว์เซอร์บล็อก',
+  ],
+  [
+    'container ที่ปลอดภัยขึ้นและ image ที่เล็กลง',
+    'สแกนช่องโหว่ --read-only และ no-new-privileges ลองรันจริง dangling image และขนาด image ที่ alpine กลับใหญ่กว่า slim เพราะเครื่องมือคอมไพล์ กับลำดับ layer ที่ทำให้ build เร็ว',
+  ],
+  [
+    'ย้ายรหัสผ่านไป env_file และ health check',
+    'ค่าที่ฝังอยู่ในโค้ด env_file ที่สอง container ใช้ร่วมกัน ทำไมไม่ใส่ค่าเริ่มต้น และ HEALTHCHECK ด้วย pg_isready ที่ทำให้ docker ps ขึ้น (healthy)',
+  ],
+]);
+written(financialSoftwareGenai, 'chapter-3-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-3-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-3-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+written(financialSoftwareGenai, 'chapter-3-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-3-5/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
 
 const promptEngineeringInPractice = chapterEpisodes('prompt-engineering-in-practice', PROMPT_ENGINEERING_IN_PRACTICE_CHAPTERS);
 // PE-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)

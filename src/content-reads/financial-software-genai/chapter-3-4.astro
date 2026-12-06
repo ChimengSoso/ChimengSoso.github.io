@@ -1,0 +1,402 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 4 ของบทที่ 3 · หัวข้อ 3.5 ถึง 3.6.3 หน้า 83-89 ของเล่ม
+// รันจริงบน Windows 11, Docker Engine 29.6.2 (ผลใน SCRATCH fin3/run-notes/run.md ข้อ 5-6, log G และ M)
+// ขนาด image ของเราไม่ตรงกับเล่ม (alpine ใหญ่กว่า slim) บอกตรง ๆ พร้อมเหตุจาก docker history
+// ไม่ได้รัน: Snyk, Docker Scout, dive, docker squash, docker image prune (เครื่องนี้มี image ค้างที่ไม่ใช่ของเรา) และ image alpine ของ postgres/nginx
+// ภาพ cache ของ layer เป็นแนวคิดที่วาดเอง ไม่ได้วัด
+
+const runFlags = `# ค่าเริ่มต้น: เขียนไฟล์ใน /app และอ่านค่า NoNewPrivs
+write ok
+NoNewPrivs:	0
+
+# --read-only
+touch: /app/x: Read-only file system
+
+# --security-opt no-new-privileges
+NoNewPrivs:	1
+
+# --memory 64m --cpus 0.5 (อ่านค่าด้วย docker inspect)
+Memory=67108864 NanoCpus=500000000`;
+
+const portVar = `    ports:
+      - "\${API_PORT:-8080}:80"`;
+
+const bookLs = `REPOSITORY          TAG     IMAGE ID      SIZE
+dockercompose7-web  latest  9d0257a0f9b0  187MB
+postgres            latest  e872544a957a  417MB
+<none>              <none>  056294c7ea5d  187MB
+<none>              <none>  531ebd9cf3db  417MB
+dockercompose7-api  latest  5a2bb8fc1b02  1.09GB
+...                                       (อีกหลายบรรทัด <none>)`;
+
+const apkLines = `RUN apk -U upgrade
+RUN apk add --no-cache libpq-dev python3-dev gcc musl-dev`;
+
+const runHistory = `$ docker history fin3-api      (ชั้นใหม่สุดอยู่บน ตัดบรรทัด 0B ออก)
+38.8MB   RUN pip install --no-cache-dir -r requirements.txt
+342MB    RUN apk add --no-cache libpq-dev python3-dev gcc musl-dev
+11.7MB   RUN apk -U upgrade
+...      (ชั้นของ python:alpine เอง รวม 53.7MB)
+
+$ docker image ls
+fin3-api          446MB     # python:alpine (Python 3.15.2) + apk ตามเล่ม + psycopg[c]
+fin3-api-slim     418MB     # python:3.12-slim + apt-get libpq-dev gcc (ของผม)
+fin3-api-binary   93.6MB    # python:alpine + psycopg[binary] ไม่ลงตัวคอมไพล์ (ของผม)`;
+
+const TERMS = {
+  vuln: {
+    term: 'Vulnerability scanner (Snyk, Docker Scout)',
+    say: 'วัลเนอระบิลิตี สแกนเนอร์ / สนิก / ด็อกเกอร์ สเกาต์',
+    meaning: 'เครื่องมือที่ไล่ดูว่า image มีโปรแกรมและแพ็กเกจรุ่นไหนข้างใน แล้วเทียบกับรายชื่อช่องโหว่ที่เปิดเผยแล้ว บอกว่าตัวไหนควรอัปเดต',
+  },
+  root: {
+    term: 'root',
+    say: 'รูท',
+    meaning: 'ผู้ใช้ที่มีสิทธิ์สูงสุดบนเครื่อง Linux ทำได้ทุกอย่าง รวมถึงลบไฟล์ระบบ',
+  },
+  defense: {
+    term: 'Defense in depth',
+    say: 'ดีเฟนส์ อิน เดปท์',
+    meaning: 'ป้องกันหลายชั้นซ้อนกัน ตั้งแต่ประตูตึก เครือข่าย ไปจนถึงโค้ดและข้อมูล ชั้นหนึ่งพลาด ชั้นถัดไปยังกันไว้',
+    root: 'มาจากยุทธวิธีทางทหาร ตั้งแนวรับหลายแนวแทนกำแพงเดียว',
+  },
+  dangling: {
+    term: 'Dangling image',
+    say: 'แดงกลิง อิมเมจ',
+    meaning: 'image ที่ไม่มีชื่อและ tag แล้ว ขึ้นเป็น &lt;none&gt; มักเกิดเมื่อ build ใหม่ทับชื่อเดิม image ตัวเก่าจึงหลุดชื่อแต่ยังกินที่อยู่',
+    root: '<i>dangling</i> แปลว่าห้อยต่องแต่ง ไม่มีอะไรยึดไว้',
+  },
+  prune: {
+    term: 'docker image prune',
+    say: 'พรูน',
+    meaning: 'คำสั่งลบ dangling image ทิ้งทีเดียวทั้งหมด ถามยืนยันก่อนลบ',
+    root: '<i>prune</i> แปลว่าตัดแต่งกิ่งไม้',
+  },
+  alpine: {
+    term: 'Alpine Linux',
+    say: 'แอลไพน์',
+    meaning: 'Linux รุ่นเล็กมากที่เน้นความปลอดภัย ใช้ musl แทน glibc และ BusyBox แทนชุดคำสั่งพื้นฐาน จึงเล็ก แต่บางไลบรารีอาจไม่เข้ากัน ลงแพ็กเกจด้วย apk ไม่ใช่ apt-get',
+  },
+  slim: {
+    term: 'slim',
+    say: 'สลิม',
+    meaning: 'image รุ่นตัดของเกินจาก image มาตรฐานตัวเดียวกัน เช่นเอกสารคู่มือและไลบรารีสำหรับพัฒนา ยังเป็น Debian เหมือนเดิม จึงใช้ apt-get ได้',
+  },
+  libc: {
+    term: 'musl / glibc / BusyBox',
+    say: 'มัสเซิล / จีลิบซี / บิซีบ็อกซ์',
+    meaning: 'glibc และ musl คือไลบรารีพื้นฐานที่ทุกโปรแกรมบน Linux เรียกใช้ glibc ใหญ่และนิยมกว่า musl เล็กกว่า ส่วน BusyBox รวมคำสั่งพื้นฐานอย่าง ls, cp ไว้ในโปรแกรมเดียว',
+  },
+  compiler: {
+    term: 'Compiler toolchain (gcc)',
+    say: 'คอมไพเลอร์ ทูลเชน / จี-ซี-ซี',
+    meaning: 'ชุดเครื่องมือแปลงซอร์สโค้ดภาษา C เป็นโปรแกรมที่รันได้ ต้องใช้ตอนติดตั้งแพ็กเกจที่คอมไพล์เอง แต่พอติดตั้งเสร็จก็ไม่ต้องใช้อีก',
+  },
+  layer: {
+    term: 'Layer',
+    say: 'เลเยอร์',
+    meaning: 'ชั้นของ image คำสั่งใน Dockerfile ส่วนใหญ่สร้างชั้นใหม่ซ้อนบนชั้นเดิม แต่ละชั้นเก็บเฉพาะไฟล์ที่เปลี่ยน',
+  },
+  cache: {
+    term: 'Build cache / Cache busting',
+    say: 'แคช / แคช บัสติง',
+    meaning: 'ตอน build ซ้ำ Docker ใช้ชั้นเดิมที่เคยสร้างไว้ได้ถ้าคำสั่งและไฟล์ไม่เปลี่ยน พอเจอชั้นที่เปลี่ยน ชั้นนั้นและทุกชั้นข้างล่างต้องสร้างใหม่ cache busting คือการวางลำดับจนทำให้ cache แตกแทบทุกรอบ',
+    root: '<i>bust</i> แปลว่าทำแตก',
+  },
+  dockerignore: {
+    term: '.dockerignore',
+    say: 'ด็อกเกอร์ อิกนอร์',
+    meaning: 'ไฟล์รายชื่อไฟล์และโฟลเดอร์ที่ไม่ต้องส่งเข้าไปตอน build image ทำงานแบบเดียวกับ .gitignore ที่บอก Git ว่าไม่ต้องเก็บไฟล์ไหน (ตอนหน้าจะเจอ)',
+  },
+  minify: {
+    term: 'Minify',
+    say: 'มินิฟาย',
+    meaning: 'ย่อไฟล์ CSS หรือ JavaScript ด้วยการตัดช่องว่าง คอมเมนต์ และย่อชื่อ ให้ไฟล์เล็กลงโดยทำงานเหมือนเดิม',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  image ของ API ที่ผมสร้างในตอนก่อน ๆ หนัก 446 MB ทั้งที่โค้ดของเรามีไม่กี่บรรทัด ของในนั้นมีอะไรบ้าง และมีอะไรที่ไม่ควรอยู่
+  ตอนนี้ว่าด้วยความปลอดภัยของ container แล้วดูว่าทำไม image หนัก ทำให้เล็กลงและ build เร็วขึ้นยังไง
+</p>
+<p class="fs-tone">
+  ช่วงที่บอกว่า "ลองรันจริง" คือผลที่รันเองบน Windows 11 กับ Docker Engine 29.6.2 ตัวเลขขนาด image ของผมไม่ตรงกับเล่ม ผมบอกไว้ในหัวข้อนั้นว่าต่างตรงไหน
+  ภาพทั้งสองวาดเอง
+</p>
+
+<h2>image ทางการก็มีช่องโหว่ได้</h2>
+<p class="fs-where">Section 3.5 · p.83-85 · Figure 3.3</p>
+<p>
+  ทุกครั้งที่เราสร้าง container จาก image เราได้ทุกแพ็กเกจที่อยู่ในนั้นมาด้วย แม้แต่ image ทางการก็อาจมีแพ็กเกจรุ่นที่มีช่องโหว่ และ image บางตัวซับซ้อนจนบอกไม่ได้ว่าข้างในมีอะไรบ้าง
+  ตรงนี้เล่มแนะนำ <ReadsTerm t={TERMS.vuln} text="Snyk และ Docker Scout" /> ซึ่งสแกน image แล้วรายงานช่องโหว่
+</p>
+<p>
+  Snyk มีคำสั่งบนหน้าจอคำสั่งที่ทำรายการของใน container ของเรา แล้วไปดูผลและวิธีแก้บนเว็บของ Snyk ได้ พอมีช่องโหว่ใหม่ที่กระทบเรา มันจะแจ้งเตือนเอง
+  Figure 3.3 เป็นหน้าจอผลสแกนของ Snyk ผมไม่ได้ลอง เพราะต้องมีบัญชี
+</p>
+<p>
+  อีกเรื่องคือพอร์ต ทั้งที่เปิดออกมาและที่ใช้ข้างใน ดูได้ด้วย <code>docker ps</code> เล่มแนะนำให้ตั้งพอร์ตเป็นตัวแปรได้ เช่น
+</p>
+<CodeBlock lang="yaml" title="พอร์ตแบบมีค่าเริ่มต้น (p.84)" code={portVar} />
+<p>
+  ถ้าไม่ได้ตั้งตัวแปร API_PORT จะใช้ 8080 ถ้าตั้งไว้ ค่าที่ตั้งชนะ ลองรันจริงกับเลขของผม ไม่ตั้งตัวแปรได้พอร์ต 18090 ตั้ง <code>API_PORT=18091</code> ได้ 18091
+</p>
+
+<h3>สามกลุ่มที่ลดสิ่งที่ container ทำได้</h3>
+<p>
+  เล่มยกตัวเลือกของ Docker มาสามกลุ่ม <code>--read-only</code> ทำให้เขียนไฟล์ใน container ไม่ได้ <code>--memory</code> กับ <code>--cpus</code> จำกัดหน่วยความจำและ CPU ไม่ให้ตัวเดียวกินจนเครื่องทั้งเครื่องอืด
+  และ <code>--no-new-privileges</code> กันไม่ให้โปรแกรมข้างในยกสิทธิ์ตัวเองขึ้นเป็น <ReadsTerm t={TERMS.root} text="root" />
+</p>
+<p>
+  ผมลองกับ image ของ API ด้วย <code>docker run</code> (คำสั่งเปิด container ทีละตัวโดยไม่ผ่านไฟล์ compose) และปิดเครือข่ายเพราะการลองนี้ไม่ต้องใช้
+  ตัวเลือกสุดท้ายใน docker run เขียนเป็น <code>--security-opt no-new-privileges</code> ลองรันจริงได้แบบนี้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (image fin3-api)" code={runFlags} />
+<p>
+  ปกติเขียนไฟล์ได้ ใส่ --read-only แล้วเขียนไม่ได้ ใส่ no-new-privileges แล้วค่า NoNewPrivs ของโปรเซส (โปรแกรมที่กำลังรัน) เปลี่ยนจาก 0 เป็น 1 ค่านี้คือค่าที่ Linux (ระบบที่รันอยู่ใน container) ใช้บอกว่าโปรเซสนี้ห้ามยกสิทธิ์
+  และ 64m กับ 0.5 ถูกบันทึกเป็นตัวเลขจำนวนไบต์และหน่วยย่อยของ CPU
+</p>
+<p>
+  ข้อที่ผมเสริม container ของเรารันเป็น root อยู่แล้วโดยค่าเริ่มต้นของ image สวิตช์ no-new-privileges จึงให้ผลเต็มที่เมื่อเปลี่ยนไปรันเป็นผู้ใช้ธรรมดา
+  ทั้งสามกลุ่มมีเป้าเดียวกัน ถ้ามีคนร้ายหรือโค้ดร้ายหลุดเข้ามาได้ ให้มันทำอะไรได้น้อยที่สุด
+</p>
+
+<details class="expander">
+  <summary>กล่องในเล่ม: least privilege กับ defense in depth</summary>
+  <div class="expander-body">
+    <p>
+      หลัก least privilege ที่เราเจอตอน CORS ใช้กับคนด้วย แม้แต่ผู้ดูแลระบบก็ไม่ควรล็อกอินด้วยสิทธิ์สูงสุดเป็นปกติ ถ้าบัญชีโดนขโมย คนร้ายได้สิทธิ์เท่าเจ้าของ
+      ที่พบบ่อยกว่านั้นคือคนพิมพ์ผิดเอง ผู้เขียนเคยได้ยินเรื่องสคริปต์ที่รันด้วย root แล้วล่มทั้งระบบ หรือคนสั่ง <code>rm *</code> ผิดโฟลเดอร์มากกว่าหนึ่งเรื่อง
+    </p>
+    <p>
+      <ReadsTerm t={TERMS.defense} text="Defense in depth" /> คือการป้องกันหลายชั้น ตั้งแต่ความปลอดภัยทางกายภาพ เครือข่าย ไปถึงแอป
+      นักพัฒนามักอยู่ชั้นแอป ซึ่งรวมถึงการเข้ารหัสและปิดบังข้อมูล และการยืนยันตัวตนกับการให้สิทธิ์ผู้ใช้
+    </p>
+  </div>
+</details>
+
+<p>
+  ในบริษัทใหญ่ การดูแลความปลอดภัยของ container อาจไม่ใช่งานของนักพัฒนา บริษัทเล็กอาจต้องรับหลายหมวก
+  เล่มบอกว่าเรารู้แค่ฉบับย่อก็พอ แต่ความรู้พื้นฐานนี้ทำให้เข้าใจคำขอของทีมความปลอดภัยมากขึ้น ใครอยากลึกกว่านี้ไปต่อที่ OWASP Docker Security Cheat Sheet
+</p>
+
+<h2>Docker กินที่ไปเท่าไร</h2>
+<p class="fs-where">Section 3.6-3.6.1 · p.85-87</p>
+<p>
+  ข้อดีของ Docker คือลองเครื่องมือได้โดยไม่ต้องลงโปรแกรมรกเครื่อง แต่ทุกโปรเจกต์ที่เปิดทิ้ง image, container และ volume ไว้ ใครเปิดตัวอย่างทุกโฟลเดอร์ของบทนี้คงเปลืองที่ไม่น้อย
+  การ optimize ในความหมายของเล่มคือเอาของที่ไม่ต้องใช้ออก หรือเปลี่ยนไปสร้างจาก image ตัวอื่น ได้ทั้งความปลอดภัย deploy เร็วขึ้น และบางทีก็รันเร็วขึ้น
+</p>
+<p>เริ่มจาก <code>docker image ls</code> ดูว่ามี image อะไรบ้าง ขนาดเท่าไร ของผู้เขียนออกมาประมาณนี้</p>
+<CodeBlock lang="text" title="ผลในเล่ม (p.86 ย่อ)" code={bookLs} />
+<p>
+  บรรทัด &lt;none&gt; คือ <ReadsTerm t={TERMS.dangling} text="dangling image" /> เกิดจากการ build ซ้ำไปเรื่อย ๆ ระหว่างพัฒนา และจากการใช้ tag latest ที่ผู้เขียนเลือกเองตั้งแต่ต้น
+  ตอนนี้ก็ต้องจ่ายค่าตัวเลือกนั้น งานจริงที่ต้องปล่อยของ เขาจะติด tag รุ่นที่ชัดเจน
+</p>
+<p>
+  ทางเก็บกวาดคือ <ReadsTerm t={TERMS.prune} text="docker image prune" /> ซึ่งถามยืนยันก่อนลบ ผู้เขียนสั่งแล้ว image &lt;none&gt; หายไปหลายตัว
+  ที่เหลือยังมี image ของโปรเจกต์รุ่นก่อน ก่อนลบให้เช็กว่าไม่มี container ไหนใช้มันอยู่ ด้วย <code>docker ps -a --filter ancestor=ชื่อimage:latest</code> ถ้าไม่มีผลอะไรออกมาก็ลบได้
+</p>
+<p>
+  บนเครื่องผม <code>docker image ls -f dangling=true</code> นับได้ 9 ตัว แต่ไม่ใช่ของผมทั้งหมด ผมจึงไม่ได้สั่ง prune ตามเล่ม คำสั่งนี้ลบทุกตัวพร้อมกัน ใช้บนเครื่องที่แบ่งกับงานอื่นต้องระวัง
+</p>
+
+<h2>ทำ image ให้เล็กลง</h2>
+<p class="fs-where">Section 3.6.2 · p.87-88</p>
+<p>
+  ผู้เขียนเริ่มจาก image ของ API ขนาด 1.09 GB ซึ่งใช้ image Python มาตรฐานแล้วลงของด้วย apt-get ทางแรกที่เล่มแนะนำคือดูว่า image นั้นมีรุ่น <ReadsTerm t={TERMS.alpine} text="Alpine" /> ไหม
+  แค่เปลี่ยน image PostgreSQL ลดจาก 417 เหลือ 239 MB หน้าเว็บจาก 187 เหลือ 42.6 MB
+</p>
+<p>
+  แต่ API สลับเป็น Alpine ตรง ๆ ไม่ได้ เพราะ Dockerfile ใช้ apt-get (คำสั่งลงโปรแกรมของ Debian ซึ่งเป็น Linux อีกรุ่นที่ image มาตรฐานใช้) ส่วน Alpine ลงโปรแกรมด้วย apk ทางลัดคือใช้ tag <ReadsTerm t={TERMS.slim} text="slim" /> แทน Dockerfile ไม่ต้องแก้ ได้ 557 MB เกือบครึ่งเดียว
+  ถ้าจะไป Alpine ให้สุด ต้องเปลี่ยน apt-get เป็นสองบรรทัดนี้ ซึ่งคือสองบรรทัดที่ผมตัดออกจาก Dockerfile ใน<a href="/reads/financial-software-genai/chapter-3-2/">ตอนที่ 10</a>
+</p>
+<CodeBlock lang="dockerfile" title="บรรทัด apk แทน apt-get (p.88)" code={apkLines} />
+<p>
+  ในเล่ม slim ได้ 557 MB ส่วน Alpine ได้ 344 MB จากเดิมเกิน 1 GB เพราะ slim ตัดของที่ไม่จำเป็นอย่างเอกสารคู่มือออก แต่ยังเป็น Debian เดิม
+  ส่วน Alpine สร้างบน <ReadsTerm t={TERMS.libc} text="musl และ BusyBox" /> จึงเล็กกว่า แต่บางไลบรารีอาจมีปัญหา ต้องเทสต์มากขึ้นในโปรเจกต์ใหญ่
+</p>
+
+<h3>ลองรันจริงแล้วลำดับกลับกัน</h3>
+<p>
+  ผมสร้าง API ด้วย Dockerfile แบบ Alpine ตามเล่ม และลองแบบ slim ด้วย Dockerfile ของผมเอง (ลง libpq-dev กับ gcc ด้วย apt-get) ผลกลับด้านกับเล่ม Alpine ได้ 446 MB ใหญ่กว่า slim ที่ได้ 418 MB
+  ข้อควรรู้ก่อนเทียบ slim ของผมใช้ Python 3.12 ส่วน alpine ได้ Python 3.15 สองตัวนี้จึงไม่ได้ต่างกันแค่ tag อย่างที่เล่มทำ
+</p>
+<p>
+  <code>docker history</code> (คำสั่งแสดงขนาดของแต่ละชั้นใน image) บอกเหตุว่าก้อนใหญ่อยู่ที่บรรทัด apk add ซึ่งลง <ReadsTerm t={TERMS.compiler} text="เครื่องมือคอมไพล์" /> และไฟล์สำหรับพัฒนา ไว้คอมไพล์ psycopg[c]
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={runHistory} />
+<p>
+  เพื่อให้เห็นว่าคันโยกตัวจริงอยู่ตรงไหน ผมลองอีกแบบที่ไม่ใช่โค้ดของเล่ม ใช้ psycopg[binary] ที่มาแบบคอมไพล์สำเร็จแล้ว ไม่ต้องลงเครื่องมือคอมไพล์เลย ได้ 93.6 MB
+  ชื่อ image ตั้งต้นไม่ได้ตัดสินขนาดอย่างเดียว ของที่เราลงเพิ่มต่างหากที่หนัก
+  ส่วนตัวเลขในเล่มต่างจากของผมเพราะอะไร เล่มไม่ได้บอกรุ่นที่ใช้ ผมบอกได้แค่ว่าวันนี้ได้เท่านี้ ถ้าจะเทียบเอง ให้ดูเลขรุ่นของ image ตั้งต้นและรายการแพ็กเกจที่ลงเพิ่มให้ตรงกันก่อน
+</p>
+
+<ZoomableDiagram caption="ขนาด image ของ API ในเล่มกับที่ผมวัดวันนี้ (วาดเอง)">
+  <svg viewBox="0 0 720 354" role="img" aria-label="กราฟแท่งแนวนอนสองกลุ่ม ในเล่ม python และ apt-get 1.09 GB slim 557 MB alpine 344 MB ลองรันจริงบนเครื่องผม slim 418 MB alpine ตามเล่ม 446 MB alpine กับ psycopg binary 93.6 MB" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:860px">
+    <text x="10" y="28" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">ในเล่ม</text>
+    <text x="230" y="62" text-anchor="end" font-size="15" style="fill:var(--rd-ink)">python + apt-get</text>
+    <rect x="240" y="44" width="392" height="26" rx="3" style="fill:var(--rd-line-strong)" />
+    <text x="640" y="62" font-size="15" font-weight="700" style="fill:var(--rd-strong)">1.09 GB</text>
+    <text x="230" y="98" text-anchor="end" font-size="15" style="fill:var(--rd-ink)">slim + apt-get</text>
+    <rect x="240" y="80" width="200" height="26" rx="3" style="fill:var(--rd-line-strong)" />
+    <text x="448" y="98" font-size="15" font-weight="700" style="fill:var(--rd-strong)">557 MB</text>
+    <text x="230" y="134" text-anchor="end" font-size="15" style="fill:var(--rd-ink)">alpine + apk</text>
+    <rect x="240" y="116" width="124" height="26" rx="3" style="fill:var(--rd-line-strong)" />
+    <text x="372" y="134" font-size="15" font-weight="700" style="fill:var(--rd-strong)">344 MB</text>
+
+    <line x1="10" y1="164" x2="710" y2="164" style="stroke:var(--rd-line)" stroke-width="1.5" />
+    <text x="10" y="192" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">ลองรันจริงบนเครื่องผม</text>
+    <text x="230" y="226" text-anchor="end" font-size="15" style="fill:var(--rd-ink)">slim + apt-get</text>
+    <rect x="240" y="208" width="150" height="26" rx="3" style="fill:var(--rd-accent)" />
+    <text x="398" y="226" font-size="15" font-weight="700" style="fill:var(--rd-strong)">418 MB</text>
+    <text x="230" y="262" text-anchor="end" font-size="15" style="fill:var(--rd-ink)">alpine + apk ตามเล่ม</text>
+    <rect x="240" y="244" width="161" height="26" rx="3" style="fill:var(--rd-accent)" />
+    <text x="409" y="262" font-size="15" font-weight="700" style="fill:var(--rd-strong)">446 MB</text>
+    <text x="230" y="298" text-anchor="end" font-size="15" style="fill:var(--rd-ink)">alpine + psycopg[binary]</text>
+    <rect x="240" y="280" width="34" height="26" rx="3" style="fill:var(--rd-good)" />
+    <text x="282" y="298" font-size="15" font-weight="700" style="fill:var(--rd-strong)">93.6 MB</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มปิดหัวข้อนี้ด้วยคำขวัญของนักพัฒนา make it work, make it right, make it fast ทำให้ใช้ได้ก่อน แล้วค่อยทำให้ถูก แล้วค่อยทำให้เร็ว
+  image เล็กมีข้อดี แต่ไม่ต้องกังวลตั้งแต่วันแรก และในบริษัทใหญ่มักมีทีมดูแลเรื่องนี้อยู่แล้ว
+</p>
+
+<h2>build ให้เร็วขึ้น: ลำดับของ layer</h2>
+<p class="fs-where">Section 3.6.3 · p.88-89 · Figure 3.4</p>
+<p>
+  เครื่องมือวิเคราะห์ image มีหลายตัว เล่มยก Docker Scout ที่มากับ Docker Desktop (โปรแกรม Docker แบบมีหน้าจอ) และ dive ที่ใช้บนหน้าจอคำสั่ง Figure 3.4 เป็นหน้าจอ Docker Scout ที่วิเคราะห์ image ของ API
+</p>
+<p>
+  สิ่งที่เล่มสนใจคือ <ReadsTerm t={TERMS.layer} text="layer" /> (ชั้นของ image) ซึ่งบอกว่าแต่ละคำสั่งใน Dockerfile เพิ่มขนาดเท่าไรและเปลี่ยนไฟล์อะไร
+  ผมไม่ได้ลอง Scout แต่ <code>docker history</code> ข้างบนก็ให้ตัวเลขชุดเดียวกัน ทีละชั้น
+</p>
+<p>
+  คำสั่งใน Dockerfile ส่วนใหญ่กลายเป็นหนึ่งชั้น แม้ไม่ได้ตรงกันหนึ่งต่อหนึ่งเสมอไป เล่มให้หลักไว้สองข้อ ชั้นยิ่งน้อยยิ่งดี และไฟล์ที่สร้างแล้วต้องลบ ให้ลบในชั้นเดียวกัน
+  เช่นคำสั่งที่ดาวน์โหลดไฟล์ชั่วคราวมา ควรลบไฟล์นั้นในบรรทัดเดียวกัน (ข้อต่อไปนี้ผมเสริม) ถ้าลบในบรรทัดถัดไป ชั้นใหม่แค่ซ่อนไฟล์ไว้ ตัวไฟล์ยังติดอยู่ในชั้นก่อนหน้าและยังกินที่
+</p>
+<p>
+  ลำดับก็สำคัญ เพราะ Docker เก็บ <ReadsTerm t={TERMS.cache} text="cache" /> ไว้ทีละชั้น ชั้นไหนเปลี่ยน ชั้นนั้นกับทุกชั้นที่ตามมาต้องสร้างใหม่
+  ของที่เปลี่ยนบ่อยอย่างโค้ดของเราจึงควรอยู่ล่างสุด ของที่ไม่ค่อยเปลี่ยนหรือต้องดาวน์โหลดเยอะไว้บน นี่คือเหตุที่ Dockerfile ของผมคัดลอก requirements.txt แล้วลงแพ็กเกจก่อนคัดลอกโค้ด
+</p>
+
+<ZoomableDiagram caption="แก้ main.py แล้วชั้นไหนสร้างใหม่ (วาดเอง)">
+  <svg viewBox="-46 0 720 360" role="img" aria-label="คำสั่งใน Dockerfile ของ API เรียงเป็นแถบจากบนลงล่าง FROM python:alpine, RUN apk -U upgrade, RUN apk add, COPY requirements.txt, RUN pip install ห้าแถบนี้ใช้ของเดิมจาก cache ส่วน COPY . . และ CMD สร้างใหม่ ป้ายด้านข้างบอกว่าแก้ main.py" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:860px">
+    <defs>
+      <marker id="fs34-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <g font-size="15" font-family="monospace">
+      <rect x="20" y="14" width="400" height="34" rx="4" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+      <text x="34" y="37" style="fill:var(--rd-strong)">FROM python:alpine</text>
+      <rect x="20" y="54" width="400" height="34" rx="4" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+      <text x="34" y="77" style="fill:var(--rd-strong)">RUN apk -U upgrade</text>
+      <rect x="20" y="94" width="400" height="34" rx="4" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+      <text x="34" y="117" style="fill:var(--rd-strong)">RUN apk add ... gcc musl-dev</text>
+      <rect x="20" y="134" width="400" height="34" rx="4" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+      <text x="34" y="157" style="fill:var(--rd-strong)">COPY requirements.txt .</text>
+      <rect x="20" y="174" width="400" height="34" rx="4" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+      <text x="34" y="197" style="fill:var(--rd-strong)">RUN pip install -r requirements.txt</text>
+      <rect x="20" y="224" width="400" height="34" rx="4" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+      <text x="34" y="247" style="fill:var(--rd-strong)">COPY . .</text>
+      <rect x="20" y="264" width="400" height="34" rx="4" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+      <text x="34" y="287" style="fill:var(--rd-strong)">CMD uvicorn main:app ...</text>
+    </g>
+    <path d="M 440 16 L 452 16 L 452 206 L 440 206" style="fill:none;stroke:var(--rd-good)" stroke-width="2" />
+    <text x="464" y="106" font-size="16" font-weight="700" style="fill:var(--rd-good)">ใช้ของเดิมจาก cache</text>
+    <text x="464" y="130" font-size="14" style="fill:var(--rd-ink)">ไม่ต้องลงแพ็กเกจใหม่</text>
+    <path d="M 440 226 L 452 226 L 452 296 L 440 296" style="fill:none;stroke:var(--rd-bad)" stroke-width="2" />
+    <text x="464" y="256" font-size="16" font-weight="700" style="fill:var(--rd-bad)">สร้างใหม่</text>
+    <text x="464" y="280" font-size="14" style="fill:var(--rd-ink)">เพราะแก้ main.py</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ถ้าสลับให้ <code>COPY . .</code> อยู่ก่อน pip install แก้โค้ดบรรทัดเดียวก็ต้องลงแพ็กเกจใหม่ทั้งหมดทุกรอบ เล่มเรียกการวางลำดับที่ทำให้ cache แตกแบบนี้ว่า cache busting ชื่อฟังเหมือนเทคนิค แต่ในเล่มคือสิ่งที่ควรเลี่ยง
+  (ภาพนี้เป็นหลักการตามเล่ม ผมไม่ได้จับเวลา build เทียบสองแบบ)
+</p>
+<p>เล่มปิดท้ายด้วยเครื่องมืออีกสามอย่าง ผมไม่ได้ลองทั้งสาม</p>
+<ul>
+  <li>docker squash รวมหลายชั้นเป็นชั้นเดียวและทิ้งไฟล์ที่ไม่ใช้ มีหลายรุ่นบนเน็ต และมีคำสั่งทดลองใน Docker เอง</li>
+  <li>ไฟล์ <ReadsTerm t={TERMS.dockerignore} text=".dockerignore" /> ไว้กันไฟล์ config ของ IDE เอกสารอย่าง README และของไม่จำเป็นอื่นไม่ให้เข้าไปใน image</li>
+  <li>ดูแลแอปให้ดี อัปเดตแพ็กเกจให้ทัน และ <ReadsTerm t={TERMS.minify} text="minify" /> CSS กับ JavaScript ก็ช่วยให้ image เล็กลง</li>
+</ul>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'เปิด container ด้วย --read-only แล้วโปรแกรมข้างในสั่ง touch /app/x จะเกิดอะไร',
+      choices: [
+        'สร้างไฟล์ได้ แต่ไฟล์หายตอนปิด container',
+        'ล้มด้วย Read-only file system',
+        'Docker ขอรหัสผ่าน root ก่อนเขียน',
+      ],
+      answer: 1,
+      why: 'ลองรันจริงได้ touch: /app/x: Read-only file system ตัวเลือกนี้ทำให้ระบบไฟล์ของ container เขียนไม่ได้เลย คนร้ายที่เข้ามาได้จึงวางไฟล์ไม่ได้',
+    },
+    {
+      q: 'image ของ API แบบ Alpine ที่ผมสร้างตามเล่มหนัก 446 MB ส่วนใหญ่มาจากไหน',
+      choices: [
+        'จาก image python:alpine ตั้งต้น',
+        'จาก FastAPI และ Uvicorn ที่ pip ลง',
+        'จากเครื่องมือคอมไพล์ที่ apk add ลงไว้',
+      ],
+      answer: 2,
+      why: 'docker history บอกว่าชั้น apk add หนัก 342 MB ส่วน python:alpine 53.7 MB และ pip install 38.8 MB ใช้ psycopg[binary] ที่ไม่ต้องคอมไพล์แทน image เหลือ 93.6 MB',
+    },
+    {
+      q: 'เห็น image ชื่อ <none> เต็มไปหมดใน docker image ls คืออะไร',
+      choices: [
+        'dangling image ที่ build ใหม่ทับชื่อไป',
+        'image ที่ดาวน์โหลดไม่ครบ ต้องดึงใหม่',
+        'container ที่ยังรันอยู่แต่ไม่ได้ตั้งชื่อ',
+      ],
+      answer: 0,
+      why: 'build ใหม่ทับชื่อเดิม ตัวเก่าจึงเหลือ <none> แต่ยังกินที่ docker image prune ลบทีเดียวทั้งหมด จึงต้องแน่ใจก่อนว่าไม่มีของคนอื่นปนอยู่',
+    },
+    {
+      q: 'ทำไม Dockerfile ควร COPY requirements.txt และ pip install ก่อน COPY . .',
+      choices: [
+        'เพราะ pip อ่าน requirements.txt ได้เฉพาะตอนที่ยังไม่มีโค้ด',
+        'แก้โค้ดแล้ว Docker ยังใช้ชั้นที่ลงแพ็กเกจจาก cache ได้',
+        'เพราะ COPY . . ต้องเป็นบรรทัดสุดท้ายเสมอ ไม่งั้น build ไม่ผ่าน',
+      ],
+      answer: 1,
+      why: 'ชั้นที่เปลี่ยนกับทุกชั้นถัดไปต้องสร้างใหม่ ของที่เปลี่ยนบ่อยจึงไว้ล่าง แก้ main.py แล้วชั้น pip install ยังใช้ของเดิมได้ build เร็วขึ้น ลำดับอื่นก็ build ผ่าน แค่ช้ากว่า',
+    },
+  ]}
+/>
+
+<style>
+  .fs-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .fs-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>
