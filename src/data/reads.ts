@@ -1844,6 +1844,34 @@ written(howLlmsWork, 'chapter-8-1/', { draft: true, dateISO: '2026-12-06', readi
 written(howLlmsWork, 'chapter-8-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
 written(howLlmsWork, 'chapter-8-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
 written(howLlmsWork, 'chapter-8-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+// บทที่ 9 (p.140-161) แตกห้าตอน: หัวข้อเปิดบทกับ 9.1-9.1.1 สร้าง LLM ไปทำไมและความเสี่ยงที่ทดสอบไม่หมด, 9.1.2 งานกับข้อมูลฝึก, 9.2 ความเสี่ยงต่อการอยู่รอดของมนุษย์, 9.3 ข้อมูลฝึกกับลิขสิทธิ์, 9.4 ถึงท้ายเล่ม ผลลัพธ์ของ LLM
+splitChapter(howLlmsWork, 9, [
+  [
+    'สร้าง LLM ไปทำไม: แอปที่ทำได้ทุกอย่าง กับความเสี่ยงที่ทดสอบไม่หมด',
+    'แชตช่องเดียวที่แปลเมนู ถอดเสียง และอ่านใบเสร็จ หน้าตาแบบแชตที่ใครก็ใช้เป็น ภาพประชุมที่มีแต่ผู้ชายผิวขาว อคติที่ benchmark จับไม่ได้ และทำไมต้องเฝ้าดูหลังเปิดใช้',
+  ],
+  [
+    'LLM จะแย่งงานไหม: ATM นักแปล และคนสร้างงานที่ป้อนข้อมูลให้ AI',
+    'งานเกษตรที่ใช้คนน้อยลง 74% งานคอปกขาวที่ถูกเขย่า พนักงานธนาคารที่เพิ่มเป็นสองเท่าหลังมี ATM งานแปลที่โตตามเครื่องแปล ชัยชนะที่อาจกลายเป็นความแพ้ และคำตอบที่ถูกลบจาก Stack Overflow',
+  ],
+  [
+    'LLM จะทำลายมนุษย์ไหม: พัฒนาตัวเองไม่สิ้นสุด กับ alignment problem',
+    'หุ่นยนต์ดูดฝุ่นที่ขวางประตู กาน้ำชาในอวกาศของ Russell ตัว S ที่ต่อกันไปเรื่อย ๆ CEO กับผู้ถือหุ้น ค่านิยมของใครอยู่ในโมเดล และประตูหลังที่มีไว้ให้ฝ่ายดีเท่านั้น',
+  ],
+  [
+    'ข้อมูลฝึกมาจากไหน: fair use ค่าตอบแทนเจ้าของงาน และข้อมูลไร้ลิขสิทธิ์',
+    'ข้อความเท่าหนังสือล้านเล่ม license ที่เขียนก่อนมี LLM สี่ข้อของ fair use หนังสือเล่มละ 20 ดอลลาร์ ศิลปินภาพละดอลลาร์ และหนังสือเก่าที่ตามโลกไม่ทัน',
+  ],
+  [
+    'ผลลัพธ์ของ LLM: โค้ด GPL เหล็กยุคก่อนระเบิด และ mode collapse',
+    'หมอเป็นผู้ชาย พยาบาลเป็นผู้หญิง โค้ดที่ LLM เขียนต้องเป็น GPL ไหม ข้อมูลที่จืดลงทุกรอบ ลายน้ำจาก homoglyph คำถามที่หายไปจาก Stack Exchange และปิดเล่ม',
+  ],
+]);
+written(howLlmsWork, 'chapter-9-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
+written(howLlmsWork, 'chapter-9-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
+written(howLlmsWork, 'chapter-9-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 9, videos: [] });
+written(howLlmsWork, 'chapter-9-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
+written(howLlmsWork, 'chapter-9-5/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [] });
 
 /** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
 export const readEpisodes: ReadEpisode[] = [
