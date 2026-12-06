@@ -1577,6 +1577,19 @@ written(promptEngineeringInPractice, 'chapter-4-1/', { draft: true, dateISO: '20
 written(promptEngineeringInPractice, 'chapter-4-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [] });
 written(promptEngineeringInPractice, 'chapter-4-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
 written(promptEngineeringInPractice, 'chapter-4-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [] });
+// บทที่ 5 (p.83-95) แตกสองตอน: เปิดบท + 5.1-5.2 prompt template คืออะไร และเทมเพลตแปลง ticket เป็นแผน, 5.3 + แบบฝึกหัด เทมเพลตสองขั้นสำหรับแผน refactor
+splitChapter(promptEngineeringInPractice, 5, [
+  [
+    'prompt template: prompt ตัวเดียวที่ใช้ซ้ำได้ทุก ticket',
+    'แกนที่คงที่ (คำสั่ง ข้อจำกัด รูปแบบคำตอบ) กับพารามิเตอร์ที่เปลี่ยนทุกครั้ง เส้นทางห้าขั้นที่จบด้วยการตรวจผล สามชั้นที่ประกอบเป็นเทมเพลต และแผนนโยบายหมุนเวียน API key ในเล่มที่ได้จำนวนหัวข้อตรงทุกข้อ',
+  ],
+  [
+    'เทมเพลตสองขั้น: ให้โมเดลถามก่อน แล้วค่อยวางแผน refactor',
+    'โมดูลออกบิลอายุเจ็ดปีกับตาราง billing_events ที่งาน analytics อ่านอยู่ คำถามสามข้อจาก inversion คำตอบของทีมที่กลายเป็นแผนผ่าน refinement แผนที่ให้มาเกินช่อง และห้าโจทย์ลองทำเอง',
+  ],
+]);
+written(promptEngineeringInPractice, 'chapter-5-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+written(promptEngineeringInPractice, 'chapter-5-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
 
 const howLlmsWork = chapterEpisodes('how-llms-work', HOW_LLMS_WORK_CHAPTERS);
 // LLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
