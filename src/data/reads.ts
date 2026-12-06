@@ -1652,6 +1652,35 @@ splitChapter(promptEngineeringInPractice, 9, [
 written(promptEngineeringInPractice, 'chapter-9-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
 written(promptEngineeringInPractice, 'chapter-9-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
 written(promptEngineeringInPractice, 'chapter-9-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+// บทที่ 10 (เปิด Part 4 + p.165-190) แตกห้าตอน: เปิด Part 4 + เปิดบท + 10.1 ทำไม prompt โดนเจาะได้, 10.2 prompt injection, 10.3 jailbreaking กับคำสั่งที่ขัดกัน,
+// 10.4 ห้าวิธี hardening + รูป 10.2, 10.5 เพดานของการป้องกันด้วย prompt + โจทย์ + ปิดบท
+splitChapter(promptEngineeringInPractice, 10, [
+  [
+    'ทำไม prompt ทุกตัวถึงโดนเจาะได้',
+    'แชตบอตที่เผยข้อมูลลูกค้าเพราะข้อความประโยคเดียว โมเดลที่อ่านคำสั่งกับข้อความผู้ใช้เป็นสายเดียว trusted กับ untrusted input และบอตสรุปเหตุขัดข้องที่ทำตามบรรทัดปลอมจนเติมตัวคั่นกับการบอกสถานะ',
+  ],
+  [
+    'prompt injection: คำสั่งที่มากับข้อความผู้ใช้และเอกสาร',
+    'แชตบอตร้านค้าที่ส่งออกรายชื่อลูกค้าเพราะข้อห้ามคลุมแค่กรณีเดียว ฉบับที่มีขอบเขต กฎ และประโยคสำรอง คำสั่งปลอมที่ซ่อนระหว่างหน้า 4 กับ 5 ของรายงาน และการขีดเขตให้เอกสาร',
+  ],
+  [
+    'jailbreaking กับคำสั่งที่ขัดกันเอง',
+    'CodeBot ที่ชวนผู้ช่วยรีวิวโค้ดให้ทิ้งข้อจำกัด ให้สมมุติ สวมบท ไต่ระดับ เขียนแบบ closed-world บอต HR ที่ข้อช่วยเหลือชนะข้อห้ามเมื่อหัวหน้าอ้างว่าด่วน และทำไม "ช่วยเหลือดีแต่ปลอดภัย" ยังไม่ใช่ข้อจำกัด',
+  ],
+  [
+    'ห้าวิธีทำ prompt ให้แข็งแรง',
+    'บอตแจ้ง deploy ที่เติมตัวคั่น การบอกสถานะ ขอบเขต ประโยคสำรอง และส่งเท่าที่จำเป็นทีละขั้น แต่ละวิธีกันอะไร ลองยิงก่อนปล่อย และบอตคัดแยก ticket ที่เหลือคำตอบแค่สองบรรทัดจนไม่มีที่ให้รั่ว',
+  ],
+  [
+    'เพดานของการป้องกันด้วย prompt',
+    'ทำไม prompt ลดโอกาสได้แต่รับประกันไม่ได้ สามสถานการณ์ที่เขียน prompt ใหม่ไม่ช่วย ผู้ช่วยคู่มือวิศวกรรมที่ครบห้าวิธีแต่ค่อย ๆ หลุดในบทสนทนายาว งานระดับระบบ และห้าโจทย์ลองทำเอง',
+  ],
+]);
+written(promptEngineeringInPractice, 'chapter-10-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+written(promptEngineeringInPractice, 'chapter-10-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+written(promptEngineeringInPractice, 'chapter-10-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
+written(promptEngineeringInPractice, 'chapter-10-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
+written(promptEngineeringInPractice, 'chapter-10-5/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
 
 const howLlmsWork = chapterEpisodes('how-llms-work', HOW_LLMS_WORK_CHAPTERS);
 // LLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
