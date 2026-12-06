@@ -173,6 +173,17 @@ export const readBooks: ReadBook[] = [
     year: 2026,
     desc: 'อ่านคู่กับเล่มนี้ทีละบท สร้าง agent ด้วย Python เอง ตั้งแต่เรียก LLM ใส่ tool วนแบบ ReAct ไปจนถึง RAG ความจำ การวางแผน การรันโค้ด หลาย agent และการวัดผล',
   },
+  {
+    id: 'build-llm-from-scratch',
+    kind: 'book',
+    license: 'copyrighted',
+    theme: 'swiss',
+    title: 'สร้าง LLM ตั้งแต่ศูนย์',
+    originalTitle: 'Build a Large Language Model (From Scratch) (Manning)',
+    author: 'Sebastian Raschka',
+    year: 2025,
+    desc: 'อ่านคู่กับเล่มนี้ทีละบท เขียน LLM แบบ GPT เองด้วย PyTorch ตั้งแต่ตัดข้อความเป็น token กลไก attention ประกอบโมเดล pretrain ไปจนถึง fine-tune ให้จำแนกข้อความและทำตามคำสั่ง',
+  },
 ];
 
 const BUILD_AI_AGENT_CHAPTERS: [string, string][] = [
@@ -186,6 +197,16 @@ const BUILD_AI_AGENT_CHAPTERS: [string, string][] = [
   ['ให้ agent รันโค้ด', 'agent ที่เขียนและรันโค้ดเองอย่างปลอดภัย'],
   ['หลาย agent ทำงานร่วมกัน', 'แบ่งงานและประสานหลาย agent'],
   ['วัดผล agent', 'ประเมินว่า agent ทำงานได้ดีแค่ไหน'],
+];
+
+const BUILD_LLM_FROM_SCRATCH_CHAPTERS: [string, string][] = [
+  ['ทำความเข้าใจ LLM', 'LLM คืออะไร ใช้ทำอะไร สร้างขึ้นมายังไง และภาพรวมสามขั้นของเล่ม'],
+  ['เตรียมข้อมูลข้อความ', 'ตัดข้อความเป็น token, BPE, หน้าต่างเลื่อน และ embedding'],
+  ['เขียนกลไก attention', 'self-attention, causal mask และ multi-head attention ด้วย PyTorch'],
+  ['สร้างโมเดล GPT', 'ประกอบ transformer block จนได้ GPT ที่สร้างข้อความได้'],
+  ['pretrain บนข้อความที่ไม่มีป้ายกำกับ', 'วัด loss วนเทรน กลยุทธ์ถอดรหัส และโหลด weight ของ GPT-2'],
+  ['fine-tune เพื่อจำแนกข้อความ', 'ปรับโมเดลให้แยกข้อความสแปม'],
+  ['fine-tune ให้ทำตามคำสั่ง', 'ปรับโมเดลให้ตอบตามคำสั่งแบบผู้ช่วย'],
 ];
 
 const FINANCIAL_SOFTWARE_GENAI_CHAPTERS: [string, string][] = [
@@ -2009,6 +2030,27 @@ written(buildAiAgent, 'chapter-1-1/', { draft: true, dateISO: '2026-12-06', read
 written(buildAiAgent, 'chapter-1-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
 written(buildAiAgent, 'chapter-1-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
 
+const buildLlmFromScratch = chapterEpisodes('build-llm-from-scratch', BUILD_LLM_FROM_SCRATCH_CHAPTERS);
+// BLLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
+// บทที่ 1 (p.1-16) แตกสามตอน: หัวข้อเปิดบทถึง 1.2 LLM คืออะไรกับงานที่ใช้, 1.3-1.4 สองขั้นของการฝึกกับ transformer, 1.5-1.7 ข้อมูลฝึก ข้างใน GPT และแผนสามช่วงของเล่ม
+splitChapter(buildLlmFromScratch, 1, [
+  [
+    'LLM คืออะไร: จากตัวกรองสแปมถึงโมเดลที่ทายคำถัดไป',
+    'งานที่โมเดลภาษารุ่นก่อนทำไม่ได้ LLM ฝึกด้วยการทายคำถัดไป large หมายถึงอะไร LLM อยู่ตรงไหนใน AI, machine learning และ deep learning และใช้ทำอะไรได้บ้าง',
+  ],
+  [
+    'pretrain แล้ว fine-tune: สองช่วงของการฝึก และ transformer ที่เกิดมาเพื่อแปลภาษา',
+    'ทำไมต้องสร้าง LLM เอง ข้อความดิบไม่มี label กลายเป็น foundation model ได้ยังไง fine-tune สองแบบ encoder กับ decoder, BERT กับ GPT และ zero-shot กับ few-shot',
+  ],
+  [
+    'GPT-3 อ่านอะไรมา ข้างใน GPT และแผนสามช่วงของเล่ม',
+    'ข้อมูลฝึก 300,000 ล้าน token ของ GPT-3 ค่า pretrain 4.6 ล้านดอลลาร์ ประโยคเดียวแตกเป็นโจทย์ฝึกหลายข้อ GPT เขียนทีละคำแบบ autoregressive ความสามารถที่ไม่มีใครสอน และเก้าขั้นที่เล่มจะลงมือเขียน',
+  ],
+]);
+written(buildLlmFromScratch, 'chapter-1-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+written(buildLlmFromScratch, 'chapter-1-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+written(buildLlmFromScratch, 'chapter-1-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
+
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
   ...akkaInAction,
@@ -2016,6 +2058,7 @@ export const readEpisodes: ReadEpisode[] = [
   ...financialSoftwareGenai,
   ...promptEngineeringInPractice,
   ...howLlmsWork,
+  ...buildLlmFromScratch,
   ...buildAiAgent,
 ];
 
