@@ -1608,6 +1608,19 @@ splitChapter(promptEngineeringInPractice, 6, [
 written(promptEngineeringInPractice, 'chapter-6-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
 written(promptEngineeringInPractice, 'chapter-6-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
 written(promptEngineeringInPractice, 'chapter-6-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
+// บทที่ 7 (p.121-134) แตกสองตอน: เปิด Part 3 + เปิดบท + 7.1-7.2 + ต้น 7.3 in-context learning zero-shot และเมื่อไรควรเพิ่มตัวอย่าง, 7.3.1-7.3.5 ตัวอย่าง CI หน้าตาและการเลือกตัวอย่าง แบบต่อยอด และโจทย์
+splitChapter(promptEngineeringInPractice, 7, [
+  [
+    'in-context learning กับ zero-shot: เริ่มจากไม่มีตัวอย่าง',
+    'สามบทของ Part 3 รีวิวแอปที่ได้ Negative ทั้งแบบมีและไม่มีตัวอย่าง ทำไมจบคำขอแล้วตัวอย่างก็หายไป ต่างจาก fine-tuning ตรงไหน ทางเดินจาก zero-shot ไป few-shot และป้าย alert ที่ทีมตั้งเอง',
+  ],
+  [
+    'few-shot: ตัวอย่างสองตัวที่เลือกอย่างตั้งใจ',
+    'ข้อความส่งต่องานเมื่อ CI ล้มที่ได้สี่ช่องของทีม ตัวอย่างที่หน้าตาไม่ตรงกันจนคำตอบมีย่อหน้าแถม endpoint รีเซ็ต MFA ที่ได้ Public เพราะตัวอย่างแคบ แบบต่อยอดสามแบบ และสี่โจทย์ลองทำเอง',
+  ],
+]);
+written(promptEngineeringInPractice, 'chapter-7-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
+written(promptEngineeringInPractice, 'chapter-7-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [] });
 
 const howLlmsWork = chapterEpisodes('how-llms-work', HOW_LLMS_WORK_CHAPTERS);
 // LLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)

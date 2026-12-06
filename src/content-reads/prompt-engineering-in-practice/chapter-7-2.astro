@@ -1,0 +1,507 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 19 ของ Prompt Engineering in Practice · บทที่ 7 "Contextual prompting" ช่วงหลัง
+// 7.3.1-7.3.5 + Summary หน้า 127-134 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม ไม่ใช่เลขหน้า PDF)
+// บทนี้ไม่มีการรัน (เจ้าของตัดสิน 2026-12-04) เราไม่ได้ส่ง prompt ไปถามโมเดล คำตอบของโมเดลที่พูดถึงเป็นของเล่มทั้งหมด
+// prompt ของเล่มย่อเป็นโครง: หัวข้อ ชื่อช่อง และค่าป้ายคงไว้ เนื้อหาในวงเล็บเหลี่ยมเป็นป้ายไม่กี่คำ คำตอบของโมเดลเล่าเป็นโครงย่อ
+// ข้อสังเกตว่าตัวอย่าง restricted ในเล่มเป็น endpoint เดียวกับที่ถาม เป็นของเรา ไม่อยู่ในเล่ม
+// prompt ติดป้าย alert ที่อ้างถึงมาจากตอนที่ 18 (สมมุติ ไม่ได้รัน)
+// ตัวอย่างที่กรอกครบหนึ่งตัว (unit test ล้ม) เราแต่งเอง (สมมุติ) ไม่ได้รัน ไม่อ้างคำตอบ
+// ศัพท์ที่แกะไปแล้วและเตือนสั้น ๆ พร้อมลิงก์: CI/CD ตอนที่ 6, fixture ตอนที่ 7, status code ตอนที่ 15, พารามิเตอร์ ตอนที่ 13, chain of thought ตอนที่ 10
+// (few-shot, zero-shot, in-context learning, edge case, classification ตอนที่ 18, triage, rollout ตอนที่ 17 ไม่แกะซ้ำ)
+
+const ciZeroShot = `# Role Assignment
+[บทบาท: ผู้ช่วยคัดแยกปัญหา build]
+# Instructions
+[เขียนข้อความส่งต่องานสั้น ๆ ให้วิศวกร]
+# Output Format
+[สามถึงห้าประโยค มีสาเหตุที่น่าจะเป็น เจ้าของงาน และขั้นต่อไป]
+
+# Target Input
+Pipeline Failure:
+[ข้อมูล pipeline ที่ล้ม]`;
+
+const ciFewShot = `# Role Assignment
+[บทบาทเดิม]
+# Instructions
+[ดู Reference Examples ก่อน ใช้เป็นแบบของโครง
+ ความละเอียด และลำดับความสำคัญในการคัดแยก]
+# Output Format
+Stage
+Likely cause
+Owner
+Next step
+
+# Reference Examples
+## Example 1
+Pipeline Failure: [integration test ล้มเพราะ Redis fixture]
+Stage: ...
+Likely cause: ...
+Owner: QA
+Next step: ...
+## Example 2
+Pipeline Failure: [Argo rollout ไม่ผ่าน readiness ใน staging]
+Stage: ...
+Likely cause: ...
+Owner: Platform
+Next step: ...
+---
+# Target Input
+Pipeline Failure:
+[ข้อมูล pipeline ที่ล้ม ชุดเดียวกับข้างบน]`;
+
+const reviewMixed = `# Reference Examples
+## Example 1
+Review comment: [แก้ค่าที่ใช้ร่วมกันโดยไม่มีการล็อก]
+Classification: BugRisk
+## Example 2
+Review comment: [query ฐานข้อมูลทุกรอบของลูป ควรรวมเป็นครั้งเดียว]
+Classification: Performance. [ตามด้วยคำอธิบายอีกสองประโยค]
+---
+# Target Input
+Review comment: "We swallow exceptions here and continue silently."`;
+
+const reviewSameLine = `Classification: Performance`;
+
+const ourFilledExample = `## Example (สมมุติ)
+Pipeline Failure: unit test ของฟังก์ชันคิดส่วนลดล้ม 1 ตัว หลัง PR ที่แก้ฟังก์ชันนี้
+Stage: Unit tests
+Likely cause: โค้ดใน PR ทำให้ผลคำนวณส่วนลดเปลี่ยน เป็นปัญหาของโค้ด ระบบ build ปกติ
+Owner: ทีม checkout (คนที่เปิด PR)
+Next step: รันเทสต์ตัวนั้นในเครื่อง แล้วเทียบผลกับค่าที่เทสต์คาดไว้`;
+
+const TERMS = {
+  handoff: {
+    term: 'Handoff',
+    say: 'แฮนด์ออฟ',
+    meaning: 'ข้อความส่งต่องานให้คนถัดไป บอกว่าเกิดอะไร ถึงไหนแล้ว และต้องทำอะไรต่อ',
+    root: 'มาจากการส่งของจากมือหนึ่งไปอีกมือ แบบส่งไม้ในวิ่งผลัด',
+  },
+  argo: {
+    term: 'Argo Rollouts',
+    say: 'อาร์โก โรลเอาต์ส',
+    meaning: 'เครื่องมือ deploy บน Kubernetes ที่ปล่อยเวอร์ชันใหม่ทีละขั้น และหยุดหรือถอยกลับได้ถ้าเวอร์ชันใหม่ไม่ผ่านการเช็ก',
+  },
+  readiness: {
+    term: 'Readiness check',
+    say: 'เรดีเนส เช็ก',
+    meaning: 'การที่ระบบคอยถาม endpoint ของแอป (ในเล่มคือ <code>/healthz</code>) ว่าพร้อมรับงานหรือยัง ถ้ายังไม่ผ่าน ระบบจะไม่ส่งคำขอของผู้ใช้เข้าไปที่ตัวนั้น',
+    root: '<i>ready</i> แปลว่าพร้อม',
+  },
+  smoke: {
+    term: 'Smoke test',
+    say: 'สโมก เทสต์',
+    meaning: 'เทสต์สั้น ๆ หลัง deploy ว่าฟังก์ชันหลักยังใช้ได้ไหม ก่อนจะไปเทสต์ละเอียด',
+    root: 'มาจากงานฮาร์ดแวร์ เสียบไฟแล้วดูว่ามีควันลอยออกมาไหม ถ้าไม่มีค่อยทดสอบต่อ',
+  },
+  integration: {
+    term: 'Integration test',
+    say: 'อินทิเกรชัน เทสต์',
+    meaning: 'เทสต์ที่ให้หลายส่วนทำงานด้วยกันจริง เช่นโค้ดของเรากับฐานข้อมูล ต่างจาก unit test ที่ทดสอบฟังก์ชันเดียวแยกออกมา',
+    root: '<i>integrate</i> แปลว่ารวมเข้าด้วยกัน',
+  },
+  swallow: {
+    term: 'Swallow exceptions',
+    say: 'สวอลโลว์ เอ็กเซปชันส์',
+    meaning: 'การดัก error ไว้แล้วไม่ทำอะไรกับมันเลย ไม่ log ไม่แจ้ง โปรแกรมทำงานต่อเหมือนไม่มีอะไรเกิดขึ้น',
+    root: '<i>swallow</i> แปลว่ากลืน คือกลืน error ลงไปเงียบ ๆ',
+  },
+  mfa: {
+    term: 'MFA',
+    say: 'เอ็มเอฟเอ',
+    meaning: 'การยืนยันตัวตนหลายชั้น เช่นรหัสผ่านแล้วต่อด้วยรหัสจากแอปในมือถือ การรีเซ็ต MFA ของผู้ใช้จึงเป็นงานที่ต้องจำกัดสิทธิ์ให้แคบ',
+    root: 'ย่อจาก <i>multi-factor authentication</i>',
+  },
+  overfit: {
+    term: 'Overfit',
+    say: 'โอเวอร์ฟิต',
+    meaning: 'อาการที่ยึดติดกับตัวอย่างที่เห็นมากเกินไป จนทำได้ดีแค่กับของที่หน้าตาเหมือนตัวอย่าง พอเจอแบบอื่นกลับพลาด',
+    root: '<i>over</i> แปลว่าเกิน <i>fit</i> แปลว่าพอดี คือพอดีกับตัวอย่างเกินไป',
+  },
+  orderBias: {
+    term: 'Order bias',
+    say: 'ออร์เดอร์ ไบแอส',
+    meaning: 'อคติจากลำดับ คำตอบเอนไปตามลำดับที่วางตัวอย่างไว้ เช่นเอนไปทางป้ายของตัวอย่างตัวท้าย (เล่มไม่ได้ขยาย ส่วนนี้เราอธิบายเอง)',
+    root: '<i>order</i> แปลว่าลำดับ <i>bias</i> แปลว่าความเอนเอียง',
+  },
+  contrastive: {
+    term: 'Contrastive',
+    say: 'คอนทราสทีฟ',
+    meaning: 'แบบที่วางของสองอย่างไว้เทียบกัน ในที่นี้คือตัวอย่างที่ถูกคู่กับตัวอย่างที่ผิด',
+    root: 'มาจาก <i>contrast</i> ที่แปลว่าความต่าง การเทียบให้เห็นความต่าง',
+  },
+  retrieval: {
+    term: 'Retrieval-augmented generation',
+    say: 'รีทรีฟวัล ออกเมนเท็ด เจเนอเรชัน',
+    meaning: 'การค้นข้อมูลที่เกี่ยวข้องจากแหล่งเก็บก่อน แล้วใส่เข้าไปใน prompt ให้โมเดลใช้ตอนตอบ มักเรียกย่อว่า RAG (แร็ก)',
+    root: '<i>retrieve</i> แปลว่าไปหยิบกลับมา <i>augment</i> แปลว่าเสริม',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ทีม platform ทีมหนึ่งอยากให้โมเดลเขียน<ReadsTerm t={TERMS.handoff} text="ข้อความส่งต่องาน (handoff)" />สั้น ๆ ลง Slack ทุกครั้งที่ pipeline ของ CI/CD ล้ม
+  (CI/CD คือระบบที่รันเทสต์และส่งโค้ดขึ้นระบบให้อัตโนมัติ เจอใน<a href="/reads/prompt-engineering-in-practice/chapter-3-1/">ตอนที่ 6</a> ส่วน pipeline คือลำดับขั้นที่มันรัน เช่น build, test, deploy)
+</p>
+<p>
+  ใครเปิดอ่านต้องรู้ทันทีสี่อย่าง ล้มที่ขั้นไหน (Stage) น่าจะเพราะอะไร (Likely cause) ใครต้องดู (Owner) และทำอะไรต่อ (Next step)
+  คำถามคือบอกสี่อย่างนี้เป็นคำสั่งพอไหม หรือต้องโชว์ตัวอย่างให้ดู
+</p>
+<p>
+  ตอนนี้ตามตัวอย่างนี้ของเล่มไปจนจบ แล้วดูสองเรื่องที่ตัดสินว่า few-shot จะได้ผลไหม หน้าตาของตัวอย่าง กับการเลือกตัวอย่าง
+</p>
+<p class="pe-tone">
+  ช่วงที่ขึ้นต้นว่า "สมมุติ" และส่วนที่เป็นข้อสังเกตของเรา ผมบอกไว้ตรงนั้น ที่เหลือเล่าตามเล่ม
+  เราไม่ได้ส่ง prompt ไปถามโมเดลเอง คำตอบของโมเดลที่พูดถึงเป็นของเล่มทั้งหมด prompt ของเล่มเราย่อเหลือแค่โครง
+</p>
+
+<h2>ตัวอย่างที่ 1: ข้อความส่งต่องานเมื่อ CI ล้ม</h2>
+<p class="pe-where">Section 7.3.1 · p.127-129</p>
+<p>เหตุที่ใช้ทดสอบเป็นของ checkout-service เรียงตามเวลาได้แบบนี้</p>
+<ol>
+  <li>build กับ unit test (เทสต์ที่ทดสอบฟังก์ชันเดียวแยกออกมา) ผ่าน</li>
+  <li>เริ่ม deploy แต่<ReadsTerm t={TERMS.argo} text="Argo rollout" />ไม่ผ่าน<ReadsTerm t={TERMS.readiness} text="readiness check" /> เพราะ <code>/healthz</code> ตอบ 503 คือ status code ที่แปลว่าเซิร์ฟเวอร์ยังให้บริการไม่ได้ (status code เจอใน<a href="/reads/prompt-engineering-in-practice/chapter-6-1/">ตอนที่ 15</a>)</li>
+  <li><ReadsTerm t={TERMS.smoke} text="smoke test" />หลัง deploy ล้มตาม</li>
+</ol>
+
+<h3>แบบ zero-shot: บอกว่าอยากได้อะไร แต่ได้เป็นย่อหน้า</h3>
+<p>prompt แบบแรกบอกในคำสั่งว่าอยากได้สาเหตุ เจ้าของงาน และขั้นต่อไป ภายในสามถึงห้าประโยค</p>
+
+<CodeBlock lang="markdown" title="แบบ zero-shot · โครงตามเล่ม p.127 (ย่อ ไม่ใช่คำแปล)" code={ciZeroShot} />
+
+<p>
+  คำตอบในเล่มเป็นย่อหน้าเดียว มีครบทั้งสาเหตุที่เดาไว้หลายทาง เจ้าของงาน และขั้นต่อไป
+  แต่คนอ่านต้องหา stage กับสิ่งที่ต้องทำเองจากทั้งก้อน
+</p>
+
+<h3>แบบ few-shot: โชว์สี่ช่องของทีม</h3>
+<p>prompt แบบที่สองใช้บทบาทเดิม เปลี่ยนรูปแบบคำตอบเป็นชื่อสี่ช่อง และแปะตัวอย่างสองตัวที่เขียนตามแบบนั้น</p>
+
+<CodeBlock lang="markdown" title="แบบ few-shot · โครงตามเล่ม p.128 (ย่อ ไม่ใช่คำแปล)" code={ciFewShot} />
+
+<p>
+  ตัวอย่างแรกเป็น<ReadsTerm t={TERMS.integration} text="integration test" />ที่ล้มเพราะ fixture ของ Redis (ฐานข้อมูลในหน่วยความจำ) ไม่นิ่ง เจ้าของคือ QA
+  fixture คือของที่เทสต์ต้องเตรียมไว้ก่อนรัน (<a href="/reads/prompt-engineering-in-practice/chapter-3-2/">ตอนที่ 7</a>)
+  ตัวอย่างที่สองใกล้กับเหตุจริง rollout ไม่ผ่าน readiness เจ้าของคือ Platform
+</p>
+<p>ในโครงข้างบน ค่าของแต่ละช่องย่อไว้ ถ้ากรอกครบ ตัวอย่างหนึ่งตัวจะหน้าตาประมาณนี้ (สมมุติ ตัวอย่างของเรา ไม่ใช่ของเล่ม)</p>
+
+<CodeBlock lang="markdown" title="ตัวอย่างหนึ่งตัวที่กรอกครบ · สมมุติ (เราแต่งเอง ไม่ได้รัน)" code={ourFilledExample} />
+
+<p>
+  แต่ละช่องสั้นบรรทัดเดียว และ Likely cause บอกด้วยว่าเป็นปัญหาของโค้ดหรือของระบบ
+  ผมเดาว่านี่คือกติกาจัดลำดับความสำคัญแบบที่เล่มพูดถึง ทีมอยากให้คนอ่านรู้ก่อนว่าต้องไปดูฝั่งไหน
+</p>
+<p>
+  คำตอบในเล่มออกมาเป็นสี่บรรทัดตามแบบของตัวอย่าง ช่อง Owner แบ่งงานระหว่าง Platform กับทีม checkout-service
+  อ่านแล้วรู้ทันทีว่าใครทำอะไร
+</p>
+
+<ZoomableDiagram caption="ข้อมูลเท่ากัน แต่ few-shot จัดมาให้เป็นช่องที่ทีมใช้ (วาดเอง)">
+  <svg viewBox="0 0 700 348" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="สองกล่อง ซ้ายคือคำตอบแบบ zero-shot เป็นย่อหน้าเดียว มีแถบข้อความหกแถบ ใต้กล่องเขียนว่าคนอ่านต้องหา stage กับสิ่งที่ต้องทำเอง ขวาคือคำตอบแบบ few-shot มีสี่ช่อง Stage, Likely cause, Owner, Next step ใต้กล่องเขียนว่าอ่านแล้วรู้ทันทีว่าใครทำอะไร" font-family="Sarabun, sans-serif">
+    <text x="180" y="32" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">zero-shot · ย่อหน้าเดียว</text>
+    <text x="520" y="32" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">few-shot · สี่ช่อง</text>
+
+    <rect x="30" y="48" width="300" height="190" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <rect x="50" y="70" width="260" height="12" rx="6" style="fill:var(--rd-line-strong)" />
+    <rect x="50" y="94" width="240" height="12" rx="6" style="fill:var(--rd-line-strong)" />
+    <rect x="50" y="118" width="260" height="12" rx="6" style="fill:var(--rd-line-strong)" />
+    <rect x="50" y="142" width="200" height="12" rx="6" style="fill:var(--rd-line-strong)" />
+    <rect x="50" y="166" width="250" height="12" rx="6" style="fill:var(--rd-line-strong)" />
+    <rect x="50" y="190" width="220" height="12" rx="6" style="fill:var(--rd-line-strong)" />
+
+    <rect x="370" y="48" width="300" height="40" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="385" y="74" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Stage</text>
+    <rect x="370" y="98" width="300" height="40" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="385" y="124" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Likely cause</text>
+    <rect x="370" y="148" width="300" height="40" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="385" y="174" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Owner</text>
+    <rect x="370" y="198" width="300" height="40" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="385" y="224" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Next step</text>
+
+    <text x="180" y="270" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">คนอ่านต้องหา stage</text>
+    <text x="180" y="292" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">กับสิ่งที่ต้องทำเอง</text>
+    <text x="520" y="270" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">อ่านแล้วรู้ทันที</text>
+    <text x="520" y="292" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ว่าใครทำอะไร</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มชี้ (p.129) ว่า<strong>ตัวอย่างไม่ได้เพิ่มข้อเท็จจริงอะไรเกี่ยวกับเหตุที่ถามเลย</strong>
+  สิ่งที่มันพาเข้ามาคือโครงของทีม (สี่ช่อง) กับกติกาการจัดลำดับความสำคัญ แลกกับ token ที่เพิ่มขึ้นไม่มาก
+</p>
+
+<h2>ตัวอย่างหน้าตาต่างกัน คำตอบก็ต่างตาม</h2>
+<p class="pe-where">Section 7.3.2 · p.129-130</p>
+<p>
+  ตัวอย่างที่สองของเล่มเป็นผู้ช่วยรีวิวโค้ด ให้จัดประเภทคอมเมนต์รีวิวตามแบบของตัวอย่าง
+  เล่มเขียน prompt สองตัวที่ต่างกันแค่ค่าในช่อง Classification ของตัวอย่างที่ 2 แบบแรกเป็นแบบนี้
+</p>
+
+<CodeBlock lang="markdown" title="ตัวอย่างหน้าตาไม่เหมือนกัน · โครงตามเล่ม p.129-130 (ย่อ ไม่ใช่คำแปล)" code={reviewMixed} />
+
+<p>แบบที่สองเหมือนกันทุกบรรทัด ยกเว้นบรรทัดนี้ในตัวอย่างที่ 2</p>
+
+<CodeBlock lang="markdown" title="ตัวอย่างที่ 2 ในแบบที่หน้าตาเหมือนกัน · ตามเล่ม p.130" code={reviewSameLine} />
+
+<p>
+  คอมเมนต์ที่ถามบอกว่าโค้ดตรงนี้<ReadsTerm t={TERMS.swallow} text="กลืน exception" />แล้วทำงานต่อเงียบ ๆ (exception คือ error ที่โปรแกรมโยนออกมาตอนรัน)
+  ในแบบแรก ตัวอย่างที่ 1 ตอบแค่ <code>BugRisk</code> แต่ตัวอย่างที่ 2 ตอบ <code>Performance.</code> แล้วต่อด้วยคำอธิบาย
+  คำตอบในเล่มเลยตามทั้งสองแบบ ขึ้นด้วย <code>Classification: BugRisk</code> แล้วตามด้วยย่อหน้าอธิบาย
+</p>
+<p>
+  ในแบบที่สอง ตัวอย่างทั้งสองตอบป้ายเปล่า ๆ คำตอบในเล่มก็เหลือบรรทัดเดียว <code>Classification: BugRisk</code>
+  สมมุติมีโปรแกรมอ่านบรรทัดนี้แล้วเอาป้ายไปติดใน PR แบบที่สองอ่านง่าย ส่วนแบบแรกต้องเขียนโค้ดรับทั้งกรณีที่มีย่อหน้าแถมและไม่มี
+</p>
+<p>
+  ทำไมต้องรับทั้งสองกรณี ในรอบที่เล่มโชว์ได้ป้ายตามด้วยย่อหน้า แต่ NOTE ของเล่ม (p.130) เตือนว่ารันซ้ำอาจได้สลับกันระหว่างสองแบบ บางรอบได้ป้ายอย่างเดียว
+</p>
+
+<ZoomableDiagram caption="ตัวอย่างมีสองหน้าตา คำตอบก็ตามมาทั้งสองหน้าตา (วาดเอง)">
+  <svg viewBox="0 0 700 262" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="ตารางสามคอลัมน์ ตัวอย่างที่ 1 ตัวอย่างที่ 2 และคำตอบที่ได้ แถวบน หน้าตาไม่เหมือนกัน คือ BugRisk กับ Performance บวกคำอธิบาย คำตอบได้ BugRisk บวกย่อหน้าอธิบาย บางรอบไม่มีย่อหน้า แถวล่าง หน้าตาเหมือนกัน คือ BugRisk กับ Performance คำตอบได้ BugRisk บรรทัดเดียว" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="pe72b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="90" y="24" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ตัวอย่างที่ 1</text>
+    <text x="275" y="24" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ตัวอย่างที่ 2</text>
+    <text x="550" y="24" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">คำตอบที่ได้</text>
+
+    <text x="20" y="54" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">หน้าตาไม่เหมือนกัน</text>
+    <rect x="20" y="66" width="140" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="90" y="92" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">BugRisk</text>
+    <rect x="170" y="66" width="210" height="40" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="275" y="92" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">Performance + คำอธิบาย</text>
+    <line x1="385" y1="86" x2="417" y2="86" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe72b-arr)" />
+    <rect x="420" y="56" width="260" height="60" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="550" y="81" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">BugRisk + ย่อหน้าอธิบาย</text>
+    <text x="550" y="104" text-anchor="middle" font-size="15" style="fill:var(--rd-muted)">(บางรอบไม่มีย่อหน้า)</text>
+
+    <text x="20" y="164" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">หน้าตาเหมือนกัน</text>
+    <rect x="20" y="176" width="140" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="90" y="202" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">BugRisk</text>
+    <rect x="170" y="176" width="210" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="275" y="202" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">Performance</text>
+    <line x1="385" y1="196" x2="417" y2="196" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe72b-arr)" />
+    <rect x="420" y="176" width="260" height="40" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="550" y="202" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">BugRisk บรรทัดเดียว</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ชื่อช่องตรงกันยังไม่พอ หน้าตาของค่าในช่องก็ต้องตรงกันด้วย
+  เล่มโยงเรื่องนี้กับวินัยของบทที่ 2 เรื่องป้ายกำกับ ตัวคั่น และรูปแบบคำตอบที่คงเส้นคงวา (<a href="/reads/prompt-engineering-in-practice/chapter-2-1/">ตอนที่ 3</a> ถึง 5)
+</p>
+
+<h2>เลือกตัวอย่างสองตัวให้คุ้ม</h2>
+<p class="pe-where">Section 7.3.3 · p.131-132</p>
+<p>
+  หน้าตาคุมว่าคำตอบออกมาเป็นรูปไหน ส่วนจะเลือกตัวอย่างไหน เล่มใช้ผู้ช่วยด้านความปลอดภัยที่จัด endpoint ของ API เป็นสามระดับ public, internal และ restricted
+  เล่มไม่ได้นิยามสามระดับนี้ ผมอ่านจากชื่อว่า public คือใครก็เรียกได้ internal คือให้ระบบภายในเรียก restricted คือต้องมีสิทธิ์พิเศษ
+</p>
+<p>
+  endpoint ที่ถามคือ <code>POST /admin/users/:user_id/reset-mfa</code> สั่งรีเซ็ต<ReadsTerm t={TERMS.mfa} text="MFA" />ของผู้ใช้คนหนึ่ง (<code>:user_id</code> คือช่องใส่รหัสผู้ใช้)
+  ส่วนตัวอย่างใช้ <code>GET</code> ซึ่งเป็นคำขออ่านข้อมูล เช่น <code>GET /status</code> ที่ใช้ดูว่าระบบยังทำงานอยู่ไหม
+</p>
+<p>
+  ชุดแรกเป็นตัวอย่าง public ล้วน ทั้งสองตัวเป็น endpoint ง่าย ๆ คำตอบในเล่มคือ <code>Public</code> ซึ่งผิด
+  ใครรีเซ็ต MFA ของคนอื่นได้ก็เปิดทางเข้าบัญชีนั้นได้ endpoint นี้จึงควรจำกัดสิทธิ์ (เหตุผลนี้ผมเติมเอง เล่มบอกแค่ว่าป้ายถูกดึงไปผิดทาง)
+  ชุดที่สองเก็บตัวอย่าง public ไว้ตัวเดียว แล้วเปลี่ยนตัวที่สองเป็น endpoint admin ที่เป็น Restricted คำตอบในเล่มเปลี่ยนเป็น <code>Restricted</code>
+</p>
+
+<ZoomableDiagram caption="ตัวอย่าง public สองตัวดึงคำตอบผิดทาง ใส่ตัวอย่าง restricted หนึ่งตัวแล้วตอบถูก (วาดเอง)">
+  <svg viewBox="0 0 700 330" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="สองคอลัมน์ ซ้าย ตัวอย่าง public ล้วน GET /status เป็น Public และ GET /v1/products เป็น Public endpoint รีเซ็ต MFA ที่ถามได้ Public ซึ่งผิด ขวา ตัวอย่างต่างกัน GET /status เป็น Public และ endpoint admin เป็น Restricted endpoint ที่ถามได้ Restricted" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="pe72c-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="180" y="32" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">ตัวอย่าง public ล้วน</text>
+    <text x="520" y="32" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">ตัวอย่างต่างกัน</text>
+
+    <rect x="30" y="48" width="300" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="180" y="74" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">GET /status → Public</text>
+    <rect x="30" y="96" width="300" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="180" y="122" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">GET /v1/products → Public</text>
+
+    <rect x="370" y="48" width="300" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="520" y="74" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">GET /status → Public</text>
+    <rect x="370" y="96" width="300" height="40" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="520" y="122" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">endpoint admin → Restricted</text>
+
+    <rect x="30" y="164" width="300" height="40" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="180" y="190" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">ถาม: endpoint รีเซ็ต MFA</text>
+    <rect x="370" y="164" width="300" height="40" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="520" y="190" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">ถาม: endpoint รีเซ็ต MFA</text>
+
+    <line x1="180" y1="204" x2="180" y2="235" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe72c-arr)" />
+    <line x1="520" y1="204" x2="520" y2="235" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe72c-arr)" />
+
+    <rect x="30" y="238" width="300" height="42" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="180" y="265" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Public (ผิด)</text>
+    <rect x="370" y="238" width="300" height="42" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="520" y="265" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Restricted</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ข้อสังเกตของเรา ตัวอย่าง restricted ในชุดที่สองของเล่ม คือ endpoint เดียวกับที่ถามเป๊ะ ผลนี้จึงบอกได้แค่ว่าโมเดลหยิบป้ายจากตัวอย่างที่ตรงกันมาใช้
+  เวลาลองเอง ให้ใช้ endpoint admin ตัวอื่นเป็นตัวอย่าง แล้วดูว่าโมเดลจับแบบของ endpoint เสี่ยงได้จริงไหม
+</p>
+<p>เมื่อมีตัวอย่างได้แค่สองตัว เล่มให้หลักเลือกไว้สามข้อ</p>
+<ol>
+  <li>หลากหลาย อย่าใช้ทั้งสองตัวกับกรณีง่ายแบบเดียวกัน แบบชุด public ล้วน</li>
+  <li>กันหนึ่งตัวไว้ให้ edge case ที่พลาดแล้วเสียหายมาก แบบ endpoint admin</li>
+  <li>ยอมไม่ครบทุกป้าย สองตัวครอบสามป้ายไม่ได้ เลือกป้ายที่เจอบ่อยกับป้ายที่โมเดลน่าจะพลาดที่สุด แล้วทดสอบป้ายที่เหลือแยก</li>
+</ol>
+<p>
+  ชุดที่สองของเล่มไม่มีตัวอย่าง internal เลย ตรงกับข้อ 3 prompt ติดป้าย alert ใน<a href="/reads/prompt-engineering-in-practice/chapter-7-1/">ตอนที่ 18</a> ก็เหมือนกัน
+  ตัวอย่างครอบ <code>page-now</code> กับ <code>known-noise</code> ส่วน <code>next-sprint</code> ต้องไปทดสอบแยก
+</p>
+<p>
+  เล่มเสริมอีกข้อ (p.132) input ในตัวอย่างควรหน้าตาเหมือนของจริง ถ้าข้อมูลจริงรก ตัวอย่างก็ควรรกด้วย
+  เช่นถ้า alert จริงของทีมมีตัวย่อและคำสะกดผิดปน ตัวอย่างก็ควรมีแบบนั้น (ตัวอย่างนี้ของเรา)
+</p>
+
+<h3>จำนวนและลำดับของตัวอย่าง</h3>
+<p class="pe-where">p.132</p>
+<ul>
+  <li>จำนวน: หนึ่งหรือสองตัวสั้น ๆ มากไปเปลือง token และทำให้ prompt <ReadsTerm t={TERMS.overfit} text="overfit" /> วัดแล้วเจอช่องโหว่ ให้เปลี่ยนเป็นคู่อื่นแทนการเพิ่มจำนวน</li>
+  <li>ลำดับ: สลับลำดับตัวอย่างในแต่ละรอบที่วัดผล เพื่อลด <ReadsTerm t={TERMS.orderBias} text="order bias" /> และให้ผลนิ่งขึ้น</li>
+</ul>
+
+<h2>แบบที่ต่อยอดจาก few-shot</h2>
+<p class="pe-where">Section 7.3.4 · p.132-133</p>
+<p>
+  งานจัดประเภทและดึงข้อมูลส่วนใหญ่ใช้แค่นี้ก็พอ บางทีมต่อยอดอีกสามแบบ เล่มใส่ไว้ให้รู้จัก ไม่ได้สอนลึก
+</p>
+<ul>
+  <li><ReadsTerm t={TERMS.contrastive} text="contrastive" /> few-shot: ตัวอย่างถูกคู่กับตัวอย่างผิด สมมุติวาง reset-mfa → Restricted เป็นตัวอย่างถูก คู่กับ reset-mfa → Public ที่ติดป้ายว่าผิด</li>
+  <li>few-shot chain of thought: ตัวอย่างเขียนขั้นการคิดไว้ด้วย ให้โมเดลคิดเป็นขั้นตาม (chain of thought เจอใน<a href="/reads/prompt-engineering-in-practice/chapter-4-2/">ตอนที่ 10</a>)</li>
+  <li>few-shot <ReadsTerm t={TERMS.retrieval} text="RAG" />: ตอนรันค่อยค้นคู่ตัวอย่างที่ใกล้กับคำขอนั้นจากคลังตัวอย่าง (ชุดคู่ input กับ output ที่ทีมเก็บไว้) แล้วเติมลงช่องใน prompt แบบพารามิเตอร์ใน<a href="/reads/prompt-engineering-in-practice/chapter-5-1/">ตอนที่ 13</a></li>
+</ul>
+<p>ทั้งสามแบบยังเป็น in-context learning เหมือนเดิม ต่างกันแค่วิธีใส่แนวทางลงใน prompt รูป 7.3 ของเล่มวางทุกอย่างในบทนี้ไว้ในผังเดียว</p>
+
+<ZoomableDiagram caption="ทุกเทคนิคในบทนี้แตกออกจาก in-context learning (ปรับจากรูป 7.3)">
+  <svg viewBox="0 0 700 354" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="ผังต้นไม้ บนสุดคือ in-context learning แตกเป็น zero-shot ซึ่งมีแค่คำสั่ง กับ few-shot ซึ่งมีตัวอย่างไม่กี่คู่ few-shot แตกต่อเป็นสามแบบในกรอบเส้นประ contrastive คือตัวอย่างถูกคู่ผิด chain of thought คือตัวอย่างมีขั้นการคิด และ RAG คือหยิบตัวอย่างจากคลัง ใต้ภาพเขียนว่ากรอบเส้นประคือแบบที่เล่มให้แค่รู้จัก" font-family="Sarabun, sans-serif">
+    <rect x="225" y="20" width="250" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="350" y="48" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">in-context learning</text>
+
+    <path d="M350 64 L350 84 L180 84 L180 104" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" />
+    <path d="M350 84 L520 84 L520 104" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" />
+
+    <rect x="80" y="104" width="200" height="62" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="180" y="130" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">zero-shot</text>
+    <text x="180" y="153" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">มีแค่คำสั่ง</text>
+    <rect x="420" y="104" width="200" height="62" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="520" y="130" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">few-shot</text>
+    <text x="520" y="153" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">มีตัวอย่างไม่กี่คู่</text>
+
+    <path d="M520 166 L520 186 L120 186 L120 206" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" />
+    <path d="M350 186 L350 206" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" />
+    <path d="M520 186 L580 186 L580 206" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" />
+
+    <rect x="20" y="206" width="200" height="62" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="120" y="232" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">contrastive</text>
+    <text x="120" y="255" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ตัวอย่างถูกคู่ผิด</text>
+    <rect x="250" y="206" width="200" height="62" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="350" y="232" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">chain of thought</text>
+    <text x="350" y="255" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ตัวอย่างมีขั้นการคิด</text>
+    <rect x="480" y="206" width="200" height="62" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="580" y="232" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">RAG</text>
+    <text x="580" y="255" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">หยิบตัวอย่างจากคลัง</text>
+
+    <text x="350" y="296" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">กรอบเส้นประ = แบบที่เล่มให้แค่รู้จัก</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>ลองทำเอง: สี่โจทย์ท้ายบท</h2>
+<p class="pe-where">Section 7.3.5 · p.134</p>
+<p>เล่มให้โจทย์สี่ข้อ ใช้งานวิศวกรรมเป็นโจทย์ และไม่มีเฉลย แต่ละข้อฝึกเรื่องเดียว</p>
+<ol>
+  <li>เปลี่ยน prompt จัดประเภทงานหนึ่งจาก zero-shot เป็น few-shot แล้วเทียบกันด้วย input ชุดเดิม</li>
+  <li>ลองดูว่าหน้าตาของตัวอย่างเปลี่ยนโครงของคำตอบได้แค่ไหน</li>
+  <li>ออกแบบตัวอย่างสองตัวใหม่ให้มี edge case แล้วจดว่าป้ายไหนต้องทดสอบแยก</li>
+  <li>ประมาณต้นทุน token ของทั้งสองแบบ แล้วเลือกแบบที่ใช้จริงได้</li>
+</ol>
+<p>
+  ข้อ 4 เล่มไม่ได้บอกวิธีนับ ทางลัดของเราคือ ภาษาอังกฤษราว 4 ตัวอักษรต่อ 1 token ภาษาไทยมักกิน token ต่อคำมากกว่านั้น
+  นับ token ของตัวอย่างที่แปะเพิ่ม แล้วคูณด้วยจำนวนคำขอต่อวัน ก็เห็นว่า few-shot แพงขึ้นเท่าไร ถ้าอยากได้ตัวเลขจริง ผู้ให้บริการส่วนใหญ่มีเครื่องมือนับ token ให้
+</p>
+<p>
+  บทที่ 8 ขยับจากเรื่องใส่อะไรใน prompt ไปที่การให้โมเดลตอบหลายรอบ แล้วรวมผลให้เชื่อถือได้ขึ้น
+</p>
+
+<Quiz
+  questions={[
+    {
+      q: 'ในตัวอย่างข้อความส่งต่องานเมื่อ CI ล้ม สองตัวอย่างใน prompt แบบ few-shot ให้อะไรกับโมเดล',
+      choices: [
+        'ข้อเท็จจริงเพิ่มเติมเกี่ยวกับเหตุ checkout-service ที่ zero-shot ไม่มี',
+        'log ของ pod ที่ทำให้เดาสาเหตุได้แม่นขึ้น',
+        'โครงสี่ช่องของทีม กับกติกาจัดลำดับความสำคัญ',
+      ],
+      answer: 2,
+      why: 'เล่มชี้ว่าตัวอย่างไม่ได้เพิ่มข้อเท็จจริงอะไรเกี่ยวกับเหตุที่ถาม มันพาโครงของทีมกับกติกาการจัดลำดับความสำคัญเข้ามา แลกกับ token ที่เพิ่มขึ้นไม่มาก (p.129) และไม่มี log ของ pod อยู่ใน prompt เลย',
+    },
+    {
+      q: 'สมมุติ prompt จัดประเภทคอมเมนต์รีวิวมีตัวอย่างสองตัว ชื่อช่อง Classification ตรงกัน แต่ตัวที่สองตอบเป็นป้ายตามด้วยประโยคอธิบาย ตามเล่ม จะเกิดอะไรขึ้น',
+      choices: [
+        'คำตอบอาจได้ทั้งป้ายและคำอธิบาย หรือสลับไปมาในแต่ละรอบ',
+        'ไม่มีผล เพราะชื่อช่องตรงกันแล้ว',
+        'โมเดลจะใช้แค่ตัวอย่างตัวสุดท้าย และตอบยาวทุกครั้ง',
+      ],
+      answer: 0,
+      why: 'เล่มบอกว่าชื่อช่องตรงกันยังไม่พอ หน้าตาของค่าต้องตรงด้วย ตัวอย่างที่หน้าตาไม่ตรงกันทำให้คำตอบตามทั้งสองแบบ และ NOTE ของเล่มเตือนว่าแต่ละรอบอาจสลับไปมา เล่มไม่ได้บอกว่าโมเดลใช้แค่ตัวสุดท้าย',
+    },
+    {
+      q: 'งานจัด endpoint เป็น public, internal หรือ restricted ใช้ตัวอย่างได้สองตัว ตามหลักของเล่ม ควรเลือกแบบไหน',
+      choices: [
+        'public สองตัว เพราะเป็นกรณีที่เจอบ่อยที่สุดในระบบ โมเดลจะได้เห็นแบบที่ชัดก่อน',
+        'public หนึ่งตัว กับ restricted ที่เป็นกรณีเสี่ยงหนึ่งตัว แล้วทดสอบ internal แยก',
+        'internal สองตัว เพราะเป็นป้ายตรงกลาง',
+      ],
+      answer: 1,
+      why: 'เล่มให้เลือกกรณีที่เจอบ่อยกับป้ายที่โมเดลน่าจะพลาดที่สุด กันตัวอย่างหนึ่งตัวไว้ให้จุดก้ำกึ่งที่เสี่ยง และทดสอบป้ายที่เหลือแยก ชุดตัวอย่าง public ล้วนคือชุดที่ทำให้ endpoint admin ได้ Public',
+    },
+    {
+      q: 'วัดผลแล้วพบว่า prompt แบบ few-shot ยังพลาดบางกรณี เล่มแนะนำให้ทำอะไร',
+      choices: [
+        'เพิ่มตัวอย่างเป็นสิบตัว ให้ครอบทุกกรณีที่เคยพลาดในรอบวัดผล',
+        'เลิกใช้ few-shot แล้วกลับไปใช้ zero-shot',
+        'ลองตัวอย่างคู่อื่นแทน และสลับลำดับตัวอย่างตอนวัดผล',
+      ],
+      answer: 2,
+      why: 'checklist ของเล่ม (p.132) ให้ใช้ตัวอย่างหนึ่งหรือสองตัว ถ้าเห็นช่องโหว่ให้ลองคู่อื่นแทนการขยาย prompt เพราะตัวอย่างมากไปเปลือง token และทำให้ overfit และให้สลับลำดับเพื่อลด order bias',
+    },
+  ]}
+/>
+
+<style>
+  .pe-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .pe-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+  li strong{
+    color:var(--rd-strong);
+  }
+</style>

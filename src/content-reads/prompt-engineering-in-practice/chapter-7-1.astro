@@ -1,0 +1,393 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 18 ของ Prompt Engineering in Practice · บทที่ 7 "Contextual prompting" ช่วงแรก
+// เปิด Part 3 (p.121-122) + เปิดบท + 7.1 In-context learning + 7.2 Zero-shot prompting + ต้น 7.3 (เมื่อไรควรใช้ few-shot) หน้า 121-127 ของเล่ม
+// (เลขหน้าที่พิมพ์ในเล่ม ไม่ใช่เลขหน้า PDF)
+// บทนี้ไม่มีการรัน (เจ้าของตัดสิน 2026-12-04) เราไม่ได้ส่ง prompt ไปถามโมเดล คำตอบของโมเดลที่พูดถึงเป็นของเล่มทั้งหมด
+// รีวิวแอปในรูปแรกเล่าเป็นภาษาไทยจากรูป 7.1 ของเล่ม prompt ติดป้าย alert ของทีม on-call เราแต่งเอง (สมมุติ) ไม่ได้รัน ไม่อ้างคำตอบ
+// ศัพท์ที่แกะไปแล้ว (few-shot prompting ตอนที่ 15, fine-tuning และ weights ตอนที่ 1, token ตอนที่ 6, context window และ sampling ตอนที่ 2,
+// reasoning ตอนที่ 10, on-call, triage ฯลฯ) ไม่แกะซ้ำ
+
+const alertPrompt = `# System
+คุณช่วยทีม on-call ติดป้ายให้ alert ป้ายมีสามแบบ
+- page-now: ลูกค้าใช้งานไม่ได้อยู่ตอนนี้ ต้องปลุกคนเวร
+- next-sprint: ยังไม่กระทบลูกค้า แต่ต้องแก้ เปิด ticket ไว้
+- known-noise: เกิดเป็นประจำ ทีมรู้สาเหตุแล้ว ไม่ต้องทำอะไร
+ตอบบรรทัดเดียวในรูป Label: <ป้าย>
+
+# User
+## ตัวอย่าง 1
+Alert: checkout ตอบ 5xx เกิน 20% ติดต่อกัน 5 นาที
+Label: page-now
+## ตัวอย่าง 2
+Alert: CPU 90% บนเครื่อง batch ช่วงตีสอง (งานสรุปยอดที่รันทุกคืน)
+Label: known-noise
+---
+Alert: {{alert_text}}
+Label:`;
+
+const TERMS = {
+  icl: {
+    term: 'In-context learning',
+    say: 'อิน คอนเท็กซ์ เลิร์นนิง',
+    meaning: 'การที่โมเดลปรับคำตอบตามสิ่งที่อยู่ใน prompt ของคำขอนั้น เช่นทำตามแบบของตัวอย่างที่ใส่ไว้ โดยไม่มีการฝึกโมเดลใหม่',
+    root: '<i>in context</i> คือในบริบท เรียนจากสิ่งที่วางอยู่ตรงหน้า ไม่ใช่จากการฝึก',
+  },
+  inference: {
+    term: 'Inference',
+    say: 'อินเฟอเรนซ์',
+    meaning: 'ช่วงที่โมเดลซึ่งฝึกเสร็จแล้วถูกเรียกใช้ตอบคำขอ ต่างจากช่วงฝึก (training) ที่ตัวเลขข้างในโมเดลยังถูกปรับอยู่',
+    root: 'มาจาก <i>infer</i> ที่แปลว่าอนุมาน สรุปจากสิ่งที่เห็น',
+  },
+  nextToken: {
+    term: 'Next-token prediction',
+    say: 'เน็กซ์ โทเคน พริดิกชัน',
+    meaning: 'วิธีที่ LLM สร้างข้อความ คือเดาว่า token ถัดไปน่าจะเป็นอะไร ต่อเข้าไป แล้วเดาตัวถัดไปอีก ทีละตัวจนจบ',
+  },
+  zeroShot: {
+    term: 'Zero-shot prompting',
+    say: 'ซีโร ช็อต พรอมต์ติง',
+    meaning: 'prompt ที่มีแค่คำสั่ง ไม่มีตัวอย่างเลย โมเดลต้องอาศัยสิ่งที่เรียนมาตอนฝึกล้วน ๆ',
+    root: '<i>zero</i> คือศูนย์ <i>shot</i> คือตัวอย่างหนึ่งชิ้น คู่กับ few-shot ที่มีตัวอย่างไม่กี่ชิ้น',
+  },
+  sentiment: {
+    term: 'Sentiment analysis',
+    say: 'เซนทิเมนต์ อะนาลิซิส',
+    meaning: 'การอ่านข้อความแล้วบอกว่าคนเขียนรู้สึกบวก เป็นกลาง หรือลบ เช่นรีวิวแอป',
+    root: '<i>sentiment</i> แปลว่าความรู้สึก',
+  },
+  pretraining: {
+    term: 'Pretraining',
+    say: 'พรีเทรนนิง',
+    meaning: 'การฝึกรอบใหญ่ด้วยข้อความจำนวนมหาศาลก่อนปล่อยโมเดลให้ใช้ สิ่งที่โมเดล "รู้" เองโดยไม่ต้องบอก มาจากรอบนี้',
+    root: '<i>pre</i> แปลว่าก่อน คือการฝึกที่เกิดก่อนเราจะได้ใช้โมเดล',
+  },
+  edgeCase: {
+    term: 'Edge case',
+    say: 'เอดจ์ เคส',
+    meaning: 'กรณีที่อยู่ตรงขอบ ไม่ค่อยเกิด หรือก้ำกึ่งระหว่างสองคำตอบ มักเป็นจุดที่ระบบพลาด',
+    root: '<i>edge</i> แปลว่าขอบ',
+  },
+  classification: {
+    term: 'Classification',
+    say: 'คลาสซิฟิเคชัน',
+    meaning: 'งานจัดประเภท อ่านข้อมูลแล้วเลือกป้ายจากรายการที่กำหนดไว้ เช่น Positive, Neutral, Negative',
+    root: 'มาจาก <i>class</i> ที่แปลว่าประเภท หรือชั้น',
+  },
+  extraction: {
+    term: 'Structured extraction',
+    say: 'สตรักเจอร์ด เอ็กซ์แทรกชัน',
+    meaning: 'การดึงข้อมูลจากข้อความยาว ๆ ออกมาใส่ช่องที่กำหนด เช่นดึงชื่อบริการ เวลาที่เกิด และ status code ออกจาก log',
+    root: '<i>extract</i> แปลว่าสกัด ดึงออกมา',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  เขียน prompt ครบทุกเทคนิคของบทก่อน ๆ แล้ว บางงานก็ยังตอบไม่นิ่ง ส่งข้อความเดิมไปสองรอบ ได้ป้ายคนละป้าย
+  Part 3 "Advanced prompting" (p.121-122) รวมเครื่องมือสำหรับตอนนั้นไว้สามบท
+  บทนี้ดูว่าควรวางอะไรไว้ใน prompt บทที่ 8 ให้โมเดลตอบหลายรอบแล้วรวมผล (ต่อยอดจากเรื่องการสุ่มคำใน<a href="/reads/prompt-engineering-in-practice/chapter-1-2/">ตอนที่ 2</a>) ส่วนบทที่ 9 ปรับโครงของ prompt ให้โมเดลคิดเป็นขั้นและใช้เครื่องมือได้
+</p>
+<p>
+  เล่มเรียกเรื่องของบทนี้ว่า contextual prompting คือใช้สิ่งที่อยู่ใน prompt คุมคำตอบของคำขอนั้น
+  คำถามที่บทนี้ตอบ คือเมื่อไรคำสั่งอย่างเดียวพอ เมื่อไรต้องเพิ่มตัวอย่าง และตัวอย่างแบบไหนคุ้ม token ที่จ่ายไป
+</p>
+<p class="pe-tone">
+  ช่วงที่ขึ้นต้นว่า "สมมุติ" ผมแต่งเองให้เห็นภาพ ส่วนที่เป็นความเห็นของเรา ผมบอกไว้ตรงนั้น ที่เหลือเล่าตามเล่ม
+  เราไม่ได้ส่ง prompt ไปถามโมเดลเอง คำตอบของโมเดลที่พูดถึงเป็นของเล่มทั้งหมด
+</p>
+
+<h2>โมเดลเรียนจากสิ่งที่อยู่ใน prompt</h2>
+<p class="pe-where">Section 7.1 · p.124-125</p>
+<p>
+  รูป 7.1 ของเล่มส่ง prompt สองแบบให้จัดอารมณ์ของรีวิวแอปที่บอกว่าแอปเด้งทุกครั้งที่อัปโหลดรูป
+  แบบแรกมีแค่คำสั่งกับรีวิว เรียกว่า <ReadsTerm t={TERMS.zeroShot} text="zero-shot prompting" />
+  แบบที่สองแปะรีวิวตัวอย่างพร้อมคำตอบไว้ก่อนสองคู่ คือ few-shot prompting ที่เกริ่นไว้ใน<a href="/reads/prompt-engineering-in-practice/chapter-6-1/">ตอนที่ 15</a>
+</p>
+
+<ZoomableDiagram caption="zero-shot กับ few-shot ใช้กลไกเดียวกัน ต่างกันแค่สิ่งที่อยู่ใน prompt (ปรับจากรูป 7.1)">
+  <svg viewBox="0 0 700 430" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="สองคอลัมน์ ซ้ายคือ zero-shot มีคำสั่งจัดอารมณ์รีวิว กับรีวิวว่าแอปเด้งทุกครั้งที่อัปโหลดรูป ขวาคือ few-shot มีคำสั่งเดียวกัน ตัวอย่างชมโหมดมืดคู่กับ Positive ตัวอย่างพอใช้แต่ขาดฟีเจอร์คู่กับ Neutral แล้วรีวิวเดียวกัน ทั้งสองคอลัมน์ส่งเข้าโมเดลที่ weights เท่าเดิม และได้คำตอบ Sentiment: Negative เหมือนกัน" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="pe71a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+
+    <text x="180" y="32" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">zero-shot</text>
+    <text x="520" y="32" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">few-shot</text>
+
+    <rect x="30" y="48" width="300" height="38" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="180" y="73" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">คำสั่ง: จัดอารมณ์ของรีวิว</text>
+    <rect x="30" y="94" width="300" height="38" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="180" y="119" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">รีวิว: แอปเด้งทุกครั้งที่อัปโหลดรูป</text>
+
+    <rect x="370" y="48" width="300" height="38" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="520" y="73" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">คำสั่ง: จัดอารมณ์ของรีวิว</text>
+    <rect x="370" y="94" width="300" height="38" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="520" y="119" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ตัวอย่าง: ชมโหมดมืด → Positive</text>
+    <rect x="370" y="140" width="300" height="38" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="520" y="165" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ตัวอย่าง: พอใช้ แต่ขาดฟีเจอร์ → Neutral</text>
+    <rect x="370" y="186" width="300" height="38" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="520" y="211" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">รีวิว: แอปเด้งทุกครั้งที่อัปโหลดรูป</text>
+
+    <line x1="180" y1="132" x2="180" y2="255" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe71a-arr)" />
+    <line x1="520" y1="224" x2="520" y2="255" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe71a-arr)" />
+
+    <rect x="30" y="258" width="300" height="44" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="180" y="286" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">โมเดล · weights เท่าเดิม</text>
+    <rect x="370" y="258" width="300" height="44" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="520" y="286" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">โมเดล · weights เท่าเดิม</text>
+
+    <line x1="180" y1="302" x2="180" y2="333" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe71a-arr)" />
+    <line x1="520" y1="302" x2="520" y2="333" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe71a-arr)" />
+
+    <rect x="30" y="336" width="300" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="180" y="362" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">คำตอบ: Sentiment: Negative</text>
+    <rect x="370" y="336" width="300" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="520" y="362" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">คำตอบ: Sentiment: Negative</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ทั้งสองแบบได้ <code>Sentiment: Negative</code> เหมือนกัน เพราะรีวิวนี้ชัดอยู่แล้ว ไม่มีตัวอย่างโมเดลก็ตอบถูก
+  สิ่งที่รูปอยากให้เห็นคือข้างในเกิดเรื่องเดียวกัน ตัวอย่างแค่วางแบบไว้ให้ ทั้งถ้อยคำ หน้าตาของคำตอบ และวิธีใช้ป้าย (โน้ตในรูปของเล่ม p.125)
+  ผลของแบบที่วางไว้จะเห็นชัดเมื่อป้ายเป็นของทีมเอง หรือคำตอบต้องออกมาเป็นช่องเป๊ะ ซึ่งเป็นเรื่องของช่วงถัดไป
+</p>
+<p>
+  เล่มเรียกสิ่งที่เกิดในทั้งสองแบบว่า <ReadsTerm t={TERMS.icl} text="in-context learning" />
+  โมเดลไม่ได้ถูกฝึกเพิ่ม มันแค่เขียนต่อให้เข้ากับข้อความที่อ่านมาในคำขอนั้น ตอนที่ถูกเรียกใช้ (<ReadsTerm t={TERMS.inference} text="inference" />)
+</p>
+<p>
+  ที่ทำแบบนี้ได้ เพราะ LLM เขียนทีละ token ด้วย<ReadsTerm t={TERMS.nextToken} text="การเดา token ถัดไป (next-token prediction)" /> โดยดูทั้งข้อความในคำขอและสิ่งที่เรียนมาตอนฝึก
+  ถ้าในคำขอมีคู่ input กับ output วางเรียงกันอยู่ สิ่งที่เข้ากันที่สุดหลัง input ใหม่ก็คือ output แบบเดียวกับตัวอย่าง
+</p>
+<p>
+  อีกเรื่องเล็กในรูปของเล่ม คำสั่งไม่ได้ขอเหตุผล แต่คำตอบทั้งสองแบบมีบรรทัดอธิบายต่อท้ายมาด้วย
+  โน้ตในรูปบอกว่าโมเดลมักอธิบายเพิ่มเอง ถ้าเราไม่ได้กำหนดรูปแบบคำตอบไว้
+</p>
+
+<h3>อยู่แค่คำขอเดียว</h3>
+<p>
+  ถ้าคำขอถัดไปส่งแค่รีวิวใหม่ ไม่ได้แนบสองตัวอย่างไปด้วย โมเดลก็ไม่รู้จักตัวอย่างพวกนั้นแล้ว จบคำขอบริบทก็หายไป
+  อยากได้ผลเดิมต้องส่งตัวอย่างไปใหม่ทุกครั้ง แบบเดียวกับที่<a href="/reads/prompt-engineering-in-practice/chapter-6-1/">ตอนที่ 15</a> เห็นว่าแอปแชตส่งประวัติทั้งหมดไปใหม่ทุกรอบ
+</p>
+<p>
+  ทางที่ทำให้ผลติดตัวโมเดลไปเลยคือ fine-tuning (<a href="/reads/prompt-engineering-in-practice/chapter-1-1/">ตอนที่ 1</a>: ฝึกโมเดลต่อด้วยข้อมูลของเรา จนตัวเลขข้างในที่เรียกว่า weights เปลี่ยน)
+  ซึ่งลงแรงมากกว่ามาก ต้องฝึกเสร็จแล้วยังต้อง deploy คือเอาโมเดลตัวใหม่ขึ้นไปให้ระบบเรียกใช้ ตารางนี้เทียบสองทาง
+</p>
+
+<ZoomableDiagram caption="ปรับที่ prompt กับปรับที่ตัวโมเดล ต่างกันตรงไหน (วาดเอง)">
+  <svg viewBox="10 0 700 260" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="ตารางสามแถว เทียบ in-context learning กับ fine-tuning แถวเปลี่ยนอะไร: สิ่งที่อยู่ใน prompt กับ weights ของโมเดล แถวอยู่นานแค่ไหน: จบคำขอก็หายไป กับติดอยู่จนกว่าจะฝึกใหม่ แถวต้องเตรียมอะไร: แก้ prompt แล้วลองใหม่ได้ทันที กับข้อมูล เครื่องฝึก และ deploy" font-family="Sarabun, sans-serif">
+    <text x="320" y="32" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">in-context learning</text>
+    <text x="570" y="32" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">fine-tuning</text>
+
+    <text x="30" y="77" font-size="15" font-weight="700" style="fill:var(--rd-strong)">เปลี่ยนอะไร</text>
+    <rect x="200" y="50" width="240" height="42" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="320" y="77" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">สิ่งที่อยู่ใน prompt</text>
+    <rect x="450" y="50" width="240" height="42" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="570" y="77" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">weights ของโมเดล</text>
+
+    <text x="30" y="135" font-size="15" font-weight="700" style="fill:var(--rd-strong)">อยู่นานแค่ไหน</text>
+    <rect x="200" y="108" width="240" height="42" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="320" y="135" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">จบคำขอก็หายไป</text>
+    <rect x="450" y="108" width="240" height="42" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="570" y="135" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ติดอยู่จนกว่าจะฝึกใหม่</text>
+
+    <text x="30" y="193" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ต้องเตรียมอะไร</text>
+    <rect x="200" y="166" width="240" height="42" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="320" y="193" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">แก้ prompt แล้วลองใหม่ได้ทันที</text>
+    <rect x="450" y="166" width="240" height="42" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="570" y="193" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ข้อมูล เครื่องฝึก และ deploy</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  TIP ของเล่ม (p.124) สั้น ๆ คือ ลอง few-shot ที่ออกแบบดีให้สุดก่อน ค่อยคิดเรื่อง fine-tune เมื่อคุณภาพยังไม่ถึงเป้า
+</p>
+<p>
+  ในตัว prompt เองก็ต้องชั่ง ตัวอย่างยิ่งเยอะยิ่งชี้ทางชัด แต่ก็กินที่ใน context window
+  น้อยไปโมเดลได้แนวทางไม่พอ มากไปก็เสี่ยงที่เนื้อหาสำคัญจะโดนตัดเพราะล้นที่ (โน้ตในรูป 7.1)
+</p>
+
+<h2>zero-shot: จุดเริ่มของทุกงาน</h2>
+<p class="pe-where">Section 7.2 · p.124-126</p>
+<p>
+  zero-shot คือให้คำสั่งโดยไม่มีตัวอย่าง โมเดลพึ่งสิ่งที่เรียนมาตอน<ReadsTerm t={TERMS.pretraining} text="pretraining" />ล้วน ๆ
+  prompt ทุกตัวในบทที่ 2 ถึง 6 ของเล่มเป็นแบบนี้
+</p>
+<p>
+  งานอย่างสรุปความ จัดอารมณ์ของรีวิวที่ชัด ๆ แปลงรูปแบบข้อมูลที่พบบ่อย หรือตอบคำถามความรู้ทั่วไป
+  เล่มบอกว่าใช้ zero-shot ก็ได้ผลสม่ำเสมอ ถ้าเขียน prompt ตามเทคนิคของบทที่ 3 และ 4 (<a href="/reads/prompt-engineering-in-practice/chapter-3-1/">ตอนที่ 6</a> ถึง 12)
+</p>
+<p>เล่มให้เริ่มที่ zero-shot ทุกครั้ง เพราะ</p>
+<ul>
+  <li>ยืดหยุ่น ไม่มีตัวอย่างพาให้โมเดลยึดกรอบใดกรอบหนึ่ง</li>
+  <li>ถูกที่สุด ไม่ต้องจ่าย token ให้ตัวอย่าง ซึ่งเป็นค่าใช้จ่ายที่บวกเพิ่มในทุกคำขอ</li>
+  <li>แม่นพอกับงานที่ข้อมูลฝึกมีเรื่องนั้นเยอะอยู่แล้ว เช่น<ReadsTerm t={TERMS.sentiment} text="การจัดอารมณ์ของข้อความ (sentiment analysis)" /></li>
+</ul>
+
+<h3>zero-shot เริ่มไม่นิ่งตรงไหน</h3>
+<p>
+  สมมุติทีม on-call ตั้งป้ายของทีมเองไว้ติดให้ alert (ข้อความเตือนจากระบบมอนิเตอร์) สามแบบ <code>page-now</code>, <code>next-sprint</code> และ <code>known-noise</code>
+  แล้วสั่งโมเดลแค่ว่า "ติดป้ายให้ alert นี้" พร้อมรายชื่อป้าย
+</p>
+<p>
+  พอเจอ alert ว่า CPU 90% บนเครื่อง batch (เครื่องที่รันงานเป็นรอบตามเวลา) ตอนตีสอง โมเดลไม่มีทางรู้ว่าทีมนี้ถือเป็นเรื่องปกติ
+  เพราะงานสรุปยอดรันทุกคืนตอนนั้น มันได้แต่เดาจากชื่อป้าย
+</p>
+<p>
+  เล่ม (p.126) บอกว่า zero-shot เริ่มตอบไม่นิ่งเมื่องานมีประเภทหรือธรรมเนียมที่องค์กรตั้งเอง ซึ่งข้อมูลฝึกไม่มี และตรงนี้คือที่ที่ token ของตัวอย่างคุ้ม
+</p>
+
+<h3>ทางเดินจาก zero-shot ไป few-shot</h3>
+<p>
+  รูป 7.2 ของเล่มสรุปทางตัดสินใจไว้ เริ่มที่ zero-shot แล้ววัดผลด้วยสี่เกณฑ์ ถูกไหม นิ่งไหม (รันซ้ำแล้วได้เหมือนเดิม) ตรงรูปแบบไหม และรับมือ<ReadsTerm t={TERMS.edgeCase} text="edge case" />ได้ไหม
+  ผ่านก็ใช้ zero-shot ต่อ ไม่ผ่านค่อยเพิ่มตัวอย่าง 1-2 ตัว แล้ววัดซ้ำด้วยชุดเดิม
+  few-shot เพิ่มทั้ง token และความซับซ้อน จึงขยับเมื่อผลดีขึ้นจริงเท่านั้น
+</p>
+<p>
+  เล่มไม่ได้บอกวิธีวัดละเอียด ทางหนึ่งที่ทำได้ (ของเรา ไม่อยู่ในเล่ม) คือเก็บ alert จริงสักยี่สิบสามสิบตัวที่รู้ป้ายที่ถูกอยู่แล้ว รวมตัวที่ก้ำกึ่งด้วย
+  รันทั้งชุดหลายรอบ แล้วนับว่าถูกกี่ตัว ตัวไหนได้คำตอบไม่เหมือนกันในแต่ละรอบ และตัวไหนตอบผิดรูปแบบ
+</p>
+
+<ZoomableDiagram caption="เริ่มที่ zero-shot แล้วเพิ่มตัวอย่างเมื่อวัดแล้วไม่ผ่าน (วาดเอง)">
+  <svg viewBox="-5 0 740 312" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="ผังการตัดสินใจ เริ่มที่ zero-shot ลงไปที่คำถามว่าวัดด้วยสี่เกณฑ์แล้วผ่านไหม ถ้าผ่าน ไปทางซ้าย ใช้ zero-shot ต่อ ถ้าไม่ผ่าน ไปทางขวา เพิ่มตัวอย่าง 1-2 ตัว แล้ววนกลับมาที่คำถาม พร้อมป้ายวัดซ้ำด้วยชุดเดิม" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="pe71c-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+
+    <rect x="225" y="20" width="250" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="350" y="48" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">เริ่มที่ zero-shot</text>
+    <line x1="350" y1="64" x2="350" y2="87" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe71c-arr)" />
+
+    <path d="M350 90 L500 140 L350 190 L200 140 Z" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="350" y="146" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">วัดด้วยสี่เกณฑ์ ผ่านไหม</text>
+
+    <line x1="200" y1="140" x2="163" y2="140" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe71c-arr)" />
+    <text x="182" y="129" text-anchor="middle" font-size="15" style="fill:var(--rd-good)">ผ่าน</text>
+    <rect x="10" y="118" width="150" height="44" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="85" y="146" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ใช้ zero-shot ต่อ</text>
+
+    <line x1="500" y1="140" x2="567" y2="140" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe71c-arr)" />
+    <text x="533" y="129" text-anchor="middle" font-size="15" style="fill:var(--rd-bad)">ไม่ผ่าน</text>
+    <rect x="570" y="118" width="150" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="645" y="146" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">เพิ่มตัวอย่าง 1-2 ตัว</text>
+
+    <path d="M645 162 L645 230 L350 230 L350 193" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe71c-arr)" />
+    <text x="497" y="256" text-anchor="middle" font-size="15" style="fill:var(--rd-muted)">วัดซ้ำด้วยชุดเดิม</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>เพิ่มตัวอย่างเมื่อไร และวางไว้ตรงไหน</h2>
+<p class="pe-where">Section 7.3 · p.126-127</p>
+<p>
+  few-shot คือการเพิ่มคู่ input กับ output เป็นตัวอย่างไว้ใน prompt
+  ในงาน<ReadsTerm t={TERMS.classification} text="จัดประเภท (classification)" /> เล่มให้แยกว่าอะไรอยู่ที่ไหน
+  นิยามของป้ายอยู่ใน system prompt ให้รู้ว่าป้ายแต่ละตัวหมายถึงอะไร ตัวอย่างอยู่ใน user prompt ให้เห็นว่าใช้ป้ายยังไงกับของจริง (system กับ user คือเรื่องของ<a href="/reads/prompt-engineering-in-practice/chapter-6-2/">ตอนที่ 16</a>)
+</p>
+<p>สมมุติเราแก้ prompt ติดป้าย alert เมื่อกี้ตามหลักนี้ จะได้หน้าตาประมาณนี้</p>
+
+<CodeBlock lang="markdown" title="prompt ติดป้าย alert แบบ few-shot · สมมุติ (เราแต่งเอง ไม่ได้รัน)" code={alertPrompt} />
+
+<p>
+  <code>{'{{alert_text}}'}</code> คือช่องที่โปรแกรมเติม alert จริงลงไปทุกครั้ง แบบพารามิเตอร์ใน<a href="/reads/prompt-engineering-in-practice/chapter-5-1/">ตอนที่ 13</a>
+  เส้น <code>---</code> แยกตัวอย่างออกจาก alert ที่ถามจริง ส่วน 5xx คือ error ฝั่งเซิร์ฟเวอร์ (<a href="/reads/prompt-engineering-in-practice/chapter-2-3/">ตอนที่ 5</a>)
+</p>
+<p>
+  ตัวอย่างแรกพอจะตั้งรูปแบบคำตอบ ตัวที่สองเอาไว้กรณีที่ต่างออกไปหรือก้ำกึ่ง แบบตัวอย่างที่ 2 ข้างบน CPU 90% ฟังดูน่ากลัว แต่ทีมรู้ว่าเป็นงานประจำคืน
+  เล่ม (p.127) ให้ใช้แค่หนึ่งหรือสองตัว ถ้างานต้องครอบกรณีมากกว่านั้น ให้ลองคู่อื่นเป็นอีกชุดแล้ววัดเทียบ ดีกว่ายัดรายการยาว ๆ ไว้ใน prompt เดียว
+</p>
+<p>
+  ใครอ่าน<a href="/reads/prompt-engineering-in-practice/chapter-6-1/">ตอนที่ 15</a> มาอาจสงสัย ตัวอย่างพวกนี้เหมือนเดิมทุกคำขอ ทำไมไม่ไว้ใน system ที่แคชได้
+  เล่มให้ตัวอย่างอยู่ใน user และไม่ได้พูดเรื่องแคชตรงนี้ ผมอ่านว่าถ้าตัวอย่างไม่เปลี่ยนเลย จะย้ายไปไว้ท้าย system ให้แคชได้ก็ไม่ขัดหลัก
+</p>
+
+<h3>งานแบบไหนได้ประโยชน์</h3>
+<p>
+  few-shot เหมาะกับงานที่ต้องการคำตอบหน้าตาเดิมทุกครั้ง เช่นจัดประเภท <ReadsTerm t={TERMS.extraction} text="ดึงข้อมูลลงช่อง (structured extraction)" /> และแปลงรูปแบบ
+  งานเขียนอิสระมักได้ประโยชน์น้อยกว่า เล่มให้สัญญาณว่าควรใช้ few-shot ไว้สี่ข้อ
+</p>
+<ol>
+  <li>zero-shot ตอบไม่นิ่ง</li>
+  <li>มีประเภทหรือรูปแบบที่เป็นของสายงานเราเอง</li>
+  <li>คำตอบต้องตรงโครงเป๊ะ เพราะมีโปรแกรมเอาไปใช้ต่อ</li>
+  <li>ต้องทำตามธรรมเนียมที่เดาจากคำสั่งอย่างเดียวไม่ได้</li>
+</ol>
+<p>
+  ป้าย alert ของทีม on-call โดนข้อ 2 กับข้อ 4 ตรง ๆ ตอนหน้าดูตัวอย่างเต็มของเล่มว่า few-shot เปลี่ยนคำตอบยังไง
+</p>
+
+<Quiz
+  questions={[
+    {
+      q: 'หลังส่ง prompt แบบ few-shot ที่มีตัวอย่างสองคู่ไปแล้ว คำขอถัดไปส่งแค่รีวิวใหม่ ไม่ได้แนบตัวอย่าง โมเดลจะยังทำตามแบบของสองตัวอย่างนั้นไหม',
+      choices: [
+        'ทำตาม เพราะโมเดลเรียนตัวอย่างพวกนั้นเข้าไปใน weights แล้ว',
+        'ไม่ ตัวอย่างอยู่แค่ในคำขอนั้น ต้องส่งไปใหม่ทุกครั้ง',
+        'ทำตามได้อีกไม่กี่คำขอ แล้วค่อย ๆ ลืมไปเมื่อมีคำขออื่นเข้ามาแทน',
+      ],
+      answer: 1,
+      why: 'เล่มบอกว่า in-context learning เป็นของชั่วคราวและอยู่แค่ในคำขอ weights ไม่เปลี่ยนเลย จบคำขอบริบทก็หายไป คำขอถัดไปเริ่มจากศูนย์ ถ้าไม่ส่งบริบทไปใหม่ การเปลี่ยน weights คือ fine-tuning ซึ่งเป็นอีกทางหนึ่ง',
+    },
+    {
+      q: 'ทีมหนึ่งได้ผลจาก prompt ไม่ถึงเป้า และกำลังจะเริ่มเก็บข้อมูลไป fine-tune ตามเคล็ดลับของเล่ม ควรทำอะไรก่อน',
+      choices: [
+        'เปลี่ยนไปใช้โมเดลที่ใหญ่กว่า แล้วค่อยกลับมาดูเรื่อง fine-tune',
+        'fine-tune เลย เพราะได้ผลติดตัวโมเดล และไม่ต้องเสีย token ไปกับตัวอย่างทุกคำขอ',
+        'ลอง few-shot ที่ออกแบบดีให้สุดก่อน',
+      ],
+      answer: 2,
+      why: 'TIP ของเล่ม (p.124) บอกว่าโจทย์ในงานจริงส่วนใหญ่แก้ได้ด้วย in-context learning อย่างเดียว ให้ใช้ few-shot ให้สุดก่อน fine-tuning ต้องมีข้อมูลที่คัดมา พลังคอมพิวเตอร์ และงาน deploy ส่วนเรื่องเปลี่ยนไปโมเดลใหญ่ เล่มไม่ได้พูดถึงตรงนี้',
+    },
+    {
+      q: 'งานไหนที่เล่มน่าจะบอกให้เริ่มและจบที่ zero-shot ได้เลย',
+      choices: [
+        'สรุปบทความข่าวทั่วไปให้สั้นลง',
+        'ติดป้ายความเสี่ยงของ endpoint ด้วยป้ายสามระดับที่ทีมความปลอดภัยตั้งเอง',
+        'ดึงข้อมูลจากรายงานเหตุขัดข้องลงช่องที่ระบบของทีมอ่านต่อ',
+      ],
+      answer: 0,
+      why: 'สรุปความทั่วไปอยู่ในรายการงานที่เล่มบอกว่า zero-shot ทำได้สม่ำเสมอ อีกสองข้อโดนสัญญาณของ few-shot ป้ายที่ทีมตั้งเองคือประเภทเฉพาะขององค์กร และช่องที่โปรแกรมอ่านต่อคือคำตอบที่ต้องตรงโครงเป๊ะ',
+    },
+    {
+      q: 'ในงานจัดประเภทแบบ few-shot เล่มให้วางนิยามของป้ายกับตัวอย่างไว้ตรงไหน',
+      choices: [
+        'ทั้งนิยามและตัวอย่างอยู่ใน system prompt เพราะไม่เปลี่ยน',
+        'นิยามอยู่ใน system prompt ตัวอย่างอยู่ใน user prompt',
+        'นิยามอยู่ใน user prompt ตัวอย่างอยู่ใน system prompt',
+      ],
+      answer: 1,
+      why: 'เล่ม (p.127) ให้นิยามอยู่ใน system เพื่อบอกว่าป้ายหมายถึงอะไร และให้ตัวอย่างอยู่ใน user เพื่อบอกวิธีใช้ป้ายกับของจริง',
+    },
+  ]}
+/>
+
+<style>
+  .pe-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .pe-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+  li strong{
+    color:var(--rd-strong);
+  }
+</style>
