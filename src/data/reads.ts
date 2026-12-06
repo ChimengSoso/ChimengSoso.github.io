@@ -1621,6 +1621,19 @@ splitChapter(promptEngineeringInPractice, 7, [
 ]);
 written(promptEngineeringInPractice, 'chapter-7-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
 written(promptEngineeringInPractice, 'chapter-7-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [] });
+// บทที่ 8 (p.135-147) แตกสองตอน: เปิดบท + 8.1-8.3 ทำไมต้องถามหลายครั้ง temperature จำนวนครั้ง mean และ mode, 8.4-8.6 self-consistency best-of-N เมื่อไรคุ้ม และโจทย์
+splitChapter(promptEngineeringInPractice, 8, [
+  [
+    'ถามหลายครั้งแล้วรวมผล: ค่าเฉลี่ยกับเสียงข้างมาก',
+    'runbook เดียวกันได้ 6 ครั้งหนึ่ง 8 อีกครั้ง temperature ที่พอดี ถามกี่ครั้งในแชตแยก ค่าเฉลี่ย 7.0 ที่ช่วงห่างของคะแนนบอกอะไรเพิ่ม และ alert ที่โหวตได้ P1 สามต่อหนึ่ง',
+  ],
+  [
+    'self-consistency กับ best-of-N: เทียบย่อหน้าและเลือกฉบับที่ดีที่สุด',
+    'ร่าง root cause สามฉบับที่ตรงกันเรื่องจุดชนวนแต่มองสาเหตุต่างกัน prompt ผู้ตรวจที่เทียบร่าง รายงานผู้บริหารที่ตั้งเกณฑ์ก่อนอ่าน เมื่อไรคุ้มที่จะถามหลายครั้ง และห้าโจทย์ลองทำเอง',
+  ],
+]);
+written(promptEngineeringInPractice, 'chapter-8-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
+written(promptEngineeringInPractice, 'chapter-8-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
 
 const howLlmsWork = chapterEpisodes('how-llms-work', HOW_LLMS_WORK_CHAPTERS);
 // LLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
