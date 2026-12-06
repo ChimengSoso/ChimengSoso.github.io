@@ -1531,6 +1531,36 @@ written(financialSoftwareGenai, 'chapter-3-2/', { draft: true, dateISO: '2026-12
 written(financialSoftwareGenai, 'chapter-3-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
 written(financialSoftwareGenai, 'chapter-3-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
 written(financialSoftwareGenai, 'chapter-3-5/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
+// บทที่ 4 แตกห้าตอน: 4.1 = ต้นบทถึง 4.2 p.94-97 (API คือสัญญา, ห้า endpoint), 4.2 = 4.3-4.3.3 p.97-104 (FastAPI, เทสต์, BDD, POST 201),
+// 4.3 = 4.4-4.6.5 p.104-114 (Docker, Swagger, Redoc, WSO2), 4.4 = 4.7-4.8 p.114-120 (Postman, Locust), 4.5 = 4.9-Summary p.121-126 (/api/v1, Pydantic, ตรวจข้อมูล)
+// รันจริงบน Windows 11, Python 3.13.9, FastAPI 0.165.2, Pydantic 2.14.4, Locust 2.48.0, Docker Compose v5.3.1 Postman ไม่ได้ลง (ใช้ Python + httpx แทน) WSO2 4.7.0 เปิดขึ้นแต่ไม่ได้ล็อกอิน
+splitChapter(financialSoftwareGenai, 4, [
+  [
+    'API คือสัญญา',
+    'คำขอเดียวกันในแบบ REST, SOAP และ GraphQL ทำไมเปลี่ยนชื่อ endpoint แล้วแอปของคนอื่นพัง หกเรื่องที่ต้องคิดก่อนเขียน และห้า endpoint ของไฟล์ ACH กับลำดับการเรียก',
+  ],
+  [
+    'FastAPI ตัวแรกกับเทสต์ที่ต้องเชื่อได้',
+    'endpoint ที่ตอบค่าตายตัว เทสต์ที่ผ่านเพราะ 307 ที่ไม่มีใครเห็น พีระมิดเทสต์ pattern ของ BDD ในเล่มที่จับคำผิดจนเทสต์ล้ม และ POST ที่ได้ 405 แล้ว 200 แล้ว 201',
+  ],
+  [
+    'Docker เอกสารที่สร้างจากโค้ด และ API manager',
+    'API ใน Docker หน้า Swagger UI กับ Redoc ที่ได้มาฟรี WSO2 4.7.0 ที่เปิดขึ้นแต่ยังไม่ล็อกอิน เอกสารรุ่น 3.1.0 ที่ถูกปฏิเสธ และประตูบานเดียวที่ต้องมี key',
+  ],
+  [
+    'Postman กับ Locust',
+    'เช็กแบบ Postman ที่เปราะเมื่อลำดับเปลี่ยน (ลองด้วย Python แทน) load test ด้วย Locust ที่เจอ 405 กับ 307 จากขีดท้ายที่อยู่ listing ที่ได้ NameError และ assert ที่ต้องคาด 201',
+  ],
+  [
+    '/api/v1, Pydantic และการตรวจข้อมูล',
+    'prefix ที่ย้ายทุก endpoint ด้วยบรรทัดเดียว model AchFile ที่ทำ container ล้มด้วย ModuleNotFoundError pattern ที่ตอบ 400 พร้อมรายละเอียด และ 500 เมื่อไม่มี handler',
+  ],
+]);
+written(financialSoftwareGenai, 'chapter-4-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 4, videos: [] });
+written(financialSoftwareGenai, 'chapter-4-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-4-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+written(financialSoftwareGenai, 'chapter-4-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-4-5/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
 
 const promptEngineeringInPractice = chapterEpisodes('prompt-engineering-in-practice', PROMPT_ENGINEERING_IN_PRACTICE_CHAPTERS);
 // PE-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
