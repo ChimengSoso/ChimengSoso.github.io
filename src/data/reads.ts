@@ -1775,6 +1775,29 @@ written(howLlmsWork, 'chapter-5-1/', { draft: true, dateISO: '2026-12-06', readi
 written(howLlmsWork, 'chapter-5-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
 written(howLlmsWork, 'chapter-5-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
 written(howLlmsWork, 'chapter-5-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+// บทที่ 6 (p.88-106) แตกสี่ตอน: หัวข้อเปิดบทกับ 6.1-6.1.1 โค้ดกับ tokenizer เดิมและสูตรฝึก, 6.1.2-6.1.3 ตรวจโค้ดและจัดรูปแบบ, 6.2 คณิตศาสตร์, 6.3 ถึงท้ายบท ภาพและ multimodal
+splitChapter(howLlmsWork, 6, [
+  [
+    'LLM กับโค้ด: tokenizer เดิมใช้ได้ แล้วฝึกต่ออีกสองรอบ',
+    'อะไรที่เรียงเป็นลำดับได้ transformer ก็รับได้ โค้ด คณิตศาสตร์ ภาพ แก้คนละช่วง ฟังก์ชัน Python กับ Java ที่หน้าตาซ้ำกัน ชื่อตัวแปรกับคอมเมนต์ และสูตร SFT ด้วยโค้ดจาก GitHub ต่อด้วย RLHF จากโหวตบน Stack Overflow',
+  ],
+  [
+    'ตรวจโค้ดที่ LLM เขียน และจัดหน้าให้เหลือแบบเดียว',
+    'ลองคอมไพล์ก่อนส่ง unit test ที่ได้ 0 + 0 + 1 + 4 = 5 ตรวจไวยากรณ์ทีละ token จน if (A > B) ได้โคลอน คำสั่ง if สี่แบบที่ทำงานเหมือนกัน formatter และ special token อย่าง <NEW SCOPE>',
+  ],
+  [
+    'LLM กับคณิตศาสตร์: สัญลักษณ์ ตัวเลข และเครื่องมือตรวจ',
+    'Minerva แก้สมการที่มีค่าคงที่ p ทำไม 3252 + 3253 บวกยาก สัญลักษณ์ที่ห้ามล้างทิ้ง TeX กับ MathML หั่นเลขทีละหลัก xVal ที่ใช้ NUM คูณค่าของเลข CAS อย่าง SymPy บทพิสูจน์ใน Lean และการถามหลายรอบ',
+  ],
+  [
+    'transformer กับภาพ: patch แทน token และโมเดล multimodal',
+    'ตัดภาพเป็น patch 16 × 16 ได้ vector ยาว 768 network เล็กก่อนเข้า transformer patch combiner ฝั่งทางออก ข้อความกับภาพจับคู่ได้สี่แบบ และสั่งห้ามวาดแมวแล้วได้แมว',
+  ],
+]);
+written(howLlmsWork, 'chapter-6-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
+written(howLlmsWork, 'chapter-6-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
+written(howLlmsWork, 'chapter-6-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
+written(howLlmsWork, 'chapter-6-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
 
 /** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
 export const readEpisodes: ReadEpisode[] = [
