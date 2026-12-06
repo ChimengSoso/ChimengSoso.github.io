@@ -1798,6 +1798,29 @@ written(howLlmsWork, 'chapter-6-1/', { draft: true, dateISO: '2026-12-06', readi
 written(howLlmsWork, 'chapter-6-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
 written(howLlmsWork, 'chapter-6-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
 written(howLlmsWork, 'chapter-6-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
+// บทที่ 7 (p.107-124) แตกสี่ตอน: หัวข้อเปิดบทกับ 7.1 คนกับ LLM เรียนรู้ต่างกัน, 7.1.1-7.1.2 พัฒนาตัวเองไม่ได้และ few-shot, 7.2-7.3 ความคุ้มหลายแบบและการคิดกับการคำนวณ, 7.4 ถึงท้ายบท ความซับซ้อนของการคำนวณ
+splitChapter(howLlmsWork, 7, [
+  [
+    'คนกับ LLM เรียนรู้ต่างกัน: จุดแข็ง จุดอ่อน และหลักใช้งาน',
+    'เด็กได้ยินไม่เกิน 24 ล้านคำทั้งชีวิตก็พูดคล่อง แต่ GPT-3 ใช้หลายแสนล้านคำ เด็กเรียนจากคำง่ายไปคำยาก LLM เห็นทุกคำพร้อมกัน ชนะขาดเรื่องขนาด จุดอ่อนสามข้อ และหลักง่าย ๆ สี่ข้อของการใช้ LLM',
+  ],
+  [
+    'LLM พัฒนาตัวเองได้ไหม และ few-shot คือการเรียนรู้หรือเปล่า',
+    'ถ่ายเอกสารจากสำเนาภาพไม่มีวันคมขึ้น ทำไมข้อมูลที่ LLM เขียนเองไม่มีข้อมูลใหม่ เส้นตัว S กับ Moore\'s law ข้อมูลจากข้างนอกที่ช่วยได้แต่ถึงเพดาน และตัวอย่างใน prompt ที่ไม่เปลี่ยน weight',
+  ],
+  [
+    'สมอง 10 วัตต์ กับเครื่อง 2,000 วัตต์ และ LLM ไม่ได้คิดก่อนพูด',
+    'ไฟฟ้าต่างกันถึง 1,500 เท่า ราคาที่อาจไม่ใช่ราคาจริง เร็ว ขยายง่าย เปิดได้ตลอด emoji ใหม่กับ data drift เสื้อไหมพรมน่าเกลียด และทำไม "ค่อย ๆ คิดทีละขั้น" ถึงช่วย',
+  ],
+  [
+    'โจทย์ยากก็ยังยาก: Big-O ชั้นของโจทย์ และใกล้พอก็พอ',
+    'ข้อมูลเพิ่มสองเท่า งาน 2 วันกลายเป็น 4, 8 วันหรือไม่จบ LLM ทำงานแบบ O(n²) ขั้นกลางพาไปได้ถึง P แต่ไม่ถึง NP-hard โจทย์ fuzzy เส้นทางส่งของที่ยาวไม่เกินสองเท่า หมากรุก บอตโกะ และทบทวนทั้งบท',
+  ],
+]);
+written(howLlmsWork, 'chapter-7-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
+written(howLlmsWork, 'chapter-7-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
+written(howLlmsWork, 'chapter-7-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+written(howLlmsWork, 'chapter-7-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
 
 /** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
 export const readEpisodes: ReadEpisode[] = [
