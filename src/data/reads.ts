@@ -1554,6 +1554,29 @@ splitChapter(promptEngineeringInPractice, 3, [
 written(promptEngineeringInPractice, 'chapter-3-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [] });
 written(promptEngineeringInPractice, 'chapter-3-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 5, videos: [] });
 written(promptEngineeringInPractice, 'chapter-3-3/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [] });
+// บทที่ 4 (p.60-82) แตกสี่ตอนตามกลุ่มของเล่ม: เปิดบท + 4.1-4.3 แพตเทิร์นคืออะไร role assignment และ delimiter, 4.4-4.5 template และ repetition, 4.6-4.7 self-reflection และ inversion, 4.8-4.9 + แบบฝึกหัด refinement และ comment-driven generation
+splitChapter(promptEngineeringInPractice, 4, [
+  [
+    'แพตเทิร์นของ prompt: เริ่มที่ role assignment กับ delimiter',
+    'แปดแพตเทิร์นในสามกลุ่ม คำอธิบาย PR ที่ได้หัวข้อ How to Review เพิ่มเมื่อใส่บทบาท บทบาทที่ดีมีอาชีพ สายงาน และผลงานที่วัดได้ และเทมเพลตหาต้นเหตุ connection pool เต็มจากสามแหล่งที่แยกด้วยตัวคั่น',
+  ],
+  [
+    'template กับ repetition: คุมหน้าตาคำตอบ และวาง prompt ซ้ำสองรอบ',
+    'สรุป postmortem ห้าช่องที่เทียบกันง่าย แต่ต้นเหตุไม่ตรงกันเมื่อไม่ได้ใส่ข้อมูลจริง ผลวิจัย 47 จาก 70 กรณี การเลือกวิธีเขียน log สี่แบบ และ prompt ยาวแค่ไหนถึงยังคุ้มที่จะวางซ้ำ',
+  ],
+  [
+    'self-reflection กับ inversion: ให้โมเดลวิจารณ์งาน และถามกลับ',
+    'แผนรับวิศวกรใหม่หกสัปดาห์ที่การวิจารณ์ตัวเองหาเจอสามเรื่องที่ขาด การพลิกจากสั่งงานเป็นส่งงานไปให้ถาม และสามคำถามจากสามบทบาทต่อแผนแยก Rails monolith เป็นห้าเซอร์วิส',
+  ],
+  [
+    'refinement กับ comment-driven generation: แก้ตามคำวิจารณ์ และรวมคอมเมนต์ในรอบเดียว',
+    'สองทางจากคำตอบแรกไปถึงฉบับปรับปรุง เอกสาร POST /orders ที่ผ่านสามรอบ RFC เรื่อง rate limit กับคอมเมนต์ที่ผูกกับข้อความ และงานที่ต่อหลายแพตเทิร์นเข้าด้วยกัน',
+  ],
+]);
+written(promptEngineeringInPractice, 'chapter-4-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [] });
+written(promptEngineeringInPractice, 'chapter-4-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [] });
+written(promptEngineeringInPractice, 'chapter-4-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
+written(promptEngineeringInPractice, 'chapter-4-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [] });
 
 const howLlmsWork = chapterEpisodes('how-llms-work', HOW_LLMS_WORK_CHAPTERS);
 // LLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)

@@ -1,0 +1,459 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 10 ของ Prompt Engineering in Practice · บทที่ 4 "Patterns" ช่วงที่สอง
+// 4.4 Template pattern + 4.5 Repetition pattern หน้า 67-71 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม ไม่ใช่เลขหน้า PDF)
+// บทนี้ไม่มีการรัน (เจ้าของตัดสิน 2026-12-04) เราไม่ได้ส่ง prompt ไปถามโมเดล คำตอบของโมเดลที่พูดถึงเป็นของเล่มทั้งหมด
+// prompt ของเล่มทุกตัวย่อเป็นโครง (ลิขสิทธิ์) ไม่แปลทีละประโยค คำตอบเล่าแค่รูปร่าง
+// ผลวิจัย 47 จาก 70 เป็นตัวเลขที่เล่มรายงาน (Leviathan, Kalman, Matias) เราไม่ได้เปิดงานวิจัยเอง
+// ตาราง repetition variants ในข้อความที่ดึงจาก PDF คอลัมน์เพี้ยน อ่านเป็น Standard = ซ้ำสองรอบติดกัน, Verbose = มีประโยคบอกว่าจะพูดซ้ำ, x3 = สามรอบ
+// ศัพท์ที่แกะไปแล้ว (token, context window, postmortem, connection pool, backpressure, hallucinate, template, placeholder ฯลฯ) ไม่แกะซ้ำ
+
+const freePostmortem = `[งาน] สรุปเหตุ connection pool เต็มครั้งล่าสุด   ← มีแค่บรรทัดนี้`;
+
+const templatePostmortem = `# Instructions
+[งาน] เหมือน prompt แรก
+# Output Format
+[ช่องละหนึ่งประโยค]
+Incident:    ...
+Effect:      ...
+Root cause:  ...
+Resolution:  ...
+Action item: ...`;
+
+const loggingPrompt = `[บริบท]    กำลังเลือกวิธีเขียน log ให้ microservice ของเรา
+[ตัวเลือก]  1 synchronous file logging
+           2 structured JSON logging
+           3 asynchronous logging
+           4 remote log aggregation
+           (แต่ละข้อมีคำอธิบายหนึ่งบรรทัดว่าทำงานยังไง)
+[คำถาม]    วิธีไหนมีภาระต่อระบบน้อยที่สุด สำหรับเซอร์วิสที่รับงานปริมาณสูง`;
+
+const repeatedPrompt = `[บริบท] [ตัวเลือก 1-4] [คำถาม]
+---
+[บริบท] [ตัวเลือก 1-4] [คำถาม]     ← ก๊อปปี้มาทุกตัวอักษร ไม่เขียนใหม่`;
+
+const TERMS = {
+  structuredOutput: {
+    term: 'Structured output',
+    say: 'สตรักเจอร์ด เอาต์พุต',
+    meaning: 'คำตอบที่โมเดลส่งกลับมาเป็นข้อมูลตามโครงที่กำหนด เช่น JSON ที่มีช่องครบตาม schema โปรแกรมจึงตรวจและเอาไปใช้ต่อได้ทันที ต่างจากข้อความธรรมดาที่ต้องอ่านเอง',
+  },
+  benchmark: {
+    term: 'Benchmark',
+    say: 'เบนช์มาร์ก',
+    meaning: 'ชุดโจทย์มาตรฐานที่ใช้วัดและเทียบความเก่งของโมเดล ทุกตัวทำโจทย์ชุดเดียวกันแล้วเทียบคะแนน',
+    root: 'เดิมคือรอยที่ช่างสำรวจที่ดินสลักไว้บนหินหรือกำแพง (<i>bench mark</i>) เป็นจุดอ้างอิงความสูง ใช้วัดจุดอื่นเทียบ',
+  },
+  reasoning: {
+    term: 'Reasoning',
+    say: 'รีสันนิง',
+    meaning: 'โหมดที่ให้โมเดลคิดเป็นขั้น ๆ ก่อนตอบ แบบที่เรียกว่า <i>chain of thought</i> (เชน ออฟ ธอต สายความคิด) คือเขียนเหตุผลทีละขั้นก่อนสรุป โมเดลรุ่นใหม่หลายตัวเปิดหรือปิดโหมดนี้ได้',
+    root: '<i>reason</i> แปลว่าเหตุผล มาจากละติน <i>ratio</i> ที่แปลว่าการคำนวณ การคิด',
+  },
+  latency: {
+    term: 'Latency',
+    say: 'เลเทนซี',
+    meaning: 'เวลาที่ต้องรอ ตั้งแต่ส่งคำขอจนได้คำตอบกลับมา',
+    root: 'ละติน <i>latere</i> แปลว่าซ่อนอยู่ คือช่วงที่ผลยังซ่อนอยู่ ยังไม่โผล่ออกมา',
+  },
+  microservice: {
+    term: 'Microservice',
+    say: 'ไมโครเซอร์วิส',
+    meaning: 'การแบ่งระบบเป็นเซอร์วิสเล็ก ๆ หลายตัว แต่ละตัวทำหน้าที่เดียว deploy แยกกันได้ และคุยกันผ่านเครือข่าย',
+    root: 'กรีก <i>mikros</i> แปลว่าเล็ก',
+  },
+  throughput: {
+    term: 'Throughput',
+    say: 'ทรูพุต',
+    meaning: 'ปริมาณงานที่ระบบรับได้ต่อช่วงเวลา เช่นจำนวนคำขอต่อวินาที',
+    root: '<i>through</i> (ผ่าน) กับ <i>put</i> (วาง) คือปริมาณที่ไหลผ่านระบบไปได้',
+  },
+  criticalPath: {
+    term: 'Critical path',
+    say: 'คริทิคอล พาธ',
+    meaning: 'ในที่นี้คือเส้นทางที่คำขอต้องรอให้เสร็จก่อนจึงตอบผู้ใช้ได้ งานที่อยู่บนเส้นนี้ช้าเท่าไร ผู้ใช้ก็รอนานเท่านั้น งานที่ย้ายออกไป (<i>off the critical path</i>) ไม่ทำให้ผู้ใช้รอ',
+    root: 'มาจากงานบริหารโครงการ เส้นทางของงานที่ต่อกันยาวที่สุด ช้าไปวันเดียวทั้งโครงการเสร็จช้าไปด้วย',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  สมมุติเราเป็นหัวหน้าทีม ต้องอ่านสรุปเหตุขัดข้องจากสามทีมทุกสัปดาห์ ทีมแรกเขียนเป็นเรียงความ ทีมที่สองเป็น bullet ยาวเหยียด ทีมที่สามเรียงตามเวลา
+  อยากรู้แค่ว่าแต่ละเหตุมีมาตรการป้องกันอะไร ก็ต้องอ่านทุกฉบับตั้งแต่ต้นจนจบ ถ้าฉบับไหนลืมเขียนข้อนี้ไป ก็อ่านจบแล้วยังไม่แน่ใจว่าลืมจริงหรือเราอ่านข้ามไปเอง
+</p>
+<p>
+  ตอนนี้ดูอีกสองแพตเทิร์นที่เหลือของกลุ่ม structural ตัวแรกแก้ปัญหาข้างบนตรง ๆ คือคุมหน้าตาของคำตอบ ตัวที่สองแปลกกว่า คือวาง prompt เดิมซ้ำสองรอบ แล้วเล่มบอกว่าคำตอบแม่นขึ้น
+</p>
+<p class="pe-tone">
+  ช่วงที่ขึ้นต้นว่า "สมมุติ" ผมแต่งเองให้เห็นภาพ ที่เหลือเล่าตามเล่ม
+  เราไม่ได้ส่ง prompt ไปถามโมเดลเอง คำตอบของโมเดลที่พูดถึงเป็นของเล่มทั้งหมด prompt ยาว ๆ ของเล่มเราย่อเหลือแค่โครง
+</p>
+
+<h2>template pattern: กำหนดช่องของคำตอบ</h2>
+<p class="pe-where">Section 4.4 · p.67</p>
+<p>
+  template pattern คือการขอให้คำตอบออกมาตามโครงตายตัว มีช่องเดิม เรียงลำดับเดิมทุกครั้ง ผลของงานแบบเดียวกันจึงหน้าตาเหมือนกัน
+  บทที่ 2 เคยแนะนำเรื่องนี้ในชื่อรูปแบบคำตอบ (output format) ตอนนี้เล่มมองเป็นแพตเทิร์นที่ใช้ซ้ำ เพื่อให้งานที่ทำวนซ้ำได้ผลที่เดาได้ทุกรอบ
+</p>
+<p>
+  เล่มแยกกับตัวที่แล้วชัด ๆ delimiter pattern จัดระเบียบสิ่งที่ส่ง<strong>เข้า</strong>ไป template pattern คุมโครงของสิ่งที่ได้<strong>ออก</strong>มา
+  แทนที่จะปล่อยให้โมเดลเลือกเองว่าสรุปแบบไหนดี เรากำหนดช่องที่มันต้องเติม
+</p>
+<p>
+  ระวังชื่อซ้อนกันนิดหนึ่ง ในบทที่ 1 เราเรียก prompt ที่มีช่องให้เติมข้อมูลที่จะส่งเข้าไปว่า prompt template ส่วน template pattern ตรงนี้คือแม่แบบของ<strong>คำตอบ</strong> สองอย่างใช้คู่กันได้ แต่คนละเรื่อง
+</p>
+<p>เล่มให้ใช้เมื่อ (และให้ข้ามเมื่องานเป็นงานสร้างสรรค์ที่ทำครั้งเดียว ซึ่งความยืดหยุ่นสำคัญกว่า)</p>
+<ul>
+  <li>ต้องการคำตอบหน้าตาเดียวกันทุกครั้งที่ใช้</li>
+  <li>ผลจะถูกส่งต่อให้ระบบอัตโนมัติอ่าน</li>
+  <li>คนหลายคนในทีมสร้างงานชนิดเดียวกัน</li>
+</ul>
+<p>
+  เล่มมีหมายเหตุว่าในระบบจริง คนมักใช้<ReadsTerm t={TERMS.structuredOutput} text="structured output" />มากกว่าแม่แบบที่เป็นข้อความธรรมดา เพราะตรวจและต่อเข้ากับระบบอื่นได้แน่นอนกว่า
+  เรื่องนี้อยู่นอกขอบเขตของเล่ม เล่มชี้ไปที่อีกเล่มชื่อ <i>AI Engineering in Practice</i> ซึ่งมีตัวอย่างที่เป็นโค้ด
+</p>
+
+<h3>ตัวอย่าง: สรุปเหตุ connection pool เต็ม</h3>
+<p class="pe-where">Section 4.4.1 · p.67-68</p>
+<p>
+  ผู้จัดการทีมวิศวกรในเล่มอยากได้สรุป postmortem ที่เห็นข้อมูลชุดเดิมทุกครั้ง คือเกิดอะไรขึ้น ใครได้รับผลกระทบ ทำไมถึงเกิด แก้ยังไง และต่อไปควรเปลี่ยนอะไร
+  prompt แรกมีคำสั่งบรรทัดเดียว
+</p>
+
+<CodeBlock lang="text" title="ไม่ใช้ template pattern · โครงตามเล่ม p.67 (ย่อ ไม่ใช่คำแปล)" code={freePostmortem} />
+
+<p>
+  คำตอบในเล่มเป็นสองย่อหน้า เล่าว่างานเบื้องหลัง (background job) ตัวหนึ่งไม่คืน connection จน pool เต็ม แล้วเล่าการกู้ระบบกับงานที่ควรทำต่อ
+  อ่านรู้เรื่องดี แต่เป็นโครงที่โมเดลเลือกเอง
+</p>
+<p>prompt ที่สองใช้คำสั่งเดิม แล้วเพิ่มหัวข้อ Output Format ที่บอกช่องที่ต้องเติม</p>
+
+<CodeBlock lang="markdown" title="ใช้ template pattern · โครงตามเล่ม p.68 (ชื่อช่องตามเล่ม ที่เหลือย่อ)" code={templatePostmortem} />
+
+<p>
+  คำตอบที่สองออกมาห้าบรรทัดตามช่องพอดี เช่นช่อง Root cause บอกว่าโค้ดลืมปิด connection และช่อง Resolution บอกว่าแก้ด้วยการ patch โค้ด
+  ช่องเดิม ลำดับเดิม ทุกครั้ง
+</p>
+
+<ZoomableDiagram caption="คำตอบที่โมเดลเลือกโครงเอง เทียบกับคำตอบที่มีห้าช่อง (วาดเอง)">
+  <svg viewBox="-10 0 700 390" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="ซ้าย คำตอบที่ไม่ใช้ template pattern เป็นสองย่อหน้า โครงที่โมเดลเลือกเอง ขวา คำตอบตาม template pattern มีห้าช่องเรียงกัน Incident, Effect, Root cause, Resolution, Action item ช่องละหนึ่งประโยค ใต้ภาพเขียนว่า ช่องเดิม ลำดับเดิม ทุกครั้ง เทียบกันง่ายและเห็นทันทีว่าช่องไหนขาด" font-family="Sarabun, sans-serif">
+    <text x="165" y="28" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ไม่ใช้ template pattern</text>
+    <text x="510" y="28" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ใช้ template pattern</text>
+
+    <rect x="20" y="46" width="290" height="270" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <rect x="40" y="68" width="250" height="10" rx="5" style="fill:var(--rd-line-strong)" />
+    <rect x="40" y="88" width="230" height="10" rx="5" style="fill:var(--rd-line-strong)" />
+    <rect x="40" y="108" width="250" height="10" rx="5" style="fill:var(--rd-line-strong)" />
+    <rect x="40" y="128" width="170" height="10" rx="5" style="fill:var(--rd-line-strong)" />
+    <rect x="40" y="168" width="250" height="10" rx="5" style="fill:var(--rd-line-strong)" />
+    <rect x="40" y="188" width="240" height="10" rx="5" style="fill:var(--rd-line-strong)" />
+    <rect x="40" y="208" width="250" height="10" rx="5" style="fill:var(--rd-line-strong)" />
+    <rect x="40" y="228" width="120" height="10" rx="5" style="fill:var(--rd-line-strong)" />
+    <text x="165" y="282" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">สองย่อหน้า</text>
+    <text x="165" y="302" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">โครงที่โมเดลเลือกเอง</text>
+
+    <g font-size="15">
+      <rect x="360" y="46" width="300" height="44" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="1.5" />
+      <text x="376" y="74" font-weight="700" style="fill:var(--rd-strong)">Incident</text>
+      <rect x="480" y="62" width="160" height="10" rx="5" style="fill:var(--rd-line-strong)" />
+      <rect x="360" y="102" width="300" height="44" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="1.5" />
+      <text x="376" y="130" font-weight="700" style="fill:var(--rd-strong)">Effect</text>
+      <rect x="480" y="118" width="160" height="10" rx="5" style="fill:var(--rd-line-strong)" />
+      <rect x="360" y="158" width="300" height="44" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="1.5" />
+      <text x="376" y="186" font-weight="700" style="fill:var(--rd-strong)">Root cause</text>
+      <rect x="480" y="174" width="160" height="10" rx="5" style="fill:var(--rd-line-strong)" />
+      <rect x="360" y="214" width="300" height="44" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="1.5" />
+      <text x="376" y="242" font-weight="700" style="fill:var(--rd-strong)">Resolution</text>
+      <rect x="480" y="230" width="160" height="10" rx="5" style="fill:var(--rd-line-strong)" />
+      <rect x="360" y="270" width="300" height="44" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="1.5" />
+      <text x="376" y="298" font-weight="700" style="fill:var(--rd-strong)">Action item</text>
+      <rect x="480" y="286" width="160" height="10" rx="5" style="fill:var(--rd-line-strong)" />
+    </g>
+    <text x="510" y="340" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">ช่องเดิม ลำดับเดิม ทุกครั้ง</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มชี้ว่าพอช่องเหมือนกันทุกฉบับ ถ้าช่องไหนขาดก็เห็นทันที ซึ่งตอบปัญหาของหัวหน้าทีมตอนต้นตอนพอดี
+</p>
+<p>
+  มีจุดหนึ่งที่เล่มไม่ได้พูดถึง ลองเทียบเนื้อในของสองคำตอบดู ต้นเหตุไม่ตรงกัน ฉบับแรกว่าเป็นงานเบื้องหลังที่ไม่คืน connection และกู้ด้วยการรีสตาร์ต pod (หน่วยที่รันโปรแกรมใน Kubernetes) ฉบับที่สองว่าเป็นโค้ดที่ลืมปิด connection และกู้ด้วยการ patch
+  prompt ทั้งสองตัวไม่ได้ใส่ข้อมูลของเหตุจริงไปเลย เราจึงคิดว่าโมเดลน่าจะแต่งรายละเอียดขึ้นเองทั้งคู่ (อาการที่บทที่ 1 เรียกว่า hallucinate) เล่มไม่ได้บอกว่าคำตอบมาจากไหน
+  แม่แบบคุมได้แค่<strong>หน้าตา</strong> ข้อเท็จจริงยังต้องส่งเข้าไปเองเป็นบริบท แบบที่เรียนในบทที่ 2
+</p>
+
+<h3>เขียนแม่แบบให้พอดี</h3>
+<p class="pe-where">Section 4.4.1 · p.68</p>
+<p>
+  เล่มให้เขียนแม่แบบให้เจาะจงพอจะได้ผลเหมือนกันทุกครั้ง แต่ยืดหยุ่นพอรับเนื้อหาที่ต่างกัน ใช้ชื่อช่องที่บอกความหมาย เช่น <code>[Root Cause]</code> ไม่ใช่ <code>[Thing 1]</code> และมีสี่ถึงหกช่อง
+  ตัวอย่างข้างบนมีห้าช่อง พอดีกับคำแนะนำนี้
+</p>
+<p>
+  เล่มเรียกแม่แบบว่า "สัญญา" ของคำตอบ คือตกลงกันไว้ก่อนว่าต้องมีอะไรบ้าง เหมาะกับงานวิศวกรรมที่ทำซ้ำ
+  เช่นสรุปเหตุขัดข้อง สรุปผลรีวิวโค้ด checklist ก่อน deploy เอกสาร RFC (เอกสารเสนอการเปลี่ยนแปลงให้ทีมช่วยวิจารณ์) และรายงานการดำเนินงาน
+</p>
+
+<h2>repetition pattern: วาง prompt ซ้ำสองรอบ</h2>
+<p class="pe-where">Section 4.5 · p.68-69</p>
+<p>
+  แพตเทิร์นนี้ฟังแล้วเหมือนเล่นตลก คือก๊อปปี้ prompt ทั้งก้อนมาวางต่อท้ายตัวเองอีกรอบ โมเดลจึงได้อ่าน prompt เต็ม ๆ สองรอบก่อนตอบ
+  เล่มบอกว่าเมื่อบริบทสำคัญอยู่ช่วงต้นของ prompt รอบที่สองช่วยดึงรายละเอียดที่รอบแรกพลาดไปขึ้นมา
+</p>
+<p>
+  เล่มอ้างงานของ Yaniv Leviathan (ยานีฟ เลวีอาทาน), Matan Kalman (มาตัน คาลมัน) และ Yossi Matias (โยสซี มาติอัส) ที่ Google Research
+  ทดลองกับหลายคู่ของ<ReadsTerm t={TERMS.benchmark} text="benchmark" />และโมเดล เมื่อปิดโหมด<ReadsTerm t={TERMS.reasoning} text="reasoning" /> การวางซ้ำทำให้ผลดีขึ้น 47 จาก 70 กรณี และไม่มีกรณีไหนแย่ลงเลย
+</p>
+<p>
+  อีกข้อดีคือแพตเทิร์นนี้เปลี่ยนแค่สิ่งที่ส่งเข้าไป หน้าตาของคำตอบเหมือนเดิม จึงเติมเข้าไปในงานที่ทำอยู่แล้วได้ง่าย
+</p>
+
+<h3>ใช้เมื่อไร ข้ามเมื่อไร</h3>
+<p class="pe-where">Section 4.5.1 · p.69</p>
+<p>ใช้เมื่อ</p>
+<ul>
+  <li>คำตอบแรกต้องแม่น และไม่ได้เปิดโหมด reasoning</li>
+  <li>ข้อมูลสำคัญอยู่ก่อนคำถามหรือก่อนตัวงาน</li>
+  <li>โมเดลต้องหยิบรายละเอียดจากกลาง prompt ยาว ๆ</li>
+  <li>คำตอบเดียวที่เดิมพันสูง สำคัญกว่าการประหยัด token</li>
+</ul>
+<p>ข้ามเมื่อ</p>
+<ul>
+  <li>เปิด reasoning หรือ chain of thought อยู่แล้ว</li>
+  <li>วางซ้ำแล้ว prompt จะชนเพดาน context window</li>
+  <li>เรียกโมเดลจำนวนมากจนค่า token ที่เพิ่มเป็นสองเท่ากลายเป็นเรื่องใหญ่</li>
+</ul>
+<p>
+  จะรู้ว่าเปิด reasoning อยู่ไหม ในแอปแชตมักเป็นตัวเลือกโหมดคิดหรือรุ่นของโมเดลที่เลือกไว้ ถ้าเรียกผ่านโปรแกรมก็เป็นค่าตั้งในคำขอ (เล่มไม่ได้ลงรายละเอียดเรื่องนี้)
+</p>
+<p>
+  เล่มเตือนว่าวางซ้ำแล้ว token ที่ส่งเข้าไปเพิ่มเป็นสองเท่า และอาจเพิ่ม<ReadsTerm t={TERMS.latency} text="เวลารอ (latency)" />
+  แต่ผู้ให้บริการหลายเจ้าคิดค่า token ที่ส่งเข้าไปถูกกว่า token ที่โมเดลตอบกลับมาก (เรื่องเดียวกับที่เจอในบทที่ 3) ค่าใช้จ่ายที่เพิ่มจึงมักไม่มาก แต่ prompt ที่ยาวมากอาจช้าลงจนรู้สึกได้
+</p>
+
+<h3>ตัวอย่าง: เลือกวิธีเขียน log</h3>
+<p class="pe-where">Section 4.5.2 · p.69-71</p>
+<p>
+  นักพัฒนาในเล่มกำลังเลือกวิธีเขียน log ให้<ReadsTerm t={TERMS.microservice} text="microservice" />ตัวหนึ่งที่มี<ReadsTerm t={TERMS.throughput} text="ปริมาณงานสูง (high-throughput)" /> มีตัวเลือกสี่แบบ
+</p>
+<ul>
+  <li><strong>synchronous file logging</strong> เขียน log ลงดิสก์ทันทีทุกคำขอ</li>
+  <li><strong>structured JSON logging</strong> จัด log เป็น JSON (รูปแบบเขียนข้อมูลเป็นคู่ชื่อกับค่า) ก่อน แล้วเขียนลงที่พักข้อมูล (buffer)</li>
+  <li><strong>asynchronous logging</strong> เอา log เข้าคิวไว้ แล้วเขียนเป็นชุด ๆ นอก<ReadsTerm t={TERMS.criticalPath} text="ส่วนที่คำขอต้องรอ (critical path)" /></li>
+  <li><strong>remote log aggregation</strong> ส่ง log ไปบริการรวม log ภายนอกผ่านเครือข่าย</li>
+</ul>
+<p>
+  synchronous กับ asynchronous คือแบบรอกับแบบไม่รอ ที่เจอใน<a href="/reads/prompt-engineering-in-practice/chapter-3-1/">ตอนที่ 6</a> สิ่งที่ทำให้ตัวอย่างนี้เหมาะกับแพตเทิร์นคือลำดับ คำอธิบายตัวเลือกทั้งสี่มา<strong>ก่อน</strong>คำถาม โมเดลต้องจำรายละเอียดไว้ แล้วใช้มันตอนเจอคำถามท้ายสุด
+</p>
+
+<CodeBlock lang="text" title="prompt ธรรมดา · โครงตามเล่ม p.69 (ย่อ ไม่ใช่คำแปล)" code={loggingPrompt} />
+
+<p>แบบที่ใช้แพตเทิร์น วางทั้งก้อนซ้ำต่อกัน คั่นด้วยเส้น <code>---</code></p>
+
+<CodeBlock lang="text" title="ใช้ repetition pattern · โครงตามเล่ม p.70" code={repeatedPrompt} />
+
+<p>
+  ทำไมอ่านสองรอบแล้วดีขึ้น เล่มไม่ได้อธิบายกลไกละเอียด ภาพข้างล่างเป็นการอ่านของเราเอง
+  โมเดลอ่านจากต้นไปท้าย ตอนอ่านตัวเลือกในสำเนาแรก มันยังไม่รู้ว่าคำถามคืออะไร ส่วนสำเนาที่สอง รอบสองรู้คำถามแล้วก่อนอ่านตัวเลือก จึงรู้ว่ากำลังมองหาอะไร
+</p>
+
+<ZoomableDiagram caption="prompt เดิมวางซ้ำ รอบสองรู้คำถามแล้วก่อนอ่านตัวเลือก (การอ่านของเรา วาดเอง)">
+  <svg viewBox="0 0 700 332" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="สองแถวเหมือนกัน แต่ละแถวมีสามกล่อง บริบท ตัวเลือก 1 ถึง 4 และคำถาม คั่นสองแถวด้วยเส้นประ ลูกศรจากคำถามในแถวแรกโค้งลงไปที่ตัวเลือกในแถวที่สอง ป้ายว่า รอบสอง รู้คำถามแล้วก่อนอ่านตัวเลือก" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="pe42-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent-text)" />
+      </marker>
+    </defs>
+    <text x="30" y="36" font-size="14" style="fill:var(--rd-muted)">สำเนาแรก</text>
+    <rect x="30" y="48" width="160" height="56" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="110" y="82" text-anchor="middle" font-size="16" style="fill:var(--rd-ink)">บริบท</text>
+    <rect x="210" y="48" width="260" height="56" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="340" y="82" text-anchor="middle" font-size="16" style="fill:var(--rd-ink)">ตัวเลือก 1-4</text>
+    <rect x="490" y="48" width="180" height="56" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="580" y="82" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">คำถาม</text>
+
+    <line x1="30" y1="142" x2="670" y2="142" style="stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="350" y="134" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">---</text>
+
+    <text x="30" y="178" font-size="14" style="fill:var(--rd-muted)">สำเนาที่สอง (ทุกตัวอักษรเหมือนเดิม)</text>
+    <rect x="30" y="190" width="160" height="56" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="110" y="224" text-anchor="middle" font-size="16" style="fill:var(--rd-ink)">บริบท</text>
+    <rect x="210" y="190" width="260" height="56" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="340" y="224" text-anchor="middle" font-size="16" style="fill:var(--rd-strong)">ตัวเลือก 1-4</text>
+    <rect x="490" y="190" width="180" height="56" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="580" y="224" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">คำถาม</text>
+
+    <path d="M560 104 C 560 160, 420 150, 380 186" style="fill:none;stroke:var(--rd-accent-text)" stroke-width="2" marker-end="url(#pe42-arr)" />
+    <text x="350" y="282" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">รอบสอง: รู้คำถามแล้วก่อนอ่านตัวเลือก</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  คำตอบทั้งสองแบบในเล่มเลือกตรงกันว่า asynchronous logging ภาระน้อยที่สุด
+  คำตอบแรกสั้นและถูก เลือกข้อนี้พร้อมเหตุผลข้อเดียวและบอกข้อเสียหลัก ๆ
+</p>
+<p>
+  คำตอบของแบบวางซ้ำตั้งเกณฑ์ก่อน คือภาระบน critical path แล้วใช้เกณฑ์เดียวนี้ไล่เทียบครบทั้งสี่ตัว
+  เช่นชี้ว่าแบบ JSON ยังเสียแรงแปลงข้อมูลบน critical path ได้ แล้วโยงคำแนะนำกลับไปที่วลี "off the critical path" (p.70) ที่อยู่ในคำอธิบายตัวเลือกที่สามเอง
+</p>
+<p>
+  สังเกตว่าตัวอย่างนี้ไม่ได้โชว์ว่าแม่นขึ้น เพราะทั้งคู่ตอบข้อเดียวกัน เล่มบอกว่า repetition เหมาะตอนที่คำตอบแรกไปถูกทางแล้ว แต่อยากให้มันยึดกับรายละเอียดที่ให้ไปแน่นขึ้น
+  ตัวเลข 47 จาก 70 ข้างบนเป็นหลักฐานเรื่องความแม่นที่เล่มอ้าง ไม่ใช่ตัวอย่างนี้
+</p>
+<p class="pe-rule">
+  "Keep the repeated prompt identical" (p.71) วางซ้ำให้เหมือนเดิมทุกตัวอักษร อย่าเขียนใหม่หรือย่อ
+</p>
+<p>
+  เหตุผลของเล่มคือผลที่ดีขึ้นมาจากการที่โมเดลได้ตั้งใจอ่าน token ชุดเดิมอีกรอบ ถ้าแค่ทำให้ prompt ยาวขึ้นด้วยคำเติม ผลไม่ดีขึ้นเลย
+  ภาพที่เราวาดข้างบนเป็นวิธีมองอีกแบบที่ไม่ขัดกัน
+  ส่วนถ้าถามว่าย้ายคำถามขึ้นไปไว้บนสุดแทนได้ไหม เล่มไม่ได้ทดลองเทียบ ข้อดีของการวางซ้ำคือไม่ต้องแก้ prompt เดิมเลย
+</p>
+
+<h3>ยาวแค่ไหนถึงยังคุ้ม</h3>
+<p class="pe-where">Section 4.5.2 · p.71</p>
+<p>
+  ยิ่ง prompt ยาว การวางซ้ำยิ่งแพง เล่มให้เกณฑ์คร่าว ๆ สำหรับโมเดลภาษาสมัยใหม่ส่วนใหญ่ไว้สามช่วง นับจากความยาวของ prompt เดิม (token)
+  ต่ำกว่า 1,000 วางซ้ำได้ ปลอดภัยและคุ้ม 1,000-3,000 ยังพอได้
+  เกิน 3,000 ให้ดูเพดาน context window ในเอกสารของโมเดล และคิดว่าเขียนรอบเดียวแล้วเน้นจุดสำคัญจะคุ้มกว่าไหม
+</p>
+
+<ZoomableDiagram caption="วางซ้ำได้แค่ไหน ดูจากความยาวของ prompt เดิม (วาดเอง)">
+  <svg viewBox="0 0 700 226" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="แถบแนวนอนแบ่งสามช่วงตามความยาว prompt ต่ำกว่า 1,000 token วางซ้ำได้ ปลอดภัยและคุ้ม 1,000 ถึง 3,000 token ยังพอได้ เกิน 3,000 token ดูเพดาน context window ในเอกสารของโมเดล และคิดว่าเขียนรอบเดียวแล้วเน้นจุดสำคัญจะดีกว่าไหม" font-family="Sarabun, sans-serif">
+    <rect x="30" y="50" width="200" height="56" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="130" y="84" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ต่ำกว่า 1,000</text>
+    <rect x="240" y="50" width="200" height="56" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="340" y="84" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">1,000-3,000</text>
+    <rect x="450" y="50" width="220" height="56" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="560" y="84" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">เกิน 3,000</text>
+    <text x="350" y="34" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ความยาวของ prompt เดิม (token)</text>
+    <text x="130" y="134" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">วางซ้ำได้</text>
+    <text x="130" y="156" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ปลอดภัยและคุ้ม</text>
+    <text x="340" y="134" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ยังพอได้</text>
+    <text x="560" y="134" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ดูเพดาน context window</text>
+    <text x="560" y="156" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">และคิดว่าเขียนรอบเดียว</text>
+    <text x="560" y="176" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">แล้วเน้นจุดสำคัญ</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>เล่มมีแบบวางซ้ำสามแบบ ยิ่งลงไปยิ่งย้ำแรง ไว้ใช้เมื่อแบบปกติยังไม่พอ</p>
+<div class="pe-table-wrap">
+  <table class="pe-table">
+    <thead>
+      <tr><th scope="col">แบบ</th><th scope="col">หน้าตา</th><th scope="col">เหมาะกับ</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Standard</td><td>prompt สองรอบติดกัน</td><td>งานส่วนใหญ่ สะอาดและไม่เกะกะ</td></tr>
+      <tr><td>Verbose (เวอร์โบส แปลว่ายืดยาว)</td><td>prompt แล้วตามด้วย "Let me repeat that:" แล้ว prompt อีกรอบ</td><td>เมื่อการบอกตรง ๆ ว่ากำลังพูดซ้ำช่วยให้โมเดลรับรู้</td></tr>
+      <tr><td>x3 (สามรอบ)</td><td>prompt สามรอบ มีวลีเชื่อมระหว่างรอบ</td><td>งานที่ต้องหยิบของจากรายการยาว หรือไวมากกับข้อมูลที่อยู่กลาง prompt</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>
+  เล่มบอกว่าเหมาะกับงานที่ต้องจำรายละเอียดทางเทคนิคให้ครบ เช่นดึงช่องเฉพาะจากคำตอบของ API ตรวจว่าครอบคลุมเงื่อนไขของ dependency (ไลบรารีที่โปรแกรมพึ่ง) ครบทุกข้อ และตรวจว่าค่าตั้งค่าทุกตัวถูกพูดถึง
+</p>
+<p>
+  แพตเทิร์นถัดไปขยับไปคุมคุณภาพของสิ่งที่ได้ออกมา คือให้โมเดลวิจารณ์ร่างแรกของตัวเอง ซึ่งเป็นกลุ่ม contextual ในตอนหน้า
+</p>
+
+<Quiz
+  questions={[
+    {
+      q: 'ทีมมีระบบอ่านสรุป code review ต่ออัตโนมัติ แต่โมเดลส่งสรุปมาหน้าตาไม่เหมือนกันทุกครั้ง ตามเล่ม ควรใช้แพตเทิร์นไหน',
+      choices: [
+        'delimiter pattern เพราะช่วยแยกข้อมูลหลายแหล่งออกจากกัน',
+        'repetition pattern เพราะทำให้คำตอบแม่นขึ้น',
+        'template pattern เพราะกำหนดช่องของคำตอบให้ตายตัว',
+      ],
+      answer: 2,
+      why: 'ปัญหาอยู่ที่หน้าตาของคำตอบ template pattern คุมโครงของคำตอบ และเล่มบอกว่าเหมาะเมื่อผลถูกส่งต่อให้ระบบอัตโนมัติ delimiter จัดระเบียบสิ่งที่ส่งเข้าไป repetition ไม่ได้เปลี่ยนหน้าตาของคำตอบ',
+    },
+    {
+      q: 'ในตัวอย่าง postmortem สองคำตอบบอกต้นเหตุไม่ตรงกัน ข้อไหนอธิบายได้ดีที่สุด',
+      choices: [
+        'prompt ไม่มีข้อมูลของเหตุจริง โมเดลจึงน่าจะแต่งเองทั้งคู่',
+        'แม่แบบทำให้โมเดลคิดต้นเหตุได้ถูกต้องกว่า ฉบับที่สองจึงเป็นคำตอบจริง',
+        'ฉบับแรกผิดเพราะเขียนเป็นย่อหน้า โมเดลจึงสับสน',
+      ],
+      answer: 0,
+      why: 'ทั้งสอง prompt มีแค่คำสั่ง ไม่มีข้อมูลของเหตุ ข้อเท็จจริงในคำตอบจึงน่าจะมาจากโมเดลเอง (เล่มไม่ได้บอก) แม่แบบทำให้ช่องครบและเรียงเหมือนกัน แต่ไม่ได้ทำให้เนื้อถูก ต้องใส่ข้อมูลจริงเป็นบริบท',
+    },
+    {
+      q: 'สมมุติเราเปิดโหมด reasoning ของโมเดลไว้อยู่แล้ว และ prompt ยาวราว 500 token ตามเล่ม ควรใช้ repetition pattern ไหม',
+      choices: [
+        'ควร เพราะ prompt สั้นกว่า 1,000 token วางซ้ำได้เสมอ',
+        'ข้ามได้ เพราะเล่มให้ข้ามเมื่อเปิด reasoning อยู่แล้ว',
+        'ควร แต่ให้เขียนสำเนาที่สองใหม่ด้วยคำของตัวเองให้สั้นลง',
+      ],
+      answer: 1,
+      why: 'ผลวิจัยที่เล่มอ้างวัดตอนปิด reasoning และเล่มให้ข้ามเมื่อเปิด reasoning หรือ chain of thought อยู่แล้ว เกณฑ์ 1,000 token เป็นเรื่องความคุ้ม ไม่ได้แปลว่าต้องใช้ ส่วนการเขียนใหม่ขัดกับคำแนะนำให้วางซ้ำเหมือนเดิมทุกตัวอักษร',
+    },
+    {
+      q: 'ในตัวอย่างเลือกวิธีเขียน log คำตอบของแบบวางซ้ำดีกว่าตรงไหน ตามที่เล่มอธิบาย',
+      choices: [
+        'เลือกคนละวิธีกับคำตอบแรก ซึ่งเล่มบอกว่าถูกกว่า',
+        'ยาวกว่าเดิมเกือบเท่าตัว เพราะ prompt ที่ส่งเข้าไปยาวขึ้นสองเท่า',
+        'เทียบทั้งสี่ตัวเลือกด้วยเกณฑ์เดียว และโยงกลับไปที่คำในตัวเลือก',
+      ],
+      answer: 2,
+      why: 'ทั้งสองคำตอบเลือก asynchronous logging เหมือนกัน เล่มบอกว่าแบบวางซ้ำมีหลักฐานรองรับมากกว่า เพราะเทียบทุกตัวด้วยภาระบน critical path และโยงไปที่วลี off the critical path ในตัวเลือก',
+    },
+  ]}
+/>
+
+<style>
+  .pe-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .pe-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  .pe-rule{
+    margin:1rem 0;
+    padding:0.7rem 1rem;
+    border-left:3px solid var(--rd-accent);
+    border-radius:0 10px 10px 0;
+    background:var(--rd-surface-2);
+    color:var(--rd-strong);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+  li strong{
+    color:var(--rd-strong);
+  }
+  .pe-table-wrap{
+    overflow-x:auto;
+    margin:0.8rem 0 1rem;
+  }
+  .pe-table{
+    width:100%;
+    border-collapse:collapse;
+    font-size:0.92rem;
+    line-height:1.55;
+  }
+  .pe-table th,
+  .pe-table td{
+    padding:0.45rem 0.6rem;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+    color:var(--rd-ink);
+  }
+  .pe-table th{
+    color:var(--rd-strong);
+    border-bottom:2px solid var(--rd-line-strong);
+    background:var(--rd-surface-2);
+  }
+</style>

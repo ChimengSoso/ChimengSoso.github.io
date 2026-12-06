@@ -1,0 +1,503 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 12 ของ Prompt Engineering in Practice · บทที่ 4 "Patterns" ช่วงท้าย
+// 4.8 Refinement pattern + 4.9 Comment-driven generation + แบบฝึกหัด + สรุปบท หน้า 75-82 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม ไม่ใช่เลขหน้า PDF)
+// บทนี้ไม่มีการรัน (เจ้าของตัดสิน 2026-12-04) เราไม่ได้ส่ง prompt ไปถามโมเดล คำตอบของโมเดลที่พูดถึงเป็นของเล่มทั้งหมด
+// prompt ของเล่มทุกตัวย่อเป็นโครง (ลิขสิทธิ์) ไม่แปลทีละประโยค เอกสาร POST /orders สามประโยคยกต้นฉบับ (สั้น ใช้เป็นข้อมูล)
+// คำตอบของโมเดลเล่าแค่รูปร่าง รูป 4.2 กับ 4.3 วาดใหม่แบบย่อ
+// ตัวเลขในฉบับแก้ของ RFC (280%, 22%, 100 กับ 20 คำขอต่อนาที) มาจากรูป 4.3 ของเล่ม ซึ่งเป็นตัวอย่างประกอบ
+// ศัพท์ที่แกะไปแล้ว (rate limit, inversion, self-reflection, schema, persona, CI/CD, postmortem ฯลฯ) ไม่แกะซ้ำ
+
+const docTemplate = `# API Documentation
+\`\`\`markdown
+{{documentation_content}}
+\`\`\`
+---
+# Instructions
+[งาน]      ประเมินเอกสารนี้
+[ความยาว]  สามถึงสี่ประโยค`;
+
+const docContent = `POST /orders
+Creates a new order. Send order data in the request body. Returns the created order.`;
+
+const reflectDoc = `[งาน]      ทบทวนเอกสาร API นี้
+[ขอ]       สิ่งสำคัญที่ขาด ซึ่งนักพัฒนาต้องใช้
+[ความยาว]  สองถึงสามประโยค`;
+
+const refineDoc = `[อ้างถึง]   คำวิจารณ์ของรอบที่แล้ว
+[งาน]      ปรับเอกสารเดิม ให้ครอบคลุมสิ่งที่ขาดตามที่ชี้ไว้
+[คงไว้]    น้ำเสียงกระชับ แบบที่นักพัฒนาอ่าน
+[ความยาว]  ฉบับใหม่ยังต้องกระชับ`;
+
+const rfcTemplate = `# Content
+\`\`\`markdown
+{{draft_content}}
+\`\`\`
+---
+# Reviewer Comments
+\`\`\`text
+{{reviewers_comments}}
+\`\`\`
+---
+# Instructions
+[งาน]      อ่านคอมเมนต์ของผู้รีวิวทีละข้อ แล้วแนะนำว่าจะแก้ยังไง
+[ความยาว]  ข้อละสองถึงสามประโยค`;
+
+const rfcComments = `Selected text: [ประโยคที่ 2 ของร่าง]
+Comment:       [กว้างไป ขอหลักฐานของปัญหา เช่นตัวเลขทราฟฟิก อัตรา error หรือการผิด SLA]
+---
+Selected text: [ประโยคที่ 3 ของร่าง]
+Comment:       [ยังไม่บอกวิธี ต้องระบุแนวทาง เช่น token bucket หรือ sliding window และชั้นที่บังคับใช้]
+---
+Selected text: [ประโยคที่ 4 ของร่าง]
+Comment:       [ยังไม่มีขอบเขต ต้องบอก endpoint ที่โดน เพดานคำขอ และแผนทยอยเปิดใช้]`;
+
+const TERMS = {
+  refinement: {
+    term: 'Refinement',
+    say: 'รีไฟน์เมนต์',
+    meaning: 'การขัดเกลาให้ดีขึ้น ในที่นี้คือการสั่งให้โมเดลแก้งานตามคำวิจารณ์หรือคำตอบที่ได้จากขั้นก่อนหน้า',
+    root: '<i>refine</i> มาจาก <i>fine</i> ที่แปลว่าละเอียด บริสุทธิ์ เดิมใช้กับการกลั่นน้ำตาลหรือโลหะให้บริสุทธิ์ขึ้น',
+  },
+  bearer: {
+    term: 'Bearer token',
+    say: 'แบเรอร์ โทเค็น',
+    meaning: 'กุญแจยืนยันตัวตนที่แนบไปกับคำขอ ใครถือก็เข้าได้ token ตรงนี้เป็นของระบบล็อกอิน คนละอย่างกับ token ของโมเดลภาษา',
+    root: '<i>bearer</i> แปลว่าผู้ถือ แบบเช็คผู้ถือ ที่ใครถือมาก็ขึ้นเงินได้',
+  },
+  anchor: {
+    term: 'Anchor',
+    say: 'แองเคอร์',
+    meaning: 'ผูกไว้กับจุดหนึ่ง ในที่นี้คือคอมเมนต์ที่ผูกกับข้อความช่วงที่เลือก แบบคอมเมนต์บน Google Docs ที่ติดอยู่กับข้อความที่ไฮไลต์',
+    root: 'แปลตรงตัวว่าสมอเรือ ทิ้งสมอแล้วเรือก็อยู่กับที่',
+  },
+  rfc: {
+    term: 'RFC',
+    say: 'อาร์ เอฟ ซี',
+    meaning: 'ย่อจาก <i>Request for Comments</i> เอกสารเสนอการเปลี่ยนแปลงทางเทคนิคที่เปิดให้ทีมคอมเมนต์ก่อนตัดสินใจ',
+    root: 'ชื่อนี้มาจากเอกสารชุดที่วางมาตรฐานอินเทอร์เน็ตตั้งแต่ปี 1969 ซึ่งตั้งชื่อแบบถ่อมตัวว่าแค่ขอความเห็น',
+  },
+  sla: {
+    term: 'SLA',
+    say: 'เอส แอล เอ',
+    meaning: 'ย่อจาก <i>service level agreement</i> ข้อตกลงระดับบริการที่สัญญากับลูกค้า เช่นระบบต้องใช้ได้ 99.9% ของเวลา ทำไม่ได้ตามนี้เรียกว่าผิด SLA (SLA breach)',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  สมมุติเราได้รายการช่องโหว่ของแผนมาจากตอนที่แล้ว แล้วพิมพ์ต่อไปว่า "งั้นช่วยแก้ให้ดีขึ้นหน่อย"
+  โมเดลอาจเขียนใหม่ทั้งฉบับ ส่วนที่ดีอยู่แล้วหายไปบ้าง ส่วนที่ขาดได้เติมบ้างไม่ได้เติมบ้าง และเราไม่รู้ว่ามันแก้ตามข้อไหน
+</p>
+<p>
+  ตอนนี้เป็นกลุ่มสุดท้าย transformational สองตัว ตัวแรกคือขั้นลงมือแก้ที่ผูกกับคำวิจารณ์ชัด ๆ ตัวที่สองคือวิธีรวมคอมเมนต์ของคนหลายคนให้จบในรอบเดียว แล้วปิดบทด้วยการใช้หลายแพตเทิร์นต่อกัน
+</p>
+<p class="pe-tone">
+  ช่วงที่ขึ้นต้นว่า "สมมุติ" ผมแต่งเองให้เห็นภาพ ที่เหลือเล่าตามเล่ม
+  เราไม่ได้ส่ง prompt ไปถามโมเดลเอง คำตอบของโมเดลที่พูดถึงเป็นของเล่มทั้งหมด prompt ยาว ๆ ของเล่มเราย่อเหลือแค่โครง
+</p>
+
+<h2>refinement: ลงมือแก้ตามคำวิจารณ์</h2>
+<p class="pe-where">Section 4.8 · p.75</p>
+<p>
+  <ReadsTerm t={TERMS.refinement} text="refinement" /> คือขั้นลงมือทำของงานหลายขั้น เล่มเขียนไว้แรงว่า "should never be used in isolation" (p.75) คือไม่ควรใช้ลำพังเลย
+  ต้องมีขั้นวิเคราะห์มาก่อนเสมอ หลัง self-reflection ชี้ช่องโหว่ refinement ก็เข้าไปปิดช่องนั้น หลัง inversion ได้คำถาม เราตอบ แล้ว refinement เอาคำตอบของเราไปใส่ในงานฉบับใหม่
+</p>
+<p>
+  เล่มให้ใช้เมื่อขั้นก่อนหน้าให้ข้อติที่เจาะจงและเอาไปทำต่อได้ และให้ข้ามเมื่อผลแรกดีพอแล้ว หรือเมื่อขั้นวิเคราะห์กว้างเกินไปจนแก้อะไรได้ไม่มาก
+  กลับไปที่ "ช่วยแก้ให้ดีขึ้นหน่อย" ตอนต้นตอน คำสั่งนั้นพลาดเพราะไม่ได้ชี้ไปที่คำวิจารณ์ข้อไหนเลย
+</p>
+<p>
+  เล่มวาดสองทางที่ใช้ refinement ไว้ในรูป 4.2 ทั้งสองทางเริ่มเหมือนกัน คนเขียน prompt สั่งงาน โมเดลได้คำตอบแรก แล้วแยกกัน
+  ทาง A (self-reflection) คนขอให้วิจารณ์คำตอบ โมเดลชี้ช่องโหว่ สมมุติฐาน และจุดอ่อน เป็นคำวิจารณ์ แล้วคนขอให้แก้ตามคำวิจารณ์ (refinement)
+  ทาง B (inversion) คนขอให้ตั้งคำถามต่อคำตอบ โมเดลถามจุดที่ขาดและความเสี่ยง แล้วคนตอบคำถาม แล้วขอให้แก้ (refinement) ทั้งสองทางจบที่โมเดลได้คำตอบฉบับปรับปรุง
+</p>
+<p>
+  ทาง B ก็คือ inversion แบบตอนที่แล้ว ต่างแค่เนื้อหาที่ส่งให้ถามคือคำตอบแรกของโมเดลเอง ไม่ใช่งานที่เราเขียน
+</p>
+
+<ZoomableDiagram caption="สองทางจากคำตอบแรกไปถึงฉบับปรับปรุง (ปรับจากรูป 4.2)">
+  <svg viewBox="0 0 700 514" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="บนสุด คนเขียน prompt สั่งงาน ลงมาที่โมเดลได้คำตอบแรก แล้วแยกสองทาง ทาง A คนขอให้วิจารณ์คำตอบ (self-reflection) โมเดลชี้ช่องโหว่ สมมุติฐาน จุดอ่อน คนขอให้แก้ตามคำวิจารณ์ (refinement) ทาง B คนขอให้ตั้งคำถามต่อคำตอบ (inversion) โมเดลถามจุดที่ขาดและความเสี่ยง คนตอบคำถามแล้วขอให้แก้ (refinement) ทั้งสองทางมารวมที่โมเดลได้คำตอบฉบับปรับปรุง" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="pe44a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="200" y="16" width="300" height="48" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="350" y="46" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">คน · เขียน prompt สั่งงาน</text>
+    <line x1="350" y1="64" x2="350" y2="86" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe44a-arr)" />
+    <rect x="200" y="88" width="300" height="48" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="350" y="118" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">โมเดล · ได้คำตอบแรก</text>
+    <path d="M350 136 V152 H180 V170" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe44a-arr)" />
+    <path d="M350 152 H520 V170" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe44a-arr)" />
+    <text x="30" y="166" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">ทาง A</text>
+    <text x="670" y="166" text-anchor="end" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">ทาง B</text>
+
+    <rect x="30" y="172" width="300" height="56" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="180" y="196" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">คน · ขอให้วิจารณ์คำตอบ</text>
+    <text x="180" y="218" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">self-reflection</text>
+    <line x1="180" y1="228" x2="180" y2="248" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe44a-arr)" />
+    <rect x="30" y="250" width="300" height="56" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="180" y="274" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">โมเดล · ชี้ช่องโหว่ สมมุติฐาน จุดอ่อน</text>
+    <text x="180" y="296" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">คำวิจารณ์</text>
+    <line x1="180" y1="306" x2="180" y2="326" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe44a-arr)" />
+    <rect x="30" y="328" width="300" height="56" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="180" y="352" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">คน · ขอให้แก้ตามคำวิจารณ์</text>
+    <text x="180" y="374" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">refinement</text>
+
+    <rect x="370" y="172" width="300" height="56" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="520" y="196" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">คน · ขอให้ตั้งคำถามต่อคำตอบ</text>
+    <text x="520" y="218" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">inversion</text>
+    <line x1="520" y1="228" x2="520" y2="248" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe44a-arr)" />
+    <rect x="370" y="250" width="300" height="56" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="520" y="274" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">โมเดล · ถามจุดที่ขาดและความเสี่ยง</text>
+    <text x="520" y="296" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">คำถาม</text>
+    <line x1="520" y1="306" x2="520" y2="326" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe44a-arr)" />
+    <rect x="370" y="328" width="300" height="56" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="520" y="352" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">คน · ตอบคำถาม แล้วขอให้แก้</text>
+    <text x="520" y="374" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">refinement</text>
+
+    <path d="M180 384 V400 H350 V418" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe44a-arr)" />
+    <path d="M520 384 V400 H350" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" />
+    <rect x="200" y="420" width="300" height="48" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="2" />
+    <text x="350" y="450" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">โมเดล · ได้คำตอบฉบับปรับปรุง</text>
+  </svg>
+</ZoomableDiagram>
+
+<h3>ตัวอย่าง: เอกสาร POST /orders สามรอบ</h3>
+<p class="pe-where">Section 4.8.1 · p.76-77</p>
+<p>
+  นักพัฒนาในเล่มเขียนเอกสารของ endpoint หนึ่งไว้ และอยากปรับให้ดีอย่างเป็นขั้นตอนก่อนขึ้นหน้ารวมเอกสารสำหรับนักพัฒนาของทีม เทมเพลตรอบแรกขอให้ประเมินเฉย ๆ
+</p>
+
+<CodeBlock lang="markdown" title="รอบที่ 1 เทมเพลต · โครงตามเล่ม p.76" code={docTemplate} />
+
+<p>เอกสารที่เติมเข้าไปมีสามประโยคสั้น ๆ คือสร้างคำสั่งซื้อใหม่ ส่งข้อมูลมาใน body (ส่วนเนื้อของคำขอที่บรรจุข้อมูล) และได้คำสั่งซื้อกลับไป</p>
+
+<CodeBlock lang="text" title="เอกสารที่เติมเข้าไป · ต้นฉบับ p.76" code={docContent} />
+
+<p>
+  คำประเมินในเล่มบอกกว้าง ๆ ว่าเอกสารสั้นจนขาดของสำคัญ เช่นวิธียืนยันตัวตนและ status code (ตัวเลขที่บอกผลของคำขอ เช่น 404 คือไม่เจอ) ใครจะเอาไปต่อระบบก็ต้องเดาเอง
+  รอบที่สองใช้ self-reflection ที่เรียนในตอนที่แล้ว
+</p>
+
+<CodeBlock lang="text" title="รอบที่ 2 ใช้ self-reflection · โครงตามเล่ม p.76 (ย่อ ไม่ใช่คำแปล)" code={reflectDoc} />
+
+<p>
+  คำตอบรอบนี้ชี้ข้อขาดชุดเดิมแต่เจาะจงกว่า เช่นบอกว่าต้องมี schema ของคำขอที่ระบุชนิดข้อมูลและกฎตรวจความถูกต้อง แทนที่จะบอกแค่ว่าขาดโครงข้อมูล
+  เล่มเรียกรอบนี้ว่า self-reflection แม้เอกสารจะเป็นของคนเขียน เราอ่านว่าเป็นเพราะโมเดลทบทวนต่อจากคำประเมินของตัวเองในบทสนทนาเดิม
+  รอบที่สามคือ refinement ที่อ้างคำวิจารณ์นี้ตรง ๆ
+</p>
+
+<CodeBlock lang="text" title="รอบที่ 3 ใช้ refinement · โครงตามเล่ม p.77 (ย่อ ไม่ใช่คำแปล)" code={refineDoc} />
+
+<p>
+  เอกสารฉบับแก้ในเล่มยังสั้น แตะครบสามหมวดที่ขาด แต่ไม่ได้ใส่ทุกข้อ ส่วนการยืนยันตัวตนบอกว่าต้องแนบ<ReadsTerm t={TERMS.bearer} text="bearer token" />
+  มีตัวอย่าง body แบบ JSON ที่มีรหัสลูกค้า รายการสินค้า และราคารวม
+  และส่วนคำตอบบอกสามแบบ คือ 201 สำเร็จ 400 ข้อมูลผิด และ 401 ไม่มี token หรือ token ใช้ไม่ได้
+</p>
+
+<ZoomableDiagram caption="จากสามประโยค เป็นเอกสารที่แตะครบสามหมวดแต่ยังสั้น (วาดเอง)">
+  <svg viewBox="0 0 700 330" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="ซ้าย เอกสารเดิม POST /orders สามประโยค สร้างคำสั่งซื้อ ส่งข้อมูลใน body ได้คำสั่งซื้อกลับ ลูกศรผ่าน self-reflection แล้ว refinement ไปทางขวา เอกสารฉบับแก้ มีสามส่วน การยืนยันตัวตน bearer token, body แบบ JSON รหัสลูกค้า รายการสินค้า ราคารวม, คำตอบ 201 400 401" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="pe44b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent-text)" />
+      </marker>
+    </defs>
+    <text x="135" y="28" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">เอกสารเดิม</text>
+    <rect x="20" y="44" width="230" height="150" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="40" y="76" font-size="15" font-weight="700" style="fill:var(--rd-strong)">POST /orders</text>
+    <text x="40" y="106" font-size="14" style="fill:var(--rd-ink)">สร้างคำสั่งซื้อใหม่</text>
+    <text x="40" y="132" font-size="14" style="fill:var(--rd-ink)">ส่งข้อมูลมาใน body</text>
+    <text x="40" y="158" font-size="14" style="fill:var(--rd-ink)">ได้คำสั่งซื้อกลับไป</text>
+
+    <line x1="252" y1="120" x2="386" y2="120" style="stroke:var(--rd-accent-text)" stroke-width="2" marker-end="url(#pe44b-arr)" />
+    <text x="320" y="104" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">self-reflection</text>
+    <text x="320" y="144" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">แล้ว refinement</text>
+
+    <text x="535" y="28" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ฉบับแก้</text>
+    <rect x="390" y="44" width="290" height="240" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="410" y="76" font-size="15" font-weight="700" style="fill:var(--rd-strong)">POST /orders</text>
+    <rect x="406" y="90" width="258" height="50" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line)" stroke-width="1" />
+    <text x="418" y="112" font-size="14" font-weight="700" style="fill:var(--rd-strong)">การยืนยันตัวตน</text>
+    <text x="418" y="132" font-size="14" style="fill:var(--rd-ink)">ต้องแนบ bearer token</text>
+    <rect x="406" y="150" width="258" height="50" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line)" stroke-width="1" />
+    <text x="418" y="172" font-size="14" font-weight="700" style="fill:var(--rd-strong)">body แบบ JSON</text>
+    <text x="418" y="192" font-size="14" style="fill:var(--rd-ink)">รหัสลูกค้า รายการสินค้า ราคารวม</text>
+    <rect x="406" y="210" width="258" height="58" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line)" stroke-width="1" />
+    <text x="418" y="232" font-size="14" font-weight="700" style="fill:var(--rd-strong)">คำตอบ</text>
+    <text x="418" y="254" font-size="14" style="fill:var(--rd-ink)">201 สำเร็จ · 400 ข้อมูลผิด · 401 ไม่มี token</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มบอกว่าฉบับแก้เติมส่วนที่ขาดโดยไม่ขยายเอกสารเกินจำเป็น และยังกระชับแบบที่นักพัฒนาอ่าน
+  ถ้าเทียบกับคำวิจารณ์ทีละข้อ (เป็นข้อสังเกตของเรา) ยังไม่บอกว่าช่องไหนบังคับ ไม่มีกฎตรวจข้อมูล และไม่มีตัวอย่างคำตอบ
+</p>
+<p>
+  เล่มไม่ได้บอกเหตุผล เราเดาว่าน่าจะเป็นเพราะรอบที่สามสั่งให้ "ยังกระชับ" ไว้ด้วย (เราไม่ได้ลองรัน) ถ้าอยากได้ครบทุกข้อ ก็บอกใน prompt ของ refinement ว่าเอาข้อไหนบ้าง
+</p>
+<p>
+  เล่มบอกว่า refinement ได้ผลดีที่สุดเมื่อคำติเจาะจงพอจะลงมือแก้ได้ทันที และในทีม วิธีทำงานแบบใช้คอมเมนต์ช่วยขยายวินัยนี้ให้ใช้กับคนหลายคนได้ งานที่เหมาะคือ postmortem การปรับประสิทธิภาพ ข้อติใน PR และการตอบคอมเมนต์รีวิวโค้ด
+</p>
+
+<h2>comment-driven generation: รวมคอมเมนต์ทั้งหมดในรอบเดียว</h2>
+<p class="pe-where">Section 4.9 · p.77-79</p>
+<p>
+  แพตเทิร์นสุดท้ายมีเจ้าของชัด Richard Davies หนึ่งในผู้เขียนเล่มนี้ เล่าว่าเขาคิดวิธีนี้ขึ้นเองเพื่อรับมือกับการแก้หลายจุดพร้อมกัน ทั้งในโค้ดและในเอกสาร
+  เขาบอกว่าสั่งแก้ทีละจุดทีละ prompt ก็ได้ผล แต่รวมคอมเมนต์ทั้งหมดส่งในรอบเดียวประหยัดกว่า และการแก้ที่เกี่ยวกันยังอยู่ในบริบทเดียวกัน (เล่มไม่ได้แสดงตัวเลขเทียบ)
+</p>
+<p>
+  หัวใจของมันคือคอมเมนต์ทุกข้อ<ReadsTerm t={TERMS.anchor} text="ผูกไว้ (anchor)" />กับข้อความช่วงที่เลือก แบบที่เราไฮไลต์ข้อความใน Google Docs แล้วคอมเมนต์
+  โมเดลจึงรู้ทั้งว่าต้องแก้ตรงไหนและแก้เพราะอะไร เล่มเรียงขั้นตอนปกติไว้ดังนี้
+</p>
+<ol>
+  <li>comment-driven generation ไล่ตอบทีละคอมเมนต์ว่าควรแก้ยังไง</li>
+  <li>inversion ถ้าอยากได้คำถามหรือมุมมองเพิ่ม (ไม่บังคับ)</li>
+  <li>refinement ลงมือแก้ร่างตามคำแนะนำ</li>
+</ol>
+<p>
+  รายการในเล่มเขียนว่าคำแนะนำมาจากขั้น inversion แต่รูป 4.3 กับตัวอย่างให้คำแนะนำมาจากขั้นแรก เราเล่าตามรูปกับตัวอย่าง
+  สังเกตด้วยว่าชื่อมีคำว่า generation แต่ขั้นนี้สร้างคำแนะนำ ร่างใหม่จริง ๆ มาจาก refinement
+</p>
+<p>
+  เล่มให้ใช้เมื่องานต้องแก้เฉพาะจุด ไม่ต้องเขียนใหม่ทั้งฉบับ หรือเมื่อทำงานกับทีมที่ต้องการขั้นตอนรีวิวที่เป็นระบบ
+</p>
+<p>
+  เคล็ดลับของเล่มคือคอมเมนต์ต้องเจาะจง อย่าง "ข้ออ้างนี้ยังไม่มีหลักฐานรองรับ" จะได้คำแนะนำที่ใช้ได้ ส่วน "this needs work" (p.79) หรือ "ต้องปรับอีก" ได้คำแนะนำกว้าง ๆ ที่ไม่ทำให้อะไรดีขึ้นจริง
+</p>
+
+<h3>ตัวอย่าง: RFC เรื่อง rate limit</h3>
+<p class="pe-where">Section 4.9.1 · p.79-81</p>
+<p>
+  วิศวกรในเล่มเขียน<ReadsTerm t={TERMS.rfc} text="RFC" />เสนอให้ใส่ rate limit กับ API สาธารณะ และได้คอมเมนต์จากผู้รีวิวที่ชี้ส่วนที่ต้องแก้ก่อนจะอนุมัติได้
+  เทมเพลตมีสามส่วนแยกด้วยตัวคั่น คือร่าง คอมเมนต์ และคำสั่ง
+</p>
+
+<CodeBlock lang="markdown" title="เทมเพลตตั้งต้น · โครงตามเล่ม p.79 (ย่อ ไม่ใช่คำแปล)" code={rfcTemplate} />
+
+<p>
+  ร่างที่เติมเข้าไปมีสี่ประโยค เสนอให้ใส่ rate limit กับ API สาธารณะ บอกว่าสำคัญเพราะ API มีทราฟฟิกมากขึ้น บอกว่าจะทำวิธีที่รับมือเรื่องนี้ได้ และจะทำเสร็จใน sprint หน้า
+  ผู้รีวิวคอมเมนต์สามข้อ ผูกกับประโยคที่ 2 ถึง 4 ทีละประโยค ข้อแรกพูดถึงการผิด <ReadsTerm t={TERMS.sla} text="SLA" /> ข้อสองพูดถึง token bucket กับ sliding window ซึ่งเป็นวิธีนับคำขอสองแบบที่ใช้ทำ rate limit
+</p>
+
+<CodeBlock lang="text" title="คอมเมนต์ที่เติมเข้าไป · โครงตามเล่ม p.80 (ย่อ ไม่ใช่คำแปล)" code={rfcComments} />
+
+<p>
+  เช่นคอมเมนต์ข้อ 2 ข้อความที่เลือกคือ "We will implement a solution that handles this." (p.80) และคอมเมนต์บอกว่ายังไม่บอกวิธีและชั้นที่บังคับใช้
+  คำตอบในเล่มเปิดด้วยประโยคเดียวว่าผู้รีวิวพูดถูกทั้งสามข้อ แล้วไล่ตอบทีละข้อ โดยยกประโยคเดิมที่ถูกคอมเมนต์ขึ้นมาก่อนทุกครั้ง
+</p>
+<ul>
+  <li><strong>ข้อ 1 ขาดหลักฐาน</strong> ให้อ้างสิ่งที่วัดได้ เช่น error 429 ที่เพิ่มขึ้น</li>
+  <li><strong>ข้อ 2 ขาดวิธี</strong> คำแนะนำคือระบุอัลกอริทึม ชั้นที่บังคับใช้ และ Redis ที่เก็บตัวนับร่วมกันหลายเครื่อง</li>
+  <li><strong>ข้อ 3 ขาดขอบเขต</strong> บอกแค่เวลาไม่พอ ต้องระบุเช่น endpoint ที่โดน</li>
+</ul>
+<p>
+  เล่มชี้ว่าแทนที่จะได้คำแนะนำลอย ๆ ว่า RFC ต้องปรับอีก ก็ได้รายการที่บอกเลยว่าต้องเติมอะไร และแต่ละข้อยังผูกกับข้อความเดิม
+</p>
+
+<p>
+  ขั้นต่อไปเล่มให้ใช้ refinement เอาคำแนะนำไปแก้ RFC จริง รูป 4.3 ในเล่มแสดงร่างฉบับแก้ไว้เป็นตัวอย่างประกอบ
+</p>
+<ul>
+  <li>หลักฐาน ทราฟฟิกโต 280% ในหกเดือน error 429 เพิ่ม 22%</li>
+  <li>วิธี ใช้ token bucket ที่ API gateway (ประตูหน้าที่คำขอทุกตัวต้องผ่าน) ตัวนับอยู่ใน Redis</li>
+  <li>ขอบเขต เริ่มที่ endpoint สำหรับอ่าน 100 คำขอต่อนาทีต่อ IP (หมายเลขประจำเครื่องที่ส่งคำขอ) แล้วค่อยเป็น endpoint สำหรับเขียน 20 คำขอต่อนาที</li>
+</ul>
+
+<ZoomableDiagram caption="จากคอมเมนต์ที่ผูกกับข้อความ ไปเป็นคำแนะนำ แล้วเป็นร่างฉบับแก้ (ปรับจากรูป 4.3)">
+  <svg viewBox="0 0 700 370" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="แถวบนสี่ขั้น ร่างกับคอมเมนต์ที่ผูกกับข้อความ ไปที่คำแนะนำทีละคอมเมนต์ ไปที่ refinement ไปที่ร่างฉบับแก้ มีกล่องเส้นประ inversion ไม่บังคับ อยู่ใต้ขั้นคำแนะนำ แถวล่างเป็นตัวอย่างคอมเมนต์ข้อ 2 ข้อความที่เลือก We will implement a solution that handles this คอมเมนต์ยังไม่บอกวิธี คำแนะนำระบุอัลกอริทึม ชั้นที่บังคับใช้ และ Redis ฉบับแก้ใช้ token bucket ที่ API gateway เก็บตัวนับใน Redis" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="pe44c-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="20" y="20" width="150" height="70" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="95" y="50" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ร่าง + คอมเมนต์</text>
+    <text x="95" y="72" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ผูกกับข้อความ</text>
+    <rect x="190" y="20" width="150" height="70" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="265" y="50" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">คำแนะนำ</text>
+    <text x="265" y="72" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ทีละคอมเมนต์</text>
+    <rect x="360" y="20" width="150" height="70" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="435" y="60" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">refinement</text>
+    <rect x="530" y="20" width="150" height="70" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="605" y="60" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ร่างฉบับแก้</text>
+    <line x1="170" y1="55" x2="188" y2="55" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe44c-arr)" />
+    <line x1="340" y1="55" x2="358" y2="55" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe44c-arr)" />
+    <line x1="510" y1="55" x2="528" y2="55" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe44c-arr)" />
+    <rect x="190" y="110" width="150" height="40" rx="8" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="265" y="135" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">inversion (ไม่บังคับ)</text>
+    <line x1="265" y1="90" x2="265" y2="110" style="stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="4 3" />
+
+    <text x="350" y="190" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">ตัวอย่างคอมเมนต์ข้อ 2 ของ RFC</text>
+    <rect x="20" y="204" width="150" height="120" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line)" stroke-width="1" />
+    <text x="95" y="228" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">ข้อความที่เลือก</text>
+    <text x="95" y="254" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">"We will implement</text>
+    <text x="95" y="276" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">a solution that</text>
+    <text x="95" y="298" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">handles this."</text>
+    <rect x="190" y="204" width="150" height="120" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line)" stroke-width="1" />
+    <text x="265" y="228" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">คอมเมนต์</text>
+    <text x="265" y="254" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ยังไม่บอกวิธี</text>
+    <text x="265" y="276" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">และชั้นที่บังคับใช้</text>
+    <rect x="360" y="204" width="150" height="120" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line)" stroke-width="1" />
+    <text x="435" y="228" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">คำแนะนำ</text>
+    <text x="435" y="254" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ระบุอัลกอริทึม</text>
+    <text x="435" y="276" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ชั้นที่บังคับใช้</text>
+    <text x="435" y="298" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">และ Redis</text>
+    <rect x="530" y="204" width="150" height="120" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line)" stroke-width="1" />
+    <text x="605" y="228" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">ฉบับแก้</text>
+    <text x="605" y="254" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">token bucket</text>
+    <text x="605" y="276" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ที่ API gateway</text>
+    <text x="605" y="298" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ตัวนับอยู่ใน Redis</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ตัวเลขพวกนี้ไม่มีอยู่ใน prompt และเล่มไม่ได้บอกว่ามาจากไหน ถ้าโมเดลเติมตัวเลขแบบนี้ให้ในงานจริง ต้องเปลี่ยนเป็นตัวเลขจริงของระบบเราก่อน
+  (เรื่องเดียวกับตัวอย่าง postmortem ในตอนที่ 10 ที่ prompt ไม่มีข้อมูลจริง)
+</p>
+<p>
+  เล่มบอกว่าวิธีนี้ได้ผลดีเมื่อคอมเมนต์เจาะจงและผูกกับข้อความจริง และใช้ได้กับงานอีกหลายแบบ เช่นรวมผลรีวิวโค้ดจากหลายคน วิจารณ์ RFC แก้ปัญหาที่การตรวจความปลอดภัยพบ และปรับรายงานวิเคราะห์ประสิทธิภาพ
+</p>
+
+<h2>ใช้หลายแพตเทิร์นต่อกัน</h2>
+<p class="pe-where">Section 4.9.2 Hands-on practice · Summary · p.81-82</p>
+<p>
+  ถึงตรงนี้ครบแปดแพตเทิร์นในสามกลุ่ม เล่มย้ำว่าแต่ละตัวใช้ลำพังได้ หรือต่อกันก็ได้ self-reflection หาช่องโหว่ที่ refinement มาแก้ inversion เผยจุดบอดที่ comment-driven generation จัดเป็นข้อติที่ลงมือได้
+  โจทย์ท้ายบทห้าข้อของเล่ม (p.81) ก็เป็นการต่อแพตเทิร์น ตารางข้างล่างเรียงงานกับแพตเทิร์นที่เล่มกำหนดให้แต่ละข้อ
+  ก่อนคำว่า "แล้ว" คือ prompt แรก หลัง "แล้ว" คือรอบต่อ ๆ มา
+</p>
+<div class="pe-table-wrap">
+  <table class="pe-table">
+    <thead>
+      <tr><th scope="col">งาน (จากโจทย์ท้ายบท)</th><th scope="col">แพตเทิร์นที่ต่อกัน</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>คำอธิบาย PR ของการเปลี่ยน schema</td><td>role assignment และ template แล้ว self-reflection กับ refinement</td></tr>
+      <tr><td>หาต้นเหตุจาก error log, stack trace และ diff ของการ deploy</td><td>delimiter แล้ว repetition</td></tr>
+      <tr><td>ข้อเสนอเพิ่ม Redis เป็นชั้นเก็บข้อมูลชั่วคราว (cache) เพื่อลดภาระฐานข้อมูล</td><td>inversion (มุมความปลอดภัยกับ SRE) แล้ว refinement</td></tr>
+      <tr><td>RFC ของขั้นตอนยืนยันตัวตนแบบใหม่</td><td>comment-driven generation แล้ว refinement</td></tr>
+      <tr><td>runbook ของการสลับไปฐานข้อมูลสำรอง (failover)</td><td>role assignment และ template แล้ว self-reflection กับ refinement</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<details class="expander">
+  <summary>แบบฝึกหัดท้ายบท: ห้าโจทย์ที่ต่อหลายแพตเทิร์น</summary>
+  <div class="expander-body">
+    <p>
+      เล่มให้ทำแต่ละโจทย์แบบเดียวกัน เริ่มจาก prompt พื้นฐาน จดผลแรกไว้ แล้วใส่แพตเทิร์นตามที่กำหนดทีละขั้น เทียบคุณภาพ ความเชื่อถือได้ และแรงที่ต้องใช้
+    </p>
+    <p>
+      สรุปท้ายบทของเล่ม ใจความคือแพตเทิร์นช่วยให้เลิกเขียน prompt แบบลองผิดลองถูก กลุ่ม structural ให้ผลสม่ำเสมอ กลุ่ม contextual จับข้อผิดพลาดราคาแพงก่อนลงมือ และกลุ่ม transformational ต่อกับสองกลุ่มแรกเป็นงานหลายขั้น
+    </p>
+  </div>
+</details>
+
+<p>
+  ถ้างานของเราไม่ตรงกับแถวไหน เล่มไม่ได้ให้กฎเลือก เราแนะนำให้ยึดหน้าที่ของสามกลุ่ม อยากได้ผลสม่ำเสมอเริ่มจาก structural อยากหาช่องโหว่ใช้ contextual แล้วปิดด้วย transformational
+</p>
+<p>
+  บทถัดไปเล่มจะเอาแพตเทิร์นทั้งหมดนี้มารวมกับชิ้นส่วนเชิงโครงในบทที่ 2 และถ้อยคำในบทที่ 3 สร้างเป็นเทมเพลต prompt ที่ใช้ซ้ำได้และพร้อมใช้ในระบบจริง
+</p>
+
+<Quiz
+  questions={[
+    {
+      q: 'เพื่อนส่ง prompt มาว่า "ปรับเอกสารนี้ให้ดีขึ้น" โดยไม่มีขั้นอื่นมาก่อน ตามเล่ม ปัญหาคืออะไร',
+      choices: [
+        'refinement ไม่ควรใช้ลำพัง ต้องมีขั้นวิเคราะห์ที่ให้ข้อติเจาะจงมาก่อน',
+        'prompt สั้นเกินไป ควรเพิ่มคำอย่าง "ละเอียด" และ "มืออาชีพ" ลงไป',
+        'ควรใช้ template pattern แทน เพราะงานนี้ต้องการรูปแบบคำตอบที่ตายตัว',
+      ],
+      answer: 0,
+      why: 'เล่มบอกว่า refinement ไม่ควรใช้ลำพัง ต้องตามหลัง self-reflection หรือ inversion ที่ให้ข้อติเจาะจง คำอย่าง "ละเอียด" ไม่ได้บอกว่าต้องแก้อะไร',
+    },
+    {
+      q: 'ในตัวอย่าง POST /orders ฉบับแก้ยังไม่บอกว่าช่องไหนบังคับ ทั้งที่คำวิจารณ์ชี้ไว้ เหตุผลที่น่าจะเป็นที่สุดคืออะไร',
+      choices: [
+        'โมเดลลืมคำวิจารณ์ของรอบก่อนไปแล้ว เพราะอยู่คนละ prompt',
+        'รอบที่สามสั่งให้ยังกระชับ โมเดลจึงน่าจะเติมแค่ส่วนหลัก',
+        'เอกสาร API ที่ดีไม่ควรบอกว่าช่องไหนบังคับ',
+      ],
+      answer: 1,
+      why: 'เล่มไม่ได้บอกเหตุผล นี่เป็นการอ่านของเรา prompt ของ refinement ขอให้คงความกระชับไว้ด้วย ฉบับแก้จึงน่าจะเติมแค่การยืนยันตัวตน ตัวอย่าง body และ status code ถ้าอยากได้ครบต้องระบุไว้ใน prompt',
+    },
+    {
+      q: 'คอมเมนต์แบบไหนเหมาะกับ comment-driven generation ที่สุด',
+      choices: [
+        '"ทั้งฉบับยังไม่ดี ต้องปรับอีกเยอะ ลองเขียนใหม่ให้ชัดกว่านี้"',
+        '"this needs work" ผูกไว้กับหัวเรื่องของ RFC',
+        'ผูกกับประโยค "จะเสร็จใน sprint หน้า" ว่า "ยังไม่บอก endpoint ที่โดน"',
+      ],
+      answer: 2,
+      why: 'แพตเทิร์นนี้ต้องการคอมเมนต์ที่ผูกกับข้อความช่วงที่เลือก และบอกว่าขาดอะไรชัด ๆ เล่มเตือนว่าคอมเมนต์กว้าง ๆ อย่าง "this needs work" ได้คำแนะนำกว้าง ๆ ที่ไม่ช่วยอะไร',
+    },
+    {
+      q: 'ลำดับขั้นปกติของ comment-driven generation ตามเล่มคืออะไร',
+      choices: [
+        'จัดคอมเมนต์หาคำแนะนำ ใช้ inversion ถ้าต้องการ แล้ว refinement',
+        'refinement ก่อน แล้วค่อยให้ผู้รีวิวคอมเมนต์ฉบับที่แก้แล้ว',
+        'ใช้ inversion ทุกครั้งก่อน แล้วค่อยจัดคอมเมนต์และหาคำแนะนำ',
+      ],
+      answer: 0,
+      why: 'เล่มเรียงไว้สามขั้น comment-driven generation จัดคอมเมนต์ inversion เป็นขั้นที่ไม่บังคับ และจบด้วย refinement ที่ลงมือแก้',
+    },
+  ]}
+/>
+
+<style>
+  .pe-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .pe-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  /* layout ให้พื้น expander เป็นสีตายตัวของ vault จึงชี้กลับมาที่ token ของเล่ม */
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+  li strong{
+    color:var(--rd-strong);
+  }
+  .pe-table-wrap{
+    overflow-x:auto;
+    margin:0.8rem 0 1rem;
+  }
+  .pe-table{
+    width:100%;
+    border-collapse:collapse;
+    font-size:0.92rem;
+    line-height:1.55;
+  }
+  .pe-table th,
+  .pe-table td{
+    padding:0.45rem 0.6rem;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+    color:var(--rd-ink);
+  }
+  .pe-table th{
+    color:var(--rd-strong);
+    border-bottom:2px solid var(--rd-line-strong);
+    background:var(--rd-surface-2);
+  }
+</style>
