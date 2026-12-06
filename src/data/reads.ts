@@ -1821,6 +1821,29 @@ written(howLlmsWork, 'chapter-7-1/', { draft: true, dateISO: '2026-12-06', readi
 written(howLlmsWork, 'chapter-7-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
 written(howLlmsWork, 'chapter-7-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
 written(howLlmsWork, 'chapter-7-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+// บทที่ 8 (p.125-139) แตกสี่ตอน: หัวข้อเปิดบท 8.1 กับต้น 8.2 แชตบอตกับ automation bias, 8.2 ที่เหลือ 8.2.1-8.2.2 ทางหนีไปหาคน เปลี่ยนกระบวนการ และให้ LLM ตรวจคน, 8.3 embedding กับเครื่องมือ ML รุ่นเก่า, 8.4 ถึงท้ายบท explainable AI ความโปร่งใส แรงจูงใจ และวงจรผลย้อน
+splitChapter(howLlmsWork, 8, [
+  [
+    'แค่ทำแชตบอตก็จบไหม: บอตพูดผิด บริษัทรับผิด',
+    'ภาพที่วาดแชตบอตแทนอีเมล FAQ และโทรศัพท์ สายการบินที่ต้องทำตามนโยบายที่บอตแต่งขึ้น รถราคา 1 ดอลลาร์ phantom deployment และช่างที่ผ่าน 99 ร่างแล้วเผลอปล่อยร่างที่ 100',
+  ],
+  [
+    'ทางหนีไปหาคน เปลี่ยนกระบวนการ และให้ LLM ตรวจคนแทน',
+    'ปุ่มคุยกับพนักงานหลังวนมา 12 ข้อความ คนอนุมัติรอบเดียวตอนจบ กันวงเงินบัตรหรือส่วนลด 2 ดอลลาร์ คนเขียน LLM ตรวจ สี่กรณีเมื่อเห็นตรงหรือต่างกัน และ alert fatigue',
+  ],
+  [
+    'ใช้มากกว่า LLM: embedding กับเครื่องมือ machine learning รุ่นเก่า',
+    'คุณยายที่อยากโทรมากกว่าพิมพ์ สองข้อความเรื่องเน็ตที่ไม่มีคำซ้ำแต่อยู่ใกล้กัน clustering outlier detection UMAP กับ regression และ call center ที่จัดกลุ่มคนในคิวด้วย embedding',
+  ],
+  [
+    'ให้ AI อธิบายตัวเองไม่ได้ช่วย: ความโปร่งใส แรงจูงใจ และวงจรผลย้อน',
+    'คำอธิบายที่ทำให้คนเชื่อแม้คำตอบผิด สมการที่นักฟิสิกส์ตรวจได้ แอปถามคุณหมอ AI ต้องบอกว่าเป็นบอต ส่วนลดที่ได้ทั้งสองฝ่าย ค่ายมือถือที่เสียทั้ง family plan และทบทวนทั้งบท',
+  ],
+]);
+written(howLlmsWork, 'chapter-8-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
+written(howLlmsWork, 'chapter-8-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+written(howLlmsWork, 'chapter-8-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
+written(howLlmsWork, 'chapter-8-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
 
 /** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
 export const readEpisodes: ReadEpisode[] = [
