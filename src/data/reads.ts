@@ -162,6 +162,30 @@ export const readBooks: ReadBook[] = [
     year: 2025,
     desc: 'อ่านคู่กับเล่มนี้ทีละบท เข้าใจ LLM จากข้างใน ตั้งแต่ token transformer การเรียนรู้ ไปจนถึงข้อจำกัด ความเข้าใจผิด และจริยธรรมของการใช้งาน',
   },
+  {
+    id: 'build-ai-agent',
+    kind: 'book',
+    license: 'copyrighted',
+    theme: 'zine',
+    title: 'สร้าง AI agent ตั้งแต่ศูนย์',
+    originalTitle: 'Build an AI Agent (From Scratch) (Manning)',
+    author: 'Jungjun Hur, Younghee Song',
+    year: 2026,
+    desc: 'อ่านคู่กับเล่มนี้ทีละบท สร้าง agent ด้วย Python เอง ตั้งแต่เรียก LLM ใส่ tool วนแบบ ReAct ไปจนถึง RAG ความจำ การวางแผน การรันโค้ด หลาย agent และการวัดผล',
+  },
+];
+
+const BUILD_AI_AGENT_CHAPTERS: [string, string][] = [
+  ['AI agent คืออะไร', 'agent ต่างจาก workflow ยังไง งานแบบไหนต้องใช้ agent และ context engineering'],
+  ['สมองของ agent: LLM', 'เลือก LLM เรียก API ผ่าน LiteLLM เขียน system prompt และลองวัดด้วย GAIA'],
+  ['ให้ agent ลงมือด้วย tool', 'tool calling ทำงานยังไง สร้าง tool ค้นเว็บ และแปลงเป็นนิยามที่ LLM เข้าใจ'],
+  ['agent แบบ ReAct ตัวแรก', 'วนคิด ลงมือ ดูผล จนได้ agent ตัวแรกที่ใช้งานได้'],
+  ['คลังความรู้ด้วย RAG', 'ให้ agent ค้นเอกสารของเราก่อนตอบ'],
+  ['ความจำของ agent', 'จำบทสนทนาและสิ่งที่เรียนรู้ข้ามรอบ'],
+  ['วางแผนและทบทวนตัวเอง', 'แตกงานซับซ้อนเป็นขั้น แล้วให้ agent ตรวจงานตัวเอง'],
+  ['ให้ agent รันโค้ด', 'agent ที่เขียนและรันโค้ดเองอย่างปลอดภัย'],
+  ['หลาย agent ทำงานร่วมกัน', 'แบ่งงานและประสานหลาย agent'],
+  ['วัดผล agent', 'ประเมินว่า agent ทำงานได้ดีแค่ไหน'],
 ];
 
 const FINANCIAL_SOFTWARE_GENAI_CHAPTERS: [string, string][] = [
@@ -1963,6 +1987,28 @@ written(howLlmsWork, 'chapter-9-4/', { draft: true, dateISO: '2026-12-06', readi
 written(howLlmsWork, 'chapter-9-5/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [] });
 
 /** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
+const buildAiAgent = chapterEpisodes('build-ai-agent', BUILD_AI_AGENT_CHAPTERS);
+// AGENT-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
+// บทที่ 1 (p.3-19) แตกสามตอน: เปิดบทกับ 1.1-1.2 agent คืออะไรและวงวน, 1.3-1.4 workflow กับ agent และงานแบบไหนต้องใช้ agent, 1.5-1.6 context engineering harness และเส้นทางของเล่ม
+splitChapter(buildAiAgent, 1, [
+  [
+    'AI agent คืออะไร: LLM ที่ได้เลือกขั้นถัดไปเอง',
+    'ทำไมต้องสร้างเองตั้งแต่ศูนย์ agent สามกลุ่มที่ใช้กันอยู่ LLM ที่ฝึกมาเดาคำถัดไป few-shot กับ zero-shot control flow ที่ยกให้โมเดล และวงวน LLM + tool + loop กับคำถามโนเบลฟิสิกส์ 2024',
+  ],
+  [
+    'workflow หรือ agent: ยกการควบคุมให้โมเดลแค่ไหน',
+    'เจ็ดระดับจากโค้ดล้วนถึงสร้าง tool เอง LLM call, chain, router ระบบเอกสารที่วาง agent ไว้ขั้นเดียว สองคำถามก่อนสร้าง agent วิ่งไปดวงจันทร์ของ Kipchoge 1 เซนต์กับ 10 เซนต์ และ GAIA',
+  ],
+  [
+    'context engineering: agent ฉลาดได้เท่าข้อมูลที่เห็น',
+    'prompt กับ context ต่างกันยังไง วันลาที่ตอบผิดเพราะไม่มีเอกสาร context rot และ lost in the middle ห้ากลยุทธ์ generate retrieve write reduce isolate, Agent = Model + Harness เส้นทางของทั้งเล่ม และของที่ต้องเตรียม',
+  ],
+]);
+// ร่าง ยังไม่มีวิดีโอ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz ไม่รวมภาพ) หาร 1050
+written(buildAiAgent, 'chapter-1-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-1-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
+written(buildAiAgent, 'chapter-1-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
+
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
   ...akkaInAction,
@@ -1970,6 +2016,7 @@ export const readEpisodes: ReadEpisode[] = [
   ...financialSoftwareGenai,
   ...promptEngineeringInPractice,
   ...howLlmsWork,
+  ...buildAiAgent,
 ];
 
 /**
