@@ -1638,6 +1638,29 @@ splitChapter(howLlmsWork, 3, [
 written(howLlmsWork, 'chapter-3-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [] });
 written(howLlmsWork, 'chapter-3-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 6, videos: [] });
 written(howLlmsWork, 'chapter-3-3/', { draft: true, dateISO: '2026-12-04', readingMinutes: 7, videos: [] });
+// บทที่ 4 (p.46-64) แตกสี่ตอน: หัวข้อเปิดบทกับ 4.1.1 loss function, 4.1.2 gradient descent SGD และ Adam, 4.2 LLM เลียนแบบข้อความ, 4.3 ถึงท้ายบท งานใหม่ ขอบเขตการใช้ และขนาดโมเดล
+splitChapter(howLlmsWork, 4, [
+  [
+    'loss function: ให้คะแนนโมเดลด้วยอะไรดี',
+    'ทำไมเล่มใช้คำว่าเรียนรู้แบบไม่เต็มใจ loss ที่ดีต้องเจาะจง คำนวณได้ และเรียบ ทำไมฝึกด้วย accuracy ตรง ๆ ไม่ได้ และลองรันจริงเทียบกับ cross-entropy',
+  ],
+  [
+    'gradient descent: ลูกบอลกลิ้งลงแอ่ง',
+    'วงจรปรับ parameter ทีละนิดเป็นพันล้านรอบ learning rate 0.01, 0.3 และ 1.05 ทำไมลูกบอลติดแอ่งตื้น SGD ที่ใช้ข้อมูลทีละ batch และแรงส่งของ Adam ที่กินหน่วยความจำสามเท่า',
+  ],
+  [
+    'LLM ถูกฝึกให้เลียนแบบข้อความ',
+    'ทายคำถัดไปทุกช่วงของประโยค ทำไม transformer ฝึกเร็วกว่า RNN ลองรันจริงให้เห็นว่าความน่าจะเป็นไปจบที่ความถี่ในข้อความ และคำถามนำผิดเรื่องสปาเกตตี',
+  ],
+  [
+    'งานใหม่ที่ LLM พลาด และเมื่อไรใหญ่กว่าถึงดีกว่า',
+    'ค่า pi ใน Python ถูกแต่ใน Modula-3 พลาดสามจุด ปริศนาแพะ หมาป่า กะหล่ำที่ถูกแก้ เกม 20 คำถาม จำกัดขอบเขตการใช้งาน และราคาของโมเดลใหญ่',
+  ],
+]);
+written(howLlmsWork, 'chapter-4-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+written(howLlmsWork, 'chapter-4-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 9, videos: [] });
+written(howLlmsWork, 'chapter-4-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
+written(howLlmsWork, 'chapter-4-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [] });
 
 /** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
 export const readEpisodes: ReadEpisode[] = [
