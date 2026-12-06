@@ -1692,6 +1692,29 @@ written(howLlmsWork, 'chapter-4-1/', { draft: true, dateISO: '2026-12-06', readi
 written(howLlmsWork, 'chapter-4-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 9, videos: [] });
 written(howLlmsWork, 'chapter-4-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
 written(howLlmsWork, 'chapter-4-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [] });
+// บทที่ 5 (p.65-87) แตกสี่ตอน: หัวข้อเปิดบทกับ 5.1 ทำไมต้องคุม, 5.2 fine-tuning SFT กับ RLHF, 5.3 ถึง 5.4.2 กลไก RLHF ข้อมูลฝึกและการฝึก, 5.4.3 ถึงท้ายบท ตรวจเอาต์พุต RAG และ DSPy
+splitChapter(howLlmsWork, 5, [
+  [
+    'ทำไมต้องคุม LLM: base model ยังไม่พร้อมใช้',
+    'บอตขายรถที่หลุดไปคุยเรื่องฟุตบอล สี่จุดที่เข้าไปปรับพฤติกรรมได้ ทำไมฝึกสองขั้น ยาปลอม MELTON-24 ที่ได้คำตอบเรื่องเมลาโทนิน และ JSON ที่พังเพราะวงเล็บตัวเดียว',
+  ],
+  [
+    'fine-tuning: SFT เติมความรู้ RLHF เปลี่ยนเป้าหมาย',
+    'จาก Llama ถึงโมเดลของเรา SFT คือวงจรฝึกเดิมที่เริ่มจาก base model การลืมของเก่า สี่คำของ reinforcement learning และบอตที่ถูกห้ามพูดถึงโลมาแต่ยังพูดถึง Miami Dolphins',
+  ],
+  [
+    'RLHF ทำงานยังไง และการคุมตั้งแต่ข้อมูลกับการฝึก',
+    'มุกเป็ดที่ได้ +1 reward model ที่ทายคะแนนแทนคน ไล่คะแนนอย่างเดียวจนเพี้ยนตามกฎของกู๊ดฮาร์ต คะแนนความคล้ายที่รั้งไว้ ข้อมูลฝึกที่ปนข้อความจาก LLM และ differential privacy',
+  ],
+  [
+    'ตรวจคำตอบ RAG และ DSPy: โค้ดรอบตัวโมเดล',
+    'ตรวจไวยากรณ์ระหว่างเขียนแล้วใช้ token ที่น่าจะเป็นรองลงมา ค้นเอกสาร 3 ชิ้นมาใส่ prompt context size 2,048 token และ signature ของ DSPy แทนการเขียน prompt เอง',
+  ],
+]);
+written(howLlmsWork, 'chapter-5-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+written(howLlmsWork, 'chapter-5-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+written(howLlmsWork, 'chapter-5-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+written(howLlmsWork, 'chapter-5-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
 
 /** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
 export const readEpisodes: ReadEpisode[] = [

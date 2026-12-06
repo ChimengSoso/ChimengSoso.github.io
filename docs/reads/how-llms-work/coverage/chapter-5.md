@@ -1,0 +1,59 @@
+# Coverage map · How Large Language Models Work (Edward Raff, Drew Farris, Stella Biderman, Manning 2025) · Chapter 5 "How do we constrain the behavior of LLMs?"
+
+Source: the book PDF, printed p.65-87 (PDF p.87-109). Titles and page ranges only, no book text.
+Episodes: `chapter-5-1` (opener, 5.1-5.1.3, p.65-70), `chapter-5-2` (5.2-5.2.3, p.70-75), `chapter-5-3` (5.3-5.3.3, 5.4 intro, 5.4.1-5.4.2, p.75-81), `chapter-5-4` (5.4.3, 5.5-5.5.2, Summary, p.81-87). Reading time 7 / 7 / 7 / 7 min (after the panel fix). The planned split put all of 5.4 with 5.5; the writer moved 5.4.1-5.4.2 next to 5.3 and kept 5.4.3 with RAG/DSPy, because DSPy's `answer:int` reuses the regenerate-on-error trick of fig 5.10 and the four episodes come out even.
+Runs: none (coordinator decision 2026-12-06). Listing 5.1 (DSPy) shown as a trimmed skeleton, labelled "not run"; `dspy.Prediction` written as `dspy.Predict` (fixer checked dspy.ai/current/api/modules/Predict on 2026-12-06: Predict takes a signature string); variable names kept as printed; the out-of-date warning (dspy.OpenAI; ColBERTv2's first argument is a server URL per dspy.ai/current/api/tools/ColBERTv2) sits before the code. Figs 5.2 and 5.5 (chat transcripts) and the GPT-Neo MELTON-24 answer were not re-asked; retold in our words.
+Our additions, marked in the text: the base-model quiz-question example (สมมุติ), the broken JSON with a missing `]` (สมมุติ), the 0.999^500 ≈ 61% arithmetic (hand-computed, marked), the "reward model can be fooled" reading of the adversarial link, the temperature link in the probabilities expander, the "machine unlearning" name, the 3 x 1,000-token context example (สมมุติ), the note that the book's text (Python, newline) and fig 5.10 (JSON, `;`) disagree.
+Status: filled 2026-12-06 by the writer; updated by the panel fixer 2026-12-06 (copy-close passages rewritten in our own order, fig 5.7 rows replaced by our own except the duck joke, fig 5.6 numbers replaced by made-up ones marked สมมุติ, Summary added as a short list). 37 rows: 37 taught (2 of them in expanders), 0 skipped.
+Panel-fix additions, marked in the text: catastrophic-forgetting car-bot case, one-line how RL nudges parameters, RL token-probability link, reward-hacking case (repeated praise), DP patient case and noise-on-gradients note, 1-second delay filter case, hospital-bot data note, why the chat forgets the start (recent messages kept).
+
+| Item | Pages | Where taught | Status |
+|---|---|---|---|
+| Opener: constraining makes models more useful; car-sales bot off-script on soccer; hardest thing, no perfect solution | p.65-66 | 5-1 · opening paragraphs | taught |
+| Four places to intervene (fig 5.1); pretraining, base/foundation model, fine-tuning most important | p.66 | 5-1 · h2 "สี่จุดที่เข้าไปปรับพฤติกรรมได้" + redrawn fig 5.1 | taught |
+| 5.1 Why constrain: plain-English instructions, prompt, prompt engineering, car-sales prompt (fig 5.2), CSV/Excel, survey themes; tokenization/training give no instruction following | p.66-67 | 5-1 · h2 "prompt ก็คือการจำกัดอย่างหนึ่ง" | taught (our own two prompts; survey example dropped as a near-duplicate of CSV) |
+| Models do what they are trained to do (continue a document); fine-tuning gives instruction following | p.68 | 5-1 · h2 "base model ถูกฝึกมาให้เขียนต่อเท่านั้น" (+ our quiz-question example) | taught |
+| Why two stages: breadth (hockey gear, cleaning, arthritic grandparent); scale (hundreds of millions vs hundreds of documents) | p.68 | 5-1 · same h2 + own two-stage figure | taught |
+| 5.1.1 Base models are not very usable (no UI, off-topic, unsavory, not a chatbot) | p.68-69 | 5-1 · same h2, second paragraph (one line in our words) | taught |
+| 5.1.2 Not all outputs desirable: memorization (Lincoln, Inside Deep Learning), bad web content, missing/new info (2018, COVID-19, necrobotics) | p.69 | 5-1 · h2 "สิ่งที่โมเดลเขียนต่อ ไม่ได้น่าพิมพ์ออกมาเสมอ" + own three-card figure | taught |
+| Sidebar: Waiting for the legal system to catch up (not lawyers, fair use, DMCA, Field v. Google) | p.69-70 | 5-1 · expander "กฎหมายยังตามไม่ทัน" (after MELTON-24) | taught (expander, two sentences) |
+| GPT-3.5/4 avoid unknowns; GPT-Neo and MELTON-24 vs melatonin | p.70 | 5-1 · same h2, MELTON-24 paragraphs (linked to hallucination in ep 15) | taught (GPT-3.5/4 aside dropped as time-sensitive) |
+| 5.1.3 Specific formatting: JSON brackets, strict requirements, Modula-3 (ch.4), probabilistic, no 100% guarantee | p.70 | 5-1 · h2 "บางงานต้องเป๊ะทุกตัวอักษร" (+ our broken JSON and 61% arithmetic) | taught |
+| 5.2 Fine-tuning primary method; OpenAI and Hugging Face; same effect (new parameters), mix and match, Llama -> Instruct Llama | p.70-71 | 5-2 · opening + h2 "fine-tuning ทุกแบบให้ผลเดียวกัน ..." + own chain figure | taught |
+| Prompt first, then fine-tune (data, hardware cost); SFT vs RLHF overview | p.71 | 5-2 · same h2, last two paragraphs | taught |
+| 5.2.1 SFT: high-quality human examples; hospital, law firm, repair shop; car company documents | p.71 | 5-2 · h2 "SFT: ป้อนเอกสารที่ดีของเราเพิ่ม" | taught |
+| WARNING: fine-tuning on private data can leak (medical records) | p.71 | 5-2 · same h2, last paragraph | taught |
+| SFT mechanics = same training, start from base parameters (fig 5.3); cannot change incentives ("do not curse") | p.72 | 5-2 · h2 "วงจรฝึกเดิม แค่เริ่มจากที่ฝึกไว้แล้ว" + redrawn fig 5.3 | taught |
+| Fine-tuning pitfalls: no retention guarantee, catastrophic forgetting (1989), not purely additive | p.72-73 | 5-2 · h2 "fine-tune แล้ว อาจลืมของเก่า" | taught |
+| 5.2.2 RLHF dominant; RL; agent, action, environment, reward (fig 5.4); chatbot mapping; +1/-1 human feedback | p.73-74 | 5-2 · h2 "RL: ลองทำ แล้วรอดูรางวัล" + redrawn fig 5.4 | taught |
+| Reward vs loss: subjective, not smooth; nondifferentiable; caveat lector (costly, data hungry, worse than SFT, imperfect feedback) | p.74 | 5-2 · h2 "reward ไม่ต้องเรียบเหมือน loss" | taught |
+| Dolphins (fig 5.5): RLHF fixes known issues, adds no logic; LLMs do not reason like people; RLHF still best; ChatGPT shows it works | p.74-75 | 5-2 · h2 "ตัวอย่างโลมา: สั่งห้ามแล้วยังพูดถึง" + redrawn fig 5.5 | taught |
+| 5.2.3 Big picture: SFT thousands, RLHF tens of thousands; less data -> prompts; combine both; concept-removal methods; less work than from scratch | p.74-75 | 5-2 · h2 "ภาพรวม: SFT กับ RLHF ใช้คู่กันได้" + own comparison figure | taught |
+| 5.3 intro: incomplete version first, no detailed math, trlX article | p.75 | 5-3 · h2 "เริ่มจาก RLHF แบบซื่อ ๆ" first paragraph | taught |
+| 5.3.1 Naive RLHF: +1/-1 quality reward, duck joke vs "Dogs are evil", token probabilities, text not differentiable (fig 5.6) | p.75-76 | 5-3 · same h2 + redrawn fig 5.6 | taught |
+| Sidebar: Why provide RL with probabilities? (surprise in jokes, probable vs repetitive) | p.76 | 5-3 · expander "ส่งความน่าจะเป็นให้ RL ไปทำไม" (+ our temperature link) | taught (expander) |
+| 5.3.2 Reward model: hundreds of thousands scored pairs, network (LLM or CNN/RNN) predicts score (fig 5.7); hh-rlhf, Mechanical Turk; smaller than base data; breadth; NOTE ranking | p.76-77 | 5-3 · h2 "reward model: ฝึก network ให้ทายคะแนนแทนคน" + fig adapted from 5.7 (our own rows except the duck joke) | taught |
+| 5.3.3 Similar-but-different objective: reward model reusable; naive degrades to gibberish; adversarial attacks; Goodhart's law; similarity reward 0.0-1.0 (fig 5.8); Goldilocks | p.77-79 | 5-3 · h2 "ไล่คะแนนอย่างเดียว ได้คำตอบเพี้ยน" and "similarity reward: ให้ยังคล้ายโมเดลเดิม" + redrawn fig 5.8 + own balance figure | taught |
+| 5.4 Other factors: fine-tuning not foolproof; other three stages hard for users to reach (fig 5.9 = fig 5.1); what to ask your provider | p.79 | 5-3 · h2 "อีกสามจุด ที่ผู้ใช้ทั่วไปเข้าไม่ค่อยถึง" | taught (one paragraph; points to the four-point figure in ep 12) |
+| 5.4.1 Altering training data: garbage in garbage out; data is the secret sauce; 6-16% of peer reviews; feedback cycle; scrub cursing/racism, double-edged; tokenization fixed | p.79-80 | 5-3 · h2 "แก้ข้อมูลฝึก: ใส่ขยะ ได้ขยะ" + own feedback-loop figure | taught |
+| 5.4.2 Altering base model training: reconstructing training data, PII/PHI; differential privacy (Programming Differential Privacy); cost of 10x runs; expected to spread | p.80-81 | 5-3 · h2 "แก้การฝึก base model: ใส่สัญญาณรบกวนกันข้อมูลรั่ว" | taught |
+| 5.4.3 Altering outputs: second most used stage; XML/JSON; validator loop (fig 5.10); lm-format-enforcer; intermediate outputs; go/no-go lists; artificial delay; regenerate or abort | p.81 | 5-4 · h2 "ดักเอาต์พุตระหว่างที่โมเดลกำลังเขียน" + redrawn fig 5.10 (our JSON) | taught (book text/figure mismatch noted in the episode) |
+| 5.5 Integrating LLMs into larger workflows (multistep chains, two examples) | p.82 | 5-4 · h2 "RAG: ค้นเอกสารก่อน ..." first paragraph | taught |
+| 5.5.1 RAG: query, search engine, index (Google or automotive docs), merge into prompt (fig 5.11); benefits (accuracy, citations); limits (hallucination, misreading, search quality) | p.82-83 | 5-4 · same h2 + redrawn fig 5.11 | taught |
+| Sidebar: Context size (GPT-3 2,048, chat transcript forgets, whole book, Grok 128,000, effectiveness still studied) | p.83-84 | 5-4 · h2 "context size: ..." (+ our 3 x 1,000 example and figure) | taught |
+| RAG prompt prefix/postfix, "ignore irrelevant" tweak, prompt engineering, query expansion, brittleness | p.84 | 5-4 · h2 "ปรับ prompt ได้ แต่เปราะ" | taught |
+| 5.5.2 General-purpose LLM programming: DSPy, three abstractions, not a tutorial | p.84 | 5-4 · h2 "DSPy: ..." first paragraphs + list | taught |
+| Listing 5.1: GPT-3.5, ColBERTv2 over wiki17_abstracts, settings, Retrieve k=3, signature, forward; ColBERTv2 older but faster | p.85 | 5-4 · same h2, code skeleton + three paragraphs | taught (skeleton, not run) |
+| Signature explained; DSPy optimises prompts with an LM; NOTE answer:int regenerates like fig 5.10; forward can hold any code; validation; train/validation sets, fine-tune local LLMs, upgrade | p.86 | 5-4 · same h2, last four paragraphs | taught |
+| Summary (four places, SFT, RLHF, syntax checks in a loop, RAG, DSPy) | p.86-87 | 5-4 · h2 "ทบทวนทั้งบท" (five bullets, our words) | taught |
+
+## Key points per section (our words) and where they land
+
+- Opener: an LLM writes what fits the text, whatever its job; limiting it makes it useful; four places to step in, fine-tuning the most important → 5-1 opening, h2 1.
+- 5.1: prompts already constrain, but next-token training gives no instruction following; a base model only continues documents; two stages because no task has hundreds of millions of documents and questions are too broad → 5-1 h2 2-3.
+- 5.1.1-5.1.3: base models are hard to use; outputs can be memorized, ugly, out of date or made up (MELTON-24); strict formats break on one token → 5-1 h2 3-5.
+- 5.2: every fine-tune yields new parameters (stackable); prompts first; SFT adds knowledge with the same training loop, cannot change incentives, may forget; RL terms; reward need not be smooth; RLHF fixes known cases only; SFT thousands vs RLHF tens of thousands, use both → 5-2 h2 1-7.
+- 5.3: naive RLHF scores text +1/-1 plus token probabilities; a reward model replaces the human; maximizing only the reward gives gibberish (Goodhart); a similarity reward keeps it close to the original (Goldilocks) → 5-3 h2 1-4.
+- 5.4.1-5.4.2: data quality is the secret sauce, LLM text feeding back reduces diversity, scrubbing is double-edged, tokenization fixed; training data can leak, differential privacy helps but costs → 5-3 h2 5-7.
+- 5.4.3: check outputs while generating and take the next most likely token; filters, delay, regenerate → 5-4 h2 1.
+- 5.5: RAG adds retrieved documents to the prompt (better facts, citations, only as good as the search); context size limits it; prompt tweaks are brittle; DSPy replaces prompts with signatures it tunes itself → 5-4 h2 2-5.
