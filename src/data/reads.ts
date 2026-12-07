@@ -2103,6 +2103,29 @@ splitChapter(buildLlmFromScratch, 1, [
 written(buildLlmFromScratch, 'chapter-1-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
 written(buildLlmFromScratch, 'chapter-1-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
 written(buildLlmFromScratch, 'chapter-1-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
+// บทที่ 2 (p.17-49) แตกสี่ตอน: หัวข้อเปิดบทกับ 2.1-2.2 embedding และหั่นข้อความด้วย regex, 2.3-2.5 คลังคำ token พิเศษ และ BPE, 2.6 หน้าต่างเลื่อนกับ DataLoader, 2.7-2.8 embedding layer ตำแหน่ง และปิดบท
+splitChapter(buildLlmFromScratch, 2, [
+  [
+    'ข้อความต้องเป็นตัวเลข: embedding และการหั่นข้อความเป็น token',
+    'ทำไม neural network อ่านคำตรง ๆ ไม่ได้ embedding วางคำบนแผนที่ Word2Vec มิติ 768 กับ 12,288 เรื่องสั้น The Verdict 20,479 ตัวอักษร และหั่นด้วย regex จนได้ 4,690 token',
+  ],
+  [
+    'คลังคำ token พิเศษ และ BPE: เมื่อเจอคำที่ไม่เคยเห็น',
+    'คลังคำ 1,130 คำ encode กับ decode KeyError ของคำว่า Hello <|unk|> กับ <|endoftext|> BPE ของ GPT-2 ผ่าน tiktoken ที่หั่นคำแปลกเป็นชิ้นที่รู้จัก และแมวที่ได้ 6 token',
+  ],
+  [
+    'หน้าต่างเลื่อน: ตัดเรื่องสั้นเป็นโจทย์ทายคำถัดไป',
+    'อินพุตกับเป้าหมายที่เลื่อนกันหนึ่งช่อง Dataset กับ DataLoader ของ PyTorch stride ที่ทำให้แถวซ้อนหรือไม่ซ้อน batch ละ 8 แถว และ 160 batch จากเรื่องสั้นเรื่องเดียว',
+  ],
+  [
+    'embedding layer และตำแหน่งของ token',
+    'embedding layer คือตารางให้เปิดหา เทียบกับ one-hot token เดิมได้ vector เดิมทุกที่ ตำแหน่งแบบ absolute กับ relative และ tensor 8 x 4 x 256 ที่พร้อมส่งเข้าบทที่ 3',
+  ],
+]);
+written(buildLlmFromScratch, 'chapter-2-1/', { draft: true, dateISO: '2026-12-07', readingMinutes: 6, videos: [] });
+written(buildLlmFromScratch, 'chapter-2-2/', { draft: true, dateISO: '2026-12-07', readingMinutes: 7, videos: [] });
+written(buildLlmFromScratch, 'chapter-2-3/', { draft: true, dateISO: '2026-12-07', readingMinutes: 5, videos: [] });
+written(buildLlmFromScratch, 'chapter-2-4/', { draft: true, dateISO: '2026-12-07', readingMinutes: 4, videos: [] });
 
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,

@@ -1,0 +1,404 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 4 ของ Build a Large Language Model (From Scratch) · บทที่ 2 หัวข้อเปิดบท Section 2.1-2.2 (p.17-24)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0) ผลรันทุกบรรทัดรันจริง:
+// Windows 11, Python 3.12, torch 2.15.0 CPU, tiktoken 0.14.0 ข้อมูล the-verdict.txt ผลตรงกับที่เล่มพิมพ์ทุกบรรทัด
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-2.md
+
+// ภาพเส้นทางของบท: token กับ token ID มาจากการรันจริง (คำศัพท์ 1,130 คำของ Section 2.3)
+const PIPE = [
+  { tok: 'I', id: 53 },
+  { tok: 'HAD', id: 44 },
+  { tok: 'always', id: 149 },
+  { tok: 'thought', id: 1003 },
+];
+const PIPE_X = [255, 365, 475, 585];
+
+// แผนที่สองมิติแบบสมมุติ (ค่าตั้งเองให้เห็นภาพ ไม่ใช่ embedding ของโมเดลจริง)
+const MAP = [
+  { w: 'เป็ด', x: 130, y: 92 },
+  { w: 'ห่าน', x: 92, y: 140 },
+  { w: 'ไก่', x: 178, y: 132 },
+  { w: 'กรุงเทพ', x: 452, y: 84 },
+  { w: 'เชียงใหม่', x: 512, y: 126 },
+  { w: 'ภูเก็ต', x: 430, y: 146 },
+  { w: 'มะม่วง', x: 262, y: 236 },
+  { w: 'ทุเรียน', x: 330, y: 270 },
+  { w: 'มังคุด', x: 236, y: 290 },
+];
+
+// ผลของ regex ตัวสุดท้ายกับประโยค "Hello, world. Is this-- a test?" (ลองรันจริง ได้ 10 token)
+const SPLIT = ['Hello', ',', 'world', '.', 'Is', 'this', '--', 'a', 'test', '?'];
+const SPLIT_W = SPLIT.map((t) => Math.max(30, t.length * 10 + 20));
+const SPLIT_GAP = 8;
+const SPLIT_TOTAL = SPLIT_W.reduce((s, w) => s + w, 0) + SPLIT_GAP * (SPLIT.length - 1);
+const SPLIT_X = SPLIT_W.map((_, i) => (700 - SPLIT_TOTAL) / 2 + SPLIT_W.slice(0, i).reduce((s, w) => s + w, 0) + i * SPLIT_GAP);
+
+const readCode = `with open("the-verdict.txt", "r", encoding="utf-8") as f:
+    raw_text = f.read()
+
+print("Total number of character:", len(raw_text))
+print(raw_text[:99])`;
+
+const readOut = `Total number of character: 20479
+I HAD always thought Jack Gisburn rather a cheap genius--though a good fellow enough--so it was no `;
+
+const regexSteps = `import re
+text = "Hello, world. This, is a test."
+
+result = re.split(r'(\\s)', text)          # 1) ตัดที่ช่องว่าง
+print(result)
+
+result = re.split(r'([,.]|\\s)', text)     # 2) ตัดที่คอมมากับจุดด้วย
+print(result)
+
+result = [item for item in result if item.strip()]   # 3) ทิ้งช่องว่างกับสตริงว่าง
+print(result)`;
+
+const regexStepsOut = `['Hello,', ' ', 'world.', ' ', 'This,', ' ', 'is', ' ', 'a', ' ', 'test.']
+['Hello', ',', '', ' ', 'world', '.', '', ' ', 'This', ',', '', ' ', 'is', ' ', 'a', ' ', 'test', '.', '']
+['Hello', ',', 'world', '.', 'This', ',', 'is', 'a', 'test', '.']`;
+
+const regexFull = `text = "Hello, world. Is this-- a test?"
+result = re.split(r'([,.:;?_!"()\\']|--|\\s)', text)
+result = [item.strip() for item in result if item.strip()]
+print(result)`;
+
+const regexFullOut = `['Hello', ',', 'world', '.', 'Is', 'this', '--', 'a', 'test', '?']`;
+
+const storyCode = `preprocessed = re.split(r'([,.:;?_!"()\\']|--|\\s)', raw_text)
+preprocessed = [item.strip() for item in preprocessed if item.strip()]
+print(len(preprocessed))
+print(preprocessed[:30])`;
+
+const storyOut = `4690
+['I', 'HAD', 'always', 'thought', 'Jack', 'Gisburn', 'rather', 'a', 'cheap', 'genius', '--', 'though', 'a', 'good', 'fellow', 'enough', '--', 'so', 'it', 'was', 'no', 'great', 'surprise', 'to', 'me', 'to', 'hear', 'that', ',', 'in']`;
+
+// ศัพท์ของตอนนี้ เรียงตามลำดับที่โผล่ ครั้งแรกที่โผล่เท่านั้นที่เป็น <ReadsTerm>
+// คำที่บทที่ 1 แกะแล้ว (LLM, token, vector, layer, neural network, deep learning, parameter, GPT, decoder,
+// pretraining, fine-tuning, PyTorch, self-attention ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  embedding: {
+    term: 'Embedding',
+    say: 'เอ็มเบ็ดดิง',
+    meaning: 'การแปลงของที่ไม่ใช่ตัวเลข เช่นคำ รูป หรือเสียง ให้เป็น vector คือรายการตัวเลขที่โมเดลเอาไปคำนวณได้ และยังใช้เรียก vector ที่ได้ด้วย',
+    root: '<i>embed</i> แปลว่าฝังลงไป เหมือนฝังคำแต่ละคำลงเป็นจุดหนึ่งในพื้นที่ของตัวเลข',
+  },
+  tokenID: {
+    term: 'Token ID',
+    say: 'โทเคน ไอดี',
+    meaning: 'เลขจำนวนเต็มประจำ token แต่ละแบบ token เดียวกันได้เลขเดิมทุกครั้ง',
+  },
+  dimension: {
+    term: 'Dimension',
+    say: 'ไดเมนชัน',
+    meaning: 'มิติ คือจำนวนตัวเลขใน vector หนึ่งตัว vector 768 มิติคือรายการตัวเลข 768 ตัว',
+  },
+  word2vec: {
+    term: 'Word2Vec',
+    say: 'เวิร์ด ทู เว็ก',
+    meaning: 'วิธีสร้าง embedding ของคำที่ดังมากในยุคก่อน LLM ฝึก neural network ให้ทายคำรอบข้างจากคำหนึ่งคำ หรือทายกลับกัน',
+    root: 'อ่านว่า word to vector คือแปลงคำเป็น vector',
+  },
+  rag: {
+    term: 'Retrieval-augmented generation (RAG)',
+    say: 'รีทรีฟวัล ออกเมนเท็ด เจเนอเรชัน (แร็ก)',
+    meaning: 'การให้โมเดลค้นข้อมูลจากคลังภายนอกมาประกอบก่อนเขียนคำตอบ',
+    root: '<i>retrieval</i> คือการดึงข้อมูลกลับมา <i>augmented</i> คือเสริมให้มากขึ้น <i>generation</i> คือการสร้างข้อความ',
+    note: 'เล่มนี้ไม่ได้สอนเรื่องนี้',
+  },
+  publicDomain: {
+    term: 'Public domain',
+    say: 'พับลิก โดเมน',
+    meaning: 'งานที่หมดลิขสิทธิ์หรือไม่มีลิขสิทธิ์คุ้มครองแล้ว ใครก็เอาไปใช้ได้',
+  },
+  tokenize: {
+    term: 'Tokenize',
+    say: 'โทเคไนซ์',
+    meaning: 'หั่นข้อความเป็น token ตัวโปรแกรมที่ทำงานนี้เรียกว่า tokenizer (โทเคไนเซอร์)',
+  },
+  regex: {
+    term: 'Regular expression (regex)',
+    say: 'เรกูลาร์ เอ็กซ์เพรสชัน (เร็กเอ็กซ์)',
+    meaning: 'ภาษาสั้น ๆ สำหรับบรรยายรูปแบบของตัวอักษร เช่น "ช่องว่างหนึ่งตัว" หรือ "คอมมาหรือจุด" ใช้ค้นหรือตัดข้อความตามรูปแบบนั้น',
+    note: 'ใน Python อยู่ในไลบรารีชื่อ <code>re</code> เล่มบอกว่าไม่ต้องจำ เพราะเดี๋ยวจะเปลี่ยนไปใช้ tokenizer สำเร็จรูป',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  บทนี้ใช้เรื่องสั้นเรื่องหนึ่งเป็นข้อความฝึก ประโยคแรกของมันขึ้นต้นว่า "I HAD always thought" ถ้าจะส่งประโยคนี้เข้า neural network เราจะเอามันไปคูณกับ weight ยังไง
+  คำตอบคือคูณไม่ได้ จนกว่ามันจะกลายเป็นตัวเลข บทที่ 2 ทั้งบทคือการสร้างทางเดินจากข้อความไปเป็นตัวเลขที่โมเดลกินได้
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันทุกชุดรันจริงบนเครื่องผม (Python 3.12, CPU) แผนที่ที่ขึ้นต้นว่า "สมมุติ" ผมทำเอง ภาพทุกภาพผมวาดเอง บางภาพปรับจากรูปในเล่มและบอกเลขรูปไว้ใต้ภาพ ที่เหลือเล่าตามเล่ม</p>
+
+<h2>neural network คิดเลขเป็นอย่างเดียว</h2>
+<p class="bl-where">Chapter 2 opener · Section 2.1 · p.17-18</p>
+<p>
+  ตอนที่ 3 จบที่แผนสามช่วงของเล่ม บทนี้คือขั้นแรกสุดของช่วงแรก คือเตรียมข้อมูลไว้ฝึก LLM
+  งานนี้ต้องมาก่อนเพราะข้างใน LLM มีแต่การบวกและคูณ ส่วนคำเป็นของแบบหมวดหมู่ เหมือนชื่อคนในรายชื่อ เอา "cat" มาบวก "dog" ไม่ได้ความหมายอะไร
+</p>
+<p>
+  ทางออกคือแทนแต่ละคำด้วย vector ที่เป็นตัวเลขต่อเนื่อง (ทศนิยมค่าไหนก็ได้ ไม่ใช่แค่เลขนับ)
+  การแปลงข้อมูลเป็น vector แบบนี้เรียกว่า <ReadsTerm t={TERMS.embedding} text="embedding" />
+  ข้อมูลแต่ละชนิดใช้ตัวแปลงของตัวเอง ตัวแปลงข้อความเอาไปแปลงเสียงหรือวิดีโอไม่ได้
+</p>
+<p>
+  บทนี้จึงเดินเป็นขั้น หั่นข้อความเป็น token ให้แต่ละ token มีเลขประจำตัวที่เรียกว่า <ReadsTerm t={TERMS.tokenID} text="token ID" />
+  (เริ่มจากตัวหั่นที่เขียนเอง แล้วเปลี่ยนไปใช้ตัวหั่นแบบที่ GPT ใช้จริง) ตัดข้อความเป็นคู่โจทย์กับคำตอบไว้ฝึก
+  แปลงเลขเป็น embedding แล้วบวกข้อมูลตำแหน่งเข้าไป ให้โมเดลรู้ว่าคำไหนมาก่อนมาหลัง ก่อนส่งให้ GPT ที่บทที่ 3 และ 4 จะเขียน
+  ตอนนี้ทำถึงขั้นหั่นเป็น token ส่วนที่เหลือมาในอีกสามตอน
+</p>
+
+<ZoomableDiagram caption="ทางเดินของบทนี้ จากข้อความถึงตัวเลขที่ส่งเข้า GPT (ปรับจากรูป 2.19)">
+  <svg viewBox="-22 0 700 405" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label={`ห้าแถวจากบนลงล่าง แถวบนคือข้อความ I HAD always thought แถวที่สองหั่นเป็นสี่ token ${PIPE.map((p) => p.tok).join(' ')} แถวที่สามคือ token ID ${PIPE.map((p) => p.id).join(' ')} แถวที่สี่แต่ละ ID กลายเป็น embedding เป็นกล่องตัวเลขสามช่อง แถวล่างบวกตำแหน่ง แล้วส่งเข้า GPT`} font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl21-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <text x="24" y="46" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ข้อความ</text>
+    <text x="24" y="111" font-size="15" font-weight="700" style="fill:var(--rd-strong)">token</text>
+    <text x="24" y="176" font-size="15" font-weight="700" style="fill:var(--rd-strong)">token ID</text>
+    <text x="24" y="256" font-size="15" font-weight="700" style="fill:var(--rd-strong)">embedding</text>
+    <text x="24" y="343" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ขั้นต่อไป</text>
+
+    <rect x="200" y="20" width="440" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="420" y="46" text-anchor="middle" font-size="16" style="fill:var(--rd-ink)">I HAD always thought</text>
+
+    {PIPE.map((p, i) => (
+      <g>
+        <line x1="420" y1="61" x2={PIPE_X[i]} y2="83" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl21-arr)" />
+        <rect x={PIPE_X[i] - 48} y="85" width="96" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={PIPE_X[i]} y="111" text-anchor="middle" font-size="16" style="fill:var(--rd-ink)">{p.tok}</text>
+        <line x1={PIPE_X[i]} y1="126" x2={PIPE_X[i]} y2="148" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl21-arr)" />
+        <rect x={PIPE_X[i] - 48} y="150" width="96" height="40" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x={PIPE_X[i]} y="176" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">{p.id}</text>
+        <line x1={PIPE_X[i]} y1="191" x2={PIPE_X[i]} y2="213" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl21-arr)" />
+        {[0, 1, 2].map((k) => (
+          <rect x={PIPE_X[i] - 14} y={217 + k * 22} width="28" height="18" rx="3" style="fill:var(--rd-surface-3);stroke:var(--rd-accent)" stroke-width="1.5" />
+        ))}
+        <line x1={PIPE_X[i]} y1="285" x2={PIPE_X[i]} y2="313" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl21-arr)" />
+      </g>
+    ))}
+    <rect x="200" y="315" width="440" height="44" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="420" y="343" text-anchor="middle" font-size="16" style="fill:var(--rd-strong)">บวกตำแหน่ง แล้วส่งเข้า GPT</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เลข 53, 44, 149 และ 1003 ในภาพเป็นของจริง ผมรันได้จากคลังคำที่จะสร้างในตอนหน้า (ตอนหน้าจะเห็นเลขชุดนี้อีกครั้ง)
+  ส่วนกล่องสามช่องคือ embedding ที่ยังไม่ได้ใส่ค่า วาดย่อไว้ ของจริงยาวหลายร้อยช่อง
+</p>
+
+<h2>embedding: วางคำลงบนแผนที่</h2>
+<p class="bl-where">Section 2.1 · p.18-20</p>
+<p>
+  สมมุติเราวางคำลงบนแผนที่ที่มีแค่สองแกน แต่ละคำจึงเป็นตัวเลขสองตัว คือพิกัดแกนนอนกับแกนตั้ง ถ้าวางดี คำที่ความหมายใกล้กันจะอยู่ใกล้กัน
+</p>
+
+<ZoomableDiagram caption="สมมุติวางคำบนแผนที่สองมิติ คำที่ความหมายใกล้กันอยู่เป็นกลุ่ม ค่าตั้งเอง (วาดเอง)">
+  <svg viewBox="0 0 640 380" style="display:block;margin:0 auto;max-width:768px" role="img" aria-label="แผนที่สองแกน มีสามกลุ่มคำ มุมซ้ายบนคือ เป็ด ห่าน ไก่ มุมขวาบนคือ กรุงเทพ เชียงใหม่ ภูเก็ต ตรงกลางล่างคือ มะม่วง ทุเรียน มังคุด" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl21-ax" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <line x1="50" y1="320" x2="600" y2="320" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#bl21-ax)" />
+    <line x1="50" y1="320" x2="50" y2="30" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#bl21-ax)" />
+    <text x="600" y="314" text-anchor="end" font-size="14" style="fill:var(--rd-muted)">มิติที่ 1</text>
+    <text x="60" y="40" font-size="14" style="fill:var(--rd-muted)">มิติที่ 2</text>
+    {MAP.map((m) => (
+      <g>
+        <circle cx={m.x} cy={m.y} r="6" style="fill:var(--rd-accent)" />
+        <text x={m.x + 11} y={m.y + 5} font-size="15" style="fill:var(--rd-ink)">{m.w}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  แผนที่นี้แหละคือ embedding แต่ละคำได้พิกัดเป็นตัวเลข จึงเข้าไปบวกคูณใน neural network ได้ ซึ่งเป็นเหตุผลแรกที่ต้องทำ
+  ส่วนที่คำความหมายใกล้กันไปอยู่ใกล้กันเป็นโบนัสที่มีประโยชน์มาก
+</p>
+<p>
+  วิธีหนึ่งที่ทำให้คำความหมายใกล้กันไปอยู่ใกล้กันคือ <ReadsTerm t={TERMS.word2vec} text="Word2Vec" /> ซึ่งดังมากในยุคก่อน
+  มันฝึกให้ทายคำรอบข้างจากคำกลาง (หรือทายกลับกัน) แนวคิดเบื้องหลังคือคำที่โผล่ในบริบทคล้ายกัน มักมีความหมายคล้ายกัน
+  "เป็ด" กับ "ห่าน" มักอยู่ในประโยคแบบเดียวกัน เช่นเลี้ยงไว้ริมบ่อ มันจึงถูกดันมาอยู่ใกล้กัน
+</p>
+<p>
+  embedding ไม่ได้มีแค่ระดับคำ ทั้งประโยค ทั้งย่อหน้า หรือทั้งเอกสารก็ทำเป็น vector ได้ แบบนั้นนิยมใช้กับ <ReadsTerm t={TERMS.rag} text="retrieval-augmented generation (RAG)" />
+  แต่เล่มนี้สร้าง GPT ซึ่งเขียนทีละคำ จึงสนใจแค่ embedding ของคำ
+</p>
+<p>
+  จำนวนตัวเลขต่อคำเรียกว่าจำนวน<ReadsTerm t={TERMS.dimension} text="มิติ" /> (<i>dimension</i>) มีได้ตั้งแต่หนึ่งถึงหลายพัน
+  มิติมากเก็บความสัมพันธ์ที่ละเอียดได้มากขึ้น แต่คำนวณช้าลง GPT-2 รุ่นเล็กสุด ใช้ 768 มิติ (เล่มให้ขนาดไว้สองตัวเลข 117 ล้านกับ 125 ล้านพารามิเตอร์ เพราะแต่ละแหล่งนับรุ่นเดียวกันนี้ได้ไม่เท่ากัน) GPT-3 รุ่นใหญ่สุด (175,000 ล้านพารามิเตอร์) ใช้ 12,288 มิติ
+  ตาคนเห็นได้แค่สามมิติ ภาพประกอบจึงมักวาดแค่สองมิติแบบแผนที่ข้างบน
+</p>
+<p>
+  แล้ว LLM ใช้ Word2Vec ไหม คำตอบคือไม่ LLM มี embedding เป็นของตัวเอง อยู่ใน layer แรกสุด และถูกปรับไปพร้อมกับการฝึกโมเดลทั้งตัว
+  ข้อดีคือได้ embedding ที่เข้ากับงานและข้อมูลชุดนั้นพอดี เราจะเขียน layer นี้เองในตอนที่ 7
+</p>
+
+<details class="expander">
+  <summary>เกร็ดจากเล่ม: ชื่ออื่นของขนาด embedding และ embedding อีกแบบในบทที่ 3</summary>
+  <div class="expander-body">
+    <p>
+      ขนาด embedding มักถูกเรียกอีกชื่อว่ามิติของ <i>hidden state</i> (ฮิดเดน สเตต แปลว่าสถานะที่ซ่อนอยู่ข้างใน คือ vector ที่ส่งต่อกันระหว่าง layer ข้างในโมเดล) ของโมเดล ถ้าไปอ่านเอกสารของโมเดลอื่นแล้วเจอคำนี้ ก็คือตัวเลขเดียวกัน
+      ขนาดนี้ต่างกันไปตามรุ่นและขนาดของโมเดล เป็นการแลกกันระหว่างความเก่งกับความเร็ว
+    </p>
+    <p>
+      embedding ในบทนี้คือ embedding ขาเข้า คำเดิมได้ vector เดิมเสมอ เล่มบอกว่า LLM ยังสร้าง embedding ขาออกที่ขึ้นกับบริบท (<i>contextualized</i>) ได้ด้วย ซึ่งเป็นเรื่องของบทที่ 3
+    </p>
+  </div>
+</details>
+
+<h2>วัตถุดิบ: เรื่องสั้นหนึ่งเรื่อง</h2>
+<p class="bl-where">Section 2.2 · p.21-22 · Listing 2.1</p>
+<p>
+  ข้อความที่เล่มใช้ฝึกทั้งบทคือ "The Verdict" เรื่องสั้นของ Edith Wharton (อีดิธ วอร์ตัน) ซึ่งเป็น<ReadsTerm t={TERMS.publicDomain} text="public domain" /> แล้ว เอามาฝึก LLM ได้
+  ไฟล์ชื่อ <code>the-verdict.txt</code> โหลดได้จาก Wikisource หรือจาก repository ของเล่ม อ่านเข้ามาด้วยคำสั่งอ่านไฟล์ปกติของ Python
+</p>
+
+<CodeBlock lang="python" title="Listing 2.1 อ่านเรื่องสั้นเข้ามา" code={readCode} />
+<CodeBlock lang="text" title="ลองรันจริง (Python 3.12 ตรงกับเล่ม)" code={readOut} />
+
+<p>
+  ทั้งเรื่องมี 20,479 ตัวอักษร งานจริงของ LLM ใช้ข้อความหลายกิกะไบต์ จากบทความเป็นล้านและหนังสือเป็นแสนเล่ม
+  แต่เล่มเลือกข้อความเล็ก ๆ เพราะพอให้เห็นทุกขั้น และรันจบในเวลาไม่นานบนคอมพิวเตอร์ทั่วไป ผมรันทั้งบทบนโน้ตบุ๊กด้วย CPU อย่างเดียว
+</p>
+
+<h2>หั่นข้อความทีละขั้นด้วย regex</h2>
+<p class="bl-where">Section 2.2 · p.22-24</p>
+<p>
+  งานแรกคือ <ReadsTerm t={TERMS.tokenize} text="tokenize" /> หรือหั่นข้อความเป็น token ซึ่งในตอนนี้คือคำหนึ่งคำ หรือเครื่องหมายหนึ่งตัว
+  ทางที่ง่ายที่สุดคือตัดที่ช่องว่าง เล่มใช้ <ReadsTerm t={TERMS.regex} text="regular expression" /> ของ Python ทดลองกับประโยคสั้น ๆ ก่อน แล้วค่อย ๆ แก้ทีละรอบ
+</p>
+
+<CodeBlock lang="python" title="สามรอบแรก" code={regexSteps} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่มทุกบรรทัด)" code={regexStepsOut} />
+
+<p>
+  รอบแรกตัดที่ช่องว่างได้คำออกมา แต่เครื่องหมายยังติดอยู่กับคำ <code>'Hello,'</code> กับ <code>'world.'</code> ถ้าปล่อยไว้แบบนี้ "Hello" กับ "Hello," จะกลายเป็นคนละ token กัน
+  รอบสองเพิ่มคอมมากับจุดเข้าไปในรูปแบบที่ใช้ตัด วงเล็บที่ครอบรูปแบบไว้บอก <code>re.split</code> ให้เก็บตัวที่ใช้ตัดไว้ในผลด้วย เครื่องหมายจึงหลุดออกมาเป็นชิ้นของตัวเอง
+  แต่ได้สตริงว่าง <code>''</code> ติดมา เพราะคอมมาหลัง Hello กับช่องว่างที่ตามมาเป็นตัวตัดสองตัวติดกัน ระหว่างมันไม่มีอะไรเลย ผลจึงเป็นสตริงว่าง
+  รอบสามกรองสตริงว่างกับช่องว่างทิ้ง เหลือแค่คำกับเครื่องหมาย
+</p>
+<p>
+  สังเกตว่าไม่มีรอบไหนแปลงเป็นตัวพิมพ์เล็ก เล่มตั้งใจเก็บตัวพิมพ์ใหญ่ไว้ เพราะมันช่วยให้ LLM แยกชื่อเฉพาะออกจากคำทั่วไป รู้ว่าประโยคเริ่มตรงไหน และเขียนตัวพิมพ์ใหญ่ได้ถูกที่
+</p>
+<p>
+  ผมลองนับดู ถ้าแปลงทุกคำเป็นตัวพิมพ์เล็ก คำที่ไม่ซ้ำกันในเรื่องสั้นนี้จะลดจาก 1,130 เหลือ 1,076 คำ ข้อมูลที่หายไปคือความต่างแบบ "The" กับ "the"
+</p>
+<p>
+  ส่วนช่องว่าง การทิ้งไปช่วยประหยัดหน่วยความจำและการคำนวณ แต่ถ้าโมเดลต้องอ่านข้อความที่ช่องว่างมีความหมาย เช่นโค้ด Python ที่ย่อหน้าผิดแล้วรันไม่ได้ ก็ควรเก็บไว้
+  เล่มทิ้งไปก่อนเพื่อให้ผลอ่านง่าย และจะเปลี่ยนไปใช้วิธีที่เก็บช่องว่างในตอนหน้า
+</p>
+<p>
+  รอบสุดท้ายเพิ่มเครื่องหมายอื่นที่เจอในเรื่องสั้น ทั้งเครื่องหมายคำถาม เครื่องหมายคำพูด และขีดคู่ <code>--</code>
+</p>
+
+<CodeBlock lang="python" title="รูปแบบที่ใช้จริง" code={regexFull} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={regexFullOut} />
+
+<ZoomableDiagram caption="ประโยคเดียวกลายเป็น 10 token คำกับเครื่องหมายแยกกันหมด (ปรับจากรูป 2.5)">
+  <svg viewBox="0 0 700 190" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label={`บรรทัดบนคือประโยค Hello, world. Is this-- a test? ลูกศรลงมาที่บรรทัดล่างซึ่งมีสิบกล่อง ${SPLIT.join(' ')}`} font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl21-arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="190" y="14" width="320" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="350" y="40" text-anchor="middle" font-size="16" style="fill:var(--rd-ink)">Hello, world. Is this-- a test?</text>
+    <line x1="350" y1="56" x2="350" y2="86" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#bl21-arr2)" />
+    {SPLIT.map((t, i) => (
+      <g>
+        <rect x={SPLIT_X[i]} y="90" width={SPLIT_W[i]} height="40" rx="6" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x={SPLIT_X[i] + SPLIT_W[i] / 2} y="116" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">{t}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  พอใช้รูปแบบนี้กับเรื่องสั้นทั้งเรื่อง ได้ 4,690 token (ไม่นับช่องว่าง) 30 ตัวแรกแยกคำกับเครื่องหมายได้เรียบร้อย
+</p>
+
+<CodeBlock lang="python" title="หั่นทั้งเรื่อง" code={storyCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={storyOut} />
+
+<p>
+  ตอนนี้เรามี token แล้ว แต่ยังเป็นสตริงอยู่ ตอนหน้าจะให้แต่ละ token มีเลขประจำตัว แล้วเจอปัญหาแรกทันที เมื่อเจอคำที่ไม่เคยเห็น
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ทำไม LLM อ่านข้อความดิบตรง ๆ ไม่ได้',
+      choices: [
+        'เพราะข้อความทั้งเรื่องยาวเกินกว่าหน่วยความจำของโมเดลจะรับไหวในรอบเดียว',
+        'เพราะข้างในมันมีแต่การบวกการคูณ คำต้องกลายเป็นตัวเลขก่อน',
+        'เพราะข้อความต้องแปลเป็นภาษาอังกฤษก่อนเสมอ',
+      ],
+      answer: 1,
+      why: 'neural network ทำได้แค่คำนวณกับตัวเลข คำเป็นของแบบหมวดหมู่ที่เอามาบวกคูณไม่ได้ จึงต้องแปลงเป็น vector หรือ embedding ก่อน',
+    },
+    {
+      q: 'แนวคิดเบื้องหลัง Word2Vec คืออะไร',
+      choices: [
+        'คำที่สะกดคล้ายกัน มีความหมายคล้ายกัน',
+        'คำที่ยาวกว่าควรได้ vector ที่มีมิติมากกว่า',
+        'คำที่โผล่ในบริบทคล้ายกัน มักมีความหมายคล้ายกัน',
+        'ทุกคำควรอยู่ห่างกันเท่า ๆ กันบนแผนที่',
+      ],
+      answer: 2,
+      why: 'Word2Vec ฝึกให้ทายคำรอบข้าง คำที่มักอยู่ในบริบทแบบเดียวกันจึงถูกวางไว้ใกล้กัน การสะกดคล้ายกันไม่เกี่ยว',
+    },
+    {
+      q: 'LLM แบบ GPT ได้ embedding ของคำมาจากไหน',
+      choices: [
+        'มี embedding layer ของตัวเอง ที่ฝึกไปพร้อมโมเดล',
+        'โหลด Word2Vec ที่ฝึกเสร็จแล้วมาใช้ตรง ๆ',
+        'ให้คนกำหนดพิกัดของแต่ละคำเองทีละคำ',
+      ],
+      answer: 0,
+      why: 'เล่มบอกว่า LLM สร้าง embedding เองใน layer แรก และปรับระหว่างฝึก ข้อดีคือได้ embedding ที่เข้ากับงานและข้อมูลชุดนั้น',
+    },
+    {
+      q: 'tokenizer ของบทนี้ไม่แปลงคำเป็นตัวพิมพ์เล็ก เพราะอะไร',
+      choices: [
+        'เพราะ Python แปลงตัวพิมพ์เล็กไม่ได้',
+        'เพราะเรื่องสั้นนี้มีแต่ตัวพิมพ์ใหญ่',
+        'เพราะการแปลงเป็นตัวพิมพ์เล็กทำให้จำนวนคำที่ไม่ซ้ำกันพุ่งขึ้นจนคลังคำใหญ่เกินไป',
+        'เพราะตัวพิมพ์ใหญ่บอกชื่อเฉพาะและต้นประโยคได้',
+      ],
+      answer: 3,
+      why: 'ตัวพิมพ์ใหญ่เป็นข้อมูลที่มีประโยชน์ ถ้าแปลงเป็นตัวพิมพ์เล็กหมด ความต่างแบบ The กับ the จะหายไป คำที่ไม่ซ้ำกันกลับลดลง (1,130 เหลือ 1,076 ในการรันของผม)',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+</style>
