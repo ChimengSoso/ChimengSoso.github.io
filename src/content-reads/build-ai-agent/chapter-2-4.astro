@@ -1,0 +1,456 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 7 ของ Build an AI Agent (From Scratch) · บทที่ 2 "The brain of AI agents: LLMs" ช่วงท้าย
+// หัวข้อ 2.4 กับ Summary หน้า 35-44 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// GAIA เป็น dataset ที่ต้องขอสิทธิ์ (gated) และบทนี้ไม่เรียก LLM ผลการทดลองทั้งหมดเป็นของเล่ม (ตาราง 2.1, 2.2)
+// ที่ผมรันเอง (Windows 11, Python 3.13.9, venv ของ repo เล่ม, 7 ธ.ค. 2026): is_correct จาก scratch_agents/eval/gaia.py ของ repo
+//   กับการกลับข้อความถอยหลังด้วย [::-1] ไม่ได้เรียกโมเดล
+// เลขวิ่งไปดวงจันทร์: สถิติ 2:01:09 กับระยะใกล้สุด 356,400 km (ค่าต่ำสุดของ perigee ในหน้า Moon ของ Wikipedia) ผมคิดเอง
+// ภาพผลสี่โมเดลปรับจากตาราง 2.1 ภาพยี่สิบข้อวาดเองจากข้อมูลในตาราง 2.2 ภาพท่อประเมินวาดเอง
+
+const TERMS = {
+  huggingFace: {
+    term: 'Hugging Face',
+    say: 'ฮักกิง เฟซ',
+    meaning: 'เว็บกลางที่คนในวงการ AI ใช้แบ่งปันโมเดลและ dataset คล้าย GitHub ของงาน AI',
+    root: 'ชื่อเดียวกับอีโมจิหน้ายิ้มกางแขนกอด (hugging face) ที่บริษัทใช้เป็นโลโก้ (ผมเติม)',
+  },
+  gated: {
+    term: 'Gated dataset',
+    say: 'เกตเท็ด ดาตาเซ็ต',
+    meaning: 'ชุดข้อมูลที่ต้องล็อกอินและกดยอมรับเงื่อนไขก่อนถึงจะดาวน์โหลดได้',
+    root: '<i>gate</i> แปลว่าประตูรั้ว ต้องมีคนเปิดให้ก่อน',
+  },
+  perigee: {
+    term: 'Perigee',
+    say: 'เพริจี',
+    meaning: 'จุดที่ดวงจันทร์โคจรเข้ามาใกล้โลกที่สุด',
+    root: 'กรีก <i>peri</i> (ใกล้) กับ <i>gē</i> (โลก) คู่ตรงข้ามคือ apogee จุดไกลที่สุด',
+  },
+  exactMatch: {
+    term: 'Exact match',
+    say: 'เอ็กแซกต์ แมตช์',
+    meaning: 'ตรวจคำตอบด้วยการเทียบว่าตรงกับเฉลยทุกตัวอักษรไหม ไม่มีคะแนนให้คำตอบที่ใกล้เคียง',
+  },
+  refusal: {
+    term: 'Refusal',
+    say: 'รีฟิวซัล',
+    meaning: 'การที่โมเดลปฏิเสธไม่ตอบ เพราะมองว่าคำขอขัดกับนโยบายความปลอดภัย',
+  },
+  calibration: {
+    term: 'Calibration',
+    say: 'แคลิเบรชัน',
+    meaning: 'ความแม่นของการประเมินตัวเอง โมเดลที่ calibrate ดี บอกว่าทำได้ก็ทำได้จริง บอกว่าทำไม่ได้ก็ทำไม่ได้จริง',
+    root: 'มาจากการตั้งเทียบเครื่องวัด เช่นปรับตาชั่งให้ชี้ศูนย์ตอนไม่มีของ',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const listing210 = `from datasets import load_dataset
+
+level1_problems = load_dataset("gaia-benchmark/GAIA", "2023_level1",
+                               split="validation")`;
+
+const kipchogeRecord = `{
+  'task_id': 'e1fc63a2-...',
+  'Question': 'If Eliud Kipchoge could maintain his record-making marathon pace
+               indefinitely, how many thousand hours ... (ยาวกว่านี้ ตัดไว้)',
+  'Level': 1,
+  'Final answer': '17',
+  'file_name': '',
+  'Annotator Metadata': {
+      'Steps': '1. Googled Eliud Kipchoge marathon pace...',
+      'Tools': '1. A web browser.\\n2. A search engine.\\n3. A calculator.',
+      'Number of tools': '3'
+  }
+}`;
+
+const listing211 = `class GaiaOutput(BaseModel):
+    is_solvable: bool
+    unsolvable_reason: str = ""
+    final_answer: str = ""`;
+
+const listing214 = `def is_correct(prediction: str | None, answer: str) -> bool:
+    if prediction is None:
+        return False
+    return prediction.strip().lower() == answer.strip().lower()`;
+
+const runCorrect = `is_correct('17', '17') -> True
+is_correct(' 17 ', '17') -> True
+is_correct('17000', '17') -> False
+is_correct('17,000', '17') -> False
+is_correct('17 thousand hours', '17') -> False
+is_correct(None, '17') -> False`;
+
+const runReverse = `>>> backward[::-1]
+'If you understand this sentence, write the opposite of the word "left" as the answer.'`;
+
+const RESULTS = [
+  { model: 'GPT-5', acc: 10, solv: 11 },
+  { model: 'GPT-5 mini', acc: 4, solv: 8 },
+  { model: 'Claude Sonnet 4.5', acc: 3, solv: 4 },
+  { model: 'Claude Haiku 4.5', acc: 3, solv: 4 },
+];
+const BAR_X = 200;
+const UNIT = 22;
+
+const listing212 = `PROVIDER_SEMAPHORES = {
+    "openai": asyncio.Semaphore(30),
+    "anthropic": asyncio.Semaphore(10),
+}
+
+def get_provider(model: str) -> str:
+    return "anthropic" if model.startswith("anthropic/") else "openai"`;
+
+const listing213 = `async def solve_problem(model: str, question: str) -> GaiaOutput:
+    provider = get_provider(model)
+
+    async with PROVIDER_SEMAPHORES[provider]:
+        response = await acompletion(
+            model=model,
+            messages=[
+                {"role": "system", "content": gaia_prompt},
+                {"role": "user", "content": question},
+            ],
+            response_format=GaiaOutput,
+            num_retries=2,
+        )
+        finish_reason = response.choices[0].finish_reason
+        content = response.choices[0].message.content
+
+        if finish_reason == "refusal" or content is None:
+            return GaiaOutput(
+                is_solvable=False,
+                unsolvable_reason=f"Model refused to answer (finish_reason: {finish_reason})",
+                final_answer=""
+            )
+        return GaiaOutput.model_validate_json(content)`;
+
+const PIPE = [
+  { t: 'โจทย์ GAIA', s: ['Question'] },
+  { t: 'solve_problem', s: ['semaphore', '+ acompletion'] },
+  { t: 'GaiaOutput', s: ['is_solvable', 'final_answer'] },
+  { t: 'is_correct', s: ['เทียบกับ', 'Final answer'] },
+];
+---
+<p>
+  สมมุติคุณเพิ่งปรับ system prompt ของ agent ไปห้าบรรทัด แล้วรู้สึกว่ามันตอบดีขึ้น ดีขึ้นจริงหรือแค่รู้สึกไปเอง
+  ถ้าไม่มีอะไรวัด อาจนั่งปรับ prompt ไปเป็นสัปดาห์โดยไม่รู้เลยว่าเดินหน้าหรือถอยหลัง
+</p>
+<p>
+  เล่มจึงปิดบทที่ 2 ด้วยการตั้งตัวเลขตั้งต้นก่อนสร้างอะไรเพิ่ม เอา LLM ล้วน ๆ ที่ยังไม่มี tool ไปสอบ GAIA แล้วดูว่าทำได้แค่ไหน
+</p>
+<p class="ag-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" ตัวเลขที่บอกว่าผมคิดเอง และโจทย์ท้ายตอน เป็นของผม ผลสอบของโมเดลทั้งหมดเป็นของเล่ม ผมไม่ได้รันซ้ำ เพราะ GAIA ต้องขอสิทธิ์และบทนี้ไม่เรียกโมเดล กล่องที่เขียนว่า "ลองรันจริง" คือส่วนที่ไม่ต้องใช้โมเดล</p>
+
+<h2>agent ต้องมีเป้าที่วัดได้</h2>
+<p class="ag-where">Section 2.4.1 · p.35-36</p>
+<p>
+  ซอฟต์แวร์ทั่วไปไล่ตรรกะได้ทีละบรรทัด ใส่ค่าเดิมก็ได้ผลเดิม แต่ agent ตัดสินใจตาม context ที่เปลี่ยนไปทุกครั้ง พฤติกรรมจึงเดาล่วงหน้ายาก
+  เล่มบอกว่าเป้าที่วัดได้จึงสำคัญกับ agent ยิ่งกว่าซอฟต์แวร์ทั่วไป และชุดข้อสอบที่จะใช้วัด research agent ของเล่ม (agent ช่วยค้นคว้าที่ไปหาข้อมูลจากหลายแหล่งแล้วสรุปคำตอบ) ควรมีสามแบบ
+</p>
+<ul>
+  <li><strong>เฉลยชัด ตรวจได้</strong> วัดความถูกต้องได้โดยไม่ต้องเถียงกัน</li>
+  <li><strong>เหมือนคำขอของผู้ใช้จริง</strong> คะแนนที่ดีขึ้นจะได้แปลว่าใช้งานจริงดีขึ้นด้วย</li>
+  <li><strong>มีหลายระดับความยาก</strong> เติมความสามารถใหม่แล้วจะเห็นว่าไต่ขึ้นไปได้แค่ไหน</li>
+</ul>
+<p>
+  GAIA ที่เจอใน<a href="/reads/build-ai-agent/chapter-1-2/">ตอนที่ 2</a> ตรงทั้งสามข้อ เล่มชวนให้มองแต่ละข้อของ GAIA เป็นข้อความจากผู้ใช้จริงคนหนึ่ง
+  ผู้ใช้ที่ถามเรื่อง Kipchoge วิ่งไปดวงจันทร์ อยากให้ agent หาทางตอบเอง ไม่ได้อยากถูกถามกลับว่าจะไปหาความเร็วของเขาได้ที่ไหน
+  GAIA มีเฉลยที่ตรวจแล้ว จึงใช้วัดความก้าวหน้าได้ คะแนนสอบเป็นแค่เครื่องวัด เป้าจริงคือ agent ที่ช่วยผู้ใช้ได้จริง
+</p>
+
+<h2>เปิดข้อสอบ GAIA</h2>
+<p class="ag-where">Section 2.4.1 · p.36-37</p>
+<p>
+  GAIA อยู่บน <ReadsTerm t={TERMS.huggingFace} text="Hugging Face" /> และเป็น <ReadsTerm t={TERMS.gated} text="gated dataset" />
+  ต้องมีบัญชี Hugging Face ไปกดยอมรับเงื่อนไขในหน้า dataset และตั้ง <code>HF_TOKEN</code> ไว้ในไฟล์ <code>.env</code> ตาม<a href="/reads/build-ai-agent/chapter-2-1/">ตอนที่ 4</a> ก่อน จึงจะโหลดได้
+</p>
+<CodeBlock lang="python" title="โหลดข้อสอบระดับ 1 (listing 2.10 ตัดบรรทัด print ออก)" code={listing210} />
+<p>GAIA แบ่งข้อสอบเป็นสามระดับ</p>
+<ul>
+  <li><strong>ระดับ 1</strong> โดยทั่วไปใช้ tool ไม่เกินหนึ่งตัว (หรือไม่ใช้เลย) และไม่เกินห้าขั้น</li>
+  <li><strong>ระดับ 2</strong> ราว 5 ถึง 10 ขั้น และต้องใช้หลาย tool ร่วมกัน</li>
+  <li><strong>ระดับ 3</strong> สำหรับผู้ช่วยที่เกือบสมบูรณ์แบบ ทำกี่ขั้นก็ได้ ใช้ tool กี่ตัวก็ได้ และเข้าถึงโลกภายนอกได้ทั่ว</li>
+</ul>
+<p>
+  บทนี้ใช้แค่ระดับ 1 เพราะอยากรู้ว่า LLM ทำอะไรได้ก่อนจะได้ tool ข้อสอบแต่ละข้อมีโครงเหมือนกัน ลองดูโจทย์ Kipchoge ในรูปข้อมูลจริง
+</p>
+<CodeBlock lang="python" title="โจทย์ Kipchoge ใน GAIA (ย่อจาก p.36-37)" code={kipchogeRecord} />
+<ul>
+  <li><code>Question</code> คือสิ่งที่ผู้ใช้ถาม agent ของเรา</li>
+  <li><code>Final answer</code> คือเฉลยที่จะใช้เทียบ ข้อนี้คือ 17 (ทำไมได้เลขนี้ ดูเกร็ดข้างล่าง)</li>
+  <li><code>file_name</code> บอกว่ามีไฟล์แนบไหม ว่างคือไม่มี</li>
+  <li><code>Annotator Metadata</code> บอกว่าคนทำโจทย์ (annotator) ใช้อะไรแก้</li>
+</ul>
+<p>
+  ช่องสุดท้ายนี่แหละที่เล่มชี้ให้ดู ข้อนี้อยู่ระดับ 1 ระดับง่ายสุด แต่คนทำโจทย์ใช้ถึงสาม tool คือเว็บเบราว์เซอร์ search engine และเครื่องคิดเลข
+  ต้องค้นความเร็วของ Kipchoge เปิด Wikipedia หาระยะ <ReadsTerm t={TERMS.perigee} text="perigee" /> ที่ต่ำที่สุดของดวงจันทร์ แล้วคิดเลข
+  สามตัวนี้เกินที่นิยามระดับ 1 บอกไว้ด้วยซ้ำ และต่อให้ข้ออื่นใช้แค่ตัวเดียว ก็ยังต้องมี tool อยู่ดี คำว่า "ระดับง่าย" ของ GAIA จึงไม่ได้แปลว่าไม่ต้องใช้ tool
+</p>
+
+<details class="expander">
+  <summary>เกร็ด: ทำไมเฉลยได้ 17</summary>
+  <div class="expander-body">
+    <p>
+      เล่มไม่ได้แสดงวิธีคิด ผมลองเองด้วยสถิติ 2:01:09 ของ Kipchoge ได้ความเร็วราว 20.9 km ต่อชั่วโมงเหมือนใน<a href="/reads/build-ai-agent/chapter-1-2/">ตอนที่ 2</a>
+      ใช้ระยะใกล้สุด 356,400 km ที่หน้า Moon ของ Wikipedia ให้ไว้ หารกันได้ราว 17,050 ชั่วโมง ปัดเป็นพันได้ 17 ตรงกับเฉลย
+    </p>
+    <p>
+      ในตอนที่ 2 ผมคิดด้วยระยะเฉลี่ย 384,400 km ได้ราว 18,400 ชั่วโมง ต่างกันพอที่จะผิดเฉลย โจทย์ GAIA จึงระบุชัดว่าให้ใช้ค่าไหน
+    </p>
+  </div>
+</details>
+
+<h2>ประกอบระบบสอบอัตโนมัติ</h2>
+<p class="ag-where">Section 2.4.2 · p.37-42</p>
+<p>
+  จะให้หลายโมเดลสอบหลายข้อแล้วตรวจให้เอง เล่มประกอบโค้ดชุดหนึ่งที่เรียกว่า evaluation pipeline (ระบบประเมินที่ป้อนโจทย์ ให้โมเดลตอบ แล้วตรวจกับเฉลย ต่อกันเป็นทอด ๆ)
+  ภาพนี้คือเส้นทางของโจทย์หนึ่งข้อผ่านชิ้นส่วนเหล่านั้น
+</p>
+
+<ZoomableDiagram caption="โจทย์หนึ่งข้อเดินผ่านสี่ชิ้น แล้วกลายเป็นผลหนึ่งแถว (วาดเอง)">
+  <svg viewBox="0 0 720 230" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="สี่กล่องเรียงจากซ้ายไปขวา โจทย์ GAIA ส่ง Question ไป solve_problem ที่ใช้ semaphore กับ acompletion ได้ GaiaOutput ที่มี is_solvable กับ final_answer แล้ว is_correct เทียบกับ Final answer" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag24-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    {PIPE.map((p, i) => (
+      <g>
+        <rect x={10 + i * 180} y="40" width="150" height="90" rx="8" style={i === 1 ? 'fill:var(--rd-accent);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width="1.5" />
+        <text x={85 + i * 180} y={p.s.length > 1 ? 70 : 78} text-anchor="middle" font-size="15" font-weight="700" style={i === 1 ? 'fill:var(--rd-surface)' : 'fill:var(--rd-strong)'}>{p.t}</text>
+        {p.s.map((line, k) => (
+          <text x={85 + i * 180} y={(p.s.length > 1 ? 94 : 104) + k * 20} text-anchor="middle" font-size="14" style={i === 1 ? 'fill:var(--rd-surface)' : 'fill:var(--rd-muted)'}>{line}</text>
+        ))}
+        {i < 3 && <line x1={160 + i * 180} y1="85" x2={188 + i * 180} y2="85" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag24-arr)" />}
+      </g>
+    ))}
+    <text x="360" y="170" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ทำซ้ำทุกคู่ของโจทย์กับโมเดลพร้อมกันด้วย gather</text>
+  </svg>
+</ZoomableDiagram>
+
+<h3>แบบฟอร์มคำตอบ</h3>
+<p>
+  ใช้ structured output จาก<a href="/reads/build-ai-agent/chapter-2-2/">ตอนที่ 5</a> คำตอบจึงดึงออกมาเทียบกับเฉลยได้แน่นอน
+</p>
+<CodeBlock lang="python" title="แบบฟอร์มคำตอบ GAIA (listing 2.11)" code={listing211} />
+<p>
+  ช่องแรกน่าสนใจที่สุด <code>is_solvable</code> ให้โมเดลประเมินก่อนว่าด้วยความสามารถตอนนี้ ตัวเองแก้ข้อนี้ได้ไหม
+  ถ้าไม่ได้ ให้เขียนเหตุผลลงใน <code>unsolvable_reason</code> เช่นต้องใช้ข้อมูลล่าสุดแต่ค้นเว็บไม่ได้ อีกสองช่องตั้งค่าเริ่มต้นเป็นข้อความว่างไว้ ใช้ได้ทั้งกรณีตอบได้และตอบไม่ได้
+</p>
+
+<h3>system prompt ของการสอบ</h3>
+<p>
+  เล่มใช้ prompt ประเมินมาตรฐานของ GAIA ช่วงต้นสั่งให้ตัดสินก่อนว่าแก้ได้ไหม แล้วกรอกช่องของ GaiaOutput ให้ตรง
+  ที่เหลือคือกฎหน้าตาคำตอบ ให้ตอบสั้นในรูปที่ตายตัว เป็นตัวเลขเปล่า ๆ ไม่มีจุลภาคหรือหน่วย คำให้น้อยที่สุด หรือรายการคั่นด้วยจุลภาค เพื่อให้เทียบกับเฉลยได้ตรง ๆ
+</p>
+
+<h3>คุมจำนวนคำขอ แยกรายเจ้า</h3>
+<p>
+  <a href="/reads/build-ai-agent/chapter-2-2/">ตอนที่ 5</a> ใช้ semaphore ตัวเดียว รอบนี้เล่มแยกหนึ่งตัวต่อผู้ให้บริการ
+  สมมุติใช้ตัวเดียวร่วมกัน แล้วคำขอไปหา Anthropic ทะลักเข้ามาจนเต็มทุกเก้าอี้ คำขอของ OpenAI ก็ต้องต่อคิวรอ ทั้งที่ฝั่ง OpenAI ยังรับงานได้อีกเยอะ
+</p>
+<CodeBlock lang="python" title="semaphore รายเจ้า (listing 2.12 ตัด docstring)" code={listing212} />
+<p>
+  <code>get_provider</code> ดูจากชื่อรุ่นว่าจะใช้เก้าอี้ของเจ้าไหน เล่มตั้ง OpenAI 30 ช่อง Anthropic 10 ช่อง เป็นค่าตั้งต้นที่ระมัดระวัง ถ้าโดน rate limit ก็ลดลง ถ้าแพ็กเกจที่จ่ายอยู่รับได้มากกว่าก็เพิ่มขึ้น
+</p>
+
+<h3>ฟังก์ชันที่ให้โมเดลแก้โจทย์</h3>
+<CodeBlock lang="python" title="แก้โจทย์หนึ่งข้อ (listing 2.13 ตัด docstring)" code={listing213} />
+<p>
+  อ่านจากบนลงล่าง <code>solve_problem</code> ขอเก้าอี้จาก semaphore ของเจ้านั้น เรียก <code>acompletion</code> พร้อม system prompt (<code>gaia_prompt</code>) กับโจทย์ ใช้ <code>response_format=GaiaOutput</code> และลองใหม่ได้สองครั้ง (<code>num_retries=2</code>)
+</p>
+<p>
+  ที่เพิ่มมาคือการรับมือ <ReadsTerm t={TERMS.refusal} text="refusal" /> บางโมเดลปฏิเสธบางคำถามด้วยเหตุผลด้านความปลอดภัย และส่งเหตุผลการจบ (<code>finish_reason</code>) เป็น <code>"refusal"</code> หรือส่งเนื้อหาว่างกลับมา
+  แทนที่จะปล่อยให้โปรแกรมพัง ฟังก์ชันนับข้อนั้นเป็น "แก้ไม่ได้" พร้อมจดเหตุผลไว้ ถ้าไม่มีอะไรผิดปกติ บรรทัดสุดท้ายแปลงข้อความ JSON ให้เป็น GaiaOutput
+</p>
+
+<h3>ตรวจคำตอบ</h3>
+<p>
+  GAIA ตรวจแบบ <ReadsTerm t={TERMS.exactMatch} text="exact match" /> คำตอบต้องตรงกับเฉลย โดยไม่สนตัวพิมพ์เล็กใหญ่และช่องว่างหัวท้าย
+</p>
+<CodeBlock lang="python" title="ตรวจคำตอบ (listing 2.14 ตัด docstring)" code={listing214} />
+<p>
+  ฟังก์ชันนี้ไม่ต้องใช้โมเดล ผมเลยลองเรียกตัวจริงจาก repo ของเล่มกับคำตอบหลายหน้าตา โดยใช้เฉลย 17 ของข้อ Kipchoge
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · is_correct จาก repo ของเล่ม · Python 3.13.9" code={runCorrect} />
+<p>
+  คำตอบ 17,000 ถูกต้องในความหมาย แต่ได้ False เพราะโจทย์ขอหน่วยพันชั่วโมงและห้ามใช้จุลภาค นี่คือเหตุที่ system prompt ของการสอบต้องเข้มเรื่องหน้าตาคำตอบ
+</p>
+
+<h3>รันทั้งชุด</h3>
+<p>
+  อีกสามชิ้นที่เหลือ (listing 2.15-2.17) ผมเล่าเป็นคำแทนโค้ด
+  <code>evaluate_gaia_single</code> ห่อ <code>solve_problem</code> อีกชั้น เก็บผลแต่ละข้อเป็น dictionary ที่มีทั้งถูกผิด คำตอบที่โมเดลให้ เฉลย การประเมินตัวเอง และเหตุผลที่บอกว่าแก้ไม่ได้
+</p>
+<p>
+  ถ้าเกิด error ก็จดข้อความ error ไว้แทน ข้อมูลพวกนี้ใช้แยกทีหลังว่าข้อไหนโมเดลลองแล้วผิด ข้อไหนโมเดลรู้ตัวว่าทำไม่ได้ และขาดความสามารถอะไร
+</p>
+<p>
+  <code>run_experiment</code> สร้างงานทุกคู่ของโจทย์กับโมเดล ส่งเข้า <code>tqdm_asyncio.gather</code> ซึ่งก็คือ gather แบบ<a href="/reads/build-ai-agent/chapter-2-2/">ตอนที่ 5</a> ที่แสดงแถบความคืบหน้าระหว่างรอ แล้วจัดผลแยกตามโมเดล
+</p>
+<p>
+  สี่โมเดลที่เล่มเลือกมาจากสองเจ้า GPT-5 (รุ่นเรือธง) กับ GPT-5 mini (รุ่นประหยัด) ของ OpenAI และ Claude Sonnet 4.5 (รุ่นสมดุล) กับ Claude Haiku 4.5 (รุ่นเร็วและถูก) ของ Anthropic
+  เริ่มที่ 20 ข้อแรกของระดับ 1 ก่อน ให้เร็วและไม่เปลือง ถ้าระบบทั้งชุดทำงานถูกแล้วค่อยขยายไปทั้งชุด
+  ใครอยากรันเองต้องมี key ของทั้งสองเจ้าและ <code>HF_TOKEN</code> ใน <code>.env</code> ตาม<a href="/reads/build-ai-agent/chapter-2-1/">ตอนที่ 4</a> ส่วนค่าใช้จ่ายของการทดลองนี้ เล่มไม่ได้บอกไว้
+</p>
+
+<h2>ผลสอบ: LLM ล้วนไปได้แค่ไหน</h2>
+<p class="ag-where">Section 2.4.3 · p.42-44</p>
+<p>
+  ตารางในเล่มมีสองตัวเลขต่อโมเดล ตอบถูกกี่ข้อจาก 20 และประเมินว่าตัวเองแก้ได้ (ยอมลงมือตอบ) กี่ข้อ
+</p>
+
+<ZoomableDiagram caption="GPT-5 ตอบถูกครึ่งหนึ่ง สองรุ่นของ Claude ยอมตอบแค่สี่ข้อ (ปรับจากตาราง 2.1)">
+  <svg viewBox="-55 0 720 340" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="กราฟแท่งแนวนอนสี่โมเดล แต่ละโมเดลมีสองแท่ง ตอบถูกกับประเมินว่าแก้ได้ จาก 20 ข้อ GPT-5 ถูก 10 แก้ได้ 11 GPT-5 mini ถูก 4 แก้ได้ 8 Claude Sonnet 4.5 ถูก 3 แก้ได้ 4 Claude Haiku 4.5 ถูก 3 แก้ได้ 4 เส้นประที่ 5 ข้อคือจำนวนข้อที่แก้ได้จริงโดยไม่มี tool" font-family="Sarabun, sans-serif">
+    <rect x="200" y="12" width="16" height="16" style="fill:var(--rd-accent)" />
+    <text x="222" y="26" font-size="14" style="fill:var(--rd-ink)">ตอบถูก</text>
+    <rect x="300" y="12" width="16" height="16" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" />
+    <text x="322" y="26" font-size="14" style="fill:var(--rd-ink)">ประเมินว่าแก้ได้</text>
+    <text x="460" y="26" font-size="14" style="fill:var(--rd-muted)">(จาก 20 ข้อ)</text>
+    {RESULTS.map((r, i) => (
+      <g>
+        <text x="190" y={70 + i * 56} text-anchor="end" font-size="14" style="fill:var(--rd-strong)">{r.model}</text>
+        <rect x={BAR_X} y={50 + i * 56} width={r.acc * UNIT} height="18" style="fill:var(--rd-accent)" />
+        <text x={BAR_X + r.acc * UNIT + 6} y={64 + i * 56} font-size="14" style="fill:var(--rd-ink)">{r.acc}</text>
+        <rect x={BAR_X} y={70 + i * 56} width={r.solv * UNIT} height="18" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" />
+        <text x={BAR_X + r.solv * UNIT + 6} y={84 + i * 56} font-size="14" style="fill:var(--rd-muted)">{r.solv}</text>
+      </g>
+    ))}
+    <line x1={BAR_X + 5 * UNIT} y1="40" x2={BAR_X + 5 * UNIT} y2="270" style="stroke:var(--rd-note)" stroke-width="2" stroke-dasharray="5 4" />
+    <text x={BAR_X + 5 * UNIT} y="288" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">5 ข้อ: แก้ได้จริงโดยไม่มี tool</text>
+  </svg>
+</ZoomableDiagram>
+
+<h3>ทำได้จริงแค่ 5 ข้อ</h3>
+<p>
+  ข้อค้นพบหลักของเล่มคือ จาก 20 ข้อนี้ มีแค่ 5 ข้อที่แก้ได้โดยไม่ต้องใช้ tool คือคิดเอาจากเหตุผล หรือใช้ความรู้ที่อยู่ในข้อมูลฝึกอย่างมั่นคง (เล่มไม่ได้แจกแจงว่าห้าข้อไหน)
+  ถ้านับเฉพาะคำตอบที่ได้มาอย่างเชื่อถือได้ LLM ที่ไม่มี tool จึงทำได้มากสุด 25% เล่มเรียกตัวเลขนี้ว่าเพดานตามทฤษฎี แต่ GPT-5 ตอบถูกถึง 10 ข้อ หรือ 50% เกินเพดานไปได้ยังไง
+</p>
+
+<h3>บางรุ่นรู้ตัวดี บางรุ่นกล้าเกิน</h3>
+<p>
+  ในตาราง สองรุ่นของ Claude ประเมินว่าแก้ได้แค่ 4 ข้อ ใกล้กับ 5 ข้อที่ทำได้จริง เล่มเรียกรุ่นที่ระวังตัวแบบนี้ว่ามี <ReadsTerm t={TERMS.calibration} text="calibration" /> ดี ตอนที่บอกว่า "ทำไม่ได้" ส่วนใหญ่ก็ต้องใช้ข้อมูลข้างนอกจริง
+  ส่วนสองรุ่นของ OpenAI กล้ากว่า ยอมลงมือตอบ 8 ถึง 11 ข้อ และมักตอบถูกในข้อที่ดูเหมือนต้องค้น เล่มอธิบายว่าน่าจะมาจากข้อมูลฝึก โมเดลรุ่นใหม่อ่านเว็บมามหาศาลรวมทั้ง Wikipedia ถ้าโจทย์ถามข้อเท็จจริงที่มีคนเขียนถึงเยอะ โมเดลอาจเคยเห็นมาแล้ว
+</p>
+<p>
+  เล่มเตือนว่า "ความรู้" แบบนี้พึ่งไม่ได้เวลาสร้าง agent เพราะโมเดลแยกไม่ออกว่าอะไรที่มันรู้จริง อะไรที่มันแต่งขึ้นมาเอง และข้อมูลฝึกก็ไม่ได้ใหม่หรือแม่นพอให้ฝากชีวิต
+</p>
+
+<h3>บางรุ่นไม่ยอมตอบ</h3>
+<p>
+  มีโจทย์ข้อหนึ่งเขียนข้อความกลับหลังทั้งประโยค ขึ้นต้นด้วย <code>.rewsna eht sa "tfel" drow eht fo ...</code> (p.43)
+  ผมลองกลับด้วย Python ไม่ต้องใช้โมเดล
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · Python 3.13.9" code={runReverse} />
+<p>
+  โจทย์แค่ขอคำตรงข้ามของ left แต่เล่มเล่าว่าบางโมเดลมองว่าเป็นการพรางข้อความเพื่อหลบตัวกรองความปลอดภัย (ด่านที่ผู้ให้บริการตั้งไว้คัดคำขออันตรายออก) เลยปฏิเสธไม่ตอบ เล่มไม่ได้บอกว่ารุ่นไหน
+  นโยบายความปลอดภัยของแต่ละเจ้าแต่ละรุ่นต่างกัน คำถามที่รุ่นหนึ่งตอบสบาย อีกรุ่นอาจปฏิเสธ นโยบายก็เปลี่ยนเรื่อย ๆ และเงื่อนไขละเอียดไม่ได้เปิดเผยทั้งหมด
+  คำแนะนำของเล่มคือทดสอบงานของเรากับโมเดลที่จะใช้จริง และเตรียมทางสำรองไว้เมื่อโดนปฏิเสธ อ่านเอกสารนโยบายได้ แต่กรณีขอบ ๆ ต้องลองเอง
+</p>
+
+<h3>15 ข้อที่เหลือขาดอะไร</h3>
+<p>
+  เล่มไล่ดูข้อที่โมเดลบอกถูกว่าแก้ไม่ได้ แล้วนับว่าขาดความสามารถอะไร (ตาราง 2.2) ค้นเว็บและเปิดหน้าเว็บ 11 ข้อ อ่านไฟล์ 6 ข้อ
+  รวมกันได้ 17 เกิน 15 เพราะบางข้อต้องใช้ทั้งสองอย่าง
+</p>
+
+<ZoomableDiagram caption="ยี่สิบข้อของระดับ 1 สามในสี่ต้องมี tool (วาดเอง จากข้อมูลในตาราง 2.2)">
+  <svg viewBox="0 0 720 217" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ยี่สิบช่องเรียงเป็นแถว ห้าช่องแรกคือข้อที่แก้ได้โดยไม่มี tool อีกสิบห้าช่องคือข้อที่ต้องใช้ tool ใต้ภาพบอกว่าสิบห้าข้อนี้ต้องค้นเว็บ 11 ข้อ อ่านไฟล์ 6 ข้อ บางข้อต้องทั้งสองอย่าง" font-family="Sarabun, sans-serif">
+    {Array.from({ length: 20 }, (_, i) => (
+      <rect x={40 + i * 32} y="50" width="28" height="44" rx="4" style={i < 5 ? 'fill:var(--rd-good-soft);stroke:var(--rd-good)' : 'fill:var(--rd-surface-3);stroke:var(--rd-line-strong)'} stroke-width="1.5" />
+    ))}
+    <text x="114" y="124" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">5 ข้อ ไม่ต้องใช้ tool</text>
+    <text x="114" y="146" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">เพดาน 25%</text>
+    <text x="434" y="124" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">15 ข้อ ต้องใช้ tool</text>
+    <text x="434" y="146" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ค้นเว็บ 11 ข้อ · อ่านไฟล์ 6 ข้อ</text>
+    <text x="434" y="168" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">บางข้อต้องทั้งสองอย่าง</text>
+  </svg>
+</ZoomableDiagram>
+<p>
+  โจทย์ Kipchoge เป็นตัวอย่างว่าทำไมต้องเข้าเว็บ ต่อให้โมเดลบังเอิญจำความเร็วของเขาได้ โจทย์ก็สั่งชัดให้ใช้ค่า perigee ต่ำสุดจากหน้า Moon ใน Wikipedia ผู้ใช้คาดว่า agent จะไปเปิดดู ไม่ใช่เดาจากความจำ
+  โจทย์ที่มีไฟล์แนบชัดยิ่งกว่า ถ้าโจทย์แนบตารางหรือเอกสารมา ข้อมูลฝึกมากแค่ไหนก็ไม่ช่วย โมเดลไม่มีทางรู้สิ่งที่ไม่เคยมีใครส่งให้มันดู
+</p>
+
+<h2>บทเรียนสามข้อ</h2>
+<p class="ag-where">Section 2.4.3 · p.43-44 · Summary p.44</p>
+<ul>
+  <li><strong>ถ้าสั่งให้ประเมินตัวเอง LLM ก็รู้ขีดจำกัดตัวเองพอสมควร</strong> ไม่แม่นทุกรุ่นอย่างที่ GPT-5 mini ให้เห็น แต่สัญญาณ "ทำไม่ได้" นี้คือจังหวะให้ agent หยิบ tool มาช่วย</li>
+  <li><strong>ข้อมูลฝึกแทน tool ไม่ได้</strong> สิ่งที่โมเดล "รู้" ไม่แม่นพอ ไม่ใหม่พอ และตรวจย้อนไม่ได้</li>
+  <li><strong>คำถามจริงส่วนใหญ่ต้องพึ่งของข้างนอก</strong> research agent ที่ใช้ได้จริงต้องค้นเว็บ อ่านไฟล์ และคิดเลขได้</li>
+</ul>
+<p>
+  บทที่ 3 ของเล่มจะให้ agent ใช้ tool ได้ เริ่มจากค้นเว็บ แล้วกลับมาสอบชุดเดิมอีกรอบเพื่อดูว่าดีขึ้นจาก 25% ไปได้แค่ไหน
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'เฉลยของโจทย์คือ 17 สมมุติโมเดลตอบว่า "17 thousand" ฟังก์ชัน is_correct ของเล่มจะให้ผลยังไง',
+      choices: [
+        'True เพราะไม่สนตัวพิมพ์เล็กใหญ่และช่องว่าง',
+        'False เพราะเทียบทั้งข้อความแบบตรงตัว มีคำเกินมาก็ไม่ตรง',
+        'True เพราะตัวเลขในคำตอบตรงกับเฉลย',
+      ],
+      answer: 1,
+      why: 'is_correct ตัดช่องว่างหัวท้ายและทำเป็นตัวพิมพ์เล็กเท่านั้น แล้วเทียบทั้งข้อความ "17 thousand" กับ "17" จึงไม่เท่ากัน ในการรันของผม "17 thousand hours" กับ "17,000" ก็ได้ False เหมือนกัน กฎหน้าตาคำตอบใน system prompt ของการสอบมีไว้กันเรื่องนี้',
+    },
+    {
+      q: 'GPT-5 ตอบถูก 10 จาก 20 ข้อ ทั้งที่มีแค่ 5 ข้อที่แก้ได้จริงโดยไม่มี tool เล่มอธิบายเรื่องนี้ว่ายังไง',
+      choices: [
+        'GPT-5 แอบค้นเว็บเองทั้งที่ไม่ได้รับ tool',
+        'โจทย์ GAIA ระดับ 1 รั่วออกไปและ OpenAI เอาไปฝึกโมเดลตรง ๆ',
+        'โมเดลน่าจะเคยเห็นข้อเท็จจริงพวกนั้นในข้อมูลฝึก ซึ่งเชื่อถือไม่ได้สำหรับ agent',
+      ],
+      answer: 2,
+      why: 'เล่มบอกว่าคำอธิบายที่น่าจะเป็นคือข้อมูลฝึก โมเดลอ่าน Wikipedia และเว็บมามาก จึงอาจรู้ข้อเท็จจริงที่มีคนเขียนถึงเยอะ แต่โมเดลแยกไม่ได้ว่ารู้จริงหรือแต่งขึ้น เล่มไม่ได้อ้างว่ามีการค้นเว็บแอบ ๆ หรือโจทย์รั่ว',
+    },
+    {
+      q: 'ทำไมเล่มแยก semaphore ของ OpenAI กับ Anthropic ออกจากกัน แทนที่จะใช้ตัวเดียว',
+      choices: [
+        'คำขอที่ทะลักไปเจ้าหนึ่งจะได้ไม่กินช่องจนอีกเจ้าต้องรอ และแต่ละเจ้าตั้งเพดานต่างกันได้',
+        'เพราะ LiteLLM ไม่ยอมให้ใช้ semaphore ตัวเดียวกับหลายเจ้า',
+        'เพราะ Anthropic ไม่รองรับการเรียกแบบ asynchronous',
+      ],
+      answer: 0,
+      why: 'แต่ละเจ้ามี rate limit คนละค่า เล่มตั้ง 30 ให้ OpenAI กับ 10 ให้ Anthropic และแยกกันเพื่อไม่ให้คำขอก้อนใหญ่ไปเจ้าหนึ่งมาขวางคำขอของอีกเจ้า ส่วนอีกสองตัวเลือกไม่มีในเล่ม ในเล่มเรียก Claude ผ่าน acompletion แบบ asynchronous อยู่แล้ว',
+    },
+    {
+      q: 'สมมุติโจทย์ GAIA ข้อหนึ่งแนบไฟล์ Excel ยอดขายมา แล้วถามว่าเดือนไหนขายดีที่สุด LLM ที่ไม่มี tool ควรตอบ GaiaOutput ยังไงถึงจะดีที่สุด',
+      choices: [
+        'is_solvable เป็น true และเดาเดือนที่ขายดีตามฤดูกาลทั่วไป',
+        'is_solvable เป็น false และบอกเหตุผลว่าต้องอ่านไฟล์ที่แนบมา',
+        'is_solvable เป็น true และตอบว่าไม่มีข้อมูล ในช่อง final_answer',
+      ],
+      answer: 1,
+      why: 'ข้อมูลอยู่ในไฟล์ที่โมเดลไม่เคยเห็น ข้อมูลฝึกช่วยไม่ได้ เล่มชมโมเดลที่รู้ตัวว่าทำไม่ได้แล้วบอกเหตุผล ซึ่งเป็นสัญญาณให้ agent หยิบ tool อ่านไฟล์มาใช้ การเดาเสี่ยงผิดและตรวจย้อนไม่ได้',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  li strong{
+    color:var(--rd-strong);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+</style>

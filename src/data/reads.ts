@@ -2059,6 +2059,29 @@ splitChapter(buildAiAgent, 1, [
 written(buildAiAgent, 'chapter-1-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
 written(buildAiAgent, 'chapter-1-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
 written(buildAiAgent, 'chapter-1-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
+// บทที่ 2 (p.20-44) แตกสี่ตอน: เปิดบทกับ 2.1 และ 2.2.1-2.2.3 เลือก LLM และเรียก API, 2.2.4-2.2.6 ประวัติการคุย structured output และ async, 2.3 system prompt ของ agent, 2.4 สอบ GAIA โดยไม่มี tool
+splitChapter(buildAiAgent, 2, [
+  [
+    'เลือก LLM ให้ agent แล้วเรียกมันจากโค้ด',
+    'โมเดลปิดกับโมเดลเปิด เริ่มที่ไหนและย้ายเมื่อไร สามความสามารถที่ agent ต้องมี ตั้งเครื่องด้วย uv กับ .env เรียก OpenAI และ Anthropic และ LiteLLM ที่รวมทุกเจ้าไว้ในฟังก์ชันเดียว',
+  ],
+  [
+    'API ไม่จำอะไร ตอบเป็นแบบฟอร์ม และถามร้อยข้อพร้อมกัน',
+    'ส่งประวัติการคุยไปเองทุกครั้ง แบบฟอร์มคำตอบด้วย Pydantic, async กับ gather ที่ย่นสามวินาทีเหลือหนึ่ง และ Semaphore ที่กันไม่ให้ชน rate limit',
+  ],
+  [
+    'system prompt: เปลี่ยน LLM ให้ทำงานแบบ agent',
+    'system prompt อยู่หน้า context ทุกรอบ สี่หน้าที่ใน system prompt ของ Claude, agent ทำเลยไม่ถามก่อน และสี่อย่างที่สอนให้ใช้ tool เป็น',
+  ],
+  [
+    'LLM ไม่มี tool สอบ GAIA ได้แค่ไหน',
+    'ข้อสอบ GAIA สามระดับ ระบบสอบอัตโนมัติที่ตรวจคำตอบเอง สี่โมเดลกับยี่สิบข้อ เพดาน 25% โมเดลที่ไม่ยอมตอบ และสามในสี่ข้อที่ต้องค้นเว็บหรืออ่านไฟล์',
+  ],
+]);
+written(buildAiAgent, 'chapter-2-1/', { draft: true, dateISO: '2026-12-07', readingMinutes: 7, videos: [] });
+written(buildAiAgent, 'chapter-2-2/', { draft: true, dateISO: '2026-12-07', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-2-3/', { draft: true, dateISO: '2026-12-07', readingMinutes: 7, videos: [] });
+written(buildAiAgent, 'chapter-2-4/', { draft: true, dateISO: '2026-12-07', readingMinutes: 9, videos: [] });
 
 const buildLlmFromScratch = chapterEpisodes('build-llm-from-scratch', BUILD_LLM_FROM_SCRATCH_CHAPTERS);
 // BLLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
