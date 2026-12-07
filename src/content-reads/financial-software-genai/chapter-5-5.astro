@@ -1,0 +1,491 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 5 ของบทที่ 5 · หัวข้อ 5.9-5.11 และ Summary หน้า 156-162 ของเล่ม
+// รันจริงบน Windows 11, Python 3.12.2, Pydantic 2.14.4, psycopg 3.3.9, pytest 9.2.0 กับ PostgreSQL 19.0 ใน Docker (SCRATCH fin5/run-notes/run.md ส่วน 0 และ 6)
+// แบบร่างแรกฉบับย่อ ตาราง ach_records_type_N หกตัว foreign key ของมัน และ view ช่วงกลาง เป็นของเราประกอบจากรูป 5.6 และ listing ของเล่ม
+
+const miniRun = `  step  | ach_files | batch_headers | entries
+--------+-----------+---------------+---------
+ before |         3 |             1 |       2
+(1 row)
+
+DELETE 1
+              step               | ach_files | batch_headers | entries
+---------------------------------+-----------+---------------+---------
+ after deleting the batch header |         3 |             0 |       0
+(1 row)
+
+ record_type | sequence | unparsed_record
+-------------+----------+-----------------
+ 5           |        2 | batch header
+ 6           |        3 | entry A
+ 6           |        4 | entry B
+(3 rows)`;
+
+const finalRun = `type 1 1
+type 5 1
+type 6 3
+type 7 0
+type 8 1
+type 9 1
+
+tests/test_final_design.py::test_store_all_records_in_type_tables PASSED
+tests/test_final_design.py::test_delete_batch_header_removes_its_records_but_not_the_file_ones PASSED
+tests/test_final_design.py::test_delete_file_removes_everything PASSED
+tests/test_final_design.py::test_foreign_key_refuses_orphan_record PASSED`;
+
+const listing531 = `-- listing 5.31 (p.157-158 ย่อ)
+CREATE VIEW combined_ach_records AS
+SELECT r1.ach_records_type_1_id AS primary_key,
+       r1.unparsed_record, r1.sequence_number, r1.ach_files_id
+FROM ach_records_type_1 AS r1
+UNION ALL
+SELECT r5.ach_records_type_5_id, r5.unparsed_record, r5.sequence_number, r1_r5.ach_files_id
+FROM ach_records_type_5 AS r5
+JOIN ach_records_type_1 AS r1_r5 USING (ach_records_type_1_id)
+...
+UNION ALL
+SELECT r9.ach_records_type_9_id, r9.unparsed_record, r9.sequence_number, r1_r9.ach_files_id
+FROM ach_records_type_9 AS r9
+JOIN ach_records_type_1 AS r1_r9 USING (ach_records_type_1_id);`;
+
+const view6 = `-- ช่วงของ type 6 ที่เล่มละไว้ (ของผม) ต้องเดินผ่าน type 5 ขึ้นไปหา type 1
+SELECT r6.ach_records_type_6_id, r6.unparsed_record, r6.sequence_number, r1_r6.ach_files_id
+FROM ach_records_type_6 AS r6
+JOIN ach_records_type_5 AS r5_r6 USING (ach_records_type_5_id)
+JOIN ach_records_type_1 AS r1_r6 USING (ach_records_type_1_id)`;
+
+const viewRun = `select sequence_number, left(unparsed_record, 30) from combined_ach_records order by sequence_number
+(1, '101 267084131 6910001340402200')
+(2, '5200Company name    Discretion')
+(3, '627123456780111222333        0')
+(4, '627876543212444555666        0')
+(5, '627100000010777888999        0')
+(6, '820000000301100000000000000230')
+(7, '900000100000100000003011000000')
+
+tests/test_final_design.py::test_view_returns_the_file_as_uploaded PASSED`;
+
+const truncRun = `=== listing 5.18 (truncate all) with the view 5.31 present
+ERROR:  ALTER action DISABLE TRIGGER ALL cannot be performed on relation "combined_ach_records"
+DETAIL:  This operation is not supported for views.
+CONTEXT:  SQL statement "ALTER TABLE combined_ach_records DISABLE TRIGGER ALL"
+PL/pgSQL function inline_code_block line 8 at EXECUTE`;
+
+const listing532 = `# listing 5.32 (p.159)
+class AchRecordBaseSchema(ABC, BaseModel):
+    unparsed_record: str
+    sequence_number: int
+
+# listing 5.33 (p.159)
+class AchRecordType1Schema(AchRecordBaseSchema):
+    ach_records_type_1_id: Optional[UUID4] = None
+    ach_files_id: UUID4
+
+# listing 5.34 (p.160 ย่อ)
+class AchBatchHeaderSchema(BaseModel):
+    ach_records_type_5_id: UUID4
+    record_type_code: str
+    service_class_code: str
+    company_name: str
+    ...                                    # อีก 10 field เป็น str ทั้งหมด
+    batch_number: str`;
+
+const pydRun = `--- AchRecordType1Schema(ach_files_id="not-a-uuid", unparsed_record="x", sequence_number="one")
+2 validation errors for AchRecordType1Schema
+sequence_number
+  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='one', input_type=str]
+ach_files_id
+  Input should be a valid UUID, invalid character: found \`n\` at 0 [type=uuid_parsing, input_value='not-a-uuid', input_type=str]
+--- AchRecordBaseSchema(unparsed_record="x", sequence_number=1)
+AchRecordBaseSchema(unparsed_record='x', sequence_number=1)
+--- AchBatchHeaderSchema(ach_records_type_5_id=uuid4())
+13 validation errors for AchBatchHeaderSchema
+record_type_code
+  Field required [type=missing, input_value={'ach_records_type_5_id':...342-809f-cb210a137bd5')}, input_type=dict]
+service_class_code
+  Field required [type=missing, input_value={'ach_records_type_5_id':...342-809f-cb210a137bd5')}, input_type=dict]`;
+
+const listing535 = `# listing 5.35 (p.160)
+@pytest.fixture(autouse=True)
+def setup_teardown_method():
+    SqlUtils.truncate_all()
+    yield`;
+
+const TERMS = {
+  enabler: {
+    term: 'Enabler / Exploration enabler',
+    say: 'เอนเนเบลอร์ / เอกซ์พลอเรชัน เอนเนเบลอร์',
+    meaning: 'งานใน SAFe ที่ไม่ได้ส่งฟีเจอร์ให้ลูกค้าโดยตรง แต่ปูทางให้งานถัดไป แบบ exploration คือการค้นคว้าและทำต้นแบบเพื่อหาทางแก้ก่อนลงมือจริง งาน spike ก็นับเป็น exploration enabler แบบหนึ่ง',
+    root: '<i>enable</i> แปลว่าทำให้เป็นไปได้',
+  },
+  view: {
+    term: 'View',
+    say: 'วิว',
+    meaning: 'ตารางเสมือนที่เป็นผลของ query ที่บันทึกชื่อไว้ เรียก SELECT จาก view ได้เหมือนตาราง แต่ข้อมูลจริงยังอยู่ในตารางต้นทาง',
+  },
+  union: {
+    term: 'UNION ALL',
+    say: 'ยูเนียน ออล',
+    meaning: 'เอาผลของ SELECT หลายตัวมาต่อกันเป็นผลเดียว ทุกตัวต้องมีคอลัมน์จำนวนและชนิดตรงกัน คำว่า ALL คือเก็บทุกแถว ไม่ตัดแถวซ้ำ',
+  },
+  using: {
+    term: 'JOIN ... USING',
+    say: 'จอยน์ ยูสซิง',
+    meaning: 'การรวมสองตารางด้วยคอลัมน์ที่ชื่อเหมือนกันทั้งสองฝั่ง เขียนสั้นกว่า ON a.x = b.x',
+  },
+  abc: {
+    term: 'ABC (Abstract base class)',
+    say: 'เอ-บี-ซี',
+    meaning: 'คลาสแม่ที่ตั้งใจไว้ให้คลาสอื่นสืบทอด ไม่ได้ไว้สร้าง object เอง Python จะห้ามสร้างก็ต่อเมื่อคลาสนั้นมีเมธอด (ฟังก์ชันของคลาส) ที่ติด @abstractmethod',
+  },
+  storyPoint: {
+    term: 'Story point',
+    say: 'สตอรี พอยต์',
+    meaning: 'หน่วยประมาณขนาดงานของ story ใน Agile เทียบกันเองในทีม ไม่ใช่ชั่วโมง ใช้ตอนวางแผนว่ารอบหนึ่งรับงานได้เท่าไร',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  แบบร่างแรกใน <a href="/reads/financial-software-genai/chapter-5-1/">ตอนที่ 19</a> ให้ตารางที่แกะแล้วทุกตัวชี้กลับไปหาบรรทัดดิบ พร้อม ON DELETE CASCADE ดูครบแล้ว
+  แต่ผู้เขียนเล่าว่าพอสร้างตามแบบจริงและใส่ foreign key ครบ ก็เจอปัญหาที่ทำให้ต้องรื้อโครงตารางใหม่ เล่มถามผู้อ่านก่อนว่าเห็นปัญหานั้นตั้งแต่ดูรูปไหม
+</p>
+<p class="fs-tone">
+  ช่วงที่บอกว่า "ลองรันจริง" คือผลที่รันเองบน Windows 11 กับ Python 3.12.2, Pydantic 2.14.4 และ PostgreSQL 19.0 ใน Docker
+  แบบร่างแรกฉบับย่อ ตารางดิบหกตัวและ view ช่วงกลางเป็นของผมประกอบจากรูปและ listing ของเล่ม ภาพแรกวาดเอง ภาพที่สองวาดใหม่จากรูปในเล่ม
+</p>
+
+<h2>ลองลบ batch header ในแบบร่างแรก</h2>
+<p class="fs-where">Section 5.9 · p.156</p>
+<p>
+  ผมทำแบบร่างแรกฉบับย่อไว้ลองดู ach_files เก็บบรรทัดดิบสามบรรทัด คือ batch header หนึ่งกับ entry สอง
+  ตารางที่แกะแล้ว batch_headers กับ entries ชี้กลับไปหาบรรทัดดิบของตัวเอง entry ชี้ไปหา batch header ด้วย และทุกเส้นติด ON DELETE CASCADE
+</p>
+<p>
+  แล้วลบ batch header ที่แกะแล้วทิ้ง ลองรันจริงได้ตามนี้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (แบบร่างแรกฉบับย่อของผม)" code={miniRun} />
+
+<ZoomableDiagram caption="cascade ไหลจากแถวที่ถูกชี้ไปหาแถวที่ชี้มา บรรทัดดิบเป็นฝ่ายถูกชี้จึงไม่หาย (วาดเอง)">
+  <svg viewBox="0 0 740 314" role="img" aria-label="ซ้ายคือ ach_files มีบรรทัดดิบสามแถว batch header entry A entry B ทั้งสามยังอยู่ ขวาคือ batch_headers ที่ถูกกากบาท และ entries สองแถวที่ถูกกากบาทตาม ลูกศรจากตารางขวาชี้ไปหาบรรทัดดิบทางซ้าย" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <defs>
+      <marker id="fs55-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <text x="140" y="28" text-anchor="middle" font-size="16" font-weight="700" font-family="monospace" style="fill:var(--rd-strong)">ach_files (ดิบ)</text>
+    <rect x="30" y="44" width="220" height="44" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="140" y="72" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">5 batch header</text>
+    <rect x="30" y="114" width="220" height="44" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="140" y="142" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">6 entry A</text>
+    <rect x="30" y="184" width="220" height="44" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="140" y="212" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">6 entry B</text>
+    <text x="140" y="262" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-note)">ยังอยู่ครบสามแถว</text>
+
+    <text x="600" y="28" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ตารางที่แกะแล้ว</text>
+    <rect x="500" y="44" width="200" height="44" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-bad)" stroke-width="2" stroke-dasharray="6 4" />
+    <text x="600" y="72" text-anchor="middle" font-size="15" font-family="monospace" style="fill:var(--rd-muted)">batch_headers</text>
+    <line x1="520" y1="50" x2="680" y2="82" style="stroke:var(--rd-bad)" stroke-width="3" />
+    <line x1="680" y1="50" x2="520" y2="82" style="stroke:var(--rd-bad)" stroke-width="3" />
+    <rect x="500" y="114" width="200" height="44" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-bad)" stroke-width="2" stroke-dasharray="6 4" />
+    <text x="600" y="142" text-anchor="middle" font-size="15" font-family="monospace" style="fill:var(--rd-muted)">entries (A)</text>
+    <line x1="520" y1="120" x2="680" y2="152" style="stroke:var(--rd-bad)" stroke-width="3" />
+    <line x1="680" y1="120" x2="520" y2="152" style="stroke:var(--rd-bad)" stroke-width="3" />
+    <rect x="500" y="184" width="200" height="44" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-bad)" stroke-width="2" stroke-dasharray="6 4" />
+    <text x="600" y="212" text-anchor="middle" font-size="15" font-family="monospace" style="fill:var(--rd-muted)">entries (B)</text>
+    <line x1="520" y1="190" x2="680" y2="222" style="stroke:var(--rd-bad)" stroke-width="3" />
+    <line x1="680" y1="190" x2="520" y2="222" style="stroke:var(--rd-bad)" stroke-width="3" />
+    <text x="600" y="262" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-bad)">ลบ batch header แล้ว entry หายตาม</text>
+
+    <line x1="496" y1="66" x2="254" y2="66" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#fs55-arr)" />
+    <line x1="496" y1="136" x2="254" y2="136" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#fs55-arr)" />
+    <line x1="496" y1="206" x2="254" y2="206" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#fs55-arr)" />
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  entry หายตาม batch header ถูกต้อง แต่บรรทัดดิบทั้งสามยังอยู่ใน ach_files เพราะ cascade ทำงานทางเดียว ลบแถวที่ถูกชี้ แถวที่ชี้มาหามันจึงหายตาม ตารางที่แกะแล้วเป็นฝ่ายชี้ไปหาบรรทัดดิบ ลบฝั่งที่แกะแล้วจึงไม่แตะบรรทัดดิบเลย
+  ผลคือบรรทัดดิบของ batch ที่ถูกลบไปแล้วยังค้าง ตรงกับที่เล่มเล่าว่าลบ batch แล้ว ach_files ไม่ได้ลบ record ทั้งหมดที่ควรหาย
+  บรรทัดพวกนี้ไม่ได้ชี้ไปหาใคร จึงไม่ใช่ orphan record ตามนิยามในตอนที่ 19 แต่เป็นของค้างที่ไม่มีใครใช้แล้ว
+</p>
+<p>
+  เล่มบอกว่าเรื่องแบบนี้เกิดบ่อย แบบที่ได้มาตอนเริ่มมักยังไม่ครบ งานค้นคว้าก่อนเริ่ม (SAFe เรียก <ReadsTerm t={TERMS.enabler} text="exploration enabler" />) มีไว้กันเรื่องนี้
+</p>
+
+<h2>สี่ทางให้ฝ่ายธุรกิจเลือก</h2>
+<p class="fs-where">Section 5.9 · p.156-157</p>
+<p>
+  ทวนโจทย์ก่อน ระบบต้องรองรับทั้ง ETL และ ELT และต้องรักษาความถูกต้องของข้อมูลทั้งไฟล์ ลบไฟล์ batch หรือ entry เมื่อไร record ที่เกี่ยวข้องต้องหายตามให้ครบ เล่มเสนอทางเลือกไว้ให้นำไปคุยกับฝ่ายธุรกิจ
+</p>
+<div class="fs-table-wrap">
+  <table class="fs-table">
+    <thead>
+      <tr><th>ทาง</th><th>ได้</th><th>เสีย</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>เก็บแค่บรรทัดดิบ ไม่แกะลงตาราง</td><td>เหลือตารางเดียว ง่าย</td><td>ใช้ประโยชน์ฐานข้อมูลได้น้อย ลบ batch ต้องเขียนโค้ดไล่ลบเอง</td></tr>
+      <tr><td>เก็บแค่ที่แกะแล้ว ไม่เก็บบรรทัดดิบ</td><td>โครงตรงไปตรงมา</td><td>ทุกบรรทัดต้องผ่านกฎของตาราง และขัดกับข้อบังคับของฝ่ายธุรกิจที่ให้เก็บบรรทัดดิบไว้เผื่อข้อมูลเสีย</td></tr>
+      <tr><td>ใช้ trigger ลบบรรทัดดิบเมื่อแถวที่แกะแล้วถูกลบ</td><td>โครงตารางเดิมใช้ต่อได้</td><td>เล่มไม่ได้ให้เหตุผลทางเทคนิค บอกแค่ว่าไม่น่าสนุก</td></tr>
+      <tr><td>แยกตารางบรรทัดดิบตามชนิด record</td><td>ได้ความถูกต้องครบ</td><td>ต้องรื้อตารางและโค้ดเยอะ</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>
+  ผู้เขียนเลือกทางสุดท้าย เพราะเหมาะที่สุดกับโจทย์ที่ต้องเก็บทั้งบรรทัดดิบและที่แกะแล้ว (ทาง trigger ก็เก็บได้ทั้งสองอย่าง แต่ผู้เขียนไม่อยากไปทางนั้น)
+</p>
+
+<h2>ตารางดิบแยกตามชนิด record</h2>
+<p class="fs-where">Section 5.9 · p.157-158 · Figure 5.6</p>
+<p>
+  บรรทัดดิบไม่ได้อยู่รวมกันในตารางเดียวแล้ว record แต่ละชนิดมีตารางดิบของตัวเอง หกตาราง ach_records_type_1, 5, 6, 7, 8 และ 9
+  เลขคือรหัส record type ของ ACH: 1 file header, 5 batch header, 6 entry, 7 addenda, 8 batch control, 9 file control
+</p>
+<p>
+  ตารางดิบโยงกันเป็นชั้นตามที่ไฟล์ซ้อนกันจริง มีแค่ type 1 ที่ชี้ไปหา ach_files ตรง ๆ type 5 และ type 9 ชี้ไปหา type 1 ส่วนตารางที่แกะแล้วชี้ไปหาตารางดิบชนิดเดียวกัน
+</p>
+
+<ZoomableDiagram caption="ตารางดิบโยงกันตามชั้นของไฟล์ ตารางที่แกะแล้วชี้ไปหาตารางดิบชนิดเดียวกัน (ปรับจากรูป 5.6)">
+  <svg viewBox="0 0 900 532" role="img" aria-label="แกนกลางเป็นตารางดิบ ach_files อยู่ล่างสุด เหนือขึ้นไป type 1, type 5, type 6, type 7 แต่ละตัวชี้ลงไปหาตัวที่อยู่ใต้ type 9 อยู่ขวาชี้ไปหา type 1 type 8 อยู่ขวาชี้ไปหา type 5 ด้านซ้ายคือตารางที่แกะแล้ว file headers, batch headers, entry PPD, addenda PPD ชี้ไปหา type 1, 5, 6, 7 ด้านขวาสุด file control กับ batch control ชี้ไปหา type 9 กับ type 8" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:1000px">
+    <defs>
+      <marker id="fs55-arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <text x="120" y="30" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">แกะแล้ว</text>
+    <text x="370" y="30" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">ดิบ</text>
+    <text x="590" y="30" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">ดิบ</text>
+    <text x="800" y="30" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">แกะแล้ว</text>
+
+    <rect x="280" y="440" width="180" height="46" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="370" y="469" text-anchor="middle" font-size="15" font-weight="700" font-family="monospace" style="fill:var(--rd-strong)">ach_files</text>
+    <rect x="280" y="340" width="180" height="46" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="370" y="369" text-anchor="middle" font-size="15" font-family="monospace" style="fill:var(--rd-strong)">type 1</text>
+    <rect x="280" y="240" width="180" height="46" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="370" y="269" text-anchor="middle" font-size="15" font-family="monospace" style="fill:var(--rd-strong)">type 5</text>
+    <rect x="280" y="140" width="180" height="46" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="370" y="169" text-anchor="middle" font-size="15" font-family="monospace" style="fill:var(--rd-strong)">type 6</text>
+    <rect x="280" y="44" width="180" height="46" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="370" y="73" text-anchor="middle" font-size="15" font-family="monospace" style="fill:var(--rd-strong)">type 7</text>
+    <line x1="370" y1="92" x2="370" y2="136" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs55-arr2)" />
+    <line x1="370" y1="188" x2="370" y2="236" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs55-arr2)" />
+    <line x1="370" y1="288" x2="370" y2="336" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs55-arr2)" />
+    <line x1="370" y1="388" x2="370" y2="436" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs55-arr2)" />
+
+    <rect x="510" y="340" width="160" height="46" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="590" y="369" text-anchor="middle" font-size="15" font-family="monospace" style="fill:var(--rd-strong)">type 9</text>
+    <rect x="510" y="240" width="160" height="46" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="590" y="269" text-anchor="middle" font-size="15" font-family="monospace" style="fill:var(--rd-strong)">type 8</text>
+    <line x1="508" y1="363" x2="464" y2="363" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs55-arr2)" />
+    <line x1="508" y1="263" x2="464" y2="263" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs55-arr2)" />
+
+    <rect x="30" y="340" width="180" height="46" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="120" y="369" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">file headers</text>
+    <rect x="30" y="240" width="180" height="46" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="120" y="269" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">batch headers</text>
+    <rect x="30" y="140" width="180" height="46" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="120" y="169" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">entry (PPD)</text>
+    <rect x="30" y="44" width="180" height="46" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="120" y="73" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">addenda (PPD)</text>
+    <line x1="212" y1="363" x2="276" y2="363" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#fs55-arr2)" />
+    <line x1="212" y1="263" x2="276" y2="263" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#fs55-arr2)" />
+    <line x1="212" y1="163" x2="276" y2="163" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#fs55-arr2)" />
+    <line x1="212" y1="67" x2="276" y2="67" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#fs55-arr2)" />
+
+    <rect x="720" y="340" width="160" height="46" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="800" y="369" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">file control</text>
+    <rect x="720" y="240" width="160" height="46" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="800" y="269" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">batch control</text>
+    <line x1="718" y1="363" x2="674" y2="363" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#fs55-arr2)" />
+    <line x1="718" y1="263" x2="674" y2="263" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#fs55-arr2)" />
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ทุกลูกศรคือ foreign key ที่ติด ON DELETE CASCADE ลองไล่ดู ลบแถว type 5 (batch header ดิบ) แล้ว type 6 ที่ชี้มาหามันหาย type 7 ที่ชี้ไปหา type 6 ก็หายต่อ type 8 กับ batch header ที่แกะแล้วก็หาย
+</p>
+<p>
+  ส่วน type 1 อยู่ชั้นบน และ type 9 อยู่ข้าง ๆ type 5 (ชี้ไปหา type 1 เหมือนกัน) ทั้งคู่ไม่ได้ชี้มาหา type 5 จึงไม่โดน คราวนี้ลบ batch แล้วบรรทัดดิบของ batch นั้นหายไปด้วย เพราะบรรทัดดิบกลายเป็นฝ่ายชี้ขึ้นไปหาชั้นบนแล้ว
+</p>
+<p>
+  ผมสร้างตามรูปนี้ครบหกตารางดิบ แต่ตารางที่แกะแล้วสร้างแค่ file header กับ batch header เพราะเล่มพิมพ์ field ไว้แค่สองตัวนี้ แล้วให้ตัวแกะเก็บ sample.ach ลงไป ได้แถวในตาราง type 1, 5, 6, 7, 8, 9 เป็น 1, 1, 3, 0, 1, 1 (ไฟล์ของเราไม่มี addenda)
+</p>
+<p>
+  แล้วเขียนเทสต์ของผมเองสามตัว ลบแถว type 5 แล้ว type 5, 6, 7, 8 กับ batch header ที่แกะแล้วต้องหายหมด แต่ type 1, 9 และ file header ยังอยู่ ลบแถวใน ach_files แล้วทุกตารางต้องว่าง และใส่ type 1 ที่ ach_files_id ไม่มีจริงต้องได้ ForeignKeyViolation (error ที่ foreign key ไม่ยอมรับ) ลองรันจริงผ่านหมด
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (จำนวนแถวต่อตาราง และเทสต์ของผม)" code={finalRun} />
+
+<h2>view: ต่อไฟล์กลับเป็นก้อนเดียว</h2>
+<p class="fs-where">Section 5.9 · p.157-159 · Listing 5.31</p>
+<p>
+  ราคาของโครงใหม่คือบรรทัดดิบกระจายอยู่หกตาราง อยากเห็นไฟล์ทั้งไฟล์ตามที่อัปโหลดมาต้องไปรวมเอง ผู้เขียนแก้ด้วย <ReadsTerm t={TERMS.view} text="view" /> คนที่ใช้ฐานข้อมูลนี้ไม่ต้องมานั่งต่อเอง
+</p>
+<CodeBlock lang="sql" title="listing 5.31 (p.157-158)" code={listing531} />
+<p>
+  แต่ละ SELECT ดึงบรรทัดดิบของชนิดหนึ่ง แล้ว <ReadsTerm t={TERMS.union} text="UNION ALL" /> ต่อผลทั้งหมดเข้าด้วยกัน
+</p>
+<p>
+  แต่แต่ละชนิดต้องรู้ว่าตัวเองเป็นของไฟล์ไหน และมีแค่ type 1 ที่เก็บ ach_files_id ไว้ตรง ๆ ชนิดอื่นจึงต้อง <ReadsTerm t={TERMS.using} text="JOIN ... USING" /> ขึ้นไปหา type 1 ชื่ออย่าง r1_r5 เป็นแค่ชื่อเล่น (AS) ของตาราง type 1 ในช่วงของ type 5
+</p>
+<p>
+  เล่มพิมพ์ไว้แค่ช่วงของ type 1, 5 และ 9 ตัวที่อยู่ลึกกว่าต้องเดินหลายขั้น ผมเติมช่วงที่ละไว้เอง เช่น type 6
+</p>
+<CodeBlock lang="sql" title="ช่วงของ type 6 (ของผม)" code={view6} />
+<CodeBlock lang="text" title="ลองรันจริง (ผลตัดเหลือ 30 ตัวแรก บรรทัดท้ายคือเทสต์ที่เทียบกับไฟล์ทุกตัวอักษร)" code={viewRun} />
+<p>
+  ได้ไฟล์ทั้งไฟล์ตามที่อัปโหลด ไม่มีอะไรถูกแตะ เล่มบอกว่าเอาไปให้ผู้ใช้เปิดดูไฟล์เต็ม ๆ ข้างรายการ exception ได้ ช่วยไล่หาสาเหตุได้ง่ายขึ้น
+</p>
+<p>
+  แต่ view ทำให้คำสั่งล้างทุกตาราง (listing 5.18 ใน <a href="/reads/financial-software-genai/chapter-5-3/">ตอนที่ 21</a>) พัง เพราะ information_schema.tables นับ view เป็นตารางด้วย แล้ว view ปิด trigger ไม่ได้
+  เทสต์ของเล่มยังเรียกคำสั่งนี้หลังมี view แล้ว ฉบับที่พิมพ์ในเล่มจึงรันร่วมกับ view ตามที่เป็นอยู่ไม่ได้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={truncRun} />
+<p>
+  ผมแก้โดยเติม <code>AND table_type = 'BASE TABLE'</code> (เอาเฉพาะตารางจริง ไม่เอา view) ในทั้งสาม WHERE ของ listing 5.18 แล้วทุกเทสต์ผ่าน
+</p>
+
+<h2>Pydantic ของ record ดิบ และเทสต์ที่ล้างก่อน</h2>
+<p class="fs-where">Section 5.10-5.10.3 · p.159-160 · Listings 5.32-5.35</p>
+<p>
+  ตารางดิบทุกตัวมี unparsed_record กับ sequence_number เหมือนกัน ผู้เขียนจึงทำคลาสแม่ AchRecordBaseSchema ให้คลาสของแต่ละชนิดสืบทอด (inherit) ไม่ต้องพิมพ์ซ้ำ
+  คลาสแม่สืบทอดจากทั้ง <ReadsTerm t={TERMS.abc} text="ABC" /> และ BaseModel คลาสลูกจึงเป็น model ของ Pydantic ไปด้วย ส่วนตารางที่แกะแล้วสืบจาก BaseModel ตรง ๆ แล้วไล่ field ไป เล่มบอกว่ายังไม่น่าสนใจ จะเติมกฎและคำอธิบายทีหลัง
+</p>
+<CodeBlock lang="python" title="listing 5.32-5.34 (p.159-160)" code={listing532} />
+<p>
+  ใน AchRecordType1Schema รหัสของแถวเป็น Optional เพราะฐานข้อมูลสุ่มให้ แต่ ach_files_id บังคับ เพราะเป็น foreign key ไปหาไฟล์ที่อัปโหลด ผมลองสร้าง object สามแบบ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Pydantic 2.14.4 ตัดบรรทัดลิงก์ของ error และรายการที่ 3-13 ของแบบที่สามออก)" code={pydRun} />
+<p>
+  แบบแรก Pydantic จับได้ทั้ง UUID ที่ไม่ใช่ UUID และตัวเลขที่ไม่ใช่ตัวเลขในครั้งเดียว บอกเป็น 2 validation errors พร้อมชนิดของ error (uuid_parsing, int_parsing)
+</p>
+<p>
+  แบบที่สองน่าสนใจ คลาสแม่ที่ตั้งใจให้เป็นนามธรรมกลับสร้าง object ได้ เพราะ ABC จะห้ามก็ต่อเมื่อมีเมธอดที่ติด @abstractmethod ซึ่งคลาสนี้ไม่มี ABC ในที่นี้จึงบอกเจตนาให้คนอ่าน แต่ไม่ได้บังคับ
+</p>
+<p>
+  แบบที่สาม batch header ที่ใส่แค่รหัสได้ 13 validation errors เพราะอีก 13 field บังคับหมด
+</p>
+<p>
+  สุดท้ายคือ fixture เดิมล้างตารางหลังเทสต์ ซึ่งดีที่เก็บกวาดให้ แต่ถ้าเทสต์ล้ม ข้อมูลที่อยากเปิดดูก็ถูกล้างไปด้วย ผู้เขียนจึงย้ายมาล้างก่อนเทสต์ ข้อมูลของเทสต์ที่ล้มยังอยู่ให้ตรวจ และไม่ต้องพึ่งให้เทสต์ก่อนหน้าล้างให้
+</p>
+<p>
+  การล้างก่อนยังแก้อาการที่เราเจอใน <a href="/reads/financial-software-genai/chapter-5-2/">ตอนที่ 20</a> ด้วย ที่รอบแรกล้มเพราะของค้างจากการรันครั้งก่อน fixture ใหม่ใช้ autouse และ truncate_all เพราะเทสต์แตะหลายตารางแล้ว
+</p>
+<CodeBlock lang="python" title="listing 5.35 (p.160)" code={listing535} />
+
+<h2>ถ้าเริ่มจากการอัปโหลด</h2>
+<p class="fs-where">Section 5.11 · p.160-161</p>
+<p>
+  ทำไมไม่ใส่ foreign key ตั้งแต่แรก ผู้เขียนตอบว่าเพราะอยากสอนพื้นฐาน ACH ก่อนเรื่องฐานข้อมูล ถ้ามองจากฝั่งผู้ใช้ตั้งแต่ต้น ผู้ใช้ต้องอัปโหลดไฟล์ก่อนอย่างอื่น เริ่มจากตาราง ach_files กับ endpoint อัปโหลด foreign key ก็จะมาตั้งแต่วันแรก
+  คนที่มีประสบการณ์ทั้ง ACH และ API เลือกทางนั้นได้เลย
+</p>
+<p>
+  บทเรียนใหญ่คือคุณค่าของงาน spike หรือ enabler story มันลดความเสี่ยงและทำให้เข้าใจโจทย์ก่อนลงมือ แต่ฝ่ายธุรกิจมักไม่อยากให้เวลากับงานที่ยังไม่เห็นผลทันที
+  ปัญหาที่ spike ควรเจอจึงหลุดไปไม่มีใครเห็นตอนวาง PI (รอบวางแผนใหญ่ของทีมใน SAFe <a href="/reads/financial-software-genai/chapter-1-1/">ตอนที่ 1</a>) ทีมต้องรื้องานทีหลัง และ <ReadsTerm t={TERMS.storyPoint} text="story point" /> ที่ประเมินไว้ก็คลาดไป
+</p>
+<p>
+  ผู้เขียนเคยเห็นโปรเจกต์ที่ดูเหมือนเสร็จแล้ว แต่ SME (ผู้เชี่ยวชาญของงานนั้น <a href="/reads/financial-software-genai/chapter-2-4/">ตอนที่ 7</a>) ชี้จุดที่ขาดไปตอน demo ทำให้ต้องรื้อ ตอนนั้นต้องชั่งผลต่อกำหนดส่ง ปริมาณงานรื้อ ความเสี่ยง และหนี้ทางเทคนิค
+  ธุรกิจอาจตัดสินว่าไม่ต้องมี referential integrity ก็ได้ แล้วเขียนโปรแกรมไว้สั่งรันตรวจแถวที่ค้างเอง ซึ่งเร็วกว่าในระยะสั้น
+</p>
+
+<details class="expander">
+  <summary>สรุปบทที่ 5 แบบของผม</summary>
+  <div class="expander-body">
+    <ul>
+      <li>flat file ค้นยาก ฐานข้อมูลช่วยทั้งเก็บและคุมความถูกต้องด้วย primary key, foreign key, constraint และชนิดข้อมูล</li>
+      <li>เก็บบรรทัดดิบก่อนแกะ (ELT) ไฟล์เสียไม่ทำให้งานหยุด และยังมีต้นฉบับให้ตรวจ</li>
+      <li>ใส่ foreign key ทีหลังต้องรื้อทั้งตารางและเทสต์ แต่คุ้ม เพราะฐานข้อมูลคุมให้ไม่มีแถวค้าง</li>
+      <li>Pydantic ช่วยบอกรูปร่างของแถวและแยก SQL ออกจากตรรกะการแกะ</li>
+      <li>งาน spike ก่อนออกแบบฐานข้อมูลช่วยลดการรื้อ</li>
+    </ul>
+  </div>
+</details>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ในแบบร่างแรก ลบ batch header ที่แกะแล้ว ทำไมบรรทัดดิบของ batch นั้นยังค้าง',
+      choices: [
+        'เพราะลืมใส่ ON DELETE CASCADE',
+        'เพราะตารางที่แกะแล้วเป็นฝ่ายชี้ไปหาบรรทัดดิบ cascade จึงไม่ไหลไปหาบรรทัดดิบ',
+        'เพราะ PostgreSQL ไม่ลบแถวที่มี VARCHAR(94)',
+      ],
+      answer: 1,
+      why: 'cascade ลบแถวที่ชี้มาหาแถวที่ถูกลบ บรรทัดดิบเป็นฝ่ายถูกชี้ จึงไม่โดนลบ ในการรันของผม entry หายตามแต่บรรทัดดิบสามแถวยังอยู่',
+    },
+    {
+      q: 'ในโครงใหม่ ลบแถว type 5 ของไฟล์หนึ่ง ตารางไหนยังมีแถวของไฟล์นั้นอยู่',
+      choices: [
+        'type 1 และ type 9',
+        'type 6 และ type 7',
+        'ไม่เหลือเลยสักตาราง',
+      ],
+      answer: 0,
+      why: 'type 6, 7, 8 อยู่ใต้ type 5 จึงหายตาม type 1 และ type 9 อยู่ชั้นบนหรือชั้นข้าง ไม่ได้ชี้มาหา type 5 จึงยังอยู่ ตรงกับที่ลองรันจริง',
+    },
+    {
+      q: 'view combined_ach_records ต้อง JOIN ขึ้นไปหา ach_records_type_1 เพื่ออะไร',
+      choices: [
+        'เพื่อเรียงบรรทัดตาม sequence_number',
+        'เพื่อตัดบรรทัดที่ซ้ำกันออก',
+        'เพื่อเอา ach_files_id มา เพราะมีแค่ type 1 ที่เก็บไว้ตรง ๆ',
+      ],
+      answer: 2,
+      why: 'ตารางดิบชนิดอื่นรู้แค่แถวแม่ของตัวเอง ต้องเดินขึ้นไปจนถึง type 1 ถึงจะรู้ว่าเป็นของไฟล์ไหน การเรียงทำด้วย ORDER BY ตอนเรียก view',
+    },
+    {
+      q: 'listing 5.35 ย้ายการล้างตารางไปไว้ก่อน yield ได้อะไร',
+      choices: [
+        'เทสต์ที่ล้มยังทิ้งข้อมูลไว้ให้ตรวจ และไม่ต้องพึ่งเทสต์ก่อนหน้าล้างให้',
+        'เทสต์รันเร็วขึ้นเพราะไม่ต้องล้าง',
+        'ไม่ต้องใช้ superuser อีกต่อไป',
+      ],
+      answer: 0,
+      why: 'ถ้าล้างหลังเทสต์ ข้อมูลของเทสต์ที่ล้มจะหายไปด้วย การล้างก่อนยังทำให้ทุกเทสต์เริ่มจากตารางว่าง แม้ของค้างจะมาจากการรันครั้งก่อน',
+    },
+  ]}
+/>
+
+<style>
+  .fs-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .fs-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  .fs-table-wrap{
+    overflow-x:auto;
+    margin:0.6rem 0 1rem;
+  }
+  .fs-table{
+    width:100%;
+    border-collapse:collapse;
+    font-size:0.88rem;
+  }
+  .fs-table th,
+  .fs-table td{
+    padding:0.4rem 0.55rem;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+    color:var(--rd-ink);
+  }
+  .fs-table th{
+    color:var(--rd-strong);
+    border-bottom:1px solid var(--rd-line-strong);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+</style>

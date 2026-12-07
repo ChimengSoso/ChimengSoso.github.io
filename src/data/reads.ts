@@ -1606,6 +1606,36 @@ written(financialSoftwareGenai, 'chapter-4-2/', { draft: true, dateISO: '2026-12
 written(financialSoftwareGenai, 'chapter-4-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
 written(financialSoftwareGenai, 'chapter-4-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
 written(financialSoftwareGenai, 'chapter-4-5/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
+// บทที่ 5 แตกห้าตอน: 5.1 = ต้นบทถึง 5.1 p.127-132 (flat file, key, แบบร่างแรก, ORM), 5.2 = 5.2-5.2.1 p.132-138 (ELT, ach_files, localhost, fixture),
+// 5.3 = 5.3-5.5 p.138-147 (CHAR/VARCHAR, file header, exception, ล้างทุกตาราง), 5.4 = 5.6-5.8 p.147-156 (อัปโหลด, foreign key, MD5, Pydantic), 5.5 = 5.9-Summary p.156-162 (ตารางดิบแยกชนิด, view)
+// รันจริงบน Windows 11, Python 3.12.2, FastAPI 0.165.2, Pydantic 2.14.4, psycopg 3.3.9 กับ PostgreSQL 19.0 ใน Docker ไฟล์ตัวอย่าง 7 บรรทัดของเรา (เล่ม 41) ตารางดิบหกตัวกับ view ช่วงกลางเป็นของเราประกอบจากรูป 5.6
+splitChapter(financialSoftwareGenai, 5, [
+  [
+    'ออกแบบฐานข้อมูลให้ไฟล์ ACH',
+    'ทำไม flat file ค้นยาก NUMERIC(12,2) กับ orphan record, primary key, foreign key และ ON DELETE CASCADE แบบร่างตารางแรกจากรูป 5.1 และจะเขียน SQL เองหรือใช้ ORM',
+  ],
+  [
+    'เก็บทุกบรรทัดลงตารางก่อนแกะ',
+    'ELT กับ ETL ตาราง ach_files ตัวแรก ชื่อ postgres ที่หาไม่เจอจากนอก Docker localhost ที่ช้า 15 วินาที with ที่ปิดให้เอง และเทสต์ที่ได้ 7, 14, 21 จนต้องมี fixture',
+  ],
+  [
+    'file header ลงตาราง และ exception',
+    'ตารางที่ ChatGPT ร่างด้วย CHAR ซึ่งคืนช่องว่างเกินให้ Python, dictionary ก้อนเดียวที่ใช้ทั้ง INSERT และเทสต์ บทเรียนกับ Copilot ตาราง exception และคำสั่งล้างทุกตาราง',
+  ],
+  [
+    'อัปโหลดไฟล์ และ foreign key ตัวแรก',
+    'endpoint ที่ตอบ 201 ก่อนแกะ UploadFile กับ 422, listing ที่รันไม่ผ่าน MD5 ที่ไม่กันไฟล์ซ้ำ SQL injection จาก f-string, error สองรอบของเทสต์เก่า และ Pydantic ที่คืน id เป็น None',
+  ],
+  [
+    'ตารางดิบแยกตามชนิด record และ view',
+    'แบบร่างแรกที่ลบ batch แล้วบรรทัดดิบค้าง สี่ทางเลือก ตารางดิบที่โยงกันตามชั้นของไฟล์ view ที่ต่อไฟล์กลับครบ 7 บรรทัด ABC ที่ไม่ได้บังคับ และล้างตารางก่อนเทสต์',
+  ],
+]);
+written(financialSoftwareGenai, 'chapter-5-1/', { draft: true, dateISO: '2026-12-07', readingMinutes: 4, videos: [] });
+written(financialSoftwareGenai, 'chapter-5-2/', { draft: true, dateISO: '2026-12-07', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-5-3/', { draft: true, dateISO: '2026-12-07', readingMinutes: 7, videos: [] });
+written(financialSoftwareGenai, 'chapter-5-4/', { draft: true, dateISO: '2026-12-07', readingMinutes: 7, videos: [] });
+written(financialSoftwareGenai, 'chapter-5-5/', { draft: true, dateISO: '2026-12-07', readingMinutes: 7, videos: [] });
 
 const promptEngineeringInPractice = chapterEpisodes('prompt-engineering-in-practice', PROMPT_ENGINEERING_IN_PRACTICE_CHAPTERS);
 // PE-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
