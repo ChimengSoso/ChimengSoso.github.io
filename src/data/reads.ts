@@ -2126,6 +2126,34 @@ written(buildLlmFromScratch, 'chapter-2-1/', { draft: true, dateISO: '2026-12-07
 written(buildLlmFromScratch, 'chapter-2-2/', { draft: true, dateISO: '2026-12-07', readingMinutes: 7, videos: [] });
 written(buildLlmFromScratch, 'chapter-2-3/', { draft: true, dateISO: '2026-12-07', readingMinutes: 5, videos: [] });
 written(buildLlmFromScratch, 'chapter-2-4/', { draft: true, dateISO: '2026-12-07', readingMinutes: 4, videos: [] });
+// บทที่ 3 (p.50-91) แตกห้าตอน: หัวข้อเปิดบทถึง 3.3.1 self-attention แบบง่าย, 3.3.2-3.4.1 ทุกคำในคราวเดียวกับ query key value, 3.4.2-3.5.1 คลาสกับมาส์ก causal, 3.5.2-3.6.1 dropout CausalAttention และหลายหัวแบบ wrapper, 3.6.2 กับสรุปท้ายบท multi-head attention ตัวจริง
+splitChapter(buildLlmFromScratch, 3, [
+  [
+    'self-attention แบบง่าย: ให้คำมองคำอื่นในประโยค',
+    'แปลเยอรมันทีละคำไม่ได้ RNN ที่อัดทั้งประโยคไว้ในความจำก้อนเดียว Bahdanau attention ประโยค Your journey starts with one step คะแนนด้วย dot product softmax และ context vector ของ journey',
+  ],
+  [
+    'query, key, value: self-attention ที่ฝึกได้',
+    'ตาราง attention 6 x 6 ด้วยการคูณตารางบรรทัดเดียว Wq Wk Wv ที่ฝึกได้ query key value เทียบกับการค้นฐานข้อมูล หารด้วย √d ไปทำไม และ z(2) = [0.3061, 0.8210]',
+  ],
+  [
+    'คลาส self-attention และมาส์กปิดคำอนาคต',
+    'SelfAttention_v1 กับ v2 ที่ใช้ nn.Linear causal attention ที่ห้าม journey มอง starts มาส์กสามขั้น ทางลัดด้วย -inf และการเช็กว่าข้อมูลอนาคตไม่รั่ว',
+  ],
+  [
+    'dropout, CausalAttention และหลายหัว',
+    'dropout 0.5 ที่ปิดแถวของ journey ทั้งแถว คลาส CausalAttention ที่รับ batch ได้ register_buffer กับ GPU และ multi-head attention สองหัวต่อกันเป็น 4 มิติ',
+  ],
+  [
+    'multi-head attention ตัวจริง: คูณครั้งเดียวแล้วหั่น',
+    'ตารางใหญ่ตัวเดียวแทนหลายตาราง view กับ transpose ทีละขั้น batched matrix multiplication out_proj และโมดูลขนาด GPT-2 ที่มี 12 หัว 2,360,064 พารามิเตอร์',
+  ],
+]);
+written(buildLlmFromScratch, 'chapter-3-1/', { draft: true, dateISO: '2026-12-07', readingMinutes: 6, videos: [] });
+written(buildLlmFromScratch, 'chapter-3-2/', { draft: true, dateISO: '2026-12-07', readingMinutes: 5, videos: [] });
+written(buildLlmFromScratch, 'chapter-3-3/', { draft: true, dateISO: '2026-12-07', readingMinutes: 4, videos: [] });
+written(buildLlmFromScratch, 'chapter-3-4/', { draft: true, dateISO: '2026-12-07', readingMinutes: 5, videos: [] });
+written(buildLlmFromScratch, 'chapter-3-5/', { draft: true, dateISO: '2026-12-07', readingMinutes: 5, videos: [] });
 
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,

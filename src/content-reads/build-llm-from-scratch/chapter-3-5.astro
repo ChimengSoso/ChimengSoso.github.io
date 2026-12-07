@@ -1,0 +1,396 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 12 ของ Build a Large Language Model (From Scratch) · บทที่ 3 Section 3.6.2 กับสรุปท้ายบท (p.86-91)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0) ผลรันทุกบรรทัดรันจริง:
+// Windows 11, Python 3.12, torch 2.15.0 CPU ผลตรงกับที่เล่มพิมพ์ทุกตัว ต่างแค่ชื่อ grad_fn ท้ายผล (UnsafeViewBackward0 กับ ViewBackward0 ในเล่ม)
+// ของผมเอง (code/shapes_writer.py และ code/ch03.py ใน scratch ของบท): ขนาด tensor ทีละขั้นใน forward,
+// คำตอบ Exercise 3.3 และจำนวนพารามิเตอร์ 2,360,064 เทียบกับ wrapper 1,769,472
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-3.md
+
+// ขนาด tensor ทีละขั้นใน MultiHeadAttention.forward ที่ d_out = 4, สองหัว (ลองรันจริง)
+const TRACE = [
+  { step: 'อินพุต x', shape: '[2, 6, 3]' },
+  { step: 'W_key(x)', shape: '[2, 6, 4]' },
+  { step: 'view แยกหัว', shape: '[2, 6, 2, 2]' },
+  { step: 'transpose(1, 2)', shape: '[2, 2, 6, 2]' },
+  { step: 'คะแนน queries @ keys.transpose(2, 3)', shape: '[2, 2, 6, 6]' },
+  { step: 'weight @ values', shape: '[2, 2, 6, 2]' },
+  { step: 'transpose(1, 2) กลับ', shape: '[2, 6, 2, 2]' },
+  { step: 'view รวมหัว แล้ว out_proj', shape: '[2, 6, 4]' },
+];
+
+const mhaCode = `class MultiHeadAttention(nn.Module):
+    def __init__(self, d_in, d_out,
+                 context_length, dropout, num_heads, qkv_bias=False):
+        super().__init__()
+        assert (d_out % num_heads == 0), \\
+            "d_out must be divisible by num_heads"
+        self.d_out = d_out
+        self.num_heads = num_heads
+        self.head_dim = d_out // num_heads
+        self.W_query = nn.Linear(d_in, d_out, bias=qkv_bias)
+        self.W_key   = nn.Linear(d_in, d_out, bias=qkv_bias)
+        self.W_value = nn.Linear(d_in, d_out, bias=qkv_bias)
+        self.out_proj = nn.Linear(d_out, d_out)
+        self.dropout = nn.Dropout(dropout)
+        self.register_buffer(
+            "mask",
+            torch.triu(torch.ones(context_length, context_length),
+                       diagonal=1)
+        )
+
+    def forward(self, x):
+        b, num_tokens, d_in = x.shape
+        keys = self.W_key(x)                    # (b, num_tokens, d_out)
+        queries = self.W_query(x)
+        values = self.W_value(x)
+
+        keys = keys.view(b, num_tokens, self.num_heads, self.head_dim)
+        values = values.view(b, num_tokens, self.num_heads, self.head_dim)
+        queries = queries.view(
+            b, num_tokens, self.num_heads, self.head_dim
+        )
+        keys = keys.transpose(1, 2)             # (b, num_heads, num_tokens, head_dim)
+        queries = queries.transpose(1, 2)
+        values = values.transpose(1, 2)
+
+        attn_scores = queries @ keys.transpose(2, 3)
+        mask_bool = self.mask.bool()[:num_tokens, :num_tokens]
+        attn_scores.masked_fill_(mask_bool, -torch.inf)
+        attn_weights = torch.softmax(
+            attn_scores / keys.shape[-1]**0.5, dim=-1)
+        attn_weights = self.dropout(attn_weights)
+
+        context_vec = (attn_weights @ values).transpose(1, 2)
+        context_vec = context_vec.contiguous().view(
+            b, num_tokens, self.d_out
+        )
+        context_vec = self.out_proj(context_vec)
+        return context_vec`;
+
+const batchedCode = `a = torch.tensor([[[[0.2745, 0.6584, 0.2775, 0.8573],
+                    [0.8993, 0.0390, 0.9268, 0.7388],
+                    [0.7179, 0.7058, 0.9156, 0.4340]],
+
+                   [[0.0772, 0.3565, 0.1479, 0.5331],
+                    [0.4066, 0.2318, 0.4545, 0.9737],
+                    [0.4606, 0.5159, 0.4220, 0.5786]]]])   # (1, 2, 3, 4)
+print(a @ a.transpose(2, 3))
+
+first_head = a[0, 0, :, :]
+print("First head:\\n", first_head @ first_head.T)`;
+
+const batchedOut = `tensor([[[[1.3208, 1.1631, 1.2879],
+          [1.1631, 2.2150, 1.8424],
+          [1.2879, 1.8424, 2.0402]],
+
+         [[0.4391, 0.7003, 0.5903],
+          [0.7003, 1.3737, 1.0620],
+          [0.5903, 1.0620, 0.9912]]]])
+First head:
+ tensor([[1.3208, 1.1631, 1.2879],
+        [1.1631, 2.2150, 1.8424],
+        [1.2879, 1.8424, 2.0402]])`;
+
+const useCode = `torch.manual_seed(123)
+batch_size, context_length, d_in = batch.shape
+d_out = 2
+mha = MultiHeadAttention(d_in, d_out, context_length, 0.0, num_heads=2)
+context_vecs = mha(batch)
+print(context_vecs)
+print("context_vecs.shape:", context_vecs.shape)`;
+
+const useOut = `tensor([[[0.3190, 0.4858],
+         [0.2943, 0.3897],
+         [0.2856, 0.3593],
+         [0.2693, 0.3873],
+         [0.2639, 0.3928],
+         [0.2575, 0.4028]],
+
+        [[0.3190, 0.4858],
+         ... (ประโยคที่สองเหมือนประโยคแรกทุกตัว) ...
+         [0.2575, 0.4028]]], grad_fn=<UnsafeViewBackward0>)
+context_vecs.shape: torch.Size([2, 6, 2])`;
+
+const timeCode = `def bench(m, x, reps=20):          # ค่ากลางของเวลา forward (มิลลิวินาที)
+    with torch.no_grad():
+        for _ in range(3): m(x)        # อุ่นเครื่องก่อน
+        ts = []
+        for _ in range(reps):
+            t0 = time.perf_counter(); m(x); ts.append(time.perf_counter() - t0)
+    return statistics.median(ts) * 1000
+
+for (b, T) in [(1, 6), (8, 256), (8, 1024)]:
+    torch.manual_seed(123)
+    x = torch.randn(b, T, 768)
+    wrap = MultiHeadAttentionWrapper(768, 64, T, 0.0, num_heads=12).eval()
+    mha = MultiHeadAttention(768, 768, T, 0.0, num_heads=12).eval()
+    tw, tm = bench(wrap, x), bench(mha, x)
+    print(f"batch={b} tokens={T}: wrapper {tw:.2f} ms, "
+          f"MultiHeadAttention {tm:.2f} ms, ratio {tw/tm:.2f}x")`;
+
+const timeOut = `batch=1 tokens=6: wrapper 4.26 ms, MultiHeadAttention 0.55 ms, ratio 7.74x
+batch=8 tokens=256: wrapper 101.08 ms, MultiHeadAttention 84.13 ms, ratio 1.20x
+batch=8 tokens=1024: wrapper 720.43 ms, MultiHeadAttention 552.17 ms, ratio 1.30x`;
+
+const gptCode = `gpt2_mha = MultiHeadAttention(768, 768, 1024, 0.0, num_heads=12)
+print("params:", sum(p.numel() for p in gpt2_mha.parameters()),
+      "head_dim:", gpt2_mha.head_dim)
+x = torch.randn(1, 10, 768)
+print("out shape:", gpt2_mha(x).shape)`;
+
+const gptOut = `params: 2360064 head_dim: 64
+out shape: torch.Size([1, 10, 768])`;
+
+// ศัพท์ของตอนนี้ เรียงตามลำดับที่โผล่ ครั้งแรกที่โผล่เท่านั้นที่เป็น <ReadsTerm>
+// คำที่ตอนก่อนแกะแล้ว (multi-head attention, head, concatenate, transpose, matrix multiplication, buffer,
+// in-place, dropout, nn.Linear, bias, parameter, batch ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  view: {
+    term: '.view (reshape)',
+    say: 'วิว / รีเชป',
+    meaning: 'เปลี่ยนวิธีจัดมิติของ tensor โดยไม่เปลี่ยนตัวเลขข้างในหรือลำดับของมัน เช่นมองแถวยาว 4 เป็นสองกลุ่ม กลุ่มละ 2',
+    root: '<i>view</i> คือมุมมอง ข้อมูลชุดเดิมแต่มองคนละแบบ <i>reshape</i> คือจัดรูปทรงใหม่',
+  },
+  batched: {
+    term: 'Batched matrix multiplication',
+    say: 'แบตช์ เมทริกซ์ มัลติพลิเคชัน',
+    meaning: 'การคูณตารางหลายคู่ในคำสั่งเดียว PyTorch คูณที่สองมิติสุดท้าย แล้วทำซ้ำให้ทุกค่าในมิติข้างหน้า',
+  },
+  outProj: {
+    term: 'Output projection (out_proj)',
+    say: 'เอาต์พุต โพรเจกชัน',
+    meaning: 'layer แบบ nn.Linear ที่ต่อท้ายหลังรวมหัว ผสมผลของทุกหัวเข้าด้วยกันอีกรอบ ขนาดเข้าเท่ากับขนาดออก',
+    root: '<i>projection</i> คือการฉาย ในทางคณิตศาสตร์หมายถึงการคูณ vector กับตารางเพื่อพาไปอยู่ในอีกพื้นที่หนึ่ง',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  wrapper เมื่อตอนที่แล้วคูณ X กับ Wq, Wk, Wv แยกกันทุกหัว 12 หัวก็คูณซ้ำ 12 รอบ ตอนนี้จะรวบทุกหัวไว้ในคลาสเดียว ให้คูณแค่รอบเดียว
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) ส่วนที่ขึ้นต้นว่า "สมมุติ" หรือบอกว่าผมทำเอง เป็นของผม ที่เหลือเล่าตามเล่ม</p>
+
+<h2>ตารางใหญ่ตัวเดียว แล้วค่อยหั่นเป็นหัว</h2>
+<p class="bl-where">Section 3.6.2 · p.86-88</p>
+<p>
+  สมมุติเราต้องการสองหัว หัวละ 2 มิติ wrapper สร้างตาราง weight Wq สองตาราง คูณ X สองรอบ ได้ Q1 กับ Q2 (ขนาดอยู่ในภาพข้างล่าง)
+</p>
+<p>
+  คลาสใหม่ <code>MultiHeadAttention</code> สร้าง Wq ตารางเดียวที่กว้างเป็นสองเท่า คูณรอบเดียว แล้วหั่นคอลัมน์ของผลออกเป็นสองกลุ่ม สองคอลัมน์แรกเป็นของหัวแรก สองคอลัมน์หลังเป็นของหัวที่สอง
+  คอลัมน์ของสองกลุ่มไม่ปนกัน จึงเท่ากับมีตารางเล็กสองตารางวางติดกัน key กับ value ทำแบบเดียวกัน ทั้งหมดอยู่ในคลาสเดียว ไม่ต้องมี CausalAttention แยกอีกต่อไป
+</p>
+
+<ZoomableDiagram caption="wrapper คูณแยกทีละหัว คลาสใหม่คูณตารางใหญ่ครั้งเดียวแล้วหั่น (ปรับจากรูป 3.26)">
+  <svg viewBox="0 0 700 342" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="ภาพบน wrapper X ขนาด 6 x 3 คูณ Wq1 ขนาด 3 x 2 ได้ Q1 6 x 2 และคูณ Wq2 ได้ Q2 6 x 2 รวมสองรอบ ภาพล่าง MultiHeadAttention X คูณ Wq ขนาด 3 x 4 รอบเดียวได้ Q 6 x 4 แล้วหั่นเป็น Q1 กับ Q2" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl35-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <text x="20" y="26" font-size="15" font-weight="700" style="fill:var(--rd-strong)">wrapper: คูณสองรอบ</text>
+    <rect x="20" y="62" width="80" height="50" rx="7" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="60" y="84" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">X</text>
+    <text x="60" y="104" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">6 x 3</text>
+    {[{ w: 'Wq1 · 3 x 2', q: 'Q1', y: 40 }, { w: 'Wq2 · 3 x 2', q: 'Q2', y: 100 }].map((r) => (
+      <g>
+        <line x1="102" y1="87" x2="296" y2={r.y + 22} style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl35-arr)" />
+        <text x="200" y={r.y + (r.y < 60 ? 14 : 40)} text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">{r.w}</text>
+        <rect x="300" y={r.y} width="110" height="44" rx="7" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x="355" y={r.y + 28} text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{r.q} · 6 x 2</text>
+      </g>
+    ))}
+
+    <line x1="20" y1="166" x2="680" y2="166" style="stroke:var(--rd-line)" stroke-width="1" />
+    <text x="20" y="196" font-size="15" font-weight="700" style="fill:var(--rd-strong)">MultiHeadAttention: คูณรอบเดียวแล้วหั่น</text>
+    <rect x="20" y="222" width="80" height="50" rx="7" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="60" y="244" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">X</text>
+    <text x="60" y="264" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">6 x 3</text>
+    <line x1="102" y1="247" x2="296" y2="247" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl35-arr)" />
+    <text x="200" y="237" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">Wq · 3 x 4</text>
+    <rect x="300" y="222" width="110" height="50" rx="7" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="355" y="252" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">Q · 6 x 4</text>
+    <line x1="412" y1="240" x2="496" y2="222" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl35-arr)" />
+    <line x1="412" y1="254" x2="496" y2="272" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl35-arr)" />
+    <text x="454" y="252" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">หั่น</text>
+    <rect x="500" y="198" width="110" height="40" rx="7" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="555" y="224" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">Q1 · 6 x 2</text>
+    <rect x="500" y="256" width="110" height="40" rx="7" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="555" y="282" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">Q2 · 6 x 2</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>Listing 3.5: หั่นด้วย view พลิกด้วย transpose</h2>
+<p class="bl-where">Section 3.6.2 · Listing 3.5 · p.86-88</p>
+<p>
+  ต้นคลาสมี <code>assert</code> (คำสั่งเช็กเงื่อนไข ถ้าไม่จริงโปรแกรมหยุดพร้อมข้อความ) เช็กว่า <code>d_out</code> หารด้วยจำนวนหัวลงตัว เพราะแต่ละหัวต้องได้เท่ากัน ขนาดของแต่ละหัวคือ <code>head_dim = d_out // num_heads</code> (<code>//</code> คือหารเอาแต่จำนวนเต็ม)
+  ส่วนที่ดูยากคือการจัดรูป tensor ใน <code>forward</code> แต่มันทำแค่สองอย่าง คือหั่นแล้วพลิก
+</p>
+
+<CodeBlock lang="python" title="Listing 3.5 MultiHeadAttention" code={mhaCode} />
+
+<p>
+  หั่นใช้ <ReadsTerm t={TERMS.view} text=".view" /> keys ที่ออกจาก Wk มีขนาด (b, num_tokens, d_out) ถูกมองใหม่เป็น (b, num_tokens, num_heads, head_dim)
+  ตัวเลขไม่ได้ย้ายที่เลย แค่ 4 คอลัมน์ของแต่ละ token ถูกมองเป็นสองกลุ่ม กลุ่มละ 2 ตรงกับการหั่นในภาพเมื่อกี้
+</p>
+<p>
+  พลิกใช้ <code>transpose(1, 2)</code> (นับมิติจาก 0 มิติที่ 1 คือ token มิติที่ 2 คือหัว) ย้ายมิติหัวมาไว้ก่อนมิติ token ได้ (b, num_heads, num_tokens, head_dim) ตอนนี้แต่ละหัวมีตาราง num_tokens x head_dim ของตัวเองครบ
+  เหมือนตาราง Q, K, V ของ self-attention หัวเดียว จากนั้นคำนวณคะแนน มาส์ก softmax และ dropout แบบเดิมทุกขั้น
+  ทำไมต้องย้าย เพราะ <code>@</code> คูณที่สองมิติท้ายเสมอ สองมิติท้ายจึงต้องเป็น token กับ head_dim ของหัวเดียว (หัวข้อถัดไปมีตัวอย่าง)
+  ผมพิมพ์ขนาดทีละขั้นดู ใช้ d_out = 4 สองหัว หัวละ 2 ให้ตรงกับภาพบน ส่วนตัวอย่างของเล่มที่จะรันท้ายตอนใช้ d_out = 2 หัวละ 1
+</p>
+
+<ZoomableDiagram caption="ขนาดของ tensor ทีละขั้นใน forward สองหัว หัวละ 2 (ลองรันจริง วาดเอง)">
+  <svg viewBox="40 0 620 416" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label={`แปดขั้นจากบนลงล่าง ${TRACE.map((t) => `${t.step} ขนาด ${t.shape}`).join(' ')}`} font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl35-arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    {TRACE.map((t, i) => (
+      <g>
+        <rect x="60" y={14 + i * 46} width="580" height="34" rx="7" style={i === 3 || i === 4 ? 'fill:var(--rd-surface);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width={i === 3 || i === 4 ? 2 : 1.5} />
+        <text x="80" y={36 + i * 46} font-size="14" style="fill:var(--rd-ink)">{t.step}</text>
+        <text x="620" y={36 + i * 46} text-anchor="end" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">{t.shape}</text>
+        {TRACE.length - 1 > i && <line x1="350" y1={49 + i * 46} x2="350" y2={58 + i * 46} style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl35-arr2)" />}
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ขั้นที่น่าสังเกตคือคะแนน [2, 2, 6, 6] แปลว่า 2 ประโยค ประโยคละ 2 หัว หัวละตาราง 6 x 6 ของตัวเอง
+  ทุกหัวใช้มาส์ก causal ตัวเดียวกัน คือตาราง 6 x 6 ตัวเดียว PyTorch ขยายให้ทับทุกหัวทุกประโยคเองด้วย broadcasting แบบเดียวกับตอนบวก positional embedding ในตอนที่ 7
+  ทั้งหมดนี้คำนวณด้วย <code>@</code> ครั้งเดียว หัวข้อถัดไปดูว่าทำไมทำได้
+</p>
+
+<h2>คูณทีละหัวในคำสั่งเดียว</h2>
+<p class="bl-where">Section 3.6.2 · p.88-89</p>
+<p>
+  เล่มสาธิตด้วย tensor <code>a</code> ขนาด (1, 2, 3, 4) คือ 1 ประโยค 2 หัว 3 token หัวละ 4 มิติ แล้วคูณกับตัวมันเองที่พลิกสองมิติท้าย
+  PyTorch คูณตารางที่สองมิติสุดท้าย (3 x 4 กับ 4 x 3) แล้วทำซ้ำให้แต่ละหัวเอง วิธีนี้เรียกว่า <ReadsTerm t={TERMS.batched} text="batched matrix multiplication" />
+  เทียบกับการหยิบหัวแรกออกมาคูณเองทีละหัว ได้เลขเท่ากันทุกตัว
+</p>
+
+<CodeBlock lang="python" title="คูณทุกหัวทีเดียว เทียบกับหยิบหัวแรกมาคูณเอง" code={batchedCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={batchedOut} />
+
+<h2>ประกอบหัวกลับ และ out_proj</h2>
+<p class="bl-where">Section 3.6.2 · p.89-90</p>
+<p>
+  ได้ context vector ของทุกหัวแล้ว ก็ทำย้อนทาง พลิกกลับเป็น (b, num_tokens, num_heads, head_dim) แล้ว view ให้เป็น (b, num_tokens, d_out) ผลของสองหัวจึงไปต่อกันเป็นแถวยาว 4 แบบเดียวกับ <code>torch.cat</code> ของ wrapper
+  <code>.contiguous()</code> ก่อน view มีเหตุผลแบบนี้ tensor เก็บตัวเลขเรียงเป็นแถวยาวแถวเดียวในหน่วยความจำ transpose แค่เปลี่ยนวิธีอ่าน ไม่ได้ย้ายตัวเลข
+  ส่วน view ต้องการตัวเลขที่เรียงตรงกับรูปที่มองอยู่จริง <code>.contiguous()</code> จึงก๊อปปี้ตัวเลขมาเรียงใหม่ตามรูปปัจจุบันก่อน
+</p>
+<p>
+  ท้ายสุดคลาสนี้มีของที่ wrapper ไม่มี คือ <ReadsTerm t={TERMS.outProj} text="out_proj" /> layer ที่ผสมผลของทุกหัวเข้าด้วยกันอีกรอบ
+  เล่มบอกว่าไม่จำเป็นต้องมี (ภาคผนวก B มีแหล่งอ่านต่อ) แต่ LLM หลายตัวใส่ไว้ จึงใส่ให้ครบ
+  ผมมองว่ามันช่วยตรงที่ หลังต่อกัน ผลของแต่ละหัวยังอยู่คนละช่วงของแถว out_proj ทำให้ทุกช่องของผลได้ข้อมูลจากทุกหัว (ข้อนี้ผมเติม)
+  out_proj ใช้ nn.Linear แบบค่าตั้งต้นซึ่งเปิด bias ต่างจาก Wq, Wk, Wv ที่ปิดไว้ bias ตัวนี้จะโผล่ในการนับพารามิเตอร์ข้างล่าง
+</p>
+<p>
+  ใช้งานแบบเดียวกับคลาสก่อน ๆ ที่ seed 123 ได้เลขตรงกับเล่ม รอบนี้ตั้ง <code>d_out = 2</code> กับสองหัว แต่ละหัวจึงได้ 1 มิติ และผลยาว 2 ตาม d_out ตรง ๆ ไม่ได้คูณจำนวนหัวแบบ wrapper
+</p>
+
+<CodeBlock lang="python" title="ใช้ MultiHeadAttention" code={useCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตัวเลขตรงกับเล่ม ย่อประโยคที่สอง)" code={useOut} />
+
+<p>
+  ชื่อท้ายผลบนเครื่องผมเป็น <code>UnsafeViewBackward0</code> ส่วนในเล่มเป็น <code>ViewBackward0</code> น่าจะต่างกันที่รุ่นของ PyTorch ตัวเลขเท่ากันทุกตัว
+  เลขชุดนี้ต่างจากของ wrapper (แถวแรก -0.4519) ทั้งที่ seed เดียวกัน เพราะตาราง weight ถูกสุ่มเป็นตารางใหญ่ตารางเดียวแทนตารางเล็กหลายตาราง และมี out_proj ผสมอีกชั้น
+</p>
+
+<h2>เร็วกว่า wrapper จริงไหม</h2>
+<p class="bl-where">Section 3.6.2 · p.90</p>
+<p>
+  เล่มบอกว่าคลาสนี้ดูยากกว่า wrapper แต่มีประสิทธิภาพกว่า เพราะคูณ Wq, Wk, Wv แค่อย่างละครั้งไม่ว่าจะมีกี่หัว ส่วน wrapper คูณซ้ำทุกหัว และการคูณตารางเป็นขั้นที่แพงที่สุดขั้นหนึ่ง (p.90)
+  ผมลองจับเวลาจริงบน CPU ตั้งขนาดแบบ GPT-2 ตัวเล็กสุด (12 หัว ยาว 768) แล้ววัด forward อย่างเดียว 20 รอบ เอาค่ากลาง
+</p>
+
+<CodeBlock lang="python" title="ลองรันจริง: จับเวลา wrapper เทียบกับ MultiHeadAttention (ตัวอย่างของผม)" code={timeCode} />
+<CodeBlock lang="text" title="ผล (CPU 4 เธรด รันสองครั้งได้ใกล้กัน)" code={timeOut} />
+
+<p>
+  ที่ขนาดจริง 8 ประโยค ประโยคละ 256 หรือ 1,024 token คลาสใหม่เร็วกว่าราว 1.2 ถึง 1.3 เท่า ทั้งที่มันมี out_proj เพิ่มมาอีกชั้น
+  เร็วขึ้นไม่มาก เพราะจำนวนการคูณจริงของสองแบบเท่ากัน (Wq 12 ตาราง ตารางละ 768 x 64 ก็คือตาราง 768 x 768 ตารางเดียว) ที่ได้คือคูณตารางใหญ่ครั้งเดียวคุ้มกว่าตารางเล็กหลายครั้ง (ข้อนี้ผมคิดเอง)
+  ส่วนที่ 6 token ต่างกันหลายเท่า (รันสองครั้งได้ 7.7 และ 11.9 เท่า) แต่ใช้เวลาแค่ไม่กี่มิลลิวินาที ส่วนต่างนั้นน่าจะมาจากการเรียกทีละหัวของ Python มากกว่าการคูณตาราง
+</p>
+
+<h2>ขนาดจริงของ GPT-2</h2>
+<p class="bl-where">Section 3.6.2 · Exercise 3.3 · p.90-91</p>
+<p>
+  เล่มใช้ขนาดจิ๋วเพื่อให้อ่านผลได้ ของจริง GPT-2 ตัวเล็กสุด (117 ล้านพารามิเตอร์) มี 12 หัว และ context vector ยาว 768 ตัวใหญ่สุด (1,500 ล้านพารามิเตอร์) มี 25 หัว ยาว 1,600
+  ใน GPT ขนาดขาเข้ากับขาออกเท่ากัน (d_in = d_out) ต่างจากตัวอย่างที่เราใช้ 3 กับ 2
+</p>
+<p>
+  Exercise 3.3 ให้สร้างโมดูลขนาด GPT-2 ตัวเล็กสุด คือ 12 หัว ขาเข้าและขาออก 768 รับข้อความได้ยาวสุด 1,024 token ผมลองแล้ว แต่ละหัวได้ 768 / 12 = 64 มิติ (ตัวใหญ่สุดก็หารลงตัว 1,600 / 25 = 64)
+</p>
+<p>
+  โมดูลนี้มีพารามิเตอร์ 2,360,064 ตัว คือตาราง 768 x 768 สี่ตาราง (Wq, Wk, Wv และ out_proj) บวก bias ของ out_proj อีก 768
+  wrapper 12 หัว หัวละ 64 มี 1,769,472 ตัว ต่างกันเพราะ wrapper ไม่มี out_proj (ในโค้ด <code>numel</code> นับจำนวนตัวเลขใน tensor ส่วน <code>torch.randn</code> สุ่มอินพุตทดลอง)
+</p>
+
+<CodeBlock lang="python" title="ลองรันจริง: Exercise 3.3 (คำตอบของผม)" code={gptCode} />
+<CodeBlock lang="text" title="ผล" code={gptOut} />
+
+<h2>ปิดบทที่ 3</h2>
+<p class="bl-where">Summary · p.91</p>
+<p>
+  ในทั้งบท ตัวเลขที่ฝึกได้จริงมีแค่ Wq, Wk, Wv กับ out_proj ที่เหลือคำนวณใหม่ทุกครั้งที่ส่งข้อความเข้ามา และตอนนี้ทุกตัวยังเป็นค่าสุ่มที่ยังไม่ได้ฝึก
+  บทหน้าจะเอา <code>MultiHeadAttention</code> ตัวนี้ไปประกอบกับส่วนอื่นของ GPT (พารามิเตอร์ที่เหลือของ 117 ล้านตัวอยู่ในส่วนเหล่านั้น) จนได้โมเดลที่เขียนข้อความออกมาได้
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'เล่มบอกว่า MultiHeadAttention มีประสิทธิภาพกว่า wrapper เพราะอะไร',
+      choices: [
+        'ไม่ต้องทำ softmax เลย',
+        'ไม่มีมาส์ก causal',
+        'ใช้จำนวนหัวน้อยกว่า wrapper',
+        'คูณ Wq, Wk, Wv รอบเดียวไม่ว่ากี่หัว',
+      ],
+      answer: 3,
+      why: 'wrapper คูณตารางแยกทุกหัว คลาสใหม่คูณตารางใหญ่ครั้งเดียว ส่วนมาส์กกับ softmax ยังทำเหมือนเดิม ผมจับเวลาที่ขนาด GPT-2 ได้เร็วกว่าราว 1.2 ถึง 1.3 เท่า',
+    },
+    {
+      q: 'keys ขนาด [2, 6, 4] สองหัว หลัง view แล้ว transpose(1, 2) ได้ขนาดเท่าไร',
+      choices: ['[2, 2, 6, 2]', '[2, 6, 2, 2]', '[2, 4, 6]'],
+      answer: 0,
+      why: 'view ได้ [2, 6, 2, 2] คือแยกหัว แล้ว transpose(1, 2) ย้ายมิติหัวมาก่อน token ได้ [2, 2, 6, 2] แต่ละหัวมีตาราง 6 x 2 ของตัวเอง',
+    },
+    {
+      q: 'MultiHeadAttention(d_in=3, d_out=2, num_heads=2) ได้ผลยาวกี่มิติต่อ token',
+      choices: ['4', '2', '1', '3'],
+      answer: 1,
+      why: 'คลาสนี้หั่น d_out ให้หัวละ 1 แล้วรวมกลับเป็น d_out = 2 ต่างจาก wrapper ที่ได้ d_out × จำนวนหัว',
+    },
+    {
+      q: 'โมดูลขนาด GPT-2 ตัวเล็กสุด 12 หัว ยาว 768 แต่ละหัวได้กี่มิติ',
+      choices: ['12', '768', '64'],
+      answer: 2,
+      why: '768 / 12 = 64 ผมรันแล้ว head_dim ได้ 64 และมีพารามิเตอร์ 2,360,064 ตัว',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>
