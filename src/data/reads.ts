@@ -44,6 +44,8 @@ export interface ReadVideo {
   youtubeId?: string;
   /** ชื่อคลิป ถ้าตอนนั้นมีหลายคลิป */
   title?: string;
+  /** true = เจ้าของยังไม่ได้ตรวจเสียงและภาพของคลิปนี้ หน้าตอนจะขึ้นหมายเหตุใต้วิดีโอ เอาออกเมื่อตรวจผ่าน */
+  unchecked?: boolean;
 }
 
 export interface ReadEpisode {
@@ -1860,8 +1862,8 @@ splitChapter(howLlmsWork, 1, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz) หาร 1050
-written(howLlmsWork, 'chapter-1-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [] });
-written(howLlmsWork, 'chapter-1-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [] });
+written(howLlmsWork, 'chapter-1-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-1-1.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-1-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [{ local: 'reads-video/how-llms-work/chapter-1-2.mp4', unchecked: true }] });
 // บทที่ 2 (p.14-28) แตกสองตอน: หัวข้อเปิดบทถึง 2.2.3 token, สี่ขั้น, normalization, BPE, 2.2.4 ถึงท้ายบท ความเสี่ยงและสิ่งที่ token ทำให้ LLM พลาด
 splitChapter(howLlmsWork, 2, [
   [
@@ -1873,8 +1875,8 @@ splitChapter(howLlmsWork, 2, [
     'ประโยคสั้นกว่าอาจได้ token มากกว่า ตัวอักษรหน้าเหมือนที่หลอกโมเดล ทำไม LLM นับตัวอักษรกับบวกเลขพลาด และประโยคไทยใช้ token มากกว่าอังกฤษ 1.6 ถึง 8 เท่า',
   ],
 ]);
-written(howLlmsWork, 'chapter-2-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 11, videos: [] });
-written(howLlmsWork, 'chapter-2-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [] });
+written(howLlmsWork, 'chapter-2-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 11, videos: [{ local: 'reads-video/how-llms-work/chapter-2-1.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-2-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [{ local: 'reads-video/how-llms-work/chapter-2-2.mp4', unchecked: true }] });
 // บทที่ 3 (p.29-45) แตกสามตอน: หัวข้อเปิดบทถึง 3.2.1 word embedding, 3.2.1 ตำแหน่งกับ 3.2.2 attention, 3.2.3 ถึงท้ายบท unembedding, sampling และ temperature
 splitChapter(howLlmsWork, 3, [
   [
@@ -1890,9 +1892,9 @@ splitChapter(howLlmsWork, 3, [
     'unembedding ให้คะแนนทุก token ลูกเต๋าถ่วงน้ำหนัก ทำไม 65.2 กับ 65.1 ได้ 52.5% ไม่ใช่ 50.5% และ temperature ที่ 0.2, 1 และ 2',
   ],
 ]);
-written(howLlmsWork, 'chapter-3-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [] });
-written(howLlmsWork, 'chapter-3-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 6, videos: [] });
-written(howLlmsWork, 'chapter-3-3/', { draft: true, dateISO: '2026-12-04', readingMinutes: 7, videos: [] });
+written(howLlmsWork, 'chapter-3-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-3-1.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-3-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 6, videos: [{ local: 'reads-video/how-llms-work/chapter-3-2.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-3-3/', { draft: true, dateISO: '2026-12-04', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-3-3.mp4', unchecked: true }] });
 // บทที่ 4 (p.46-64) แตกสี่ตอน: หัวข้อเปิดบทกับ 4.1.1 loss function, 4.1.2 gradient descent SGD และ Adam, 4.2 LLM เลียนแบบข้อความ, 4.3 ถึงท้ายบท งานใหม่ ขอบเขตการใช้ และขนาดโมเดล
 splitChapter(howLlmsWork, 4, [
   [
@@ -1912,10 +1914,10 @@ splitChapter(howLlmsWork, 4, [
     'ค่า pi ใน Python ถูกแต่ใน Modula-3 พลาดสามจุด ปริศนาแพะ หมาป่า กะหล่ำที่ถูกแก้ เกม 20 คำถาม จำกัดขอบเขตการใช้งาน และราคาของโมเดลใหญ่',
   ],
 ]);
-written(howLlmsWork, 'chapter-4-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
-written(howLlmsWork, 'chapter-4-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 9, videos: [] });
-written(howLlmsWork, 'chapter-4-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
-written(howLlmsWork, 'chapter-4-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [] });
+written(howLlmsWork, 'chapter-4-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-4-1.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-4-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 9, videos: [{ local: 'reads-video/how-llms-work/chapter-4-2.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-4-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-4-3.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-4-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [{ local: 'reads-video/how-llms-work/chapter-4-4.mp4', unchecked: true }] });
 // บทที่ 5 (p.65-87) แตกสี่ตอน: หัวข้อเปิดบทกับ 5.1 ทำไมต้องคุม, 5.2 fine-tuning SFT กับ RLHF, 5.3 ถึง 5.4.2 กลไก RLHF ข้อมูลฝึกและการฝึก, 5.4.3 ถึงท้ายบท ตรวจเอาต์พุต RAG และ DSPy
 splitChapter(howLlmsWork, 5, [
   [
@@ -1935,10 +1937,10 @@ splitChapter(howLlmsWork, 5, [
     'ตรวจไวยากรณ์ระหว่างเขียนแล้วใช้ token ที่น่าจะเป็นรองลงมา ค้นเอกสาร 3 ชิ้นมาใส่ prompt context size 2,048 token และ signature ของ DSPy แทนการเขียน prompt เอง',
   ],
 ]);
-written(howLlmsWork, 'chapter-5-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
-written(howLlmsWork, 'chapter-5-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
-written(howLlmsWork, 'chapter-5-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
-written(howLlmsWork, 'chapter-5-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+written(howLlmsWork, 'chapter-5-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-5-1.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-5-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-5-2.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-5-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-5-3.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-5-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-5-4.mp4', unchecked: true }] });
 // บทที่ 6 (p.88-106) แตกสี่ตอน: หัวข้อเปิดบทกับ 6.1-6.1.1 โค้ดกับ tokenizer เดิมและสูตรฝึก, 6.1.2-6.1.3 ตรวจโค้ดและจัดรูปแบบ, 6.2 คณิตศาสตร์, 6.3 ถึงท้ายบท ภาพและ multimodal
 splitChapter(howLlmsWork, 6, [
   [
@@ -1958,10 +1960,10 @@ splitChapter(howLlmsWork, 6, [
     'ตัดภาพเป็น patch 16 × 16 ได้ vector ยาว 768 network เล็กก่อนเข้า transformer patch combiner ฝั่งทางออก ข้อความกับภาพจับคู่ได้สี่แบบ และสั่งห้ามวาดแมวแล้วได้แมว',
   ],
 ]);
-written(howLlmsWork, 'chapter-6-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
-written(howLlmsWork, 'chapter-6-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
-written(howLlmsWork, 'chapter-6-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
-written(howLlmsWork, 'chapter-6-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
+written(howLlmsWork, 'chapter-6-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/how-llms-work/chapter-6-1.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-6-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [{ local: 'reads-video/how-llms-work/chapter-6-2.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-6-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-6-3.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-6-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [{ local: 'reads-video/how-llms-work/chapter-6-4.mp4', unchecked: true }] });
 // บทที่ 7 (p.107-124) แตกสี่ตอน: หัวข้อเปิดบทกับ 7.1 คนกับ LLM เรียนรู้ต่างกัน, 7.1.1-7.1.2 พัฒนาตัวเองไม่ได้และ few-shot, 7.2-7.3 ความคุ้มหลายแบบและการคิดกับการคำนวณ, 7.4 ถึงท้ายบท ความซับซ้อนของการคำนวณ
 splitChapter(howLlmsWork, 7, [
   [
@@ -1981,10 +1983,10 @@ splitChapter(howLlmsWork, 7, [
     'ข้อมูลเพิ่มสองเท่า งาน 2 วันกลายเป็น 4, 8 วันหรือไม่จบ LLM ทำงานแบบ O(n²) ขั้นกลางพาไปได้ถึง P แต่ไม่ถึง NP-hard โจทย์ fuzzy เส้นทางส่งของที่ยาวไม่เกินสองเท่า หมากรุก บอตโกะ และทบทวนทั้งบท',
   ],
 ]);
-written(howLlmsWork, 'chapter-7-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
-written(howLlmsWork, 'chapter-7-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
-written(howLlmsWork, 'chapter-7-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
-written(howLlmsWork, 'chapter-7-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+written(howLlmsWork, 'chapter-7-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [{ local: 'reads-video/how-llms-work/chapter-7-1.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-7-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/how-llms-work/chapter-7-2.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-7-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-7-3.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-7-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-7-4.mp4', unchecked: true }] });
 // บทที่ 8 (p.125-139) แตกสี่ตอน: หัวข้อเปิดบท 8.1 กับต้น 8.2 แชตบอตกับ automation bias, 8.2 ที่เหลือ 8.2.1-8.2.2 ทางหนีไปหาคน เปลี่ยนกระบวนการ และให้ LLM ตรวจคน, 8.3 embedding กับเครื่องมือ ML รุ่นเก่า, 8.4 ถึงท้ายบท explainable AI ความโปร่งใส แรงจูงใจ และวงจรผลย้อน
 splitChapter(howLlmsWork, 8, [
   [
@@ -2004,10 +2006,10 @@ splitChapter(howLlmsWork, 8, [
     'คำอธิบายที่ทำให้คนเชื่อแม้คำตอบผิด สมการที่นักฟิสิกส์ตรวจได้ แอปถามคุณหมอ AI ต้องบอกว่าเป็นบอต ส่วนลดที่ได้ทั้งสองฝ่าย ค่ายมือถือที่เสียทั้ง family plan และทบทวนทั้งบท',
   ],
 ]);
-written(howLlmsWork, 'chapter-8-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
-written(howLlmsWork, 'chapter-8-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
-written(howLlmsWork, 'chapter-8-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
-written(howLlmsWork, 'chapter-8-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+written(howLlmsWork, 'chapter-8-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-8-1.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-8-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-8-2.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-8-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-8-3.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-8-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-8-4.mp4', unchecked: true }] });
 // บทที่ 9 (p.140-161) แตกห้าตอน: หัวข้อเปิดบทกับ 9.1-9.1.1 สร้าง LLM ไปทำไมและความเสี่ยงที่ทดสอบไม่หมด, 9.1.2 งานกับข้อมูลฝึก, 9.2 ความเสี่ยงต่อการอยู่รอดของมนุษย์, 9.3 ข้อมูลฝึกกับลิขสิทธิ์, 9.4 ถึงท้ายเล่ม ผลลัพธ์ของ LLM
 splitChapter(howLlmsWork, 9, [
   [
@@ -2031,11 +2033,11 @@ splitChapter(howLlmsWork, 9, [
     'หมอเป็นผู้ชาย พยาบาลเป็นผู้หญิง โค้ดที่ LLM เขียนต้องเป็น GPL ไหม ข้อมูลที่จืดลงทุกรอบ ลายน้ำจาก homoglyph คำถามที่หายไปจาก Stack Exchange และปิดเล่ม',
   ],
 ]);
-written(howLlmsWork, 'chapter-9-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
-written(howLlmsWork, 'chapter-9-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
-written(howLlmsWork, 'chapter-9-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 9, videos: [] });
-written(howLlmsWork, 'chapter-9-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [] });
-written(howLlmsWork, 'chapter-9-5/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [] });
+written(howLlmsWork, 'chapter-9-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/how-llms-work/chapter-9-1.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-9-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/how-llms-work/chapter-9-2.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-9-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 9, videos: [{ local: 'reads-video/how-llms-work/chapter-9-3.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-9-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-9-4.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-9-5/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [{ local: 'reads-video/how-llms-work/chapter-9-5.mp4', unchecked: true }] });
 
 /** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
 const buildAiAgent = chapterEpisodes('build-ai-agent', BUILD_AI_AGENT_CHAPTERS);
