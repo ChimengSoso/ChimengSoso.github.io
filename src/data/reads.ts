@@ -33,9 +33,27 @@ export interface ReadBook {
    * ทุกเล่มต้องมี เพราะเจ้าของจำเล่มจากหน้าตา ชั้นหนังสือก็ใช้สีนี้ทำปกด้วย
    */
   theme: ReadThemeName | ReadTheme;
+  /**
+   * หมวดบนชั้นหนังสือ (คีย์ใน READ_SHELVES) กับลำดับอ่านในหมวดนั้น เริ่มที่ 1
+   * เล่มที่ไม่มี shelf ไปอยู่ชั้นตามชนิด (หนังสือ / เปเปอร์ / สไลด์) แบบเดิม
+   */
+  shelf?: ReadShelfId;
+  shelfOrder?: number;
   /** เล่มตัวอย่างไว้ทดสอบโครง ไม่ขึ้นเว็บจริง (ถูกตัดทิ้งตอน build บน CI) */
   demo?: boolean;
 }
+
+/**
+ * หมวดบนชั้นหนังสือ เรียงตามลำดับในอาร์เรย์นี้ Lane A/B/C มาจาก reads-video/BOOK-QUEUE.md
+ * (เล่มในหมวดเดียวกันอ่านต่อกันตามลำดับ ต่างหมวดอ่านคู่ขนานกันได้)
+ */
+export type ReadShelfId = 'lane-a' | 'lane-b' | 'lane-c' | 'systems';
+export const READ_SHELVES: { id: ReadShelfId; tag: string; title: string; blurb: string }[] = [
+  { id: 'lane-a', tag: 'Lane A', title: 'ใช้ LLM ให้เป็นงาน', blurb: 'เริ่มจากเขียน prompt ให้ได้ผลแน่นอน แล้วต่อยอดเป็น agent ที่เรียกเครื่องมือเองได้' },
+  { id: 'lane-b', tag: 'Lane B', title: 'LLM จากข้างใน', blurb: 'เข้าใจก่อนว่า LLM คิดยังไง แล้วค่อยลงมือเขียนโมเดลเองทีละชิ้น' },
+  { id: 'lane-c', tag: 'Lane C', title: 'AI ในงานซอฟต์แวร์จริง', blurb: 'เอา AI มาช่วยสร้างระบบงานจริงตั้งแต่ต้นจนจบ' },
+  { id: 'systems', tag: 'ระบบ', title: 'ระบบและสถาปัตยกรรม', blurb: 'เล่มสายระบบกระจายที่ไม่เกี่ยวกับ AI จากไมโครเซอร์วิส ไปแอคเตอร์ แล้วไปบิตคอยน์' },
+];
 
 export interface ReadVideo {
   /** path เทียบกับ public/ เช่น 'reads-video/<เล่ม>/<ตอน>-1.mp4' (gitignore ไว้ ห้าม commit) */
@@ -101,6 +119,8 @@ export const readBooks: ReadBook[] = [
   {
     id: 'bootstrapping-microservices',
     kind: 'book',
+    shelf: 'systems',
+    shelfOrder: 1,
     license: 'copyrighted',
     theme: 'terminal',
     title: 'ปั้นไมโครเซอร์วิสตั้งแต่ศูนย์',
@@ -112,6 +132,8 @@ export const readBooks: ReadBook[] = [
   {
     id: 'akka-in-action',
     kind: 'book',
+    shelf: 'systems',
+    shelfOrder: 2,
     license: 'copyrighted',
     theme: 'blueprint',
     title: 'Akka ภาคสนาม',
@@ -123,6 +145,8 @@ export const readBooks: ReadBook[] = [
   {
     id: 'grokking-bitcoin',
     kind: 'book',
+    shelf: 'systems',
+    shelfOrder: 3,
     license: 'open',
     theme: 'ledger',
     title: 'บิตคอยน์จากศูนย์',
@@ -134,6 +158,8 @@ export const readBooks: ReadBook[] = [
   {
     id: 'financial-software-genai',
     kind: 'book',
+    shelf: 'lane-c',
+    shelfOrder: 1,
     license: 'copyrighted',
     theme: 'cobalt',
     title: 'ซอฟต์แวร์การเงินคู่กับ AI',
@@ -145,6 +171,8 @@ export const readBooks: ReadBook[] = [
   {
     id: 'prompt-engineering-in-practice',
     kind: 'book',
+    shelf: 'lane-a',
+    shelfOrder: 1,
     license: 'copyrighted',
     theme: 'notebook',
     title: 'เขียน prompt อย่างวิศวกร',
@@ -156,6 +184,8 @@ export const readBooks: ReadBook[] = [
   {
     id: 'how-llms-work',
     kind: 'book',
+    shelf: 'lane-b',
+    shelfOrder: 1,
     license: 'copyrighted',
     theme: 'signal',
     title: 'LLM ทำงานยังไง',
@@ -167,6 +197,8 @@ export const readBooks: ReadBook[] = [
   {
     id: 'build-ai-agent',
     kind: 'book',
+    shelf: 'lane-a',
+    shelfOrder: 2,
     license: 'copyrighted',
     theme: 'zine',
     title: 'สร้าง AI agent ตั้งแต่ศูนย์',
@@ -178,6 +210,8 @@ export const readBooks: ReadBook[] = [
   {
     id: 'build-llm-from-scratch',
     kind: 'book',
+    shelf: 'lane-b',
+    shelfOrder: 2,
     license: 'copyrighted',
     theme: 'swiss',
     title: 'สร้าง LLM ตั้งแต่ศูนย์',
