@@ -1,0 +1,460 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 16 ของ Build a Large Language Model (From Scratch) · ภาคผนวก A Section A.6-A.7 (p.270-278)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0) ผลรันทุกบรรทัดรันจริง:
+// Windows 11, Python 3.12, torch 2.15.0 CPU loss, logits, ส่วนแบ่ง และความแม่นตรงกับเล่มทุกตัว
+// ที่ต่าง: ลำดับการสลับแถวของ DataLoader (กลุ่มเดียวกันแต่คนละลำดับ, ตอน drop_last แถวที่ตกไปคนละแถว) น่าจะมาจากรุ่นของ PyTorch ที่ต่างกัน ยังไม่ได้พิสูจน์
+// ของผมเอง: num_workers=1 บน Windows ในสคริปต์ที่มี main guard, และการแยกนับ 752 ทีละ layer (ตรงกับภาคผนวก C p.311)
+// แผนที่ความครบของภาคผนวกอยู่ที่ docs/reads/build-llm-from-scratch/coverage/appendix-a.md
+
+const dataCode = `X_train = torch.tensor([
+    [-1.2, 3.1],
+    [-0.9, 2.9],
+    [-0.5, 2.6],
+    [2.3, -1.1],
+    [2.7, -1.5]
+])
+y_train = torch.tensor([0, 0, 0, 1, 1])
+
+X_test = torch.tensor([
+    [-0.8, 2.8],
+    [2.6, -1.6],
+])
+y_test = torch.tensor([0, 1])`;
+
+const dsCode = `from torch.utils.data import Dataset
+
+class ToyDataset(Dataset):
+    def __init__(self, X, y):
+        self.features = X
+        self.labels = y
+
+    def __getitem__(self, index):        # หยิบแถวที่ index หนึ่งแถว
+        one_x = self.features[index]
+        one_y = self.labels[index]
+        return one_x, one_y
+
+    def __len__(self):                   # มีกี่แถว
+        return self.labels.shape[0]
+
+train_ds = ToyDataset(X_train, y_train)
+test_ds = ToyDataset(X_test, y_test)
+print(len(train_ds))`;
+
+const loaderCode = `from torch.utils.data import DataLoader
+
+torch.manual_seed(123)
+train_loader = DataLoader(
+    dataset=train_ds,
+    batch_size=2,
+    shuffle=True,          # สลับแถวทุกรอบ
+    num_workers=0
+)
+test_loader = DataLoader(
+    dataset=test_ds,
+    batch_size=2,
+    shuffle=False,         # ชุดทดสอบไม่ต้องสลับ
+    num_workers=0
+)
+
+for idx, (x, y) in enumerate(train_loader):
+    print(f"Batch {idx+1}:", x, y)`;
+
+const loaderOut = `Batch 1: tensor([[ 2.3000, -1.1000],
+        [-0.9000,  2.9000]]) tensor([1, 0])
+Batch 2: tensor([[-1.2000,  3.1000],
+        [-0.5000,  2.6000]]) tensor([0, 0])
+Batch 3: tensor([[ 2.7000, -1.5000]]) tensor([1])`;
+
+const dropCode = `train_loader = DataLoader(
+    dataset=train_ds,
+    batch_size=2,
+    shuffle=True,
+    num_workers=0,
+    drop_last=True         # ทิ้ง batch สุดท้ายที่ไม่ครบ
+)
+
+for idx, (x, y) in enumerate(train_loader):
+    print(f"Batch {idx+1}:", x, y)`;
+
+const dropOut = `Batch 1: tensor([[-1.2000,  3.1000],
+        [-0.5000,  2.6000]]) tensor([0, 0])
+Batch 2: tensor([[ 2.3000, -1.1000],
+        [-0.9000,  2.9000]]) tensor([1, 0])`;
+
+const trainCode = `import torch.nn.functional as F
+
+torch.manual_seed(123)
+model = NeuralNetwork(num_inputs=2, num_outputs=2)
+optimizer = torch.optim.SGD(model.parameters(), lr=0.5)
+
+num_epochs = 3
+for epoch in range(num_epochs):
+    model.train()
+    for batch_idx, (features, labels) in enumerate(train_loader):
+        logits = model(features)
+        loss = F.cross_entropy(logits, labels)
+
+        optimizer.zero_grad()    # ล้าง gradient ของรอบก่อน
+        loss.backward()          # คิด gradient ใหม่
+        optimizer.step()         # ขยับ weight
+
+        print(f"Epoch: {epoch+1:03d}/{num_epochs:03d}"
+              f" | Batch {batch_idx+1:03d}/{len(train_loader):03d}"
+              f" | Train/Val Loss: {loss:.2f}")
+    model.eval()`;
+
+const trainOut = `Epoch: 001/003 | Batch 001/002 | Train/Val Loss: 0.75
+Epoch: 001/003 | Batch 002/002 | Train/Val Loss: 0.65
+Epoch: 002/003 | Batch 001/002 | Train/Val Loss: 0.44
+Epoch: 002/003 | Batch 002/002 | Train/Val Loss: 0.13
+Epoch: 003/003 | Batch 001/002 | Train/Val Loss: 0.03
+Epoch: 003/003 | Batch 002/002 | Train/Val Loss: 0.00`;
+
+const predCode = `model.eval()
+with torch.no_grad():
+    outputs = model(X_train)
+print(outputs)
+
+torch.set_printoptions(sci_mode=False)
+probas = torch.softmax(outputs, dim=1)
+print(probas)
+
+predictions = torch.argmax(probas, dim=1)
+print(predictions)
+print(predictions == y_train)
+print(torch.sum(predictions == y_train))`;
+
+const predOut = `tensor([[ 2.8569, -4.1618],
+        [ 2.5382, -3.7548],
+        [ 2.0944, -3.1820],
+        [-1.4814,  1.4816],
+        [-1.7176,  1.7342]])
+tensor([[0.9991, 0.0009],
+        [0.9982, 0.0018],
+        [0.9949, 0.0051],
+        [0.0491, 0.9509],
+        [0.0307, 0.9693]])
+tensor([0, 0, 0, 1, 1])
+tensor([True, True, True, True, True])
+tensor(5)`;
+
+const accCode = `def compute_accuracy(model, dataloader):
+    model.eval()
+    correct = 0.0
+    total_examples = 0
+
+    for idx, (features, labels) in enumerate(dataloader):
+        with torch.no_grad():
+            logits = model(features)
+        predictions = torch.argmax(logits, dim=1)
+        compare = labels == predictions
+        correct += torch.sum(compare)
+        total_examples += len(compare)
+
+    return (correct / total_examples).item()
+
+print(compute_accuracy(model, train_loader))
+print(compute_accuracy(model, test_loader))`;
+
+const accOut = `1.0
+1.0`;
+
+// แถวของชุดฝึก (ค่าจาก Listing A.5)
+const ROWS = [
+  { x: '-1.2, 3.1', y: 0 },
+  { x: '-0.9, 2.9', y: 0 },
+  { x: '-0.5, 2.6', y: 0 },
+  { x: '2.3, -1.1', y: 1 },
+  { x: '2.7, -1.5', y: 1 },
+];
+// batch ของรอบแรกบนเครื่องผม (ลองรันจริง)
+const BATCHES = [[3, 1], [0, 2], [4]];
+
+// วงจรหนึ่ง batch
+const LOOP = [
+  { a: 'model()', b: 'ได้ logits' },
+  { a: 'cross_entropy', b: 'ได้ loss' },
+  { a: 'zero_grad()', b: 'ล้าง gradient เก่า' },
+  { a: 'backward()', b: 'คิด gradient ใหม่' },
+  { a: 'step()', b: 'ขยับ weight' },
+];
+
+// ศัพท์ของตอนนี้ เรียงตามลำดับที่โผล่ ครั้งแรกที่โผล่เท่านั้นที่เป็น <ReadsTerm>
+// คำที่ตอนก่อนแกะแล้ว (Dataset/DataLoader, batch, hyperparameter, overfitting, dropout, loss, logits, softmax,
+// gradient, backward, no_grad, random seed, label, feature, inference ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  epoch: {
+    term: 'Epoch',
+    say: 'อีพ็อก',
+    meaning: 'การวนผ่านข้อมูลฝึกครบทุกแถวหนึ่งรอบ ฝึก 3 epoch คือให้โมเดลเห็นทุกแถว 3 รอบ',
+    root: 'แปลว่ายุคหรือช่วงเวลา ในที่นี้คือหนึ่งช่วงของการฝึก',
+  },
+  worker: {
+    term: 'Worker process (num_workers)',
+    say: 'เวิร์กเกอร์ โพรเซส',
+    meaning: 'โปรแกรมย่อยที่ทำงานคู่ขนานกับโปรแกรมหลัก DataLoader ใช้มันเตรียม batch ถัดไปไว้ล่วงหน้า num_workers คือจำนวน worker พวกนี้',
+    root: '<i>worker</i> แปลว่าคนงาน คือคนงานที่เตรียมของมาวางรอ',
+  },
+  optimizer: {
+    term: 'Optimizer / SGD',
+    say: 'ออปทิไมเซอร์ / เอสจีดี',
+    meaning: 'optimizer คือตัวที่เอา gradient มาขยับ weight ให้ loss ลดลง SGD ย่อจาก stochastic gradient descent เป็นแบบพื้นฐานที่สุด คือลบ gradient คูณ learning rate ออกจาก weight ตรง ๆ',
+    root: '<i>optimize</i> แปลว่าทำให้ดีที่สุด <i>gradient descent</i> คือเดินลงเนินตามความชัน ส่วน <i>stochastic</i> (สุ่ม) เพราะคิด gradient จาก batch ที่สุ่มมา ไม่ใช่จากข้อมูลทั้งหมด',
+  },
+  lr: {
+    term: 'Learning rate (lr)',
+    say: 'เลิร์นนิง เรต',
+    meaning: 'ตัวคูณที่กำหนดว่าแต่ละก้าวขยับ weight มากแค่ไหน มากไปอาจกระโดดข้ามจุดที่ดี น้อยไปฝึกช้า',
+  },
+  crossEntropy: {
+    term: 'Cross entropy',
+    say: 'ครอส เอนโทรปี',
+    meaning: 'loss ที่ใช้บ่อยที่สุดสำหรับงานแบ่งกลุ่ม รับ logits แล้วทำ softmax ข้างในเอง วัดว่าส่วนแบ่งที่ให้กลุ่มที่ถูกน้อยแค่ไหน ยิ่งให้น้อยยิ่งได้ค่ามาก',
+    root: '<i>entropy</i> มาจากทฤษฎีสารสนเทศ วัดความไม่แน่นอน <i>cross</i> เพราะเทียบการแจกแจงสองชุด คือคำตอบจริงกับที่โมเดลทาย',
+  },
+  validation: {
+    term: 'Validation set',
+    say: 'แวลิเดชัน เซ็ต',
+    meaning: 'ข้อมูลชุดที่สาม แยกจากชุดฝึกและชุดทดสอบ ใช้ลองปรับ hyperparameter ได้หลายรอบ ส่วนชุดทดสอบเก็บไว้วัดครั้งเดียวตอนท้าย',
+    root: '<i>validate</i> แปลว่าตรวจสอบความถูกต้อง',
+  },
+  argmax: {
+    term: 'argmax',
+    say: 'อาร์กแม็กซ์',
+    meaning: 'ฟังก์ชันที่คืนตำแหน่งของค่าที่มากที่สุด ไม่ได้คืนตัวค่า ใช้แปลงคะแนนของแต่ละกลุ่มเป็นเลขกลุ่มที่ทาย',
+    root: 'ย่อจาก <i>argument of the maximum</i> คือตัวที่ทำให้ได้ค่ามากที่สุด',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ถึงตอนนี้มีครบแล้ว ทั้ง tensor, gradient และโมเดลหลายชั้น ที่ยังขาดคือข้อมูลกับวงวนที่ป้อนข้อมูลแล้วขยับ weight ซ้ำไปเรื่อย ๆ
+  ตอนนี้จะฝึกโมเดลจริงจนทายถูกหมด บนข้อมูลแค่ห้าแถว
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) ส่วนที่บอกว่าผมลองเองเป็นของผม ภาพผมวาดเอง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>ข้อมูลห้าแถว</h2>
+<p class="bl-where">Section A.6 · Listing A.5 · p.270-271</p>
+<p>
+  ชุดฝึกมีห้าแถว แถวละตัวเลขสองตัว (สอง feature) สามแถวแรกเป็นกลุ่ม 0 สองแถวหลังเป็นกลุ่ม 1 ดูด้วยตาก็เห็นว่ากลุ่ม 0 ตัวแรกติดลบ ตัวที่สองเป็นบวก กลุ่ม 1 กลับกัน
+  ชุดทดสอบมีอีกสองแถว แยกไว้วัดผลหลังฝึก
+</p>
+
+<CodeBlock lang="python" title="Listing A.5 ข้อมูลของเล่น" code={dataCode} />
+
+<p>
+  เล่มเตือนเรื่อง label ไว้ข้อหนึ่ง PyTorch ต้องการให้ label เริ่มที่ 0 และค่าสูงสุดต้องไม่เกินจำนวนเอาต์พุตลบ 1 เช่นมี 5 กลุ่ม (0 ถึง 4) layer สุดท้ายต้องมี 5 หน่วย (p.271)
+</p>
+
+<h2>Dataset บอกวิธีหยิบ DataLoader จัดเป็นกลุ่ม</h2>
+<p class="bl-where">Section A.6 · Listing A.6-A.8 · p.270-273</p>
+<p>
+  ในตอนที่ 6 เราใช้ Dataset กับ DataLoader ตัดเรื่องสั้นเป็นโจทย์ทายคำถัดไป ตอนนี้ดูโครงของมันให้ชัด คลาสที่สืบทอด Dataset มีสามเมธอด
+</p>
+<ul>
+  <li><code>__init__</code> เก็บของที่ต้องใช้ ที่นี่คือ tensor สองตัวที่อยู่ในหน่วยความจำแล้ว แต่ในงานจริงอาจเป็นที่อยู่ไฟล์หรือการเชื่อมต่อฐานข้อมูล</li>
+  <li><code>__getitem__</code> หยิบแถวที่ index มาหนึ่งแถว คืนเป็นคู่ (feature, label) ส่วน index มาจาก DataLoader</li>
+  <li><code>__len__</code> บอกว่ามีกี่แถว ที่นี่นับจากจำนวน label ได้ 5</li>
+</ul>
+
+<CodeBlock lang="python" title="Listing A.6 Dataset ของเราเอง" code={dsCode} />
+
+<p>
+  DataLoader รับ Dataset ไปแล้วคอยถามว่ามีกี่แถว สุ่มลำดับ index แล้วหยิบทีละ batch_size แถวมาต่อกันเป็น batch เล่มตั้ง batch ละ 2 แถว สลับแถวเฉพาะชุดฝึก
+</p>
+
+<CodeBlock lang="python" title="Listing A.7 สร้าง DataLoader แล้ววนดู" code={loaderCode} />
+<CodeBlock lang="text" title="ลองรันจริง (กลุ่มตรงกับเล่ม แต่เล่มได้ Batch 1 กับ 2 สลับกัน)" code={loaderOut} />
+
+<ZoomableDiagram caption="ห้าแถวถูกสลับแล้วจัดเป็น batch ละสอง batch สุดท้ายเหลือแถวเดียว (ลองรันจริง วาดเอง)">
+  <svg viewBox="0 0 700 330" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="ซ้ายคือห้าแถว แถว 0 ลบ 1.2 3.1 label 0 แถว 1 ลบ 0.9 2.9 label 0 แถว 2 ลบ 0.5 2.6 label 0 แถว 3 2.3 ลบ 1.1 label 1 แถว 4 2.7 ลบ 1.5 label 1 ขวาคือ batch ของรอบแรกบนเครื่องผม batch 1 แถว 3 กับแถว 1 batch 2 แถว 0 กับแถว 2 batch 3 แถว 4 แถวเดียว ถ้าตั้ง drop_last ตัวนี้ถูกทิ้ง" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bla4-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <text x="130" y="24" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">train_ds (5 แถว)</text>
+    {ROWS.map((r, i) => (
+      <g>
+        <rect x="30" y={36 + i * 46} width="200" height="38" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="44" y={61 + i * 46} font-size="14" style="fill:var(--rd-muted)">แถว {i}</text>
+        <text x="96" y={61 + i * 46} font-size="15" style="fill:var(--rd-ink)">[{r.x}]</text>
+        <text x="216" y={61 + i * 46} text-anchor="end" font-size="15" font-weight="700" style={r.y === 1 ? 'fill:var(--rd-accent-text)' : 'fill:var(--rd-strong)'}>{r.y}</text>
+      </g>
+    ))}
+    <line x1="240" y1="150" x2="320" y2="150" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bla4-arr)" />
+    <text x="280" y="140" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">สลับ</text>
+    {BATCHES.map((b, i) => (
+      <g>
+        <rect x="330" y={36 + i * 84} width="340" height={b.length === 2 ? 70 : 42} rx="8" style={b.length === 2 ? 'fill:var(--rd-surface);stroke:var(--rd-accent)' : 'fill:var(--rd-surface);stroke:var(--rd-bad)'} stroke-width="2" stroke-dasharray={b.length === 2 ? undefined : '6 4'} />
+        <text x="346" y={60 + i * 84} font-size="15" font-weight="700" style="fill:var(--rd-strong)">Batch {i + 1}</text>
+        {b.map((row, k) => (
+          <text x="430" y={60 + i * 84 + k * 26} font-size="15" style="fill:var(--rd-ink)">แถว {row} [{ROWS[row].x}] → {ROWS[row].y}</text>
+        ))}
+      </g>
+    ))}
+    <text x="330" y="272" font-size="14" style="fill:var(--rd-bad)">batch 3 ถูกทิ้งถ้าตั้ง drop_last=True</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  วนครบทุกแถวหนึ่งรอบแบบนี้เรียกว่าหนึ่ง <ReadsTerm t={TERMS.epoch} text="epoch" /> เล่มบอกว่าตั้ง seed แล้วรอบแรกควรได้ลำดับเดิมทุกครั้ง และรอบถัดไปลำดับจะเปลี่ยน ซึ่งเป็นสิ่งที่ต้องการ โมเดลจะได้ไม่ติดวงจรการขยับแบบเดิมซ้ำ ๆ (p.272)
+  เครื่องผมได้ batch ชุดเดียวกับเล่ม แต่ Batch 1 กับ 2 สลับที่กัน และรอบที่สองได้ลำดับที่เล่มพิมพ์ในรอบแรก
+</p>
+<p>
+  น่าจะเพราะรุ่น PyTorch ต่างกัน ผมยังไม่ได้พิสูจน์ อย่าคาดว่าลำดับจะตรงกับเล่มทุกแถว ที่ใช้ตัดสินว่ารันถูกคือ ได้สาม batch ขนาด 2, 2, 1 และห้าแถวโผล่ครบแถวละครั้ง
+</p>
+<p>
+  batch สุดท้ายมีแถวเดียว เพราะ 5 หารด้วย 2 ไม่ลงตัว เล่มบอกว่า batch ที่เล็กกว่าเพื่อนมากทำให้การฝึกลู่เข้ายากขึ้น (ลู่เข้า หรือ converge คือ loss ค่อย ๆ ลดลงไปนิ่งที่ค่าต่ำ) จึงสร้าง train_loader ใหม่ ใส่ <code>drop_last=True</code> ให้ทิ้ง batch สุดท้ายที่ไม่ครบ
+</p>
+
+<CodeBlock lang="python" title="Listing A.8 สร้าง train_loader ใหม่แบบ drop_last" code={dropCode} />
+<CodeBlock lang="text" title="ลองรันจริง ต่อจากโค้ดข้างบน (เล่มได้คนละชุด)" code={dropOut} />
+
+<p>
+  ได้สอง batch batch ละสองแถว แถวที่ตกไปในรอบนั้นของเครื่องผมคือ [2.7, −1.5] ส่วนในเล่มคือ [−1.2, 3.1] แถวไหนตกจึงขึ้นกับลำดับสลับเหมือนกัน train_loader ตัวนี้คือตัวที่วงวนการฝึกข้างล่างใช้ หนึ่ง epoch จึงมีสอง batch
+</p>
+
+<h2>num_workers: ใครเตรียมข้อมูล</h2>
+<p class="bl-where">Section A.6 · p.273-274</p>
+<p>
+  <code>num_workers=0</code> แปลว่าโปรแกรมหลักโหลดข้อมูลเอง ทำ batch นี้เสร็จค่อยไปโหลด batch ถัดไป ระหว่างนั้นโมเดลต้องรอ ถ้าฝึกโมเดลใหญ่บน GPU เล่มบอกว่า GPU จะนั่งว่างรอ CPU บ่อย
+  ตั้งมากกว่า 0 จะมี <ReadsTerm t={TERMS.worker} text="worker process" /> คอยโหลด batch ถัดไปไว้ล่วงหน้า โมเดลหยิบไปใช้ได้ทันที (รูป A.11 ในเล่มวาดสองแบบนี้เทียบกัน)
+</p>
+<p>
+  แต่ไม่ใช่ยิ่งมากยิ่งดี กับข้อมูลเล็ก ๆ อย่างห้าแถวนี้ เวลาเปิด worker อาจนานกว่าเวลาโหลดเสียอีก และใน Jupyter notebook (ไฟล์ที่เขียนโค้ด Python เป็นช่อง ๆ แล้วกดรันทีละช่องในเบราว์เซอร์ ผู้เขียนแจกโค้ดของเล่มในรูปนี้) การตั้งมากกว่า 0 บางครั้งทำให้ error หรือ notebook ค้าง เล่มเล่าว่าจากประสบการณ์ของผู้เขียน 4 มักดีที่สุดกับข้อมูลจริงหลายชุด แต่ค่าที่ดีขึ้นกับเครื่องและโค้ดใน Dataset (p.273-274)
+</p>
+<p>
+  ผมลอง <code>num_workers=1</code> บน Windows ในไฟล์สคริปต์ ได้ผลเท่ากับ 0 ทุกตัว ถ้าใช้ Windows แล้วตั้งมากกว่า 0 ในไฟล์ .py ให้ย้ายโค้ดหลักไปไว้ใต้บรรทัด <code>if __name__ == "__main__":</code> ซึ่งแปลว่าให้รันส่วนนี้เฉพาะตอนที่ไฟล์ถูกสั่งรันตรง ๆ
+  เหตุผลคือบน Windows worker แต่ละตัวโหลดไฟล์นี้ใหม่ตั้งแต่ต้น ถ้าไม่มีบรรทัดนี้มันจะพยายามเริ่มการฝึกซ้ำเอง ตอนรันผ่านเครื่องมือที่ไม่มีบรรทัดนี้ ผมเจอ error ตอนเปิด worker จริง
+</p>
+
+<h2>วงวนการฝึก</h2>
+<p class="bl-where">Section A.7 · Listing A.9 · p.274-276</p>
+<p>
+  สร้าง NeuralNetwork จากตอนที่แล้ว รอบนี้ 2 อินพุต 2 เอาต์พุต ตามจำนวน feature และจำนวนกลุ่ม แล้วสร้าง <ReadsTerm t={TERMS.optimizer} text="optimizer" /> แบบ SGD บอกมันว่าจะให้ขยับพารามิเตอร์ตัวไหน และขยับแรงแค่ไหนด้วย <ReadsTerm t={TERMS.lr} text="learning rate" /> 0.5
+  จากนั้นวน 3 epoch แต่ละ batch ทำห้าขั้นเดิมซ้ำ
+</p>
+
+<ZoomableDiagram caption="ห้าขั้นต่อหนึ่ง batch วนจนครบ epoch (วาดเอง)">
+  <svg viewBox="0 0 700 300" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label={`ห้ากล่องเรียงเป็นวง ${LOOP.map((l, i) => `${i + 1} ${l.a} ${l.b}`).join(' ')} แล้ววนกลับไปขั้น 1 กับ batch ถัดไป`} font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bla4-arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    {LOOP.map((l, i) => (
+      <g>
+        <rect x={20 + i * 134} y="60" width="122" height="78" rx="9" style={i === 3 ? 'fill:var(--rd-surface);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width={i === 3 ? 2 : 1.5} />
+        <text x={81 + i * 134} y="48" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ขั้น {i + 1}</text>
+        <text x={81 + i * 134} y="90" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">{l.a}</text>
+        <text x={81 + i * 134} y="116" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{l.b}</text>
+        {4 > i && <line x1={144 + i * 134} y1="99" x2={152 + i * 134} y2="99" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bla4-arr2)" />}
+      </g>
+    ))}
+    <path d="M618 140 C 618 210, 81 210, 81 144" fill="none" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bla4-arr2)" />
+    <text x="350" y="228" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">batch ถัดไป</text>
+  </svg>
+</ZoomableDiagram>
+
+<ol>
+  <li>ส่ง features เข้าโมเดลได้ logits</li>
+  <li>วัดด้วย <ReadsTerm t={TERMS.crossEntropy} text="cross entropy" /> ซึ่งรับ logits แล้วทำ softmax ข้างในเอง (ที่ตอนที่แล้วบอกว่าโมเดลคืน logits ก็เพื่อการนี้) เป็นญาติของ binary cross entropy ในตอนที่ 14 ตัวนั้นใช้กับสองกลุ่ม ตัวนี้ใช้กับกี่กลุ่มก็ได้</li>
+  <li><code>zero_grad()</code> ล้าง gradient ของรอบก่อน เพราะ PyTorch บวก gradient ใหม่สะสมเข้ากับของเก่าใน .grad ถ้าลืมจะได้ผลรวมที่ไม่ได้ตั้งใจ (p.276)</li>
+  <li><code>backward()</code> คิด gradient ใหม่ แบบที่ตอนที่ 14 คิดด้วยมือ</li>
+  <li><code>step()</code> ขยับ weight สำหรับ SGD คือลบ gradient คูณ learning rate ออกจาก weight แบบที่ตอนที่ 14 ลองทำหนึ่งก้าว</li>
+</ol>
+
+<CodeBlock lang="python" title="Listing A.9 ฝึก 3 epoch (ตามโค้ดใน repo: นับ batch จาก 1 และป้าย Train/Val Loss)" code={trainCode} />
+<CodeBlock lang="text" title="ลองรันจริง (loss ตรงกับเล่มทุกตัว)" code={trainOut} />
+
+<p>
+  loss ลดจาก 0.75 ลงไปถึง 0.00 ใน 3 epoch เล่มอ่านว่าโมเดลลู่เข้าบนชุดฝึกแล้ว
+  โค้ดที่ผมรันมาจาก repo ซึ่งต่างจากในเล่มสองจุด เล่มนับ batch จาก 000 และพิมพ์ป้ายว่า Train Loss ตัวเลข loss เท่ากัน ป้าย Train/Val อย่าเพิ่งงง ทุกตัวคือ loss ของ batch ฝึกนั้น ลูปนี้ยังไม่มีข้อมูลชุดอื่นเลย
+</p>
+<p>
+  learning rate กับจำนวน epoch เป็น hyperparameter (จากตอนที่ 6) ต้องลองปรับเองโดยดู loss
+  งานจริงจะใช้ข้อมูลชุดที่สามที่เรียกว่า <ReadsTerm t={TERMS.validation} text="validation set" /> ไว้ลองปรับได้หลายรอบ เพราะชุดทดสอบควรใช้ครั้งเดียว ไม่อย่างนั้นผลวัดจะเอียงเข้าหาชุดทดสอบ (p.275)
+</p>
+<p>
+  <code>model.train()</code> กับ <code>model.eval()</code> สลับโหมดฝึกกับโหมดใช้งาน มีผลกับ layer ที่ทำงานต่างกันสองโหมด เช่น dropout ในตอนที่ 11 โมเดลนี้ไม่มี layer แบบนั้น สองบรรทัดนี้จึงไม่เปลี่ยนผล แต่เล่มให้ใส่ไว้เสมอ กันพลาดตอนเปลี่ยนโมเดลหรือเอาโค้ดไปใช้ต่อ (p.275-276)
+</p>
+<p>
+  Exercise A.3 ถามว่าโมเดลนี้มีพารามิเตอร์กี่ตัว คิดแบบตอนที่แล้ว 2 × 30 + 30 = 90, 30 × 20 + 20 = 620, 20 × 2 + 2 = 42 รวม 752 ผมรันนับด้วยโค้ดได้ 752 ตรงกับเฉลยในภาคผนวก C (p.311) โมเดลแบบเดียวกันที่มี 50 อินพุต 3 เอาต์พุตในตอนที่แล้วมี 2,213 ส่วนที่ลดลงเกือบทั้งหมดอยู่ที่ layer แรก
+</p>
+
+<h2>ทายถูกกี่แถว</h2>
+<p class="bl-where">Section A.7 · Listing A.10 · p.276-278</p>
+<p>
+  ส่งชุดฝึกทั้งห้าแถวเข้าโมเดลที่ฝึกแล้ว แถวแรกได้ logits 2.8569 กับ −4.1618 ผ่าน softmax ได้ 0.9991 กับ 0.0009 คือมั่นใจ 99.91% ว่าเป็นกลุ่ม 0 (<code>set_printoptions</code> แค่ปิดการพิมพ์แบบเลขยกกำลังให้อ่านง่าย)
+  แปลงเป็นเลขกลุ่มด้วย <ReadsTerm t={TERMS.argmax} text="argmax" /> โดยใส่ <code>dim=1</code> ให้หาตัวที่มากที่สุดในแต่ละแถว
+</p>
+
+<CodeBlock lang="python" title="ทาย แปลงเป็นกลุ่ม แล้วเทียบกับคำตอบ" code={predCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={predOut} />
+
+<p>
+  ทายได้ [0, 0, 0, 1, 1] ตรงกับ label ทั้งห้าแถว <code>==</code> ได้ True ห้าตัว และ <code>torch.sum</code> นับ True ได้ 5 จาก 5 คือแม่น 100%
+  เล่มบอกด้วยว่าไม่ต้องทำ softmax ก่อนก็ได้ ใช้ argmax กับ logits ตรง ๆ ได้กลุ่มเดียวกัน เพราะ softmax ไม่เปลี่ยนว่าตัวไหนมากที่สุด
+</p>
+<p>
+  ข้อมูลจริงมักใหญ่เกินจะส่งเข้าโมเดลทีเดียว เล่มจึงเขียน <code>compute_accuracy</code> ที่วนทีละ batch ผ่าน DataLoader นับถูกสะสมไว้แล้วหารด้วยจำนวนแถวทั้งหมด ขนาดที่เข้าโมเดลแต่ละครั้งจึงเท่ากับตอนฝึก ใช้กับข้อมูลขนาดเท่าไรก็ได้ ส่วน <code>.item()</code> แปลง tensor ตัวเดียวเป็นเลข Python
+</p>
+
+<CodeBlock lang="python" title="Listing A.10 ความแม่นทีละ batch" code={accCode} />
+<CodeBlock lang="text" title="ลองรันจริง: ชุดฝึก แล้วชุดทดสอบ (ตรงกับเล่ม)" code={accOut} />
+
+<p>
+  ชุดทดสอบสองแถวที่โมเดลไม่เคยเห็นก็ทายถูกหมด แต่สองแถวน้อยเกินจะบอกว่าโมเดลเก่ง มันบอกแค่ว่าโค้ดทำงานครบวง ตอนหน้าจะเก็บโมเดลที่ฝึกแล้วนี้ลงไฟล์ และย้ายการฝึกไป GPU
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ชุดฝึก 5 แถว batch_size 2 ไม่ตั้ง drop_last หนึ่ง epoch ได้กี่ batch',
+      choices: ['2', '3', '5'],
+      answer: 1,
+      why: 'ได้ batch ละ 2 สองชุด กับ batch สุดท้ายที่เหลือแถวเดียว รวม 3 ถ้าตั้ง drop_last=True จะเหลือ 2',
+    },
+    {
+      q: 'ถ้าลืม optimizer.zero_grad() จะเกิดอะไร',
+      choices: ['weight ไม่ขยับเลยสักตัว', 'loss ไม่ถูกคำนวณในรอบนั้น', 'gradient ใหม่ถูกบวกสะสมกับของเก่า', 'ไม่มีผลอะไร'],
+      answer: 2,
+      why: 'PyTorch บวก gradient ใหม่เข้ากับของเก่าใน .grad เสมอ zero_grad ล้างให้เป็น 0 ก่อนคิดรอบใหม่',
+    },
+    {
+      q: 'ทำไมเล่มใช้ validation set แยกจากชุดทดสอบ',
+      choices: ['ลองปรับค่าได้หลายรอบโดยไม่แตะชุดทดสอบ', 'validation set ใหญ่กว่า', 'ชุดทดสอบใช้ฝึกไม่ได้เพราะไม่มี label'],
+      answer: 0,
+      why: 'ชุดทดสอบควรใช้ครั้งเดียวตอนท้าย ถ้าใช้ปรับค่าหลายรอบ ผลวัดจะเอียงเข้าหามัน validation set จึงรับหน้าที่ลองปรับแทน',
+    },
+    {
+      q: 'logits แถวหนึ่งเป็น [−1.4814, 1.4816] argmax(dim=1) ได้อะไร',
+      choices: ['1.4816', '0', '0.9509', '1'],
+      answer: 3,
+      why: 'argmax คืนตำแหน่งของค่าที่มากที่สุด ซึ่งอยู่ตำแหน่ง 1 จึงทายกลุ่ม 1 ส่วน 0.9509 คือส่วนแบ่งหลัง softmax ไม่ใช่ตำแหน่ง',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

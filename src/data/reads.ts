@@ -72,6 +72,8 @@ export interface ReadEpisode {
   href: string;
   /** บทในต้นฉบับที่ตอนนี้ครอบคลุม เช่น [3] หรือ [4, 5] */
   chapters: number[];
+  /** ภาคผนวกในต้นฉบับ เช่น 'A' (ตอนของภาคผนวกมี chapters ว่าง) */
+  appendix?: string;
   title: string;
   desc: string;
   videos: ReadVideo[];
@@ -360,6 +362,30 @@ function splitChapter(list: ReadEpisode[], chapter: number, parts: [string, stri
     i,
     1,
     ...parts.map(([title, desc], k) => ({ ...base, href: `chapter-${chapter}-${k + 1}/`, title, desc })),
+  );
+}
+
+/**
+ * แทรกภาคผนวกของต้นฉบับเป็นหลายตอน ต่อจากตอนสุดท้ายของบทที่ afterChapter
+ * href เป็น 'appendix-a-1/', 'appendix-a-2/', ... และเริ่มเป็น soon จนกว่าจะเรียก written()
+ */
+function addAppendix(list: ReadEpisode[], letter: string, afterChapter: number, parts: [string, string][]): void {
+  const last = list.map((e) => e.chapters.includes(afterChapter)).lastIndexOf(true);
+  if (last === -1) throw new Error(`reads.ts: ไม่มีบทที่ ${afterChapter} ให้แทรกภาคผนวก ${letter} ต่อท้าย`);
+  const { bookId } = list[last];
+  list.splice(
+    last + 1,
+    0,
+    ...parts.map(([title, desc], k) => ({
+      bookId,
+      href: `appendix-${letter.toLowerCase()}-${k + 1}/`,
+      chapters: [],
+      appendix: letter,
+      title,
+      desc,
+      videos: [],
+      soon: true,
+    })),
   );
 }
 
@@ -2273,6 +2299,34 @@ written(buildLlmFromScratch, 'chapter-3-2/', { draft: true, dateISO: '2026-12-07
 written(buildLlmFromScratch, 'chapter-3-3/', { draft: true, dateISO: '2026-12-07', readingMinutes: 4, videos: [] });
 written(buildLlmFromScratch, 'chapter-3-4/', { draft: true, dateISO: '2026-12-07', readingMinutes: 5, videos: [] });
 written(buildLlmFromScratch, 'chapter-3-5/', { draft: true, dateISO: '2026-12-07', readingMinutes: 5, videos: [] });
+// ภาคผนวก A (p.251-288) วางต่อจากบทที่ 3 แตกห้าตอน: A.1-A.2 PyTorch กับ tensor, A.3-A.4 computation graph กับ autograd, A.5 MLP, A.6-A.7 DataLoader กับวงวนการฝึก, A.8-A.9 บันทึกโมเดล GPU และ DDP
+addAppendix(buildLlmFromScratch, 'A', 3, [
+  [
+    'PyTorch สามชั้น และ tensor ที่ถือตัวเลขทุกตัว',
+    'ไลบรารี tensor, autograd และชิ้นส่วน deep learning supervised learning ติดตั้งแบบ CPU หรือ CUDA tensor 0 ถึง 3 มิติ int64 กับ float32 และ view ที่ต่างจาก .T',
+  ],
+  [
+    'computation graph และ autograd: คิด gradient ด้วยมือเทียบกับ PyTorch',
+    'logistic regression หนึ่งข้อที่ได้ loss 0.0852 ไล่ย้อนด้วยกฎลูกโซ่ได้ -0.0898 กับ -0.0817 ตรงกับ grad และ backward ทุกหลัก และการขยับ weight หนึ่งก้าว',
+  ],
+  [
+    'neural network หลายชั้นในคลาสเดียว',
+    'MLP 50-30-20-3 ด้วย nn.Module กับ Sequential พารามิเตอร์ 2,213 ตัวนับทีละ layer เลขสุ่มตั้งต้นกับ seed grad_fn ที่ชื่อ AddmmBackward0 no_grad และ logits ที่ยังไม่ผ่าน softmax',
+  ],
+  [
+    'DataLoader และวงวนการฝึก: ข้อมูลห้าแถว ฝึกจนทายถูกหมด',
+    'Dataset สามเมธอด batch ที่สลับต่างจากเล่ม drop_last num_workers ห้าขั้นต่อ batch ที่ loss ลดจาก 0.75 ถึง 0.00 validation set พารามิเตอร์ 752 ตัว และความแม่น 100%',
+  ],
+  [
+    'บันทึกโมเดล ย้ายไป GPU และฝึกบนหลาย GPU',
+    'state_dict ในไฟล์ 5,885 ไบต์ tensor ต้องอยู่ device เดียวกัน แก้สามบรรทัดให้รันได้ทั้ง CPU และ GPU เวลาคูณตาราง และ DDP สองโปรเซสบน CPU ที่ได้ weight ตรงกัน',
+  ],
+]);
+written(buildLlmFromScratch, 'appendix-a-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
+written(buildLlmFromScratch, 'appendix-a-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 3, videos: [] });
+written(buildLlmFromScratch, 'appendix-a-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
+written(buildLlmFromScratch, 'appendix-a-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
+written(buildLlmFromScratch, 'appendix-a-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
 
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
@@ -2316,7 +2370,7 @@ function assertReadsData(): void {
     seen.add(key);
     if (!e.title.trim()) throw new Error(`${at}: title ว่าง`);
     if (!e.desc.trim()) throw new Error(`${at}: desc ว่าง`);
-    if (e.chapters.length === 0) throw new Error(`${at}: chapters ต้องมีอย่างน้อยหนึ่งบท`);
+    if (e.chapters.length === 0 && !e.appendix) throw new Error(`${at}: chapters ต้องมีอย่างน้อยหนึ่งบท (หรือเป็นตอนของภาคผนวก)`);
 
     if (e.soon) continue; // ตอนที่ยังไม่เขียน ยังไม่ต้องมีวันที่ เวลาอ่าน หรือวิดีโอ
 
