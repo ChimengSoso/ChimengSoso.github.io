@@ -1,0 +1,267 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 22 ของ Build a Large Language Model (From Scratch) · บทที่ 4 Section 4.7, Exercise 4.3 กับสรุปท้ายบท (p.122-127)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0) ผลรันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU
+// token id และข้อความที่โมเดลเขียนตรงกับเล่มทุกตัว
+// ของผมเอง: วนทีละรอบด้วยมือพร้อมความน่าจะเป็นของตัวที่ชนะ, การเช็กว่า argmax ก่อนและหลัง softmax ได้ตัวเดียวกัน,
+// train mode เทียบกับ eval mode, การตัด context และการเช็กคำตอบ Exercise 4.3 ทีละอัตรา
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-4.md
+
+const genCode = `def generate_text_simple(model, idx, max_new_tokens, context_size):
+    # idx คือ token id ของข้อความตอนนี้ ขนาด (batch, n_tokens)
+    for _ in range(max_new_tokens):
+        idx_cond = idx[:, -context_size:]          # เก็บแค่ token ท้าย ๆ ที่โมเดลรับได้
+        with torch.no_grad():
+            logits = model(idx_cond)
+        logits = logits[:, -1, :]                  # เอาแถวสุดท้าย: (batch, vocab_size)
+        probas = torch.softmax(logits, dim=-1)
+        idx_next = torch.argmax(probas, dim=-1, keepdim=True)   # (batch, 1)
+        idx = torch.cat((idx, idx_next), dim=1)    # ต่อท้าย: (batch, n_tokens + 1)
+    return idx`;
+
+const runCode = `start_context = "Hello, I am"
+encoded = tokenizer.encode(start_context)
+print("encoded:", encoded)
+encoded_tensor = torch.tensor(encoded).unsqueeze(0)    # เพิ่มมิติ batch
+print("encoded_tensor.shape:", encoded_tensor.shape)
+
+model.eval()                       # ปิด dropout เพราะไม่ได้ฝึกแล้ว
+out = generate_text_simple(
+    model=model,
+    idx=encoded_tensor,
+    max_new_tokens=6,
+    context_size=GPT_CONFIG_124M["context_length"]
+)
+print("Output:", out)
+print("Output length:", len(out[0]))
+decoded_text = tokenizer.decode(out.squeeze(0).tolist())
+print(decoded_text)`;
+
+const runOut = `encoded: [15496, 11, 314, 716]
+encoded_tensor.shape: torch.Size([1, 4])
+Output: tensor([[15496,    11,   314,   716, 27018, 24086, 47843, 30961, 42348,  7267]])
+Output length: 10
+Hello, I am Featureiman Byeswickattribute argue`;
+
+const ex43Code = `GPT_CONFIG_124M = {
+    "vocab_size": 50257,
+    "context_length": 1024,
+    "emb_dim": 768,
+    "n_heads": 12,
+    "n_layers": 12,
+    "drop_rate_attn": 0.1,       # dropout ใน multi-head attention
+    "drop_rate_shortcut": 0.1,   # dropout ก่อนบวก shortcut
+    "drop_rate_emb": 0.1,        # dropout หลัง embedding
+    "qkv_bias": False
+}
+# ใน TransformerBlock:  dropout=cfg["drop_rate_attn"]
+#                       self.drop_shortcut = nn.Dropout(cfg["drop_rate_shortcut"])
+# ใน GPTModel:          self.drop_emb = nn.Dropout(cfg["drop_rate_emb"])`;
+
+// หกรอบของโมเดลที่ยังไม่ฝึก (ลองรันจริง) p = ความน่าจะเป็นของตัวที่ชนะในรอบนั้น
+const STEPS = [
+  { id: '27018', tok: '" Feature"', p: '0.000205' },
+  { id: '24086', tok: '"iman"', p: '0.000249' },
+  { id: '47843', tok: '" Bye"', p: '0.000211' },
+  { id: '30961', tok: '"swick"', p: '0.000280' },
+  { id: '42348', tok: '"attribute"', p: '0.000139' },
+  { id: '7267', tok: '" argue"', p: '0.000253' },
+];
+
+// ศัพท์ใหม่ของตอนนี้ คำที่ตอนก่อนแกะแล้ว (token id, logits, softmax, argmax, encode / decode, torch.no_grad(),
+// dropout, inference, context size, autoregressive ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  greedy: {
+    term: 'Greedy decoding',
+    say: 'กรีดดี้ ดีโคดดิง',
+    meaning: 'วิธีเลือกคำถัดไปที่หยิบตัวที่คะแนนสูงสุดทุกรอบ ไม่สุ่ม ไม่ลองทางเลือกอื่น ป้อนข้อความเดิมจึงได้ผลเดิมทุกครั้ง',
+    root: '<i>greedy</i> คือตะกละ เห็นของดีที่สุดตรงหน้าก็คว้าเลย',
+  },
+  monotonic: {
+    term: 'Monotonic',
+    say: 'โมโนโทนิก',
+    meaning: 'ฟังก์ชันที่รักษาลำดับ อินพุตไหนมากกว่า ผลก็มากกว่าด้วย ตัวที่มากที่สุดก่อนเข้าจึงยังมากที่สุดหลังออก',
+    root: '<i>mono</i> คือหนึ่ง ใช้ในความหมายว่าไปทางเดียวตลอด ไม่ย้อน',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  GPTModel ของตอนที่แล้วคืนคะแนน 50,257 ตัวต่อตำแหน่ง แต่เรายังไม่ได้ข้อความสักคำ ถ้าป้อน "Hello, I am" แล้วอยากให้มันเขียนต่ออีก 6 token ต้องทำอะไรกับคะแนนพวกนั้น และโมเดลที่ยังไม่ได้ฝึกจะเขียนอะไรออกมา
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) ส่วนที่บอกว่าผมลองเองเป็นของผม ภาพผมวาดเอง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>เขียนทีละ token แล้วต่อท้าย</h2>
+<p class="bl-where">Section 4.7 · p.122-123</p>
+<p>
+  LLM เขียนข้อความทีละ token ภาพที่เล่มใช้คือป้อน "Hello, I am" รอบแรกโมเดลเลือก "a" ต่อท้าย รอบที่สองป้อน "Hello, I am a" ได้ "model" รอบที่สามได้ "ready" ทำไปหกรอบได้ "Hello, I am a model ready to help."
+  (ประโยคนี้เป็นตัวอย่างของสิ่งที่โมเดลที่ฝึกแล้วน่าจะเขียน ไม่ใช่ผลรันของเรา) ข้อความที่ป้อนยาวขึ้นทีละ token ทุกรอบ ตรงกับคำว่า autoregressive ในตอนที่ 3
+</p>
+
+<h2>หนึ่งรอบจากคะแนนเป็นคำ</h2>
+<p class="bl-where">Section 4.7 · Listing 4.8 · p.123-125</p>
+<p>
+  ในหนึ่งรอบ ข้อความถูกแปลงเป็น token id ส่งเข้าโมเดล ได้คะแนนแถวละ 50,257 ตัว แถวละตำแหน่ง แต่ที่ต้องใช้มีแถวเดียวคือแถวสุดท้าย เพราะแถวสุดท้ายคือการเดาคำต่อจาก token ตัวท้าย (ตอนที่ 18)
+  แปลงแถวนั้นเป็นความน่าจะเป็นด้วย softmax หยิบตำแหน่งที่ค่าสูงสุดด้วย argmax ตำแหน่งนั้นก็คือ token id ของคำถัดไป แล้วต่อท้ายข้อความเดิม เป็นอินพุตของรอบหน้า
+</p>
+
+<ZoomableDiagram caption="หนึ่งรอบของการเขียน เลขจากรอบแรกที่รันจริงกับโมเดลที่ยังไม่ฝึก (ปรับจากรูป 4.17)">
+  <svg viewBox="56 0 605 410" style="display:block;margin:0 auto;max-width:726px" role="img" aria-label="ข้อความ Hello, I am แปลงเป็น 15496, 11, 314, 716 เข้า GPT ได้คะแนนขนาด 1, 4, 50257 เอาแถวสุดท้าย 50,257 ค่า ผ่าน softmax ได้ความน่าจะเป็น argmax ได้ id 27018 ซึ่งคือ Feature แล้วต่อท้ายเป็นอินพุตรอบหน้า" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl45-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    {[
+      { y: 20, n: '1', t: '"Hello, I am" → [15496, 11, 314, 716]' },
+      { y: 80, n: '2', t: 'GPT → คะแนน (1, 4, 50257)' },
+      { y: 140, n: '3', t: 'เอาแถวสุดท้าย → 50,257 ค่า' },
+      { y: 200, n: '4', t: 'softmax → ความน่าจะเป็น รวมได้ 1' },
+      { y: 260, n: '5', t: 'argmax → id 27018 = " Feature"' },
+      { y: 320, n: '6', t: 'ต่อท้าย → [15496, 11, 314, 716, 27018]' },
+    ].map((b, i) => (
+      <g>
+        <rect x="80" y={b.y} width="440" height="42" rx="8" style={i === 4 ? 'fill:var(--rd-surface);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width={i === 4 ? 2 : 1.5} />
+        <text x="100" y={b.y + 27} font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">{b.n}</text>
+        <text x="124" y={b.y + 27} font-size="15" style="fill:var(--rd-ink)">{b.t}</text>
+        {i < 5 && <line x1="300" y1={b.y + 43} x2="300" y2={b.y + 58} style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl45-arr)" />}
+      </g>
+    ))}
+    <path d="M522 341 L600 341 L600 41 L526 41" style="fill:none;stroke:var(--rd-note)" stroke-width="2.5" marker-end="url(#bl45-arr)" />
+    <text x="612" y="186" font-size="14" style="fill:var(--rd-ink)">รอบ</text>
+    <text x="612" y="206" font-size="14" style="fill:var(--rd-ink)">หน้า</text>
+  </svg>
+</ZoomableDiagram>
+
+<CodeBlock lang="python" title="Listing 4.8 generate_text_simple" code={genCode} />
+
+<p>
+  <code>idx[:, -context_size:]</code> ตัดให้เหลือแค่ token ท้ายสุดเท่าที่โมเดลรับได้ เล่มยกตัวอย่างว่าถ้าโมเดลรับได้ 5 token แต่ข้อความยาว 10 ก็ใช้แค่ 5 ตัวท้าย ผมลองกับแถวยาว 12 ตัว ได้ 5 ตัวท้ายจริง
+  GPT-2 รับได้ 1,024 token ข้อความสั้น ๆ ในตอนนี้จึงไม่โดนตัด ส่วน <code>torch.no_grad()</code> (ตอนที่ 15) บอกว่าไม่ต้องจดกราฟการคำนวณ เพราะแค่ให้โมเดลทาย ไม่ได้ฝึก
+</p>
+
+<h2>softmax ไม่เปลี่ยนตัวที่ชนะ</h2>
+<p class="bl-where">Section 4.7 · p.125</p>
+<p>
+  เล่มชี้ว่าขั้น softmax ในโค้ดนี้ตัดทิ้งได้ (เรื่องเดียวกับที่เจอในตอนที่ 16) เพราะ softmax เป็นฟังก์ชัน <ReadsTerm t={TERMS.monotonic} text="monotonic" /> คะแนนดิบตัวไหนสูงสุด หลัง softmax ก็ยังสูงสุด เรียก argmax กับ logits ตรง ๆ ก็ได้ token เดียวกัน
+  ผมเช็กทั้งหกรอบ ได้ id เดียวกันทุกรอบ เล่มใส่ softmax ไว้ให้เห็นภาพเต็มว่าคะแนนกลายเป็นความน่าจะเป็นยังไง
+</p>
+<p>
+  การหยิบตัวที่ความน่าจะเป็นสูงสุดทุกรอบแบบนี้เรียกว่า <ReadsTerm t={TERMS.greedy} text="greedy decoding" /> บทที่ 5 จะเพิ่มวิธีสุ่มเลือก ให้โมเดลไม่หยิบตัวที่น่าจะเป็นที่สุดทุกครั้ง ข้อความจะหลากหลายขึ้น
+</p>
+
+<h2>ให้โมเดลที่ยังไม่ฝึกเขียน</h2>
+<p class="bl-where">Section 4.7 · p.125-127</p>
+<p>
+  "Hello, I am" แปลงเป็น 4 token <code>unsqueeze(0)</code> เพิ่มมิติ batch ให้เป็น [1, 4] เพราะโมเดลรับเป็น batch เสมอ ก่อนเรียกต้องสั่ง <code>model.eval()</code> (โหมดใช้งานจากตอนที่ 16) เพื่อปิด dropout ซึ่งใช้เฉพาะตอนฝึก
+  ผมลองไม่ปิดดู ส่งข้อความเดิมเข้าโมเดลสองครั้งในโหมด train ได้คะแนนไม่เท่ากัน ในโหมด eval ได้เท่ากันทุกครั้ง
+</p>
+
+<CodeBlock lang="python" title="ให้ GPTModel ที่ยังไม่ฝึกเขียนต่อ 6 token" code={runCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่มทุกตัว)" code={runOut} />
+
+<p>
+  ขากลับ <code>out.squeeze(0)</code> ถอดมิติ batch ที่ใส่ไว้ออก <code>tolist()</code> แปลง tensor เป็น list ของ Python ธรรมดา แล้วให้ tokenizer แปลง id กลับเป็นข้อความ
+</p>
+
+<p>
+  ได้ token ใหม่ 6 ตัว ยาวรวม 10 แต่อ่านแล้วไม่เป็นภาษา เล่มอธิบายว่าเพราะเรายังไม่ได้ฝึกโมเดลเลย weight ทุกตัวยังเป็นค่าสุ่ม ผมวนทีละรอบด้วยมือแล้วพิมพ์ความน่าจะเป็นของตัวที่ชนะในแต่ละรอบดู
+</p>
+
+<ZoomableDiagram caption="หกรอบของโมเดลที่ยังไม่ฝึก ตัวที่ชนะมีโอกาสแค่ราว 0.0002 (ลองรันจริง วาดเอง)">
+  <svg viewBox="0 0 640 380" style="display:block;margin:0 auto;max-width:768px" role="img" aria-label={`หกรอบ ${STEPS.map((s, i) => `รอบ ${i + 1} id ${s.id} คือ ${s.tok} ความน่าจะเป็น ${s.p}`).join(' ')} ถ้าเดามั่วเท่ากันทุกคำจะได้ 0.00002`} font-family="Sarabun, sans-serif">
+    {['รอบ', 'id ที่ชนะ', 'token', 'ความน่าจะเป็นของตัวชนะ'].map((h, c) => (
+      <text x={[30, 110, 250, 440][c]} y="30" font-size="14" font-weight="700" style="fill:var(--rd-muted)">{h}</text>
+    ))}
+    <line x1="30" y1="42" x2="610" y2="42" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    {STEPS.map((s, r) => (
+      <g>
+        <text x="30" y={72 + r * 40} font-size="15" style="fill:var(--rd-ink)">{r + 1}</text>
+        <text x="110" y={72 + r * 40} font-size="15" style="fill:var(--rd-ink)">{s.id}</text>
+        <text x="250" y={72 + r * 40} font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">{s.tok}</text>
+        <text x="440" y={72 + r * 40} font-size="15" style="fill:var(--rd-ink)">{s.p}</text>
+      </g>
+    ))}
+    <line x1="30" y1="300" x2="610" y2="300" style="stroke:var(--rd-line)" stroke-width="1" />
+    <text x="30" y="328" font-size="14" style="fill:var(--rd-muted)">ถ้าเดาเท่ากันทุกคำ 1 / 50,257 ≈ 0.00002</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ถ้าโมเดลให้โอกาสทุกคำเท่ากัน แต่ละคำจะได้ 1 / 50,257 ≈ 0.00002 ตัวที่ชนะในแต่ละรอบได้แค่ราว 0.0002 สูงกว่าค่าเท่ากันแค่ราวสิบเท่า แปลว่าโมเดลยังไม่ได้ชอบคำไหนเป็นพิเศษ ตัวที่ชนะเป็นแค่ตัวที่บังเอิญได้คะแนนสูงกว่านิดหน่อย
+  คำมั่ว ๆ แบบนี้เป็นเรื่องปกติของโมเดลที่ยังไม่ได้ฝึก ผมเทียบกับโค้ดใน repo ของผู้เขียนแล้วได้ token ชุดเดียวกัน บทที่ 5 จะฝึกโมเดลตัวนี้
+</p>
+
+<h2>Exercise 4.3: dropout สามที่ แยกอัตรา</h2>
+<p class="bl-where">Section 4.7 · Exercise 4.3 · p.127 (เฉลยภาคผนวก C)</p>
+<p>
+  config ของเรามี <code>drop_rate</code> ตัวเดียวใช้ทุกที่ โจทย์ให้แยกเป็นอัตราของแต่ละที่ เล่มใบ้ว่ามีสามที่ คือหลัง embedding ใน multi-head attention และตรง shortcut ใน block
+  เฉลยเพิ่มสามค่าใน config แล้วแก้สามบรรทัดที่สร้าง dropout ให้อ่านค่าของตัวเอง เล่มไม่ได้บอกว่าควรตั้งสามค่านี้ต่างกันเท่าไร โจทย์นี้ฝึกแค่การแยกค่าออกจากกัน
+</p>
+
+<CodeBlock lang="python" title="ลองรันจริง: Exercise 4.3 ตามเฉลยในภาคผนวก C (ย่อเหลือบรรทัดที่เปลี่ยน)" code={ex43Code} />
+
+<p>
+  ผมรันเฉลยแล้ว จำนวนพารามิเตอร์ยังเป็น 163,009,536 เท่าเดิม เพราะ dropout ไม่มีตัวเลขให้ฝึก ผลยังเป็นขนาด [2, 4, 50257]
+  ผมเช็กต่อว่าแต่ละอัตราทำงานแยกกันจริง ตั้งทั้งสามเป็น 0 แล้วส่งข้อความเดิมสองครั้งในโหมด train ได้ผลเท่ากัน ตั้งให้ตัวใดตัวหนึ่งเป็น 0.5 ได้ผลต่างกันทั้งสามกรณี
+</p>
+
+<h2>ปิดบทที่ 4</h2>
+<p class="bl-where">Summary · p.127</p>
+<p>
+  weight 163 ล้านตัวยังเป็นค่าสุ่มทั้งหมด บทที่ 5 จะวัดว่าโมเดลเขียนผิดแค่ไหนด้วย loss แล้วฝึกให้ค่านั้นลดลง จนข้อความเริ่มอ่านรู้เรื่อง
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ในแต่ละรอบ generate_text_simple ใช้คะแนนแถวไหนเลือกคำถัดไป',
+      choices: ['แถวแรก', 'ค่าเฉลี่ยของทุกแถว', 'ทุกแถวรวมกัน', 'แถวสุดท้าย'],
+      answer: 3,
+      why: 'แถวที่ i เดาคำต่อจาก token ที่ i แถวสุดท้ายจึงเป็นการเดาคำใหม่ต่อท้ายข้อความ โค้ดเขียนว่า logits[:, -1, :]',
+    },
+    {
+      q: 'ตัด softmax ออกแล้วใช้ argmax กับ logits ตรง ๆ จะเกิดอะไร',
+      choices: ['ได้ token เดิมทุกรอบ', 'ได้ token ที่ต่างไป', 'โค้ดพัง เพราะ logits ติดลบได้'],
+      answer: 0,
+      why: 'softmax รักษาลำดับ (monotonic) ตัวที่คะแนนสูงสุดยังสูงสุดหลัง softmax ผมเช็กหกรอบได้ id เดียวกันทุกรอบ',
+    },
+    {
+      q: 'ทำไมต้องเรียก model.eval() ก่อนให้โมเดลเขียน',
+      choices: ['เพื่อให้รันบน GPU', 'เพื่อปิด dropout', 'เพื่อเริ่มฝึกโมเดล', 'เพื่อตัดข้อความให้สั้นลง'],
+      answer: 1,
+      why: 'dropout ใช้เฉพาะตอนฝึก ถ้าไม่ปิด ส่งข้อความเดิมสองครั้งจะได้คะแนนไม่เท่ากัน ผมลองแล้วในโหมด train',
+    },
+    {
+      q: 'ตัวที่ชนะแต่ละรอบมีความน่าจะเป็นราว 0.0002 บอกอะไร',
+      choices: [
+        'โค้ด generate ผิด',
+        'โมเดลมั่นใจมากกับคำที่เลือก',
+        'โมเดลยังไม่ได้ฝึก',
+      ],
+      answer: 2,
+      why: 'ค่าเท่ากันทุกคำคือราว 0.00002 ตัวที่ชนะสูงกว่าแค่ราวสิบเท่า weight ยังเป็นค่าสุ่ม ส่วนโค้ดให้ผลตรงกับเล่มและ repo ของผู้เขียน',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

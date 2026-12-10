@@ -1,0 +1,342 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 19 ของ Build a Large Language Model (From Scratch) · บทที่ 4 Section 4.2 (p.99-105)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0) ผลรันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU
+// ผลตรงกับที่เล่มพิมพ์ทุกตัว ยกเว้นค่าเฉลี่ยหลัง normalize ที่เป็นเศษเล็กมาก (เล่ม -5.9605e-08 / 1.9868e-08 เครื่องผม 9.9341e-09 / 0.0000e+00) ซึ่งเล่มเองบอกว่าเป็นเศษจากการปัดของคอมพิวเตอร์
+// variance หลัง normalize เล่มพิมพ์ 1. เครื่องผมพิมพ์ 1.0000 ค่าเดียวกัน ส่วนค่าเฉลี่ยหลัง LayerNorm เครื่องหมายหน้าศูนย์สลับกับเล่ม (0.0000 / -0.0000)
+// ของผมเอง: เทียบกับ nn.LayerNorm ของ PyTorch, ค่าในแถวหลังผ่าน LayerNorm, ที่มาของ 0.9995, ค่าเฉลี่ยรายคอลัมน์, 5/6 = 0.8333
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-4.md
+
+const layerCode = `torch.manual_seed(123)
+batch_example = torch.randn(2, 5)     # สองตัวอย่าง ตัวละ 5 ค่า
+layer = nn.Sequential(nn.Linear(5, 6), nn.ReLU())
+out = layer(batch_example)
+print(out)
+
+mean = out.mean(dim=-1, keepdim=True)
+var = out.var(dim=-1, keepdim=True)
+print("Mean:\\n", mean)
+print("Variance:\\n", var)`;
+
+const layerOut = `tensor([[0.2260, 0.3470, 0.0000, 0.2216, 0.0000, 0.0000],
+        [0.2133, 0.2394, 0.0000, 0.5198, 0.3297, 0.0000]],
+       grad_fn=<ReluBackward0>)
+Mean:
+ tensor([[0.1324],
+        [0.2170]], grad_fn=<MeanBackward1>)
+Variance:
+ tensor([[0.0231],
+        [0.0398]], grad_fn=<VarBackward0>)`;
+
+const normCode = `out_norm = (out - mean) / torch.sqrt(var)
+mean = out_norm.mean(dim=-1, keepdim=True)
+var = out_norm.var(dim=-1, keepdim=True)
+print("Normalized layer outputs:\\n", out_norm)
+print("Mean:\\n", mean)
+print("Variance:\\n", var)`;
+
+const normOut = `Normalized layer outputs:
+ tensor([[ 0.6159,  1.4126, -0.8719,  0.5872, -0.8719, -0.8719],
+        [-0.0189,  0.1121, -1.0876,  1.5173,  0.5647, -1.0876]],
+       grad_fn=<DivBackward0>)
+Mean:
+ tensor([[9.9341e-09],
+        [0.0000e+00]], grad_fn=<MeanBackward1>)
+Variance:
+ tensor([[1.0000],
+        [1.0000]], grad_fn=<VarBackward0>)`;
+
+const lnCode = `class LayerNorm(nn.Module):
+    def __init__(self, emb_dim):
+        super().__init__()
+        self.eps = 1e-5
+        self.scale = nn.Parameter(torch.ones(emb_dim))
+        self.shift = nn.Parameter(torch.zeros(emb_dim))
+
+    def forward(self, x):
+        mean = x.mean(dim=-1, keepdim=True)
+        var = x.var(dim=-1, keepdim=True, unbiased=False)
+        norm_x = (x - mean) / torch.sqrt(var + self.eps)
+        return self.scale * norm_x + self.shift
+
+ln = LayerNorm(emb_dim=6)
+out_ln = ln(out)
+mean = out_ln.mean(dim=-1, keepdim=True)
+var = out_ln.var(dim=-1, unbiased=False, keepdim=True)
+print("Mean:\\n", mean)
+print("Variance:\\n", var)`;
+
+const lnOut = `Mean:
+ tensor([[ 0.0000],
+        [-0.0000]], grad_fn=<MeanBackward1>)
+Variance:
+ tensor([[0.9995],
+        [0.9997]], grad_fn=<VarBackward0>)`;
+
+// แถวแรกก่อนและหลัง normalize (ลองรันจริง ตรงกับรูป 4.5 ของเล่ม)
+const BEFORE = [0.226, 0.347, 0, 0.2216, 0, 0];
+const AFTER = [0.6159, 1.4126, -0.8719, 0.5872, -0.8719, -0.8719];
+const UNIT = 52; // ความสูงต่อ 1 หน่วยในภาพ
+
+// ศัพท์ใหม่ของตอนนี้ คำที่ตอนก่อนแกะแล้ว (gradient, loss, ReLU, nn.Linear, nn.Sequential, tensor, dimension,
+// broadcasting, batch, parameter, seed ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  layerNorm: {
+    term: 'Layer normalization',
+    say: 'เลเยอร์ นอร์มัลไลเซชัน',
+    meaning: 'การจัดตัวเลขที่ออกจาก layer ให้แต่ละแถวมีค่าเฉลี่ย 0 และความแปรปรวน 1 ก่อนส่งต่อ ทำแยกทีละตัวอย่าง ไม่ข้ามไปดูตัวอย่างอื่นใน batch',
+    root: '<i>normalize</i> คือทำให้เข้ามาตรฐานเดียวกัน คำเดียวกับ normalize ในตอนที่ 8 ที่ทำให้ผลรวมเป็น 1 แต่คราวนี้มาตรฐานคือค่าเฉลี่ยกับความแปรปรวน',
+  },
+  vanishing: {
+    term: 'Vanishing / exploding gradient',
+    say: 'แวนิชชิง / เอ็กซ์โพลดดิง เกรเดียนต์',
+    meaning: 'อาการที่ gradient เล็กลงจนแทบเป็น 0 (vanishing) หรือโตจนเกินควบคุม (exploding) ระหว่างไล่ย้อนผ่าน layer จำนวนมาก weight ของบาง layer จึงแทบไม่ขยับ หรือขยับแรงจนการฝึกพัง',
+    root: '<i>vanish</i> คือหายไป <i>explode</i> คือระเบิด',
+  },
+  activation: {
+    term: 'Activation',
+    say: 'แอกทิเวชัน',
+    meaning: 'ตัวเลขที่ออกจาก layer หนึ่ง (หลังผ่าน activation function แล้ว) ซึ่งจะเป็นอินพุตของ layer ถัดไป',
+    root: '<i>activate</i> คือกระตุ้นให้ทำงาน',
+  },
+  variance: {
+    term: 'Variance',
+    say: 'แวเรียนซ์',
+    meaning: 'ความแปรปรวน วัดว่าตัวเลขชุดหนึ่งกระจายห่างจากค่าเฉลี่ยแค่ไหน คิดจากระยะห่างจากค่าเฉลี่ยยกกำลังสอง แล้วเฉลี่ย ถ้าทุกตัวเท่ากันได้ 0',
+    root: '<i>vary</i> คือแปรผัน เปลี่ยนไปมา',
+  },
+  keepdim: {
+    term: 'keepdim',
+    say: 'คีปดิม',
+    meaning: 'ตัวเลือกของฟังก์ชันอย่าง mean และ var ที่สั่งให้เก็บมิติที่ถูกยุบไว้เป็นขนาด 1 ผลของตาราง [2, 6] จึงเป็น [2, 1] แทน [2]',
+    root: 'ย่อจาก <i>keep dimension</i> คือเก็บมิติไว้',
+  },
+  stdDev: {
+    term: 'Standard deviation',
+    say: 'สแตนดาร์ด ดีวิเอชัน',
+    meaning: 'ส่วนเบี่ยงเบนมาตรฐาน คือรากที่สองของความแปรปรวน มีหน่วยเดียวกับตัวเลขเดิม บอกว่าโดยทั่วไปตัวเลขห่างจากค่าเฉลี่ยประมาณเท่าไร',
+  },
+  epsilon: {
+    term: 'Epsilon (eps)',
+    say: 'เอปไซลอน',
+    meaning: 'ตัวเลขเล็กมากที่บวกเข้าไปกันการหารด้วย 0 ในโค้ดนี้คือ 1e-5 หรือ 0.00001',
+    root: 'ตัวอักษรกรีก ε ที่นักคณิตศาสตร์ใช้แทนปริมาณที่เล็กมาก ๆ',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  GPT-2 ตัวเล็กสุดมี transformer block ซ้อนกัน 12 ชั้น ตัวเลขที่ออกจากชั้นหนึ่งเป็นอินพุตของชั้นถัดไป ถ้าแต่ละชั้นทำให้ตัวเลขเลื่อนไปทางหนึ่งหรือกว้างขึ้นนิดหน่อย พอถึงชั้นท้าย ๆ ตัวเลขก็อาจเพี้ยนไปไกล
+  ชิ้นแรกที่บทนี้สร้างจริงคือตัวจัดระเบียบตัวเลขก่อนส่งต่อ
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) ส่วนที่บอกว่าผมลองเองเป็นของผม ภาพผมวาดเอง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>ทำไมต้องจัดระเบียบตัวเลข</h2>
+<p class="bl-where">Section 4.2 · p.99-100</p>
+<p>
+  network ที่ลึกหลายชั้นมักฝึกยาก เพราะเจอ <ReadsTerm t={TERMS.vanishing} text="vanishing หรือ exploding gradient" /> พอ gradient เล็กจนแทบเป็น 0 หรือใหญ่เกินไป weight ก็ปรับได้ไม่ดี การฝึกแกว่งและหา weight ที่ทำให้ loss ต่ำไม่เจอ
+</p>
+<p>
+  <ReadsTerm t={TERMS.layerNorm} text="Layer normalization" /> แก้ด้วยการจัด <ReadsTerm t={TERMS.activation} text="activation" /> หรือตัวเลขที่ออกจาก layer ให้มีค่าเฉลี่ย 0 และ <ReadsTerm t={TERMS.variance} text="variance" /> เท่ากับ 1 (เรียกว่า unit variance)
+  เล่มบอกว่าช่วยให้การฝึกเข้าที่เร็วขึ้นและนิ่งขึ้น แต่ไม่ได้อธิบายกลไกในบทนี้ ภาพง่าย ๆ คือตัวเลขที่ออกจากทุกชั้นถูกดึงกลับมาอยู่ในช่วงเดิม จึงไม่โตหรือหดสะสมไปทีละชั้นแบบในย่อหน้าแรก
+  ใน GPT-2 จะเจอมันรอบ multi-head attention และก่อน layer ขาออก ตรงที่ <code>DummyLayerNorm</code> จองที่ไว้ในตอนที่แล้ว
+</p>
+
+<h2>ตัวอย่างหกช่อง</h2>
+<p class="bl-where">Section 4.2 · p.100-101</p>
+<p>
+  เล่มสร้าง layer เล็ก ๆ ที่รับ 5 ค่าแล้วส่งออก 6 ค่า ต่อด้วย ReLU ป้อนตัวอย่างสุ่มสองตัว แล้วดูค่าเฉลี่ยกับ variance ของแต่ละแถว
+</p>
+
+<CodeBlock lang="python" title="layer ห้าเข้าหกออก กับค่าเฉลี่ยและ variance" code={layerCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={layerOut} />
+
+<p>
+  ผลไม่มีค่าติดลบเลยเพราะ ReLU ตัดค่าลบเป็น 0 ลองคิดแถวแรกเอง (0.2260 + 0.3470 + 0 + 0.2216 + 0 + 0) / 6 = 0.1324 ตรงกับที่ PyTorch คิด
+  variance 0.0231 แปลว่าตัวเลขในแถวกระจุกกันแคบ ๆ ใกล้ค่าเฉลี่ย ห่างจากเป้าหมาย 0 กับ 1 พอสมควร
+</p>
+
+<h2>dim=-1 คิดทีละแถว และ keepdim</h2>
+<p class="bl-where">Section 4.2 · p.101-102</p>
+<p>
+  แถวแรกมี 6 ตัว เอามาเฉลี่ยรวมเป็นค่าเดียวได้ 0.1324 ทำแบบเดียวกันกับแถวที่สอง สองแถวจึงได้สองค่า นี่คือสิ่งที่ <code>dim=-1</code> สั่ง
+  <code>dim</code> บอกว่าจะเฉลี่ยไปตามมิติไหน <code>-1</code> คือมิติสุดท้ายของตาราง [2, 6] ซึ่งก็คือ 6 ช่องในแต่ละแถว ถ้าใช้ <code>dim=0</code> จะเฉลี่ยลงไปตามแนวตั้งแทน ได้ค่าเฉลี่ยคอลัมน์ละตัว
+</p>
+
+<ZoomableDiagram caption="dim=-1 ได้ค่าเฉลี่ยแถวละตัว dim=0 ได้ค่าเฉลี่ยคอลัมน์ละตัว (ปรับจากรูป 4.6 เลขจากการรันจริง)">
+  <svg viewBox="-4 0 659 272" style="display:block;margin:0 auto;max-width:791px" role="img" aria-label="ตาราง 2 แถว 6 คอลัมน์ dim=-1 ได้ค่าเฉลี่ยแถว 0.1324 กับ 0.2170 dim=0 ได้ค่าเฉลี่ยคอลัมน์ 0.2197 0.2932 0 0.3707 0.1649 0" font-family="Sarabun, sans-serif">
+    {[[0.226, 0.347, 0, 0.2216, 0, 0], [0.2133, 0.2394, 0, 0.5198, 0.3297, 0]].map((row, r) => (
+      <g>
+        <text x="20" y={70 + r * 44} font-size="14" style="fill:var(--rd-muted)">แถว {r + 1}</text>
+        {row.map((v, c) => (
+          <g>
+            <rect x={90 + c * 70} y={44 + r * 44} width="64" height="38" rx="5" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+            <text x={122 + c * 70} y={69 + r * 44} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{v.toFixed(2)}</text>
+          </g>
+        ))}
+      </g>
+    ))}
+    <text x="540" y="28" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">dim=-1</text>
+    <rect x="510" y="44" width="70" height="38" rx="5" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="545" y="69" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">0.1324</text>
+    <rect x="510" y="88" width="70" height="38" rx="5" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="545" y="113" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">0.2170</text>
+    <text x="600" y="92" font-size="14" style="fill:var(--rd-muted)">[2, 1]</text>
+    <text x="20" y="168" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">dim=0</text>
+    {[0.2197, 0.2932, 0, 0.3707, 0.1649, 0].map((v, c) => (
+      <g>
+        <rect x={90 + c * 70} y="144" width="64" height="38" rx="5" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x={122 + c * 70} y="169" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">{v.toFixed(2)}</text>
+      </g>
+    ))}
+    <text x="20" y="222" font-size="14" style="fill:var(--rd-ink)">layer normalization ใช้ dim=-1 (แถวละค่า)</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  <ReadsTerm t={TERMS.keepdim} text="keepdim=True" /> เก็บผลไว้เป็นรูป [2, 1] แทนที่จะแบนเป็น [0.1324, 0.2170] รูปนี้ทำให้ขั้นต่อไป <code>out - mean</code> เอาค่าเฉลี่ยของแถวไปลบทุกช่องในแถวเดียวกันได้ด้วย broadcasting
+  เล่มเลือก <code>dim=-1</code> แทน <code>dim=1</code> เพราะอีกหน่อย tensor ใน GPT จะเป็น 3 มิติ [batch, token, embedding] และ -1 ก็ยังชี้มิติ embedding ซึ่งเป็นมิติสุดท้ายเสมอ ไม่ต้องเปลี่ยนเป็น <code>dim=2</code>
+</p>
+
+<h2>ลบค่าเฉลี่ย หารด้วยส่วนเบี่ยงเบน</h2>
+<p class="bl-where">Section 4.2 · p.102-103</p>
+<p>
+  สูตรมีสองขั้น ลบค่าเฉลี่ยของแถวออกจากทุกช่อง แล้วหารด้วย <ReadsTerm t={TERMS.stdDev} text="standard deviation" /> ซึ่งคือรากที่สองของ variance
+  ช่องแรก (0.2260 - 0.1324) / √0.0231 = 0.0936 / 0.1520 ≈ 0.616 ช่องที่เป็น 0 กลายเป็น (0 - 0.1324) / 0.1520 ≈ -0.87
+</p>
+
+<CodeBlock lang="python" title="normalize เองทีละขั้น" code={normCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม ยกเว้นเศษในค่าเฉลี่ยทั้งสองแถว)" code={normOut} />
+
+<p>
+  ตอนนี้มีค่าติดลบแล้ว ค่าเฉลี่ยเป็น 0 และ variance เป็น 1 ทั้งสองแถว ค่าเฉลี่ยบนเครื่องผมพิมพ์เป็น 9.9341e-09 กับ 0.0000e+00 ในเล่มเป็น -5.9605e-08 กับ 1.9868e-08 ต่างกันแต่ใกล้ 0 มากทุกตัว
+  e-09 แปลว่าคูณด้วย 10 ยกกำลังลบ 9 ค่าแรกจึงคือ 0.0000000099341 เล่มอธิบายว่าเป็นเศษจากการที่คอมพิวเตอร์เก็บทศนิยมได้จำกัดหลัก ถ้าไม่อยากเห็นเลขแบบมี e ให้สั่ง <code>torch.set_printoptions(sci_mode=False)</code> ค่าจะพิมพ์เป็น 0.0000
+</p>
+
+<ZoomableDiagram caption="แถวแรกก่อนและหลัง normalize ค่าเฉลี่ยจาก 0.13 เป็น 0 (ปรับจากรูป 4.5 เลขจากการรันจริง)">
+  <svg viewBox="-8 0 682 340" style="display:block;margin:0 auto;max-width:818px" role="img" aria-label={`ซ้ายคือก่อน normalize ${BEFORE.join(' ')} ค่าเฉลี่ย 0.13 variance 0.02 ขวาคือหลัง ${AFTER.join(' ')} ค่าเฉลี่ย 0 variance 1`} font-family="Sarabun, sans-serif">
+    <text x="170" y="26" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ก่อน</text>
+    <text x="510" y="26" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">หลัง</text>
+    <line x1="30" y1="170" x2="310" y2="170" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <line x1="370" y1="170" x2="650" y2="170" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="24" y="174" text-anchor="end" font-size="14" style="fill:var(--rd-muted)">0</text>
+    {BEFORE.map((v, i) => (
+      <g>
+        <rect x={44 + i * 44} y={170 - v * UNIT} width="30" height={Math.max(v * UNIT, 1.5)} style="fill:var(--rd-accent)" />
+        <text x={59 + i * 44} y={160 - v * UNIT} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{v.toFixed(2)}</text>
+      </g>
+    ))}
+    <line x1="30" y1={170 - 0.1324 * UNIT} x2="310" y2={170 - 0.1324 * UNIT} style="stroke:var(--rd-note)" stroke-width="2" stroke-dasharray="6 4" />
+    {AFTER.map((v, i) => (
+      <g>
+        <rect x={384 + i * 44} y={v >= 0 ? 170 - v * UNIT : 170} width="30" height={Math.abs(v) * UNIT} style="fill:var(--rd-accent)" />
+        <text x={399 + i * 44} y={v >= 0 ? 160 - v * UNIT : 190 - v * UNIT} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{v.toFixed(2)}</text>
+      </g>
+    ))}
+    <text x="170" y="270" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ค่าเฉลี่ย 0.13 · variance 0.02</text>
+    <text x="510" y="270" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ค่าเฉลี่ย 0 · variance 1</text>
+    <text x="170" y="292" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">เส้นประ = ค่าเฉลี่ย</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>Listing 4.2: คลาส LayerNorm</h2>
+<p class="bl-where">Section 4.2 · Listing 4.2 · p.103-104</p>
+<p>
+  ห่อทุกขั้นเป็นคลาสไว้ใช้ใน GPT มีของเพิ่มสี่อย่างจากตอนทำมือ อย่างแรกคือ <ReadsTerm t={TERMS.epsilon} text="eps" /> บวกเข้าไปใน variance กันการหารด้วย 0 เวลาทุกช่องในแถวเท่ากันจน variance เป็น 0
+</p>
+<p>
+  อย่างที่สองและสามคือ <code>scale</code> กับ <code>shift</code> ตัวเลขที่ฝึกได้ ยาวเท่า embedding เริ่มที่ 1 กับ 0 จึงยังไม่เปลี่ยนอะไรตอนเริ่ม ระหว่างฝึก ถ้าการขยายหรือเลื่อนตัวเลขช่วยให้ loss ลดลง โมเดลก็ปรับสองตัวนี้เอง
+  ฟังดูเหมือนขัดกับที่เพิ่งบังคับค่าเฉลี่ย 0 variance 1 แต่ทุกชั้นยังเริ่มจากจุดมาตรฐานเดียวกัน และจะออกจากจุดนั้นก็ต่อเมื่อการฝึกเห็นว่าดีกว่าเท่านั้น
+  ที่ขนาด 768 มันมีพารามิเตอร์ 768 + 768 = 1,536 ตัวต่อ LayerNorm หนึ่งตัว (ผมนับเอง)
+</p>
+
+<CodeBlock lang="python" title="Listing 4.2 LayerNorm แล้วลองกับ out" code={lnCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม ต่างแค่เครื่องหมายหน้าศูนย์)" code={lnOut} />
+
+<p>
+  variance ออกมา 0.9995 กับ 0.9997 ไม่ใช่ 1 พอดี ผมลองหาที่มาดู พอตัวหารเป็นรากของ (variance + eps) ผลที่ได้จะมี variance เท่ากับ variance เดิมหารด้วย (variance เดิม + eps)
+  variance ของแถวแรกแบบหารด้วย n คือ 0.0192 จึงได้ 0.0192 / 0.01921 ≈ 0.9995 ถ้าตัด eps ออกจะได้ 1 พอดี
+  ผมเทียบกับ <code>nn.LayerNorm</code> ที่ PyTorch มีให้ ได้ผลเท่ากันทุกตัว
+</p>
+<p>
+  อย่างที่สี่คือ <code>unbiased=False</code> ตอนคิด variance ใน <code>forward</code> ซึ่งต่างจากตอนทำมือ อธิบายอยู่ในกล่องข้างล่าง
+</p>
+
+<details class="expander">
+  <summary>unbiased=False หารด้วย n หรือ n - 1</summary>
+  <p>
+    variance มีสองสูตร หารผลรวมด้วยจำนวนตัวเลข n หรือด้วย n - 1 แบบหลังเรียกว่า Bessel's correction (อ่านว่า "เบสเซิลส์ คอร์เรกชัน" ตามชื่อนักคณิตศาสตร์ Friedrich Bessel อ่านว่า ฟรีดริช เบสเซิล) นักสถิติใช้เวลาประมาณ variance จากตัวอย่างไม่กี่ตัว
+    <code>unbiased=False</code> คือหารด้วย n เล่มเลือกแบบนี้ให้ตรงกับ GPT-2 ต้นฉบับซึ่งเขียนด้วย TensorFlow (เทนเซอร์โฟลว์ เครื่องมือสร้าง neural network ของ Google) ที่หารด้วย n เป็นค่าตั้งต้น และให้เข้ากับ weight ที่จะโหลดในบทที่ 6
+  </p>
+  <p>
+    ตอนทำมือเราใช้ <code>out.var()</code> แบบปกติซึ่งหารด้วย n - 1 ผมลองคิด variance ของผลแบบหารด้วย n ได้ 0.8333 คือ 5/6 พอดี เพราะแถวมีแค่ 6 ตัว ต่างกันชัด
+    แต่ที่ขนาด 768 ส่วนต่างเหลือแค่ 767/768 เล่มจึงบอกว่าใน LLM ความต่างแทบไม่มีผล
+  </p>
+</details>
+
+<details class="expander">
+  <summary>layer normalization ต่างจาก batch normalization ยังไง</summary>
+  <p>
+    ในภาพตาราง [2, 6] ข้างบน แถวคือตัวอย่าง คอลัมน์คือ feature batch normalization เป็นวิธีที่เก่ากว่า คิดค่าเฉลี่ยลงไปตามคอลัมน์ข้ามทุกตัวอย่างใน batch (แบบ <code>dim=0</code>) ส่วน layer normalization คิดในแถวเดียว (แบบ <code>dim=-1</code>)
+    ขนาด batch ที่ใส่ได้ขึ้นกับหน่วยความจำของเครื่อง ส่วน layer normalization ได้ผลเท่าเดิมไม่ว่า batch จะใหญ่แค่ไหน เล่มบอกว่าข้อนี้ช่วยมากเวลาฝึกกระจายหลายเครื่องหรือรันบนเครื่องสเปกจำกัด (p.104-105)
+  </p>
+</details>
+
+<p>
+  ตอนหน้าทำชิ้นที่ 3 ถึง 5 คือ GELU, feed forward และ shortcut
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'หลังผ่าน layer normalization (ก่อน scale กับ shift ถูกฝึก) แต่ละแถวมีค่าเฉลี่ยและ variance เท่าไร',
+      choices: ['ค่าเฉลี่ย 1 variance 0', 'ค่าเฉลี่ย 0 variance 1', 'ค่าเฉลี่ย 0.5 variance 0.5'],
+      answer: 1,
+      why: 'ลบค่าเฉลี่ยออกทำให้ค่าเฉลี่ยเป็น 0 หารด้วย standard deviation ทำให้ variance เป็น 1 (ได้ 0.9995 เพราะ eps)',
+    },
+    {
+      q: 'ตาราง [2, 6] ใช้ mean(dim=-1, keepdim=True) ได้ผลขนาดเท่าไร',
+      choices: ['[2, 1]', '[6]', '[1, 6]', '[2]'],
+      answer: 0,
+      why: 'dim=-1 ยุบคอลัมน์ได้ค่าเฉลี่ยแถวละตัว keepdim เก็บมิติที่ยุบไว้เป็นขนาด 1 จึงได้ [2, 1] ถ้าไม่ใส่ keepdim จะได้ [2]',
+    },
+    {
+      q: 'scale กับ shift ใน LayerNorm มีไว้ทำอะไร',
+      choices: [
+        'กันการหารด้วย 0',
+        'ทำให้ variance เป็น 1 พอดี',
+        'ให้โมเดลเรียนเองว่าจะขยายหรือเลื่อน',
+        'เลือกว่าจะหารด้วย n หรือ n - 1',
+      ],
+      answer: 2,
+      why: 'สองตัวนี้ฝึกได้ เริ่มที่ 1 กับ 0 ถ้าการขยายหรือเลื่อนช่วยให้ loss ลด โมเดลก็ปรับเอง ส่วนการกันหารด้วย 0 เป็นหน้าที่ของ eps',
+    },
+    {
+      q: 'ทำไม layer normalization ไม่สนขนาด batch',
+      choices: ['เพราะคิดทีละตัวอย่าง', 'เพราะใช้ได้แค่ batch ขนาด 1', 'เพราะคิดค่าเฉลี่ยข้ามทั้ง batch'],
+      answer: 0,
+      why: 'layer normalization คิดทีละแถว (ทีละตัวอย่าง) ส่วนการคิดข้ามทั้ง batch เป็นแบบของ batch normalization',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

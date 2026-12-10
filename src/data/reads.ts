@@ -2327,6 +2327,34 @@ written(buildLlmFromScratch, 'appendix-a-2/', { draft: true, dateISO: '2026-12-1
 written(buildLlmFromScratch, 'appendix-a-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
 written(buildLlmFromScratch, 'appendix-a-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
 written(buildLlmFromScratch, 'appendix-a-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+// บทที่ 4 (p.92-127) แตกห้าตอน: หัวข้อเปิดบทกับ 4.1 โครง GPT, 4.2 layer normalization, 4.3-4.4 GELU feed forward และ shortcut, 4.5-4.6 transformer block กับ GPTModel, 4.7 การเขียนข้อความ Exercise 4.3 และสรุปท้ายบท
+splitChapter(buildLlmFromScratch, 4, [
+  [
+    'โครง GPT: config ตัวเดียว กับโมเดลตัวแทนที่รันได้ทั้งตัว',
+    'GPT มองจากข้างบน 124 ล้านพารามิเตอร์ที่เคยเป็น 117 ล้าน config เจ็ดค่าของ GPT-2 ตัวเล็กสุด DummyGPTModel และสองประโยคที่ได้คะแนน [2, 4, 50257]',
+  ],
+  [
+    'layer normalization: จัดตัวเลขให้เฉลี่ย 0 กระจาย 1',
+    'vanishing gradient หกค่าที่เฉลี่ย 0.13 กลายเป็นเฉลี่ย 0 dim=-1 กับ keepdim คลาส LayerNorm ที่ได้ 0.9995 เพราะ eps scale shift และหารด้วย n หรือ n - 1',
+  ],
+  [
+    'GELU, feed forward และ shortcut ที่ช่วย gradient',
+    'GELU ที่ให้ -0.1588 ตรงที่ ReLU ให้ 0 feed forward ที่ขยาย 768 เป็น 3,072 แล้วหดกลับ และ network ห้าชั้นที่ gradient ชั้นแรกโตจาก 0.0002 เป็น 0.22 เมื่อมี shortcut',
+  ],
+  [
+    'transformer block และ GPTModel ที่นับได้ 163 ล้าน',
+    'block สองช่วงแบบ Pre-LayerNorm Exercise 4.1 GPTModel 12 ชั้น weight tying ที่ทำให้เหลือ 124 ล้าน 621.83 MB และ GPT-2 สี่ขนาดจากคลาสเดียวใน Exercise 4.2',
+  ],
+  [
+    'ให้ GPT เขียนข้อความ: ทีละ token ด้วย greedy decoding',
+    'หนึ่งรอบจากคะแนนเป็นคำ generate_text_simple softmax ที่ไม่เปลี่ยนตัวที่ชนะ Hello, I am Featureiman Byeswickattribute argue จากโมเดลที่ยังไม่ฝึก และ dropout แยกสามที่ใน Exercise 4.3',
+  ],
+]);
+written(buildLlmFromScratch, 'chapter-4-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
+written(buildLlmFromScratch, 'chapter-4-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
+written(buildLlmFromScratch, 'chapter-4-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
+written(buildLlmFromScratch, 'chapter-4-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
+written(buildLlmFromScratch, 'chapter-4-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
 
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
