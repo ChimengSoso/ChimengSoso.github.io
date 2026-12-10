@@ -1,0 +1,387 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 9 ของ Build an AI Agent (From Scratch) · บทที่ 3 "Enabling actions: Tool use"
+// หัวข้อ 3.2.2-3.2.3 หน้า 54-58 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// listing 3.6-3.11 เป็น JSON ของเล่ม ผมจัดบรรทัดให้สั้นลง ค่าเหมือนเดิม
+// ผมเอา definition ของเล่มไปลองกับ llama3.2:3b ผ่าน Ollama ในเครื่อง (Windows 11, Python 3.13.9, litellm 1.83.14, 10 ธ.ค. 2026)
+//   คำสั่งทดลองและจำนวนรอบ (5 รอบต่อแบบ) เป็นของผม เล่มไม่ได้รันส่วนนี้
+// ภาพทั้งสามวาดเอง
+
+const TERMS = {
+  antipattern: {
+    term: 'Antipattern',
+    say: 'แอนติแพตเทิร์น',
+    meaning: 'วิธีทำที่ดูเข้าท่าและคนชอบทำกัน แต่ใช้ไปแล้วพาไปเจอปัญหา',
+    root: '<i>anti-</i> แปลว่าตรงข้าม <i>pattern</i> คือแบบที่ใช้ซ้ำได้',
+  },
+  iso8601: {
+    term: 'ISO 8601',
+    say: 'ไอเอสโอ แปดหกศูนย์หนึ่ง',
+    meaning: 'มาตรฐานสากลของการเขียนวันเวลา เรียงจากหน่วยใหญ่ไปเล็ก เช่น 2026-12-11T19:00:00 คือ 11 ธ.ค. 2026 เวลาหนึ่งทุ่ม',
+  },
+  drift: {
+    term: 'Drift',
+    say: 'ดริฟต์',
+    meaning: 'ในบทนี้หมายถึงโมเดลจำรหัสผิดตัว เมื่อในบทสนทนามีรหัสหน้าตาคล้ายกันหลายตัว',
+    root: 'แปลตรงตัวว่าลอยเลื่อนออกจากที่เดิมทีละนิด',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const listing36 = `{
+  "name": "book",
+  "description": "Book something",
+  "parameters": {
+    "type": "object",
+    "properties": { "when": { "type": "string" } }
+  }
+}`;
+
+const listing37 = `{
+  "name": "reserve_table",
+  "description": "Create a restaurant table reservation.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "restaurant_id": { "type": "string", "description": "Internal ID, e.g., rst_123" },
+      "datetime": { "type": "string", "format": "date-time",
+                    "description": "ISO-8601 in the user's local time" },
+      "party_size": { "type": "integer", "minimum": 1, "maximum": 20 },
+      "notes": { "type": "string", "description": "Allergies, occasion, etc. Optional." }
+    },
+    "required": ["restaurant_id", "datetime", "party_size"]
+  }
+}`;
+
+const ourBook = `# "Reserve a table for 4 at rst_123 tomorrow at 7pm."  ห้ารอบต่อแบบ
+
+book (listing 3.6)
+  1  {"type": "string", "when": "tomorrow at 7pm"}
+  2  {"when": "tomorrow at 7pm"}
+  3  {"when": "tomorrow at 7pm", "type": "4"}
+  4  {"when": "tomorrow at 7pm"}
+  5  {"when": "tomorrow at 7pm"}
+
+reserve_table (listing 3.7)
+  1  {"restaurant_id": "rst_123", "party_size": "4", "datetime": "2024-03-05T19:00:00"}
+  2  {"restaurant_id": "rst_123", "datetime": "tomorrow at 7pm", "party_size": 4, "notes": null}
+  3  {"restaurant_id": "rst_123", "datetime": "2024-03-01T19:00:00", "party_size": 4}
+  4  {"restaurant_id": "rst_123", "datetime": "2024-12-25T19:00:00", "party_size": "4"}
+  5  {"restaurant_id": "rst_123", "datetime": "tomorrow at 7pm", "party_size": "4"}`;
+
+const listing38 = `{
+  "name": "toggle_light",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "on":  { "type": "boolean" },
+      "off": { "type": "boolean" }
+    }
+  }
+}`;
+
+const listing39 = `{
+  "name": "toggle_light",
+  "description": "Control the light state",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "state": { "type": "string", "enum": ["on", "off"],
+                 "description": "The desired state of the light" }
+    },
+    "required": ["state"]
+  }
+}`;
+
+const ourLight = `# "Turn the light off."  ห้ารอบต่อแบบ
+
+on/off สองช่อง (listing 3.8)   {"off": true} x4   {"off": "true"} x1
+state ช่องเดียว (listing 3.9)  {"state": "off"} x5`;
+
+const listing310 = `{
+  "name": "submit_refund",
+  "parameters": {
+    "type": "object",
+    "required": ["order_id", "reason"],
+    "properties": {
+      "order_id": { "type": "string", "description": "The order ID to refund" },
+      "reason":   { "type": "string", "description": "Reason for the refund" }
+    }
+  }
+}`;
+
+const listing311 = `{
+  "name": "submit_refund",
+  "parameters": {
+    "type": "object",
+    "required": ["reason"],
+    "properties": {
+      "reason": { "type": "string" }
+    }
+  }
+}`;
+
+const SKILLS = [
+  { x: 50, n: '1', t: 'รู้ว่าต้องใช้ tool' },
+  { x: 210, n: '2', t: 'เลือก tool ให้ถูก' },
+  { x: 370, n: '3', t: 'ดึงค่าจากประโยค' },
+  { x: 530, n: '4', t: 'เขียนตามรูปแบบ' },
+];
+
+const FACTS = [
+  { y: 112, t: 'rst_123' },
+  { y: 160, t: '4 คน' },
+  { y: 208, t: 'tomorrow at 7pm' },
+];
+---
+<p>
+  ใน<a href="/reads/build-ai-agent/chapter-2-3/">ตอนที่ 6</a> ร้านต้นไม้บ้านใบเขียวของเรามี tool สองตัวในใจ <code>check_stock</code> กับ <code>search_orders</code> และ<a href="/reads/build-ai-agent/chapter-3-1/">ตอนที่ 8</a> ก็เห็นแล้วว่า LLM เขียน tool call ออกมาได้
+  สมมุติลูกค้าพิมพ์ว่า "มอนสเตอร่าใบด่างเหลือกี่ต้น" โมเดลรู้ได้ยังไงว่าต้องเรียก <code>check_stock</code> ไม่ใช่ <code>search_orders</code> และต้องใส่ชื่อต้นไม้ลงช่องไหน
+</p>
+<p>
+  ตอนนี้ตอบสองเรื่อง โมเดลเรียนเรื่องนี้มาจากไหน และเราเขียน tool definition ยังไงให้มันเรียกถูก
+</p>
+<p class="ag-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" และโจทย์ท้ายตอน ผมแต่งเองให้เห็นภาพ definition ที่ติดเลข listing เป็นของเล่ม ส่วนกล่องที่เขียนว่า "ลองรันจริง" ผมเอา definition ของเล่มไปลองกับโมเดลเล็กในเครื่องตัวเอง เล่มไม่ได้ทดลองส่วนนี้</p>
+
+<h2>โมเดลเรียนรู้การเรียก tool จากตัวอย่าง</h2>
+<p class="ag-where">Section 3.2.2 · p.54</p>
+<p>
+  ตอนฝึก โมเดลได้เห็นข้อมูลเป็นคู่ ๆ จำนวนมาก แต่ละคู่มี tool definition กับคำขอของผู้ใช้ และ tool call ที่ถูกต้องสำหรับคำขอนั้น
+  ตัวอย่างของเล่มคือคำขอให้ปรับม่านห้องนั่งเล่นเปิด 75% คู่กับการเรียก <code>set_blind_openness</code> ที่ใส่ <code>room='living room'</code> และ <code>openness_percentage=75</code>
+</p>
+<p>
+  เห็นคู่แบบนี้มากพอ โมเดลก็ทำได้สี่อย่าง ไล่ตามภาพข้างล่าง ซึ่งเอาคู่ของม่านมาวางให้ดู
+</p>
+
+<ZoomableDiagram caption="จากคำขอหนึ่งประโยคไปเป็น tool call ต้องผ่านสี่ความสามารถ (วาดเอง จากตัวอย่างม่าน p.54)">
+  <svg viewBox="0 0 720 330" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ด้านบนคือคำขอ Please set the living room blinds to 75% openness ด้านล่างคือ tool call set_blind_openness room เท่ากับ living room openness_percentage เท่ากับ 75 ตรงกลางมีสี่ขั้นเรียงจากซ้ายไปขวา 1 รู้ว่าต้องใช้ tool 2 เลือก tool ให้ถูก 3 ดึงค่าจากประโยค 4 เขียนตามรูปแบบ" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag32a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="50" y="20" width="620" height="52" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="360" y="52" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">"Please set the living room blinds to 75% openness"</text>
+    <line x1="360" y1="72" x2="360" y2="104" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag32a-arr)" />
+    {SKILLS.map((s) => (
+      <g>
+        <rect x={s.x} y="108" width="140" height="64" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+        <text x={s.x + 70} y="134" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">{s.n}</text>
+        <text x={s.x + 70} y="157" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">{s.t}</text>
+      </g>
+    ))}
+    <line x1="360" y1="172" x2="360" y2="204" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag32a-arr)" />
+    <rect x="50" y="208" width="620" height="68" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="360" y="236" text-anchor="middle" font-size="15" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">set_blind_openness(</text>
+    <text x="360" y="260" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">room='living room', openness_percentage=75)</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ข้อสามกับข้อสี่ดูคล้ายกัน แต่พลาดคนละแบบ ข้อสามคือหาว่าคำไหนในประโยคเป็นค่าของช่องไหน "living room" ไปช่อง <code>room</code> "75%" ไปช่อง <code>openness_percentage</code>
+  ข้อสี่คือเขียนค่านั้นออกมาให้ตรงชนิดและรูปแบบที่ schema ขอ เช่นเขียน <code>75</code> เป็นตัวเลข ไม่ใช่ข้อความ <code>"75%"</code>
+  ทั้งหมดนี้โมเดลได้มาจากการจับรูปแบบเหมือนเวลาตอบคำถามทั่วไป ต่างแค่ผลต้องออกมาเป็นช่อง ๆ ให้โปรแกรมอ่านได้
+</p>
+<p>
+  เทียบกับที่ผมรันใน<a href="/reads/build-ai-agent/chapter-3-1/">ตอนที่ 8</a> โมเดลเล็กทำข้อสองกับข้อสามได้ดี (เลือกเครื่องคิดเลข ดึง 1234 กับ 5678 ถูกทุกรอบ) แต่พลาดข้อหนึ่ง เพราะเรียกเครื่องคิดเลขแม้แต่ตอนถามชื่อเมืองหลวง และข้อสี่ก็ไม่เป๊ะ เพราะส่งตัวเลขมาเป็นข้อความ
+</p>
+<details class="expander">
+  <summary>เกร็ด: ดูข้อมูลฝึกจริงได้ที่ไหน</summary>
+  <div class="expander-body">
+    <p>
+      เล่มแนะนำให้เปิดดู dataset (ชุดข้อมูล) ชื่อ hermes-function-calling-v1 ของกลุ่ม NousResearch บน Hugging Face ซึ่งเก็บคู่ tool definition กับ tool call ไว้ใช้ฝึกโมเดลให้เรียก function เป็น (TIP p.54)
+    </p>
+  </div>
+</details>
+
+<h2>เขียน tool definition ให้ LLM ใช้ถูก</h2>
+<p class="ag-where">Section 3.2.3 · p.54-58</p>
+<p>
+  คำแนะนำชุดนี้เล่มดัดแปลงจากเอกสารเรื่อง function calling ของ OpenAI ใจความคือ definition ต้องบอกให้ชัดว่าใช้ tool เมื่อไร ใส่อะไร และใช้ยังไง
+  เล่มยกตัวอย่างเป็นคู่ แบบที่เป็น <ReadsTerm t={TERMS.antipattern} text="antipattern" /> คู่กับแบบที่แก้แล้ว ผมเอาแต่ละคู่ไปลองกับ llama3.2:3b ตัวเดิม คู่ละห้ารอบ เพื่อดูว่ามันทำอะไรจริง
+</p>
+
+<h3>1. บอกให้ชัดว่า tool ทำอะไร</h3>
+<p>
+  สมมุติผู้ใช้พิมพ์ว่า "Reserve a table for 4 at rst_123 tomorrow at 7pm." ประโยคนี้มีข้อมูลสามชิ้น ร้านไหน กี่คน เมื่อไร ทีนี้ดู definition แบบคลุมเครือของเล่ม
+</p>
+<CodeBlock lang="json" title="antipattern: จองอะไรก็ไม่รู้ (listing 3.6)" code={listing36} />
+<p>
+  ชื่อ <code>book</code> ไม่บอกว่าจองอะไร มีช่องเดียวคือ <code>when</code> ไม่บอกรูปแบบ ไม่บอกว่าช่องไหนต้องมี แบบที่แก้แล้วตั้งชื่อตามงาน บอกช่องครบ แยกช่องบังคับกับช่องเสริม และกำหนดรูปแบบกับช่วงค่า
+</p>
+<CodeBlock lang="json" title="แบบที่แก้แล้ว (listing 3.7 จัดบรรทัดใหม่)" code={listing37} />
+<p>
+  <code>format</code>, <code>minimum</code>, <code>maximum</code> เป็นคำที่ JSON Schema กำหนดไว้ให้ใช้ <code>"format": "date-time"</code> กับคำอธิบายบอกว่าวันเวลาต้องเขียนแบบ <ReadsTerm t={TERMS.iso8601} text="ISO 8601" /> ส่วน <code>minimum</code> กับ <code>maximum</code> บอกว่ากี่คนต้องอยู่ระหว่าง 1 ถึง 20 ค่าที่หลุดกรอบ โค้ดของเราจะจับได้ง่าย
+  เล่มให้หลักจำง่ายไว้ว่า ถ้าเด็กฝึกงานอ่าน schema อย่างเดียวแล้วใช้ tool เป็น LLM ก็ใช้เป็น
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · llama3.2:3b · ผมส่งประโยคเดียวกันให้ทั้งสองแบบ" code={ourBook} />
+
+<ZoomableDiagram caption="ข้อมูลสามชิ้นในประโยค ลงช่องไหนได้บ้างในแต่ละ definition (วาดเอง จากผลรันห้ารอบ)">
+  <svg viewBox="0 0 720 320" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ตรงกลางคือข้อมูลสามชิ้นจากประโยค rst_123, 4 คน, tomorrow at 7pm ด้านซ้ายคือ book มีช่องเดียวคือ when รับได้แค่ tomorrow at 7pm อีกสองชิ้นไม่มีช่องให้ลง ด้านขวาคือ reserve_table มีช่อง restaurant_id party_size datetime รับครบทั้งสามชิ้น" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag32b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="110" y="40" text-anchor="middle" font-size="16" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">book</text>
+    <text x="360" y="40" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">ข้อมูลในประโยค</text>
+    <text x="610" y="40" text-anchor="middle" font-size="16" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">reserve_table</text>
+    <rect x="30" y="182" width="160" height="52" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="110" y="214" text-anchor="middle" font-size="15" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">when</text>
+    <line x1="268" y1="112" x2="196" y2="124" style="stroke:var(--rd-bad)" stroke-width="1.5" stroke-dasharray="4 4" />
+    <line x1="268" y1="157" x2="196" y2="140" style="stroke:var(--rd-bad)" stroke-width="1.5" stroke-dasharray="4 4" />
+    <text x="110" y="120" text-anchor="middle" font-size="14" style="fill:var(--rd-bad)">ไม่มีช่องให้ลง</text>
+    <text x="110" y="146" text-anchor="middle" font-size="14" style="fill:var(--rd-bad)">(ร้าน กับ กี่คน)</text>
+    {FACTS.map((f) => (
+      <g>
+        <rect x="270" y={f.y - 22} width="180" height="38" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="360" y={f.y + 3} text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">{f.t}</text>
+      </g>
+    ))}
+    <line x1="268" y1="208" x2="192" y2="208" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag32b-arr)" />
+    {[
+      { y: 112, slot: 'restaurant_id' },
+      { y: 160, slot: 'party_size' },
+      { y: 208, slot: 'datetime' },
+    ].map((r) => (
+      <g>
+        <line x1="452" y1={r.y - 3} x2="526" y2={r.y - 3} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag32b-arr)" />
+        <rect x="530" y={r.y - 22} width="160" height="38" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+        <text x="610" y={r.y + 3} text-anchor="middle" font-size="15" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">{r.slot}</text>
+      </g>
+    ))}
+    <text x="610" y="262" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">3 ใน 5 รอบ เดาวันเป็นปี 2024</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  แบบคลุมเครือ โมเดลใส่ได้แค่ <code>when</code> ร้านกับจำนวนคนหายไปเลยเพราะไม่มีช่องให้ลง และสองในห้ารอบยังแต่งช่อง <code>type</code> ขึ้นมาเอง ซึ่ง definition ไม่มี
+  แบบที่แก้แล้ว ได้ <code>rst_123</code> ครบห้ารอบ ได้ 4 คนครบ (แม้สามรอบจะมาเป็นข้อความ <code>"4"</code>) ตรงกับที่เล่มบอกว่า definition ที่ชัดช่วยให้โมเดลเรียกถูก
+  คำว่าถูกตรงนี้หมายถึงข้อมูลครบและลงช่องถูก ส่วนชนิดของค่ายังหลุดได้เหมือนใน<a href="/reads/build-ai-agent/chapter-3-1/">ตอนที่ 8</a> โค้ดของเราจึงยังต้องตรวจหรือแปลงก่อนใช้อยู่ดี
+</p>
+<p>
+  ที่น่าสนใจคือวันที่ สามรอบโมเดลแปลง "tomorrow" เป็นวันในปี 2024 เอง ซึ่งผิดทั้งหมด เพราะโมเดลไม่มีนาฬิกา ไม่รู้ว่าวันนี้วันอะไร อีกสองรอบส่ง "tomorrow at 7pm" มาตรง ๆ ไม่ตรงรูปแบบที่ขอ
+  ทางแก้ที่ผมนึกออก (เล่มไม่ได้พูดถึงตรงนี้) คือบอกวันที่ของวันนี้ไว้ใน system prompt หรือให้โค้ดเป็นคนแปลงคำว่าพรุ่งนี้เป็นวันที่
+</p>
+
+<h3>2. อย่าให้มีช่องที่ขัดกันเองได้</h3>
+<p>
+  สมมุติ tool เปิดปิดไฟมีช่อง true/false สองช่อง ช่อง <code>on</code> กับช่อง <code>off</code> คำถามคือถ้ามีคนส่งมาว่า <code>on=true</code> และ <code>off=true</code> พร้อมกัน จะให้ไฟทำยังไง
+</p>
+<CodeBlock lang="json" title="antipattern: สองช่องที่ขัดกันได้ (listing 3.8)" code={listing38} />
+<p>
+  เล่มบอกว่าแบบนี้เปิดทางให้เกิดค่าที่เป็นไปไม่ได้ ต้องไปเขียนกฎใน prompt เพิ่ม และเรียกพลาดบ่อยขึ้น วิธีแก้คือรวมเป็นช่องเดียวแบบ enum ที่มีแค่ <code>on</code> กับ <code>off</code> ค่าแปลก ๆ ที่หลุดมา โค้ดของเราก็ปฏิเสธได้ทันทีแบบตายตัว
+</p>
+<CodeBlock lang="json" title="แบบที่แก้แล้ว (listing 3.9 จัดบรรทัดใหม่)" code={listing39} />
+<CodeBlock lang="text" title="ลองรันจริง · llama3.2:3b · ห้ารอบต่อแบบ" code={ourLight} />
+<p>
+  ในการลองของผม โมเดลไม่ได้ส่งค่าที่ขัดกันออกมาเลย กับคำของ่าย ๆ อย่าง "ปิดไฟ" มันใส่แค่ <code>off</code> แต่ก็หลุดส่ง <code>"true"</code> เป็นข้อความมาหนึ่งรอบ
+  ส่วนแบบ enum ได้ <code>{`{"state": "off"}`}</code> เหมือนกันทั้งห้ารอบ ตรวจง่ายกว่ามาก ห้ารอบกับคำขอเดียวพิสูจน์ไม่ได้ว่าแบบสองช่องจะไม่พัง ข้อดีของ enum คือมันตัดโอกาสพังทิ้งไปตั้งแต่ใน schema
+</p>
+<p>
+  เล่มแนะนำเพิ่มว่า ช่วงค่าและรูปแบบควรใส่ไว้ใน schema ด้วย คำขอที่ผิดจะได้ถูกปฏิเสธตั้งแต่ต้น พร้อมรหัส error ที่บอกชัดว่าผิดตรงไหน
+</p>
+
+<h3>3. อะไรที่โค้ดรู้อยู่แล้ว อย่าให้โมเดลส่ง</h3>
+<p>
+  สมมุติลูกค้าคุยกับ agent ร้านต้นไม้มาสิบรอบ ระหว่างทางเปิดดูออร์เดอร์ไปสามใบ แล้วบอกว่า "ใบล่าสุดขอคืนเงิน ต้นไม้เน่ามา" ถ้า tool คืนเงินมีช่อง <code>order_id</code> ให้โมเดลกรอก มันต้องคัดเลขออร์เดอร์ให้ถูกใบจากสามใบที่เห็นมา
+</p>
+<CodeBlock lang="json" title="antipattern: ให้โมเดลส่งรหัสเอง (listing 3.10 จัดบรรทัดใหม่)" code={listing310} />
+<p>
+  เล่มบอกว่าแบบนี้เสี่ยงผิดและเปลือง token โดยเฉพาะงานที่มีหลายขั้น เพราะรหัสอาจเกิด <ReadsTerm t={TERMS.drift} text="drift" /> คือโมเดลหยิบรหัสผิดตัวเมื่อในบทสนทนามีรหัสคล้าย ๆ กันหลายตัว
+  ทางที่ดีกว่าคือให้โค้ดจำ <code>order_id</code> ไว้เองตั้งแต่ขั้นที่เปิดดูออร์เดอร์ แล้วให้โมเดลส่งแค่สิ่งที่ต้องตัดสินใจ คือเหตุผลของการคืนเงิน
+</p>
+<CodeBlock lang="json" title="แบบที่แก้แล้ว (listing 3.11 จัดบรรทัดใหม่)" code={listing311} />
+
+<ZoomableDiagram caption="โมเดลส่งแค่สิ่งที่ต้องตัดสินใจ รหัสที่โค้ดรู้อยู่แล้ว โค้ดใส่เอง (วาดเอง)">
+  <svg viewBox="0 0 720 300" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ซ้ายบน LLM ส่ง submit_refund พร้อม reason อย่างเดียว ซ้ายล่างโค้ดของเรา จำ order_id ไว้แล้วจากขั้นที่เปิดดูออร์เดอร์ ลูกศรจากทั้งสองกล่องไปรวมที่กล่องขวา ระบบคืนเงิน ได้ทั้ง order_id และ reason" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag32c-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="30" y="24" width="300" height="80" rx="8" style="fill:var(--rd-accent);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="180" y="56" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-surface)">LLM</text>
+    <text x="180" y="84" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-surface)">submit_refund(reason)</text>
+    <rect x="30" y="148" width="300" height="80" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="180" y="180" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">โค้ดของเรา</text>
+    <text x="180" y="208" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">จำ order_id ไว้แล้ว</text>
+    <path d="M330 64 L400 64 L400 118 L438 118" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag32c-arr)" />
+    <path d="M330 188 L400 188 L400 154 L438 154" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag32c-arr)" />
+    <rect x="440" y="86" width="250" height="100" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="565" y="120" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ระบบคืนเงิน</text>
+    <text x="565" y="146" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">order_id + reason</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ได้สามอย่างพร้อมกัน โอกาสคืนเงินผิดใบน้อยลง prompt ถูกลง และงานหลายขั้นสำเร็จบ่อยขึ้น ผมว่าปัญหาวันที่ของ <code>reserve_table</code> ข้างบนก็แก้ด้วยหลักเดียวกันได้ ให้โค้ดที่รู้วันนี้เป็นคนใส่วันที่
+  เล่มจะกลับมาเรื่องนี้อีกครั้งในบทที่ 6 ตอนพูดถึง session state คือข้อมูลของบทสนทนาที่โค้ดเก็บไว้เอง
+</p>
+
+<h3>4. tool อย่าเยอะเกิน</h3>
+<p>
+  ข้อสุดท้ายสั้นที่สุด เล่มแนะนำให้มี tool ไม่เกินราว 20 ตัว ยิ่งมากโมเดลยิ่งเลือกผิด ถ้างานต้องใช้ tool เยอะหรือตรรกะซับซ้อนจริง ๆ เล่มให้พิจารณา fine-tune คือฝึกโมเดลเพิ่มด้วยตัวอย่างการเรียก tool ของงานเรา ให้เรียกแม่นขึ้น
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'สมมุติ tool ตั้งเวลาแอร์มีสองช่อง cool: boolean กับ fan_only: boolean ซึ่งเปิดพร้อมกันไม่ได้ ตามคำแนะนำของเล่มควรแก้ยังไง',
+      choices: [
+        'เพิ่มคำเตือนใน description ว่าห้ามใส่ true ทั้งสองช่อง',
+        'เพิ่มช่อง both: boolean ไว้ให้โมเดลบอกว่าตั้งใจเปิดทั้งคู่',
+        'รวมเป็นช่องเดียว mode ที่เป็น enum เช่น "cool" กับ "fan_only"',
+      ],
+      answer: 2,
+      why: 'เหมือน toggle_light ใน listing 3.8-3.9 สองช่องที่ห้ามจริงพร้อมกันเปิดทางให้ค่าที่เป็นไปไม่ได้ คำเตือนใน description เป็นแค่คำขอ enum ช่องเดียวตัดค่าที่ขัดกันทิ้งไปตั้งแต่ใน schema และโค้ดปฏิเสธค่านอกรายการได้ทันที',
+    },
+    {
+      q: 'ตอนลอง reserve_table กับ llama3.2:3b ช่องไหนที่โมเดลพลาดบ่อยที่สุด และเพราะอะไร',
+      choices: [
+        'restaurant_id เพราะรหัส rst_123 สั้นเกินไปจนโมเดลมองข้าม',
+        'datetime เพราะโมเดลไม่รู้ว่าวันนี้วันอะไร',
+        'party_size เพราะโมเดลไม่ยอมใส่เลข 4 มาเลย',
+      ],
+      answer: 1,
+      why: 'restaurant_id ได้ rst_123 ครบห้ารอบ party_size ได้ 4 ครบ (บางรอบเป็นข้อความ "4") แต่ datetime สามรอบเป็นวันในปี 2024 ที่โมเดลแต่งเอง อีกสองรอบไม่แปลงเลย เพราะโมเดลไม่มีนาฬิกา ข้อมูลแบบนี้ควรมาจากโค้ดหรือ system prompt',
+    },
+    {
+      q: 'ทำไมเล่มให้ submit_refund รับแค่ reason แล้วให้โค้ดใส่ order_id เอง',
+      choices: [
+        'เพราะโมเดลอาจหยิบรหัสผิดใบ และส่งรหัสซ้ำก็เปลือง token',
+        'เพราะ JSON Schema ไม่รองรับช่องที่เป็นรหัส',
+        'เพราะ order_id เป็นความลับ ห้ามโมเดลเห็นเด็ดขาด',
+      ],
+      answer: 0,
+      why: 'เล่มให้เหตุผลเรื่อง drift (จำรหัสผิดตัว) และต้นทุน token ในงานหลายขั้น โค้ดรู้อยู่แล้วว่ากำลังคุยเรื่องออร์เดอร์ไหน จึงใส่เองได้แม่นกว่า เล่มไม่ได้พูดเรื่องความลับ และ JSON Schema รับช่องข้อความแบบรหัสได้ปกติ',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  li strong{
+    color:var(--rd-strong);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+</style>

@@ -2148,6 +2148,30 @@ written(buildAiAgent, 'chapter-2-1/', { draft: true, dateISO: '2026-12-07', read
 written(buildAiAgent, 'chapter-2-2/', { draft: true, dateISO: '2026-12-07', readingMinutes: 6, videos: [] });
 written(buildAiAgent, 'chapter-2-3/', { draft: true, dateISO: '2026-12-07', readingMinutes: 7, videos: [] });
 written(buildAiAgent, 'chapter-2-4/', { draft: true, dateISO: '2026-12-07', readingMinutes: 9, videos: [] });
+// บทที่ 3 (p.45-78) แตกสี่ตอน: เปิดบทกับ 3.1-3.2.1 ทำไมต้องมี tool และห้าขั้นของการเรียก tool, 3.2.2-3.2.3 โมเดลเรียนเรียก tool และวิธีเขียน definition, 3.3.1-3.3.3 tool ค้นเว็บ ตัวแปลง และวงวน, 3.3.4 กับ 3.4 ความยากของ tool ที่เขียนเองและ MCP
+// รันคู่กับ llama3.2:3b ผ่าน Ollama ในเครื่อง (10 ธ.ค. 2026) tool ค้นเว็บของเราค้น Wikipedia แทน Tavily
+splitChapter(buildAiAgent, 3, [
+  [
+    'tool คือมือของ LLM: ห้าขั้นของการเรียก tool',
+    'ข้อจำกัดสามข้อของ LLM กับ tool สามแบบ tool ที่เขียนเองกับของสำเร็จรูป นักปราชญ์ในห้องปิด และเครื่องคิดเลขที่รันจริงกับโมเดลเล็กจนเจอเลขที่ส่งมาเป็นข้อความ',
+  ],
+  [
+    'เขียน tool definition ให้ LLM เรียกถูก',
+    'โมเดลเรียนเรียก tool จากคู่ตัวอย่าง สี่ข้อแนะนำ จองโต๊ะที่ชัด enum แทนสองช่องที่ขัดกัน ให้โค้ดจำรหัสออร์เดอร์ และ tool ไม่เกิน 20 ตัว ลองทุกคู่กับโมเดลเล็ก',
+  ],
+  [
+    'tool ค้นเว็บ ตัวแปลง definition และวงวนแรก',
+    'search_web ที่จับ error ได้ ตัวแปลงที่อ่านฟังก์ชันด้วย inspect toolbox กับวงวนที่วนจนไม่ขอ tool และผลจริงของคำถามเมืองหลวงกับโนเบล 2025',
+  ],
+  [
+    'MCP: ทำ tool ครั้งเดียว ใช้ได้ทุก agent',
+    'สี่ความยากของ tool ที่เขียนเอง host client server ทาง stdio กับ Streamable HTTP server ทางการของ Tavily และ server กับ client ที่เขียนเองด้วย FastMCP',
+  ],
+]);
+written(buildAiAgent, 'chapter-3-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 7, videos: [] });
+written(buildAiAgent, 'chapter-3-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-3-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-3-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 8, videos: [] });
 
 const buildLlmFromScratch = chapterEpisodes('build-llm-from-scratch', BUILD_LLM_FROM_SCRATCH_CHAPTERS);
 // BLLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
