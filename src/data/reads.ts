@@ -2172,6 +2172,35 @@ written(buildAiAgent, 'chapter-3-1/', { draft: true, dateISO: '2026-12-10', read
 written(buildAiAgent, 'chapter-3-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
 written(buildAiAgent, 'chapter-3-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
 written(buildAiAgent, 'chapter-3-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 8, videos: [] });
+// บทที่ 4 (p.79-112) แตกห้าตอน: เปิดบทกับ 4.1-4.2 ReAct และภาพรวมของ agent, 4.3-4.4 ExecutionContext กับ tool หน้าตาเดียว, 4.5 ชั้นคุยกับ LLM, 4.6 คลาส Agent, 4.7-4.8 คำตอบเป็นแบบฟอร์มกับ GAIA รอบสอง
+// รันโค้ดบทที่ 4 ของ repo คู่กับ llama3.2:3b ผ่าน Ollama ในเครื่อง (10 ธ.ค. 2026) ผล GAIA เป็นของเล่ม
+splitChapter(buildAiAgent, 4, [
+  [
+    'ReAct: คิด ลงมือ ดูผล แล้ววนใหม่',
+    'วงจรคิดและลงมือกับโจทย์ Kipchoge จากการแกะข้อความด้วย regex สู่ tool calling agent ที่เสร็จแล้วกับเลข 7,006,652 ห้าอย่างที่ list ของข้อความจำไม่ได้ และ ExecutionContext ที่อยู่ตรงกลาง',
+  ],
+  [
+    'ExecutionContext กับ tool ที่หน้าตาเดียวกัน',
+    'Message, ToolCall, ToolResult และ Event กล่องที่เก็บทั้งการรัน BaseTool กับ FunctionTool ที่ส่ง context ให้เฉพาะฟังก์ชันที่ขอ และ tool จาก MCP ที่เปิดการเชื่อมต่อใหม่ทุกครั้ง',
+  ],
+  [
+    'ชั้นคุยกับ LLM: LlmRequest, LlmClient, LlmResponse',
+    'ของในกล่องกับ dict ที่ API ต้องการ tool_choice แบบ auto กับ required error ที่ไม่ทำให้ล้ม ต่อ tool call เข้ากับข้อความ assistant และ 2 + 2 กับ 39 token จากโมเดลในเครื่อง',
+  ],
+  [
+    'คลาส Agent: run, step, think และ act',
+    'ห้าเมธอด กฎว่าจบเมื่อไม่มี tool call เพดาน max_steps act ที่เก็บ error เป็นผล และสามคำถามจริงกับโมเดล 3B ที่ตอบถูกจากความจำ ตอบผิดสองแบบ และไม่ยอมใช้เครื่องคิดเลข',
+  ],
+  [
+    'ตอบเป็นแบบฟอร์ม และสอบ GAIA อีกรอบ',
+    'tool final_answer กับ tool_choice required ห้าจุดที่แก้ รีวิวสินค้าที่ได้แบบฟอร์มหนึ่งในสามครั้ง แบบฟอร์มที่ผ่านแต่ข้างในว่าง และ GAIA 7 จาก 10 เมื่อมี tool ค้นเว็บ',
+  ],
+]);
+written(buildAiAgent, 'chapter-4-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-4-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-4-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
+written(buildAiAgent, 'chapter-4-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
+written(buildAiAgent, 'chapter-4-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
 
 const buildLlmFromScratch = chapterEpisodes('build-llm-from-scratch', BUILD_LLM_FROM_SCRATCH_CHAPTERS);
 // BLLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)

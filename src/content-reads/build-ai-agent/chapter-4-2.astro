@@ -1,0 +1,423 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 13 ของ Build an AI Agent (From Scratch) · บทที่ 4 "Implementing a basic ReAct agent"
+// หัวข้อ 4.3 และ 4.4 หน้า 85-93 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// โค้ดที่ติดเลข listing เป็นของเล่ม ตรงกับ repo ทางการ shangrilar/ai-agent-from-scratch (MIT) บางชิ้นตัดบรรทัดให้สั้น
+// รันจริงบน Windows 11, Python 3.13, pydantic 2.12, mcp จาก venv ของ repo, Ollama กับ llama3.2:3b เมื่อ 10 ธ.ค. 2026
+//   server MCP ของผมค้น Wikipedia (โครงเดียวกับ listing 3.25) แทน server ของ Tavily ซึ่งต้องมี key
+//   FunctionTool ใน repo ใส่ "description": "Parameter: <ชื่อ>" ให้ทุกช่อง ตัวแปลงที่พิมพ์ในบทที่ 3 ไม่ได้ใส่
+// ภาพ events วาดเองจากผลรันคูณเลข ภาพ tool สองแหล่งวาดเอง
+
+const TERMS = {
+  uuid: {
+    term: 'UUID',
+    say: 'ยู-ยู-ไอ-ดี',
+    meaning: 'รหัสสุ่มยาว 36 ตัวอักษร เช่น 1b4e28ba-2fa1-11d2-883f-0016d3cca427 สุ่มขึ้นมาได้เองโดยแทบไม่มีทางซ้ำกับของใคร ไม่ต้องมีใครคอยแจกเลข',
+    root: 'ย่อจาก <i>Universally Unique Identifier</i> รหัสที่ไม่ซ้ำกันทั้งจักรวาล',
+  },
+  audit: {
+    term: 'Audit trail',
+    say: 'ออดิท เทรล',
+    meaning: 'บันทึกที่เรียงครบทุกขั้นว่าใครทำอะไรเมื่อไร ย้อนตามได้ทีหลังว่าเรื่องเกิดขึ้นมายังไง',
+    root: '<i>audit</i> คือการตรวจสอบบัญชี <i>trail</i> คือรอยทาง',
+  },
+  abstract: {
+    term: 'Abstract class',
+    say: 'แอบสแตรกต์ คลาส',
+    meaning: 'คลาสที่เป็นแค่แม่แบบ บอกว่าลูกทุกตัวต้องมีเมธอดอะไร แต่ไม่บอกว่าทำยังไง สร้างออบเจกต์จากมันตรง ๆ ไม่ได้ ต้องมีคลาสลูกมาเขียนเมธอดนั้นก่อน ใน Python ทำด้วย <i>ABC</i> กับ <i>@abstractmethod</i>',
+    root: '<i>abstract</i> แปลว่านามธรรม ยังไม่เป็นรูปเป็นร่าง',
+  },
+  adapter: {
+    term: 'Adapter',
+    say: 'อะแดปเตอร์',
+    meaning: 'โค้ดที่ห่อของเดิมให้มีหน้าตาตามที่อีกฝั่งต้องการ โดยไม่ต้องแก้ของเดิม',
+    root: 'เหมือนหัวแปลงปลั๊กไฟ เสียบปลั๊กขาแบนเข้ารูขากลมได้',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const listing42 = `class Message(BaseModel):
+    type: Literal["message"] = "message"
+    role: Literal["system", "user", "assistant"]
+    content: str
+
+class ToolCall(BaseModel):
+    type: Literal["tool_call"] = "tool_call"
+    tool_call_id: str
+    name: str
+    arguments: dict
+
+class ToolResult(BaseModel):
+    type: Literal["tool_result"] = "tool_result"
+    tool_call_id: str
+    name: str
+    status: Literal["success", "error"]
+    content: list
+
+ContentItem = Union[Message, ToolCall, ToolResult]`;
+
+const listing43 = `class Event(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    execution_id: str
+    timestamp: float = Field(default_factory=lambda: datetime.now().timestamp())
+    author: str  # "user" หรือชื่อ agent
+    content: List[ContentItem] = Field(default_factory=list)`;
+
+const listing44 = `@dataclass
+class ExecutionContext:
+    execution_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    events: List[Event] = field(default_factory=list)
+    current_step: int = 0
+    state: Dict[str, Any] = field(default_factory=dict)
+    final_result: Optional[str | BaseModel] = None
+
+    def add_event(self, event: Event):
+        self.events.append(event)
+
+    def increment_step(self):
+        self.current_step += 1`;
+
+const listing45 = `class BaseTool(ABC):
+    def __init__(self, name: str = None, description: str = None,
+                 tool_definition: Dict[str, Any] = None):
+        self.name = name or self.__class__.__name__
+        self.description = description or self.__doc__ or ""
+        self._tool_definition = tool_definition
+
+    @property
+    def tool_definition(self) -> Dict[str, Any] | None:
+        return self._tool_definition
+
+    @abstractmethod
+    async def execute(self, context: ExecutionContext, **kwargs) -> Any:
+        pass
+
+    async def __call__(self, context: ExecutionContext, **kwargs) -> Any:
+        return await self.execute(context, **kwargs)`;
+
+const listing46 = `class FunctionTool(BaseTool):
+    def __init__(self, func: Callable, name: str = None,
+                 description: str = None, tool_definition: Dict[str, Any] = None):
+        self.func = func
+        self.needs_context = 'context' in inspect.signature(func).parameters
+        # ...ตั้งชื่อกับคำอธิบายจากฟังก์ชัน แล้วสร้าง definition ถ้าไม่ได้ส่งมา...
+
+    async def execute(self, context: ExecutionContext, **kwargs) -> Any:
+        if self.needs_context:
+            result = self.func(context=context, **kwargs)
+        else:
+            result = self.func(**kwargs)
+
+        if inspect.iscoroutine(result):   # ฟังก์ชัน async ได้ coroutine มา ต้อง await ต่อ
+            return await result
+        return result
+
+    def _generate_definition(self) -> Dict[str, Any]:
+        parameters = function_to_input_schema(self.func)   # ตัวแปลงจากบทที่ 3
+        return format_tool_definition(self.name, self.description, parameters)`;
+
+const ourDef = `>>> FunctionTool(calculator).tool_definition
+{"type": "function",
+ "function": {
+   "name": "calculator",
+   "description": "Perform basic arithmetic operations.\\n\\nArgs:\\n    operator: ...",
+   "parameters": {"type": "object",
+     "properties": {
+       "operator":      {"type": "string", "description": "Parameter: operator"},
+       "first_number":  {"type": "number", "description": "Parameter: first_number"},
+       "second_number": {"type": "number", "description": "Parameter: second_number"}},
+     "required": ["operator", "first_number", "second_number"]}}}`;
+
+const toolDeco = `@tool
+def calculator(expression: str) -> float:
+    """Calculate mathematical expressions."""
+    return eval(expression)
+
+# เขียนแบบนี้เท่ากับ calculator = FunctionTool(calculator)
+# อยากตั้งชื่อหรือคำอธิบายเองก็ได้: @tool(name="web_search", description="...")`;
+
+const listing48 = `def _create_mcp_tool(mcp_tool, connection: dict) -> FunctionTool:
+    async def call_mcp(**kwargs):
+        async with stdio_client(StdioServerParameters(**connection)) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                result = await session.call_tool(mcp_tool.name, kwargs)
+                return _extract_text_content(result)
+
+    tool_definition = {
+        "type": "function",
+        "function": {
+            "name": mcp_tool.name,
+            "description": mcp_tool.description,
+            "parameters": mcp_tool.inputSchema,   # ใช้ schema ของ server ตรง ๆ
+        }
+    }
+    return FunctionTool(func=call_mcp, name=mcp_tool.name,
+                        description=mcp_tool.description,
+                        tool_definition=tool_definition)`;
+
+const ourMcp = `# load_mcp_tools({"command": python, "args": ["-I", "wiki_server.py"]})
+loaded ['search_web'] 5.0s
+parameters: {"properties": {"query": {"title": "Query", "type": "string"},
+                            "max_results": {"default": 3, "title": "Max Results",
+                                            "type": "integer"}},
+             "required": ["query"], "title": "search_webArguments", "type": "object"}
+
+# log ของ server (ออกทาง stderr)
+[10:53:56] Processing request of type ListToolsRequest      <- ตอนโหลด tool
+[10:54:12] Processing request of type CallToolRequest       <- ตอนโมเดลขอค้น
+[10:54:13] Processing request of type ListToolsRequest      <- ต่อจากการค้น
+
+# agent.run("Who painted the Mona Lisa? Use the search tool.")
+[1] tool call search_web {"query": "Mona Lisa painter", "max_results": 10}
+[2] ผลของ tool success: 'Title: Mona Lisa (Prado) ... Leonardo&#039;s better known Mona Lisa ...'
+[3] ข้อความ 'The Mona Lisa was painted by Leonardo da Vinci.'
+steps used: 2   (34.7 วินาที)`;
+
+const EVENTS = [
+  { who: 'user', kind: 'Message', body: 'What is 1234 * 5678?' },
+  { who: 'agent', kind: 'ToolCall', body: 'calculator · multiply' },
+  { who: 'agent', kind: 'ToolResult', body: 'success · 7006652.0' },
+  { who: 'agent', kind: 'Message', body: '...is 7006652.' },
+];
+---
+<p>
+  agent คูณเลขใน<a href="/reads/build-ai-agent/chapter-4-1/">ตอนที่ 12</a> ทิ้งรายการไว้สี่บรรทัด คำถามของผู้ใช้ คำขอใช้เครื่องคิดเลข ผลของเครื่องคิดเลข และคำตอบ
+  สี่บรรทัดนี้ไม่ได้หน้าตาเหมือนกัน บรรทัดหนึ่งเป็นข้อความ บรรทัดหนึ่งเป็นคำสั่ง อีกบรรทัดเป็นผลที่สำเร็จหรือพังก็ได้ ถ้าจะเก็บลงกล่อง <code>ExecutionContext</code> ต้องตกลงกันก่อนว่าแต่ละแบบมีช่องอะไร
+</p>
+<p>
+  ตอนนี้สร้างสองชิ้นแรกของ agent คือตัวกล่องกับชนิดของที่อยู่ในกล่อง แล้วทำให้ tool ทุกตัว ทั้งฟังก์ชันในเครื่องและ tool จาก server ของ MCP มีหน้าตาเดียวกัน
+</p>
+<p class="ag-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" และโจทย์ท้ายตอน ผมแต่งเองให้เห็นภาพ โค้ดที่ติดเลข listing เป็นของเล่ม ส่วนกล่องที่เขียนว่า "ลองรันจริง" ผมรันในเครื่องตัวเอง server MCP ของผมค้น Wikipedia แทน Tavily</p>
+
+<h2>ของสามแบบที่เกิดขึ้นตอน agent ทำงาน</h2>
+<p class="ag-where">Section 4.3.1 · p.85-87</p>
+<p>
+  สามรอบของโจทย์ Kipchoge ในตอนที่ 12 ถ้านับทีละเหตุการณ์แบบที่เล่มนับจะได้แปดขั้น คำถามของผู้ใช้ แต่ละรอบมีคำขอ tool กับผลของ tool (สามรอบได้หกขั้น) และคำตอบสุดท้าย ทุกขั้นตกอยู่ในสามแบบเท่านั้น
+</p>
+<ul>
+  <li><strong>Message</strong> ข้อความในบทสนทนา มี role บอกว่าใครพูด (user, assistant หรือ system) กับเนื้อความ คำถามแรกและคำตอบสุดท้ายเป็นแบบนี้</li>
+  <li><strong>ToolCall</strong> คำขอใช้ tool จาก LLM บอกชื่อ tool กับ arguments</li>
+  <li><strong>ToolResult</strong> ผลของ tool ที่รันแล้ว มีเนื้อผล กับสถานะว่าสำเร็จหรือพัง</li>
+</ul>
+<p>
+  เล่มเขียนทั้งสามเป็นคลาส Pydantic แต่ละคลาสมีช่อง <code>type</code> ที่ค่าตายตัว (<code>"message"</code>, <code>"tool_call"</code>, <code>"tool_result"</code>) หยิบของชิ้นไหนขึ้นมาก็ดูช่องนี้แล้วรู้เลยว่าเป็นแบบไหน
+  ส่วน <code>tool_call_id</code> ผูกผลเข้ากับคำขอของมัน สำคัญมากตอนโมเดลขอหลาย tool พร้อมกัน ผลไหนเป็นของคำขอไหนจะได้ไม่สลับ
+</p>
+<CodeBlock lang="python" title="ชนิดของที่อยู่ในกล่อง (listing 4.2 ตัด docstring)" code={listing42} />
+<p>
+  <code>Literal[...]</code> บังคับว่าช่องนั้นมีได้แค่ค่าที่เขียนไว้ ส่วน <code>Union</code> ในบรรทัดสุดท้ายบอกว่า <code>ContentItem</code> หนึ่งชิ้นเป็นแบบใดแบบหนึ่งในสามแบบนี้
+</p>
+<p>
+  ของสามแบบบอกว่าเกิดอะไรขึ้น แต่ตอน debug เราอยากรู้ด้วยว่าใครทำ และทำเมื่อไร เล่มจึงห่อแต่ละชิ้นด้วยคลาส <code>Event</code> อีกชั้น มีรหัสของตัวเอง <code>execution_id</code> ของการรันที่มันอยู่ เวลา ผู้ทำ (<code>author</code> เป็น <code>"user"</code> หรือชื่อ agent) และของข้างใน
+</p>
+<CodeBlock lang="python" title="Event (listing 4.3)" code={listing43} />
+<p>
+  <code>Field(default_factory=...)</code> แปลว่าเรียกฟังก์ชันที่ให้ไว้ทุกครั้งที่สร้าง Event ใหม่ จึงได้รหัสใหม่และเวลา ณ ตอนนั้นทุกครั้ง
+  รหัสสร้างด้วย <ReadsTerm t={TERMS.uuid} text="UUID" /> จึงไม่ต้องมีใครคอยแจกเลข ทุก event ของการรันครั้งเดียวกันมี <code>execution_id</code> ตรงกัน ดึงมาเรียงก็เห็นทั้งการแก้โจทย์ครั้งนั้น
+  เล่มเรียกรายการแบบนี้ว่า <ReadsTerm t={TERMS.audit} text="audit trail" /> ของ agent ซึ่งมีค่ามากตอนหาว่าพังตรงไหน
+</p>
+
+<ZoomableDiagram caption="การรันคูณเลขของผม เก็บเป็นสี่ event แต่ละอันห่อของหนึ่งแบบ (วาดเอง จากผลรัน)">
+  <svg viewBox="0 0 720 350" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="สี่การ์ดเรียงลง event 0 author user ของข้างในเป็น Message What is 1234 * 5678 event 1 author agent เป็น ToolCall calculator multiply event 2 author agent เป็น ToolResult success 7006652.0 event 3 author agent เป็น Message is 7006652 ทั้งสี่ใช้ execution_id เดียวกัน" font-family="Sarabun, sans-serif">
+    <g transform="translate(68 0)">
+    {EVENTS.map((e, i) => (
+      <g>
+        <text x="20" y={58 + i * 64} font-size="14" font-weight="700" style="fill:var(--rd-muted)">event {i}</text>
+        <rect x="90" y={32 + i * 64} width="120" height="44" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="150" y={60 + i * 64} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">author: {e.who}</text>
+        <rect x="222" y={32 + i * 64} width="150" height="44" rx="8" style={e.kind === 'Message' ? 'fill:var(--rd-surface-2);stroke:var(--rd-accent)' : e.kind === 'ToolCall' ? 'fill:var(--rd-note-soft);stroke:var(--rd-note)' : 'fill:var(--rd-good-soft);stroke:var(--rd-good)'} stroke-width="1.5" />
+        <text x="297" y={60 + i * 64} text-anchor="middle" font-size="15" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">{e.kind}</text>
+        <text x="390" y={60 + i * 64} font-size="15" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">{e.body}</text>
+      </g>
+    ))}
+    </g>
+    <text x="360" y="300" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">ทั้งสี่ event ใช้ execution_id เดียวกัน</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>ExecutionContext: กล่องเดียวเก็บทั้งการรัน</h2>
+<p class="ag-where">Section 4.3.2 · p.87-88</p>
+<p>
+  พอรู้ว่าจะเก็บอะไร ตัวกล่องก็สั้นมาก เป็น dataclass (คลาสที่ Python สร้าง <code>__init__</code> ให้เองจากรายการช่อง) มีห้าช่องตามที่เห็นในตอนที่แล้ว กับเมธอดเล็ก ๆ สองตัว ตัวหนึ่งต่อ event ท้ายรายการ อีกตัวเพิ่มตัวนับรอบ
+</p>
+<CodeBlock lang="python" title="ExecutionContext (listing 4.4 ตัด docstring)" code={listing44} />
+<p>
+  ช่อง <code>current_step</code> จะถูกเทียบกับ <code>max_steps</code> ของ agent ครบเมื่อไรก็หยุด ช่อง <code>state</code> เป็น dict เปล่าไว้ใส่อะไรก็ได้ เช่นค่าตั้งค่าของ API หรือผลระหว่างทาง
+  และ <code>final_result</code> รับได้ทั้งข้อความและออบเจกต์ Pydantic ซึ่งจะได้ใช้ตอนทำคำตอบเป็นแบบฟอร์มใน<a href="/reads/build-ai-agent/chapter-4-5/">ตอนที่ 16</a>
+</p>
+<p>
+  กล่องนี้ส่งให้ tool ได้ด้วย tool ที่ต้องการก็อ่าน <code>state</code> หรือย้อนดู event ก่อนหน้าได้ แต่ tool ของบทที่ 3 เป็นฟังก์ชันธรรมดาที่ไม่รู้จักกล่องนี้ จึงต้องมีวิธีให้ tool ทุกตัวรับกล่องได้ก่อน
+</p>
+
+<h2>ทำไม tool ต้องมีหน้าตาเดียวกัน</h2>
+<p class="ag-where">Section 4.4-4.4.1 · p.88</p>
+<p>
+  ในบทที่ 3 tool หนึ่งตัวกระจายอยู่สามที่ ฟังก์ชัน <code>search_web</code> อยู่ที่หนึ่ง definition ที่ได้จากตัวแปลงอยู่อีกที่ และ toolbox ที่จับคู่ชื่อกับฟังก์ชันอยู่อีกที่
+  สมมุติวันหนึ่งเปลี่ยนชื่อฟังก์ชันแต่ลืมแก้ toolbox โมเดลจะขอ tool ด้วยชื่อใหม่ที่ toolbox หาไม่เจอ ทั้งสามที่ต้องตรงกันด้วยมือตลอด
+</p>
+<p>
+  เล่มจึงรวบทั้งหมดไว้ในออบเจกต์เดียว ถือ tool อยู่ในมือก็ได้ทั้งชื่อ definition และสั่งรันได้ในตัว (<code>search_web.tool_definition</code> กับ <code>search_web.execute(...)</code>) ทำด้วยสองคลาส <code>BaseTool</code> เป็นแม่แบบ และ <code>FunctionTool</code> ห่อฟังก์ชันที่มีอยู่แล้ว
+</p>
+
+<h2>BaseTool: แม่แบบที่ tool ทุกตัวต้องตาม</h2>
+<p class="ag-where">Section 4.4.2 · p.89</p>
+<p>
+  <code>BaseTool</code> เป็น <ReadsTerm t={TERMS.abstract} text="abstract class" /> บอกว่า tool ทุกตัวต้องมีสามอย่าง ชื่อ คำอธิบาย และ definition ที่บอก LLM ว่ารับพารามิเตอร์อะไร กับต้องสั่งรันได้ผ่านเมธอด <code>execute</code> ที่เป็น async
+  ไม่ส่งชื่อมาก็ใช้ชื่อคลาส ไม่ส่งคำอธิบายมาก็ใช้ docstring ของคลาส tool ง่าย ๆ จะได้ไม่ต้องเขียนซ้ำ
+  <code>execute</code> เป็น async ทุกตัว เพราะ tool หลายตัวต้องรอ เช่นค้นเว็บหรือเรียก server ส่วนตัวที่ไม่ต้องรออย่างเครื่องคิดเลขก็คืนค่าได้ทันที
+</p>
+<CodeBlock lang="python" title="BaseTool (listing 4.5 ตัด docstring)" code={listing45} />
+<p>
+  หัวใจอยู่ที่ <code>execute</code> รับ <code>context</code> เป็นตัวแรกเสมอ agent จะส่งกล่องให้ tool ทุกตัวแบบเดียวกัน tool ที่อยากใช้ก็ใช้ ตัวที่ไม่ใช้ก็ไม่ต้องสนใจ
+  ส่วน <code>**kwargs</code> คือ arguments ทุกตัวที่ LLM ส่งมาในรูป ชื่อ=ค่า และ <code>__call__</code> ทำให้เรียก <code>tool(context, query="test")</code> แทน <code>tool.execute(context, query="test")</code> ได้ สั้นลงเท่านั้น
+</p>
+<p>
+  definition เก็บไว้ในช่อง <code>_tool_definition</code> (ขีดล่างนำหน้าบอกว่าเป็นของใช้ภายใน) แล้วเปิดให้อ่านผ่าน <code>@property</code> ซึ่งทำให้เขียน <code>tool.tool_definition</code> ได้เหมือนอ่านช่องธรรมดา เล่มแยกไว้แบบนี้เผื่อคลาสลูกอยากสร้าง definition ทีหลังตอนมีคนขอ
+</p>
+
+<h2>FunctionTool: ห่อฟังก์ชันเดิมโดยไม่ต้องแก้</h2>
+<p class="ag-where">Section 4.4.3 · p.90-91</p>
+<p>
+  ปัญหาคือ agent ส่ง <code>context</code> ให้ทุก tool แต่ฟังก์ชันส่วนใหญ่ไม่ได้รับพารามิเตอร์นี้ <code>search_web(query)</code> ไม่มีช่องให้ส่งกล่องเข้าไป ถ้ายัดเข้าไปตรง ๆ ก็ error
+  <code>FunctionTool</code> เป็น <ReadsTerm t={TERMS.adapter} text="adapter" /> ที่แก้ตรงนี้ ตอนสร้าง มันใช้ <code>inspect</code> ดูว่าฟังก์ชันมีพารามิเตอร์ชื่อ <code>context</code> ไหม มีก็ส่งกล่องให้ ไม่มีก็ไม่ส่ง
+</p>
+<CodeBlock lang="python" title="FunctionTool (listing 4.6 ตัดส่วนตั้งชื่อ)" code={listing46} />
+<p>
+  เมธอด <code>execute</code> ยังรับได้ทั้งฟังก์ชันธรรมดาและฟังก์ชัน async ถ้าเรียกแล้วได้ coroutine กลับมา (ที่เราเจอใน<a href="/reads/build-ai-agent/chapter-2-2/">ตอนที่ 5</a>) ก็ <code>await</code> ต่อให้
+  definition สร้างด้วยตัวแปลง <code>function_to_input_schema</code> จากบทที่ 3 ชื่อมาจากชื่อฟังก์ชัน คำอธิบายมาจาก docstring
+</p>
+<p>
+  ผมลองห่อเครื่องคิดเลขของ repo ด้วย <code>FunctionTool</code> แล้วดู definition ที่ได้ เครื่องคิดเลขตัวนี้รับ <code>operator</code> กับเลขสองตัว คนละตัวกับ <code>calculator(expression)</code> ในตัวอย่าง p.91 ที่จะเห็นข้างล่าง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · Python 3.13, โค้ดบทที่ 4 ของ repo (จัดบรรทัดใหม่)" code={ourDef} />
+<p>
+  ได้ tool definition ตามรูปแบบของ OpenAI แบบเดียวกับที่เราเขียนมือใน<a href="/reads/build-ai-agent/chapter-3-1/">ตอนที่ 8</a> และมีจุดหนึ่งที่ต่างจากตัวแปลงที่พิมพ์ในบทที่ 3 ตัวใน repo เติม <code>"description": "Parameter: operator"</code> ให้ทุกช่อง ได้ช่องคำอธิบายมาก็จริง แต่ข้อความแค่ซ้ำชื่อ ไม่ได้บอกโมเดลเพิ่ม
+  คำอธิบายที่มีประโยชน์ยังอยู่ใน docstring ที่ตัวแปลงยกไปทั้งก้อน รวมบรรทัด Args ด้วย
+</p>
+<p>
+  เล่มมี decorator <code>@tool</code> ไว้เขียนสั้นลง (decorator เจอแล้วใน<a href="/reads/build-ai-agent/chapter-3-4/">ตอนที่ 11</a>) และจะใช้แบบนี้ทั้งเล่ม
+</p>
+<CodeBlock lang="python" title="@tool (ตัวอย่าง p.91)" code={toolDeco} />
+<p>
+  <code>eval</code> ในตัวอย่างนี้เอาข้อความไปรันเป็นโค้ด Python เขียนสั้นดีสำหรับตัวอย่าง แต่ถ้าให้ LLM ส่งข้อความอะไรมาก็ได้ ก็เท่ากับยอมให้รันโค้ดอะไรก็ได้ในเครื่องเรา (ผมเติม เล่มไม่ได้เตือน) ของจริงควรใช้แบบ repo ที่รับ operator กับตัวเลข
+</p>
+
+<h2>ดึง tool จาก MCP มาใช้แบบเดียวกัน</h2>
+<p class="ag-where">Section 4.4.4 · p.91-93</p>
+<p>
+  tool ของ MCP อยู่บน server รันด้วย <code>session.call_tool()</code> ไม่มีเมธอด <code>execute</code> ให้ agent เรียก เล่มไม่ได้เขียนคลาสใหม่ แต่ใช้ของที่มีซ้ำ
+  สำหรับ tool แต่ละตัวบน server สร้างฟังก์ชันชื่อ <code>call_mcp</code> ที่ต่อ server แล้วสั่งรัน tool ตัวนั้น จากนั้นห่อ <code>call_mcp</code> ด้วย <code>FunctionTool</code> ธรรมดา
+</p>
+<p>
+  เล่มแบ่งเป็นสองฟังก์ชัน <code>load_mcp_tools</code> (listing 4.7 ไม่ได้ยกมา) เปิดการเชื่อมต่อกับ server ขอรายการ tool ส่งทีละตัวให้ <code>_create_mcp_tool</code> แล้วปิดการเชื่อมต่อ
+  ส่วน <code>_create_mcp_tool</code> (listing 4.8) ส่ง <code>tool_definition</code> ไปเองแทนที่จะให้ <code>FunctionTool</code> สร้าง เพราะ server ให้ schema ที่ครบมาแล้วใน <code>inputSchema</code> ส่วน <code>_extract_text_content</code> แค่ดึงตัวหนังสือออกจากผลที่ server ส่งกลับ
+</p>
+<CodeBlock lang="python" title="ห่อ tool ของ MCP เป็น FunctionTool (listing 4.8)" code={listing48} />
+<p>
+  เล่มต่อ server ของ Tavily ผ่าน <code>npx</code> แล้วรวม tool ที่ได้กับเครื่องคิดเลขในเครื่องไว้ใน agent ตัวเดียว ผมไม่มี key ของ Tavily จึงต่อ server ค้น Wikipedia ที่ผมเขียนตามโครงของตอนที่ 11 แทน (ตัวนี้ชื่อไฟล์ <code>wiki_server.py</code> และตั้งค่าเริ่มต้นของ <code>max_results</code> เป็น 3 ไม่ใช่ 5) แล้วให้ agent ใช้มันตอบคำถาม
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · Windows 11, mcp ทาง stdio, llama3.2:3b (ตัดผลค้นให้สั้น)" code={ourMcp} />
+<p>
+  definition ที่ได้มาจาก server ทั้งก้อน รวมค่าเริ่มต้น 3 ของ <code>max_results</code> agent ค้นด้วยคำที่ดีและตอบถูกว่า Leonardo da Vinci ในสองรอบ
+</p>
+<p>
+  ชิ้นข้อความยังติด <code>&amp;#039;</code> (รหัสของเครื่องหมาย ') มาจาก Wikipedia เพราะ server ของผมไม่ได้แปลงรหัสพวกนี้กลับ โมเดลอ่านผ่านไปได้ไม่มีปัญหา
+</p>
+<p>
+  log ของ server สามบรรทัดมาจากสองการเชื่อมต่อ บรรทัดแรกคือตอน <code>load_mcp_tools</code> ซึ่งปิดการเชื่อมต่อไปแล้ว พอโมเดลขอค้น <code>call_mcp</code> จึงต้องเปิด server ขึ้นมาใหม่ (บรรทัดสอง)
+  บรรทัดสามก็เป็นของการเชื่อมต่อใหม่นี้ ไลบรารี mcp ฝั่ง client ขอรายการ tool อีกรอบหลังได้ผล เพราะการเชื่อมต่อที่เพิ่งเปิดยังไม่ได้เก็บรายการ tool ไว้ (ผมดูจากโค้ดของไลบรารี ถ้าใช้การเชื่อมต่อเดิมจะไม่ต้องขอซ้ำ)
+</p>
+<p>
+  เล่มบอกว่าแบบนี้เข้าใจง่าย แต่เสียเวลาตั้งการเชื่อมต่อซ้ำทุกครั้ง ระบบจริงที่เรียก tool ของ MCP บ่อยควรเปิดการเชื่อมต่อค้างไว้
+</p>
+
+<ZoomableDiagram caption="agent เห็น tool ทุกตัวเป็น BaseTool แบบเดียวกัน ไม่ว่าข้างในจะรันในเครื่องหรือไปเรียก server (วาดเอง)">
+  <svg viewBox="0 0 720 320" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="กล่อง Agent ซ้าย เรียก execute context ไปที่ BaseTool สองตัว ตัวบน FunctionTool ห่อ calculator รันในเครื่อง ตัวล่าง FunctionTool ห่อ call_mcp ซึ่งเปิดการเชื่อมต่อใหม่ไปที่ MCP server ค้น Wikipedia" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag42b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="20" y="100" width="130" height="80" rx="10" style="fill:var(--rd-accent);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="85" y="146" text-anchor="middle" font-size="17" font-weight="700" style="fill:var(--rd-surface)">Agent</text>
+    <line x1="152" y1="124" x2="226" y2="74" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag42b-arr)" />
+    <line x1="152" y1="156" x2="226" y2="206" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag42b-arr)" />
+    <text x="160" y="146" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-accent-text)">execute(context)</text>
+    <rect x="230" y="40" width="230" height="64" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="345" y="68" text-anchor="middle" font-size="15" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">FunctionTool</text>
+    <text x="345" y="92" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ห่อ calculator</text>
+    <rect x="490" y="40" width="210" height="64" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="595" y="78" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">รันในเครื่องทันที</text>
+    <line x1="462" y1="72" x2="486" y2="72" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag42b-arr)" />
+    <rect x="230" y="176" width="230" height="64" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="345" y="204" text-anchor="middle" font-size="15" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">FunctionTool</text>
+    <text x="345" y="228" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ห่อ call_mcp</text>
+    <line x1="462" y1="208" x2="486" y2="208" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag42b-arr)" />
+    <rect x="490" y="176" width="210" height="64" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="595" y="204" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">เปิดการเชื่อมต่อใหม่</text>
+    <text x="595" y="228" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ไปที่ MCP server</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มสรุปจุดนี้ไว้ว่า agent ไม่รู้และไม่ต้องรู้ว่า tool ไหนเป็นฟังก์ชันในเครื่อง ตัวไหนไปเรียก server ข้างนอก ทุกตัวเป็น <code>BaseTool</code> เหมือนกัน ขั้นต่อไปคือชั้นที่ agent ใช้คุยกับ LLM ใน<a href="/reads/build-ai-agent/chapter-4-3/">ตอนที่ 14</a>
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'โมเดลขอ tool สองตัวพร้อมกันในรอบเดียว agent รู้ได้ยังไงว่าผลไหนเป็นของคำขอไหน',
+      choices: [
+        'ดูลำดับ ผลที่กลับมาก่อนเป็นของคำขอแรกเสมอ',
+        'ดู tool_call_id ที่ ToolResult ถือไว้',
+        'ดูช่อง type ของ ToolResult',
+      ],
+      answer: 1,
+      why: 'tool_call_id มีไว้ผูกผลกับคำขอโดยเฉพาะ ส่วนช่อง type บอกแค่ว่าของชิ้นนั้นเป็นแบบไหน (message, tool_call, tool_result) ไม่ได้บอกว่าเป็นผลของคำขอใด',
+    },
+    {
+      q: 'สมมุติคุณเขียน def check_quota(context, user_id: str) แล้วห่อด้วย FunctionTool ตอน agent สั่งรัน จะเกิดอะไรขึ้น',
+      choices: [
+        'error เพราะ BaseTool ไม่ยอมให้ฟังก์ชันรับ context',
+        'FunctionTool ไม่ส่ง context เพราะ LLM ไม่ได้ขอ',
+        'FunctionTool ส่งกล่องให้ เพราะเห็นพารามิเตอร์ชื่อ context',
+      ],
+      answer: 2,
+      why: 'ตอนสร้าง FunctionTool ใช้ inspect เช็กว่ามีพารามิเตอร์ชื่อ context ไหม (needs_context) มีก็ส่งกล่องให้ทุกครั้งที่ execute ฟังก์ชันจึงอ่าน state หรือ event ก่อนหน้าได้',
+    },
+    {
+      q: 'ในโค้ดของเล่ม ทำไมการเรียก tool ของ MCP แต่ละครั้งถึงช้ากว่าที่ควร',
+      choices: [
+        'call_mcp เปิดการเชื่อมต่อใหม่ทุกครั้ง',
+        'MCP ต้องส่งผ่านเน็ตเสมอ',
+        'FunctionTool ต้องสร้าง definition ใหม่ทุกครั้ง',
+      ],
+      answer: 0,
+      why: 'load_mcp_tools ปิดการเชื่อมต่อหลังได้รายการ tool แล้ว call_mcp จึงเปิด server ใหม่ทุกครั้ง เล่มบอกว่าระบบจริงควรเปิดการเชื่อมต่อค้างไว้ ส่วน stdio รันในเครื่องเดียว ไม่ผ่านเน็ต และ definition สร้างครั้งเดียวตอนห่อ',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  li strong{
+    color:var(--rd-strong);
+  }
+</style>

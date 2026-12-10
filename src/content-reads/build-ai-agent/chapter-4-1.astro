@@ -1,0 +1,365 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 12 ของ Build an AI Agent (From Scratch) · บทที่ 4 "Implementing a basic ReAct agent" ช่วงแรก
+// หน้าเปิดบท หัวข้อ 4.1 และ 4.2 หน้า 79-85 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// โค้ดของบทนี้มาจาก repo ทางการ shangrilar/ai-agent-from-scratch (MIT) โฟลเดอร์ notebooks/ch04 ที่เก็บคลาสตามบทที่ 4
+// รันจริงบน Windows 11, Python 3.13, Ollama กับ llama3.2:3b ในเครื่อง เมื่อ 10 ธ.ค. 2026 เปลี่ยนแค่ชื่อโมเดล
+//   tool ค้นเว็บเป็นของผม (ค้น Wikipedia ด้วย requests แทน Tavily) เครื่องคิดเลขเป็นของ repo ที่ผมเติม float() เพราะโมเดลเล็กส่งเลขมาเป็นข้อความ
+// ภาพวงจรคิดและลงมือปรับจากตัวอย่าง p.81 ภาพสองยุคปรับจากรูป 4.2 ภาพ ExecutionContext ปรับจากรูป 4.3
+// เลข 17,034 ชั่วโมงในตัวอย่าง p.81: คิดจาก 2:01:09 (2.0192 ชั่วโมง) ได้ราว 17,060 ส่วนนิพจน์ในเล่มใช้ 2.0186 ชั่วโมง ได้ราว 17,055 บอกไว้ในเกร็ด
+
+const TERMS = {
+  react: {
+    term: 'ReAct',
+    say: 'รีแอคต์',
+    meaning: 'แบบแผนการทำงานของ agent ที่สลับกันระหว่างคิดว่ายังขาดอะไร กับลงมือหามา แล้วดูผลก่อนคิดรอบต่อไป',
+    root: 'ย่อจาก <i>Reasoning</i> (คิด) กับ <i>Acting</i> (ลงมือ) ชื่อนี้มาจากงานวิจัยปี 2022 ของ Shunyu Yao (ชุนอวี่ เหยา) และคณะ (ผมเติม เล่มไม่ได้เล่า)',
+  },
+  parse: {
+    term: 'Parse',
+    say: 'พาร์ส',
+    meaning: 'แกะข้อความออกเป็นชิ้น ๆ ที่โปรแกรมเอาไปใช้ต่อได้ เช่นแกะประโยคว่าส่วนไหนเป็นชื่อ tool ส่วนไหนเป็นคำค้น',
+    root: 'มาจากละติน <i>pars</i> ที่แปลว่าส่วน',
+  },
+  regex: {
+    term: 'Regex (regular expression)',
+    say: 'เร็ก-เอ็กซ์',
+    meaning: 'ภาษาสั้น ๆ สำหรับบรรยายรูปแบบของข้อความ ใช้หาหรือดึงชิ้นที่ตรงรูปแบบ เช่นดึงคำที่อยู่ในวงเล็บเหลี่ยมหลังคำว่า Action',
+  },
+  framework: {
+    term: 'LangGraph · Google ADK · smolagents',
+    say: 'แลงกราฟ · กูเกิล เอดีเค · สมอลเอเจนต์ส',
+    meaning: 'ชุดเครื่องมือสำเร็จรูปสำหรับสร้าง agent สามเจ้า ของทีม LangChain ของ Google (ADK ย่อจาก Agent Development Kit) และของ Hugging Face ตามลำดับ',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const ourListing41 = `from ch4agent.agent import Agent
+from ch4agent.llm import LlmClient
+from tools_ours import calc_tool, search_tool   # เครื่องคิดเลขของ repo (ผมเติม float) กับ search_web ของผม
+
+agent = Agent(
+    model=LlmClient(model="ollama_chat/llama3.2:3b",      # เล่มใช้ "gpt-5-mini"
+                    api_base="http://localhost:11434"),
+    tools=[calc_tool, search_tool],
+    instructions="You are a helpful assistant",
+)
+
+result = await agent.run("What is 1234 * 5678?")`;
+
+const ourRun41 = `output = 'The result of multiplying 1234 by 5678 is 7006652.'   (20.6 วินาที)
+
+[0] user       ข้อความ   'What is 1234 * 5678?'
+[1] agent      tool call calculator {"first_number": "1234", "second_number": "5678",
+                                     "operator": "multiply"}
+[2] agent      ผลของ tool calculator success: 7006652.0
+[3] agent      ข้อความ   'The result of multiplying 1234 by 5678 is 7006652.'
+steps used: 2, events: 4`;
+
+const ROUNDS = [
+  { think: 'ต้องรู้ความเร็วของ Kipchoge', act: 'search_web', see: '2:01:09 ต่อ 42.195 km' },
+  { think: 'ต้องรู้ระยะถึงดวงจันทร์', act: 'search_wikipedia', see: 'perigee 356,500 km' },
+  { think: 'ข้อมูลครบ คิดเลขได้', act: 'calculator', see: 'ราว 17,000 ชั่วโมง' },
+];
+
+const KEEPS = [
+  { name: 'events', what: 'ทุกอย่างที่เกิดขึ้น เรียงตามเวลา', ours: '4 รายการ' },
+  { name: 'current_step', what: 'นับรอบ กันวนไม่จบ', ours: '2' },
+  { name: 'execution_id', what: 'รหัสของการรันครั้งนี้', ours: 'ใช้ตามรอยตอน debug' },
+  { name: 'state', what: 'ที่จดข้อมูลระหว่างทาง', ours: 'ว่าง' },
+  { name: 'final_result', what: 'คำตอบสุดท้าย', ours: '...7006652.' },
+];
+---
+<p>
+  วงวนใน<a href="/reads/build-ai-agent/chapter-3-3/">ตอนที่ 10</a> ยาวไม่ถึง 30 บรรทัด ก็ค้นเว็บแล้วตอบคำถามได้แล้ว
+  แต่บทที่ 4 เล่มรื้อมาเขียนใหม่เป็นคลาสหลายตัว ทั้ง <code>ExecutionContext</code>, <code>BaseTool</code>, <code>LlmClient</code> และ <code>Agent</code> ทำไมต้องยุ่งขนาดนั้น
+</p>
+<p>
+  ก่อนตอบ เล่มให้รู้จักชื่อของแบบแผนที่วงวนนั้นใช้อยู่ก่อน แล้วค่อยดูว่า agent ตัวจริงต้องจำอะไรมากกว่าวงวนของเราบ้าง ตอนนี้จึงยังไม่เขียนโค้ดเอง แต่จะได้เห็นภาพรวมทั้งบท และได้ลองรัน agent ที่เสร็จแล้วหนึ่งรอบ
+</p>
+<p class="ag-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" และโจทย์ท้ายตอน ผมแต่งเองให้เห็นภาพ โค้ดที่ติดเลข listing เป็นของเล่ม ส่วนกล่องที่เขียนว่า "ลองรันจริง" ผมรันในเครื่องตัวเองกับโมเดลเล็ก llama3.2:3b โดยใช้ tool ค้น Wikipedia ที่ผมเขียนแทน Tavily</p>
+
+<h2>ReAct: คิด ลงมือ ดูผล แล้ววนใหม่</h2>
+<p class="ag-where">Section 4.1-4.1.1 · p.80-81</p>
+<p>
+  ลองนึกถึงโจทย์ Kipchoge วิ่งไปดวงจันทร์จาก<a href="/reads/build-ai-agent/chapter-1-2/">ตอนที่ 2</a> อีกครั้ง ไม่มีใครตอบได้ทันที เราจะคิดก่อนว่ายังขาดตัวเลขอะไร คือความเร็วของ Kipchoge กับระยะทางถึงดวงจันทร์
+  แล้วไปค้นทีละตัว ได้ตัวเลขมาค่อยคิดเลข แล้วจึงตอบ
+</p>
+<p>
+  agent ที่ทำงานแบบนี้เรียกว่าใช้แบบแผน <ReadsTerm t={TERMS.react} text="ReAct" /> เล่มบอกว่าเป็นแบบแผนที่ agent สมัยใหม่ส่วนใหญ่ใช้อยู่ แทนที่จะตอบทุกอย่างในครั้งเดียว agent สลับไปมาระหว่างคิดว่าต้องรู้อะไรเพิ่ม กับลงมือหามา
+  แต่ละรอบมีสามจังหวะ คิด (thought) ลงมือ (action) และดูผล (observation) วนไปจนข้อมูลพอตอบ ฝั่งคิดเป็นงานของ LLM ฝั่งลงมือเป็นงานของ tool
+</p>
+<p>
+  ตัวอย่างของเล่ม (p.81) ไล่โจทย์ Kipchoge ไว้สามรอบ รอบแรกเรียก <code>search_web</code> ค้นสถิติ ได้ 2:01:09 สำหรับระยะ 42.195 km รอบสองเรียก <code>search_wikipedia</code> ค้นระยะใกล้สุดของดวงจันทร์ (perigee) ได้ 356,500 km รอบสามให้ <code>calculator</code> หารระยะด้วยความเร็ว ได้ราว 17,000 ชั่วโมง แล้วจึงตอบ
+  (สอง tool ค้นนี้เป็นชื่อในตัวอย่างของเล่ม <code>search_web</code> ค้นเว็บทั่วไปแบบตัวที่ใช้ Tavily ในตอนที่ 10 ส่วน <code>search_wikipedia</code> ค้นเฉพาะ Wikipedia ซึ่งเป็นคนละตัวกับ <code>search_web</code> ของผมที่ค้น Wikipedia แทน Tavily)
+</p>
+
+<ZoomableDiagram caption="สามรอบของ ReAct กับโจทย์ Kipchoge ทุกรอบคิด ลงมือ แล้วดูผล (ปรับจากตัวอย่าง p.81)">
+  <svg viewBox="-8 0 720 390" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ตารางสามแถว สามคอลัมน์ คิด ลงมือ ดูผล รอบที่ 1 คิดว่าต้องรู้ความเร็วของ Kipchoge ลงมือ search_web ดูผลได้ 2:01:09 ต่อ 42.195 km รอบที่ 2 คิดว่าต้องรู้ระยะถึงดวงจันทร์ ลงมือ search_wikipedia ได้ perigee 356,500 km รอบที่ 3 คิดว่าข้อมูลครบ คิดเลขได้ ลงมือ calculator ได้ราว 17,000 ชั่วโมง จากนั้นตอบ" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag41a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="150" y="28" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">คิด</text>
+    <text x="385" y="28" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">ลงมือ</text>
+    <text x="595" y="28" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">ดูผล</text>
+    {ROUNDS.map((r, i) => (
+      <g>
+        <text x="14" y={76 + i * 84} font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">{i + 1}</text>
+        <rect x="34" y={44 + i * 84} width="232" height="56" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="150" y={77 + i * 84} text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">{r.think}</text>
+        <line x1="268" y1={72 + i * 84} x2="296" y2={72 + i * 84} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag41a-arr)" />
+        <rect x="300" y={44 + i * 84} width="170" height="56" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+        <text x="385" y={77 + i * 84} text-anchor="middle" font-size="15" font-family="ui-monospace, monospace" style="fill:var(--rd-accent-text)">{r.act}</text>
+        <line x1="472" y1={72 + i * 84} x2="500" y2={72 + i * 84} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag41a-arr)" />
+        <rect x="504" y={44 + i * 84} width="186" height="56" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+        <text x="597" y={77 + i * 84} text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">{r.see}</text>
+      </g>
+    ))}
+    <rect x="230" y="298" width="260" height="40" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="360" y="324" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ข้อมูลพอแล้ว จึงตอบ</text>
+  </svg>
+</ZoomableDiagram>
+
+<details class="expander">
+  <summary>เกร็ด: ลองคิดเลขรอบที่สามเอง</summary>
+  <div class="expander-body">
+    <p>
+      ความเร็วของ Kipchoge คือ 42.195 km หารด้วย 2:01:09 (2.0192 ชั่วโมง) ได้ราว 20.9 km ต่อชั่วโมง เอา 356,500 km หารด้วยค่านี้ ผมได้ราว 17,060 ชั่วโมง
+      นิพจน์ที่เล่มส่งให้เครื่องคิดเลขใช้ 2.0186 ชั่วโมง (ซึ่งคือ 2:01:07) คิดตามได้ราว 17,055 แต่ผลที่พิมพ์ในเล่มคือ 17,034 ทั้งสามค่าคลาดกันไม่ถึงครึ่งเปอร์เซ็นต์ ปัดแล้วได้ราว 17,000 ชั่วโมงเท่ากัน
+      (ใน<a href="/reads/build-ai-agent/chapter-2-4/">ตอนที่ 7</a> เราใช้ 356,400 km จากหน้า Moon ของ Wikipedia ซึ่งก็ได้ราว 17,000 เหมือนกัน)
+    </p>
+  </div>
+</details>
+
+<p>
+  จุดแข็งของแบบนี้คือปรับตัวตามสิ่งที่เจอได้ สมมุติค้นรอบแรกแล้วได้แต่หน้าข่าวที่ไม่มีตัวเลข agent ก็ค้นใหม่ด้วยคำอื่นได้ หรือถ้าผลคิดเลขดูแปลก ก็ค้นข้อมูลมาเช็กอีกรอบได้
+  ถ้าเราเขียนโปรแกรมตายตัวว่าค้นครั้งเดียวแล้วคิดเลขเลย เจอผลค้นที่ไม่คาดคิดเมื่อไรก็พังทันที
+</p>
+
+<h2>จากการแกะข้อความ สู่ tool calling</h2>
+<p class="ag-where">Section 4.1.2 · p.81-82 · รูป 4.2 p.82</p>
+<p>
+  ReAct รุ่นแรกยังไม่มี tool calling agent ต้องพิมพ์ทั้งความคิดและคำสั่งออกมาเป็นข้อความ เช่นบรรทัด <code>Action: search[kipchoge]</code> แล้วโปรแกรมของเราต้อง <ReadsTerm t={TERMS.parse} text="parse" /> บรรทัดนั้นด้วย <ReadsTerm t={TERMS.regex} text="regex" /> ให้ได้ชื่อ tool กับคำค้น
+  ถ้าโมเดลพิมพ์ขาด <code>]</code> ไปตัวเดียวแบบในภาพข้างล่าง เว้นวรรคเกินมาหนึ่งที หรือเปลี่ยนคำว่า Action เป็นคำอื่น การแกะก็พัง เล่มเล่าว่านักพัฒนาสมัยนั้นต้องเขียน prompt อ้อนวอนให้โมเดลทำตามรูปแบบเป๊ะ ๆ และก็ยังพังบ่อย
+</p>
+<p>
+  tool calling ที่เราใช้มาตั้งแต่บทที่ 3 แก้เรื่องนี้ โมเดลไม่ได้ส่งข้อความให้เราแกะอีกต่อไป API ส่ง tool call ที่มีชื่อ tool กับ arguments แยกเป็นช่องมาให้เลย รูปแบบเป็นสิ่งที่ API รับรอง ไม่ต้องหวังให้โมเดลพิมพ์ถูก
+</p>
+
+<ZoomableDiagram caption="ReAct ยุคข้อความต้องแกะด้วย regex ยุค tool calling ได้ชื่อ tool กับ arguments เป็นช่องมาเลย (ปรับจากรูป 4.2)">
+  <svg viewBox="0 0 720 340" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="สองแถว แถวบน ReAct ยุคข้อความ prompt บอกให้ทำตามรูปแบบ Thought กับ Action ไปที่ LLM ได้ข้อความ Action: search[kipchoge] ต้องแกะด้วย regex ซึ่งพังง่าย แถวล่าง tool calling prompt กับ tool definition ไปที่ LLM ได้ tool call ที่มีช่อง name search และ arguments query kipchoge ใช้ได้เลย" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag41b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="20" y="30" font-size="15" font-weight="700" style="fill:var(--rd-muted)">ReAct ยุคข้อความ</text>
+    <rect x="20" y="44" width="170" height="80" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="105" y="76" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">prompt: ทำตามรูปแบบ</text>
+    <text x="105" y="100" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">Thought / Action</text>
+    <line x1="192" y1="84" x2="226" y2="84" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag41b-arr)" />
+    <rect x="230" y="54" width="80" height="60" rx="8" style="fill:var(--rd-accent);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="270" y="90" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-surface)">LLM</text>
+    <line x1="312" y1="84" x2="346" y2="84" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag41b-arr)" />
+    <rect x="350" y="54" width="200" height="60" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="450" y="90" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">Action: search[kipchoge</text>
+    <line x1="552" y1="84" x2="566" y2="84" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag41b-arr)" />
+    <rect x="570" y="54" width="130" height="60" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="635" y="80" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">แกะด้วย regex</text>
+    <text x="635" y="102" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ขาดวงเล็บก็พัง</text>
+    <text x="20" y="176" font-size="15" font-weight="700" style="fill:var(--rd-muted)">ReAct ยุค tool calling</text>
+    <rect x="20" y="190" width="170" height="80" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="105" y="222" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">prompt</text>
+    <text x="105" y="246" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">+ tool definition</text>
+    <line x1="192" y1="230" x2="226" y2="230" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag41b-arr)" />
+    <rect x="230" y="200" width="80" height="60" rx="8" style="fill:var(--rd-accent);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="270" y="236" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-surface)">LLM</text>
+    <line x1="312" y1="230" x2="346" y2="230" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag41b-arr)" />
+    <rect x="350" y="200" width="200" height="60" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="450" y="224" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">name: "search"</text>
+    <text x="450" y="246" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">arguments: query</text>
+    <line x1="552" y1="230" x2="566" y2="230" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag41b-arr)" />
+    <rect x="570" y="200" width="130" height="60" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="635" y="236" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">ใช้ได้เลย</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  แล้วถ้าไม่มีบรรทัด Thought ให้เห็นแล้ว ยังนับเป็น ReAct ไหม เล่มตอบว่ายังนับ การคิดไม่ได้หายไป แต่ย้ายเข้าไปอยู่ในตัวโมเดล ตอนที่โมเดลเลือก tool และเติม arguments มันคิดมาแล้วว่าต้องการอะไร (โมเดลเรียนเรื่องนี้จากคู่ตัวอย่างมาก ๆ อย่างที่เห็นใน<a href="/reads/build-ai-agent/chapter-3-2/">ตอนที่ 9</a>)
+  วงจรยังเหมือนเดิม คิด ลงมือ ดูผล วน ชุดเครื่องมือสร้าง agent ดัง ๆ อย่าง <ReadsTerm t={TERMS.framework} text="LangGraph, Google ADK และ smolagents" /> จึงยังเรียก agent แบบ tool calling ว่า ReAct agent
+</p>
+
+<h2>หน้าตาของ agent ที่จะได้</h2>
+<p class="ag-where">Section 4.2-4.2.1 · p.82-83</p>
+<p>
+  เล่มให้ดูของที่เสร็จแล้วก่อน แล้วค่อยย้อนไปสร้างทีละชิ้น ใช้งานจริงมีแค่สามอย่าง สร้าง <code>Agent</code> โดยบอกว่าใช้โมเดลไหน มี tool อะไร และ system prompt ว่าอะไร แล้วเรียก <code>run()</code> พร้อมคำถาม
+  เล่มบอกว่าคำถามคูณเลขนี้ agent จะเรียกเครื่องคิดเลขแล้วตอบ 7,006,652
+</p>
+<p>
+  ผมรันด้วยโค้ดของ repo ทางการของเล่มที่เก็บคลาสของบทที่ 4 ไว้ เปลี่ยนแค่ชื่อโมเดลเป็น llama3.2:3b ที่รันผ่าน Ollama ในเครื่อง
+</p>
+<CodeBlock lang="python" title="สร้าง agent แล้วถาม (listing 4.1 เปลี่ยนโมเดล)" code={ourListing41} />
+<CodeBlock lang="text" title="ลองรันจริง · Windows 11, llama3.2:3b ผ่าน Ollama (พิมพ์รายการ events ออกมา)" code={ourRun41} />
+<p>
+  ได้ 7006652 ตรงกับที่เล่มบอก (1234 × 5678 = 7,006,652 จริง) ข้างในเกิดขึ้นสี่อย่าง (เรียกว่า event) คำถามของผู้ใช้ โมเดลขอเครื่องคิดเลข เครื่องคิดเลขคืนผล และโมเดลตอบ
+  แต่ใช้ไปแค่สองรอบ (step) เพราะหนึ่ง step คือหนึ่งรอบที่ถาม LLM แล้วรัน tool ถ้าขอมา รอบแรกได้สอง event (คำขอกับผลของเครื่องคิดเลข) รอบสองได้หนึ่ง (คำตอบ) ส่วนคำถามของผู้ใช้ใส่ไว้ก่อนเริ่มรอบแรก
+</p>
+<p>
+  สองบรรทัดในโค้ดอาจไม่คุ้นตา <code>api_base</code> คือที่อยู่ของ server Ollama ในเครื่อง (port 11434 เป็นค่าเริ่มต้นของ Ollama) ส่วน <code>await</code> ที่อยู่นอกฟังก์ชันเป็นแบบที่ Jupyter ยอมให้เขียน อย่างใน<a href="/reads/build-ai-agent/chapter-2-2/">ตอนที่ 5</a> ถ้ารันเป็นไฟล์ .py ต้องห่อด้วย <code>asyncio.run</code> ก่อน
+  ตัวเลขยังมาเป็นข้อความ <code>"1234"</code> เหมือนในตอนที่ 8 ครั้งนี้ไม่พัง เพราะผมเติมการแปลงเป็น <code>float</code> ไว้ในเครื่องคิดเลขของ repo ก่อนคำนวณ แบบเดียวกับที่ทำตอนนั้น
+</p>
+
+<h2>ทำไม list ของข้อความไม่พอ</h2>
+<p class="ag-where">Section 4.2.2 · p.83-84</p>
+<p>
+  วงวนในตอนที่ 10 จำแค่ list ของข้อความที่ส่งให้ LLM (แบบเดียวกับที่จัดการบทสนทนาในบทที่ 2) แต่ agent ที่รันจริงต้องจำมากกว่านั้น เล่มไล่ไว้ห้าอย่าง ประวัติทุกอย่างที่เกิดขึ้น (<code>events</code>) ตัวนับรอบ (<code>current_step</code>) รหัสของการรันครั้งนี้ (<code>execution_id</code>) ที่จดของระหว่างทาง (<code>state</code>) และคำตอบสุดท้าย (<code>final_result</code>) ผมเทียบกับการรันข้างบนให้ดู
+</p>
+
+<ZoomableDiagram caption="ห้าอย่างที่ agent ต้องจำระหว่างรัน เทียบกับการรันคูณเลขของผม (วาดเอง)">
+  <svg viewBox="0 0 720 360" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ห้าแถว events คือทุกอย่างที่เกิดขึ้นเรียงตามเวลา ในการรันมี 4 รายการ current_step นับรอบกันวนไม่จบ ได้ 2 execution_id รหัสของการรันครั้งนี้ ใช้ตามรอยตอน debug state ที่จดข้อมูลระหว่างทาง ว่าง final_result คำตอบสุดท้าย ลงท้ายด้วย 7006652" font-family="Sarabun, sans-serif">
+    <text x="130" y="28" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">ชื่อ</text>
+    <text x="390" y="28" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">เก็บอะไร</text>
+    <text x="610" y="28" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">ในการรันของผม</text>
+    {KEEPS.map((k, i) => (
+      <g>
+        <rect x="20" y={42 + i * 56} width="680" height="46" rx="8" style={i % 2 === 0 ? 'fill:var(--rd-surface-2);stroke:var(--rd-line)' : 'fill:var(--rd-surface);stroke:var(--rd-line)'} stroke-width="1" />
+        <text x="130" y={71 + i * 56} text-anchor="middle" font-size="15" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-accent-text)">{k.name}</text>
+        <text x="390" y={71 + i * 56} text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{k.what}</text>
+        <text x="610" y={71 + i * 56} text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">{k.ours}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ช่องที่ยังนึกภาพยากคือ <code>state</code> ซึ่งว่างในรันนี้ สมมุติ agent ต้องรู้ว่ากำลังทำงานให้ใคร โค้ดก็จดรหัสผู้ใช้ไว้ในช่องนี้ แล้ว tool ที่ต้องเช็กสิทธิ์ก็มาอ่านเอา
+</p>
+<p>
+  ห้าอย่างนี้ต้องส่งต่อกันหลายเมธอด สมมุติเราส่งแยกเป็นตัวแปร เมธอดหนึ่งรอบของ agent จะหน้าตาประมาณ <code>step(events, current_step, execution_id, state, final_result)</code> วันที่อยากเพิ่มของชิ้นที่หก ก็ต้องไล่เติมพารามิเตอร์ให้ทุกเมธอดที่ส่งต่อกัน
+  เล่มจึงรวมทั้งหมดไว้ในกล่องเดียวชื่อ <code>ExecutionContext</code> เมธอดเหลือแค่ <code>step(context)</code> ของใหม่ไปเพิ่มที่ตัวกล่องที่เดียว
+</p>
+
+<h2>ExecutionContext อยู่ตรงกลาง</h2>
+<p class="ag-where">Section 4.2.2 · p.84 · รูป 4.3</p>
+<p>
+  ข้อมูลทุกทางของ agent วิ่งผ่านกล่องนี้ จะเรียก LLM ก็เลือกข้อมูลจากกล่องมาทำเป็นคำขอชื่อ <code>LlmRequest</code> ส่งให้ <code>LlmClient</code> คำตอบที่กลับมา (<code>LlmResponse</code>) ก็เก็บลงกล่อง
+  จะรัน tool ก็ส่งกล่องให้ tool ไปด้วย tool ที่ต้องใช้ข้อมูลระหว่างทางก็หยิบจากกล่องได้ แล้วผลของ tool ก็เก็บลงกล่องเหมือนกัน
+</p>
+
+<ZoomableDiagram caption="ทุกอย่างวิ่งเข้าออกผ่าน ExecutionContext ทั้งตอนเรียก LLM และตอนเรียก tool (ปรับจากรูป 4.3)">
+  <svg viewBox="0 0 720 360" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="กล่อง ExecutionContext อยู่ซ้าย ลูกศรเลือกข้อมูลไปทำ LlmRequest ไปที่ LlmClient แล้ว LlmResponse ย้อนกลับมาเก็บในกล่อง ด้านล่าง ลูกศรส่งกล่องให้ tool และผลของ tool ย้อนกลับมาเก็บในกล่อง ทั้งหมดอยู่ในกรอบ Agent" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag41c-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="10" y="10" width="700" height="300" rx="12" style="fill:none;stroke:var(--rd-line)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="30" y="36" font-size="15" font-weight="700" style="fill:var(--rd-muted)">Agent</text>
+    <rect x="40" y="110" width="190" height="90" rx="10" style="fill:var(--rd-accent);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="135" y="160" text-anchor="middle" font-size="16" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-surface)">ExecutionContext</text>
+    <line x1="232" y1="122" x2="356" y2="76" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag41c-arr)" />
+    <text x="250" y="84" font-size="14" style="fill:var(--rd-accent-text)">เลือกข้อมูล</text>
+    <rect x="360" y="50" width="140" height="52" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="430" y="82" text-anchor="middle" font-size="15" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">LlmRequest</text>
+    <line x1="502" y1="76" x2="536" y2="76" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag41c-arr)" />
+    <rect x="540" y="50" width="150" height="52" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="615" y="82" text-anchor="middle" font-size="15" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">LlmClient</text>
+    <line x1="615" y1="104" x2="615" y2="132" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag41c-arr)" />
+    <rect x="540" y="136" width="150" height="52" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="615" y="168" text-anchor="middle" font-size="15" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">LlmResponse</text>
+    <line x1="538" y1="162" x2="234" y2="162" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag41c-arr)" />
+    <text x="390" y="152" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">เก็บคำตอบของ LLM</text>
+    <rect x="380" y="236" width="140" height="52" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="450" y="268" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">tool</text>
+    <path d="M200 202 L200 252 L376 252" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag41c-arr)" />
+    <text x="210" y="242" font-size="14" style="fill:var(--rd-accent-text)">ส่งกล่องให้ tool</text>
+    <path d="M450 290 L450 300 L100 300 L100 204" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag41c-arr)" />
+    <text x="230" y="292" font-size="14" style="fill:var(--rd-accent-text)">เก็บผลของ tool</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มบอกว่าแบบนี้ได้ประโยชน์สองข้อ เมธอดทุกตัวรับของแค่ชิ้นเดียว และส่งข้อมูลระหว่างทางต่อให้ tool ได้ เช่น tool ที่ต้องเช็กสิทธิ์ของผู้ใช้ก่อนทำงาน ก็อ่านข้อมูลผู้ใช้จากกล่องได้เลย
+</p>
+<p>
+  ที่ควรสังเกตคือ <code>LlmRequest</code> ไม่ใช่สำเนาของทั้งกล่อง กล่องเก็บทุกอย่าง ส่วนคำขอมีแค่ที่ LLM ต้องใช้ในรอบนั้น การเลือกว่าจะใส่อะไร ตัดอะไร และจัดหน้าตายังไง คือ context engineering ที่เราเจอใน<a href="/reads/build-ai-agent/chapter-1-3/">ตอนที่ 3</a> จุดนี้แหละที่บทหลัง ๆ จะมาต่อเติม
+</p>
+
+<h2>สี่ชิ้นที่จะสร้าง</h2>
+<p class="ag-where">Section 4.2.3 · p.85 · ตาราง 4.1</p>
+<p>
+  เล่มวางลำดับไว้จากฐานขึ้นไป ชิ้นที่ชิ้นอื่นพึ่งพาสร้างก่อน
+</p>
+<ol>
+  <li><strong><code>ExecutionContext</code></strong> กล่องกลางที่เก็บทุกอย่างระหว่างรัน (Section 4.3) ทุกชิ้นพึ่งมันจึงมาก่อน</li>
+  <li><strong>tool ที่หน้าตาเดียวกัน</strong> รวม tool ทั้งแบบฟังก์ชันจากบทที่ 3 และแบบ MCP ไว้ใต้รูปแบบเดียว ที่รับกล่องได้ (Section 4.4)</li>
+  <li><strong>ชั้นคุยกับ LLM</strong> <code>LlmRequest</code> เลือกว่าจะส่งอะไร <code>LlmClient</code> ยิง API และ <code>LlmResponse</code> จัดคำตอบให้หน้าตาเดียวกัน (Section 4.5)</li>
+  <li><strong><code>Agent</code></strong> ตัวคุมงาน สร้างกล่อง ส่งข้อมูลไปมา และวนรอบคิดและลงมือ (Section 4.6)</li>
+</ol>
+<p>
+  สามตอนถัดไปจะสร้างทีละชิ้นตามลำดับนี้ <a href="/reads/build-ai-agent/chapter-4-2/">ตอนที่ 13</a> เริ่มจากกล่อง <code>ExecutionContext</code> กับ tool
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'สมมุติ agent ค้นราคาทองแล้วได้หน้าข่าวที่ไม่มีตัวเลขเลย agent แบบ ReAct ควรทำอะไรต่อ',
+      choices: [
+        'ตอบผู้ใช้ด้วยราคาที่จำได้ เพราะค้นไปแล้วหนึ่งครั้ง',
+        'หยุดทำงานแล้วแจ้ง error',
+        'ดูผลแล้วคิดใหม่ เช่นค้นอีกรอบด้วยคำค้นที่ต่างไป',
+      ],
+      answer: 2,
+      why: 'ReAct ดูผลของทุกการลงมือแล้วค่อยคิดรอบต่อไป ผลค้นที่ไม่มีคำตอบคือข้อมูลให้คิดใหม่ นี่คือจุดที่ต่างจากโปรแกรมตายตัวซึ่งค้นครั้งเดียวแล้วไปต่อไม่ได้',
+    },
+    {
+      q: 'agent แบบ tool calling ไม่มีบรรทัด Thought ให้เห็น แต่เล่มยังเรียกว่า ReAct เพราะอะไร',
+      choices: [
+        'เพราะการคิดย้ายไปอยู่ในตัวโมเดลตอนเลือก tool',
+        'เพราะ API ยังส่งบรรทัด Thought มาให้ แค่ซ่อนไว้',
+        'เพราะชื่อ ReAct ใช้เรียก agent ทุกแบบ ไม่ว่าจะทำงานยังไง',
+      ],
+      answer: 0,
+      why: 'tool call ที่โมเดลเลือกมาคือผลของการคิดแล้วว่าขาดอะไร จากนั้น agent รัน tool และส่งผลกลับให้โมเดลคิดต่อ จังหวะเดิมทุกอย่าง ที่หายไปคือข้อความที่ต้องแกะด้วย regex',
+    },
+    {
+      q: 'ทำไมเล่มรวม events, current_step, execution_id, state และ final_result ไว้ใน ExecutionContext ก้อนเดียว',
+      choices: [
+        'เพราะ LLM ต้องอ่านทั้งห้าอย่างทุกรอบ',
+        'ให้ทุกเมธอดรับของชิ้นเดียว เพิ่มของใหม่ก็แก้ที่กล่อง',
+        'เพราะ Python ห้ามส่งพารามิเตอร์เกินสามตัว',
+      ],
+      answer: 1,
+      why: 'ถ้าแยกเป็นห้าตัวแปร ทุกเมธอดต้องรับพารามิเตอร์ยาว และเพิ่มของใหม่ทีต้องแก้ทุกเมธอด ส่วน LLM ไม่ได้เห็นทั้งกล่อง มันเห็นแค่ LlmRequest ที่เลือกมาแล้ว',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  li strong{
+    color:var(--rd-strong);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+</style>

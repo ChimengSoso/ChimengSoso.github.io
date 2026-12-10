@@ -1,0 +1,411 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+
+// ตอนที่ 15 ของ Build an AI Agent (From Scratch) · บทที่ 4 "Implementing a basic ReAct agent"
+// หัวข้อ 4.6 หน้า 99-105 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// โค้ดที่ติดเลข listing เป็นของเล่ม ตรงกับ repo ทางการ shangrilar/ai-agent-from-scratch (MIT) บางชิ้นตัดบรรทัดให้สั้น
+// รันจริงบน Windows 11, Python 3.13, Ollama กับ llama3.2:3b เมื่อ 10 ธ.ค. 2026 ตั้ง max_steps=6
+//   TimedAgent ของผมแค่จับเวลารอบ think() กับ act() ของเล่ม search_web ของผมค้น Wikipedia แทน Tavily
+//   การเรียก act() ตรง ๆ ด้วย tool ที่ไม่มีอยู่จริงและการหารด้วยศูนย์เป็นของผม รัน agent กับ api_base ที่ชี้ไป port ปิด (max_steps=3) ก็เป็นของผม
+// ภาพห้าเมธอดปรับจากรูป 4.4 ภาพแถบเวลาวาดเองจากผลรัน
+
+const listing415 = `class Agent:
+    def __init__(
+        self,
+        model: LlmClient,
+        tools: List[BaseTool] = None,
+        instructions: str = "",
+        max_steps: int = 10,
+        name: str = "agent",
+    ):
+        self.model = model
+        self.instructions = instructions
+        self.max_steps = max_steps
+        self.name = name
+        self.tools = self._setup_tools(tools or [])
+
+def _setup_tools(self, tools: List[BaseTool]) -> List[BaseTool]:   # listing 4.16
+    return tools`;
+
+const listing418 = `@dataclass
+class AgentResult:                       # listing 4.17
+    output: str | BaseModel
+    context: ExecutionContext
+
+async def run(self, user_input: str, context: ExecutionContext = None) -> AgentResult:
+    if context is None:
+        context = ExecutionContext()
+
+    user_event = Event(
+        execution_id=context.execution_id,
+        author="user",
+        content=[Message(role="user", content=user_input)]
+    )
+    context.add_event(user_event)
+
+    while not context.final_result and context.current_step < self.max_steps:
+        await self.step(context)
+
+        last_event = context.events[-1]
+        if self._is_final_response(last_event):
+            context.final_result = self._extract_final_result(last_event)
+
+    return AgentResult(output=context.final_result, context=context)`;
+
+const listing419 = `def _is_final_response(self, event: Event) -> bool:
+    has_tool_calls = any(isinstance(c, ToolCall) for c in event.content)
+    has_tool_results = any(isinstance(c, ToolResult) for c in event.content)
+    return not has_tool_calls and not has_tool_results
+
+def _extract_final_result(self, event: Event) -> str:
+    for item in event.content:
+        if isinstance(item, Message) and item.role == "assistant":
+            return item.content
+    return None`;
+
+const listing420 = `async def step(self, context: ExecutionContext):
+    llm_request = self._prepare_llm_request(context)
+    llm_response = await self.think(llm_request)
+
+    context.add_event(Event(execution_id=context.execution_id,
+                            author=self.name, content=llm_response.content))
+
+    tool_calls = [c for c in llm_response.content if isinstance(c, ToolCall)]
+    if tool_calls:
+        tool_results = await self.act(context, tool_calls)
+        context.add_event(Event(execution_id=context.execution_id,
+                                author=self.name, content=tool_results))
+
+    context.increment_step()
+
+def _prepare_llm_request(self, context: ExecutionContext) -> LlmRequest:   # listing 4.21
+    flat_contents = []
+    for event in context.events:
+        flat_contents.extend(event.content)
+
+    return LlmRequest(
+        instructions=[self.instructions] if self.instructions else [],
+        contents=flat_contents,
+        tools=self.tools,
+        tool_choice="auto" if self.tools else None,
+    )`;
+
+const listing423 = `async def think(self, llm_request: LlmRequest) -> LlmResponse:   # listing 4.22
+    return await self.model.generate(llm_request)
+
+async def act(self, context: ExecutionContext, tool_calls: List[ToolCall]) -> List[ToolResult]:
+    tools_dict = {tool.name: tool for tool in self.tools}
+    results = []
+
+    for tool_call in tool_calls:
+        if tool_call.name not in tools_dict:
+            results.append(ToolResult(tool_call_id=tool_call.tool_call_id, name=tool_call.name,
+                                      status="error",
+                                      content=[f"Tool '{tool_call.name}' not found"]))
+            continue
+
+        tool = tools_dict[tool_call.name]
+        try:
+            output = await tool(context, **tool_call.arguments)
+            results.append(ToolResult(tool_call_id=tool_call.tool_call_id, name=tool_call.name,
+                                      status="success", content=[output]))
+        except Exception as e:
+            results.append(ToolResult(tool_call_id=tool_call.tool_call_id, name=tool_call.name,
+                                      status="error", content=[str(e)]))
+    return results`;
+
+const ourNoServer = `# agent ตัวเดิม แต่ LlmClient ชี้ api_base ไปที่ port ที่ปิดอยู่ ตั้ง max_steps=3
+result = await agent.run("What is 2 + 2?")
+
+output = None    steps used: 3    (38.7 วินาที)
+[0] user   ข้อความ 'What is 2 + 2?'
+[1] agent  (ว่าง)
+[2] agent  (ว่าง)
+[3] agent  (ว่าง)`;
+
+const ourActErr = `# เรียก act() ตรง ๆ ด้วยสอง tool call ที่ตั้งใจให้พัง
+await agent.act(ctx, [ToolCall(tool_call_id="1", name="nope", arguments={}),
+                      ToolCall(tool_call_id="2", name="calculator",
+                               arguments={"operator": "divide",
+                                          "first_number": 1, "second_number": 0})])
+
+ผลของ tool nope        error: "Tool 'nope' not found"
+ผลของ tool calculator  error: 'Cannot divide by zero'`;
+
+const ourDune = `คำถาม: Who wrote the novel Dune, and in what year was it first published?
+   think() 17.7s  ส่งของในกล่อง 1 ชิ้น   tool_choice=auto
+   act()    1.6s  search_web {"max_results": "1", "query": "Dune novel author and publication year"}
+   think()  6.6s  ส่งของในกล่อง 3 ชิ้น   tool_choice=auto
+ผลค้น: 'Title: Dune (franchise) ... Dune is frequently described as the best-selling
+        science fiction novel in history. It won the inaugural Nebula Award ...'
+output: 'The novel "Dune" was written by Frank Herbert. It was first published in 1965.'
+steps used: 2, events: 4, รวม 26.0 วินาที`;
+
+const ourAus = `คำถาม: What is the capital of Australia, and what is its population?
+ผลค้นมีหน้าเหล่านี้ (ตัดให้สั้น)
+  Demographics of Australia: 'The population of Australia is estimated to be
+                              27,994,736 as of 26 June 2026. ...'
+  Canberra: 'the capital city of Australia and the largest population centre in the Aus'
+
+ครั้งที่ 1  output: '...Canberra, and its population is approximately 27,994,736
+                     as of June 26, 2026, according to the Australian Bureau of Statistics.'
+ครั้งที่ 2  output: '...Canberra, and its population is approximately 484,630
+                     as of 2025, according to the Australian Bureau of Statistics.'`;
+
+const ourEiffel = `คำถาม: In which year was the Eiffel Tower completed, and how many years
+       before 2026 is that? Use the tools.
+   think()  6.8s · act() 1.6s · think() 15.4s
+   search_web {"query": "Eiffel Tower completion year", "max_results": 1}
+   ผลค้น: 'The Eiffel Tower ... is a lattice tower on the Champ de Mars in Paris ...'
+output: 'The Eiffel Tower was completed in 1889. ... 2026 - 1889 = 137 years ...'
+steps used: 2 (ไม่ได้เรียก calculator), รวม 23.8 วินาที`;
+
+const METHODS = [
+  { n: '1', name: '_setup_tools()', what: 'เตรียม tool ตอนสร้าง' },
+  { n: '2', name: 'run()', what: 'สร้างกล่อง แล้ววน' },
+  { n: '3', name: 'step()', what: 'หนึ่งรอบคิดและลงมือ' },
+];
+
+const BARS = [
+  { label: 'Dune', y: 50, parts: [{ s: 17.7, k: 'think' }, { s: 1.6, k: 'act' }, { s: 6.6, k: 'think' }] },
+  { label: 'ออสเตรเลีย', y: 136, parts: [{ s: 3.6, k: 'think' }, { s: 1.4, k: 'act' }, { s: 23.8, k: 'think' }] },
+  { label: 'หอไอเฟล', y: 222, parts: [{ s: 6.8, k: 'think' }, { s: 1.6, k: 'act' }, { s: 15.4, k: 'think' }] },
+];
+const PX = 18;
+const X0 = 116;
+function offsets(parts: { s: number; k: string }[]): number[] {
+  const out: number[] = [];
+  let acc = X0;
+  for (const p of parts) {
+    out.push(acc);
+    acc += p.s * PX;
+  }
+  return out;
+}
+---
+<p>
+  ชิ้นส่วนครบแล้ว กล่อง <code>ExecutionContext</code>, tool ที่หน้าตาเดียวกัน และชั้นคุยกับ LLM ที่เหลือคือตัวคุมงานที่เอาทุกชิ้นมาต่อกันเป็นวงวน คิด ลงมือ ดูผล
+  ตอนนี้เขียนคลาส <code>Agent</code> ทีละเมธอด แล้วลองให้มันตอบคำถามที่ต้องค้นจริงกับโมเดลเล็ก
+</p>
+<p class="ag-tone">โจทย์ท้ายตอนผมแต่งเอง โค้ดที่ติดเลข listing เป็นของเล่ม ส่วนกล่องที่เขียนว่า "ลองรันจริง" ผมรันในเครื่องตัวเองกับโมเดลเล็ก llama3.2:3b โดยใช้ tool ค้น Wikipedia ที่ผมเขียนแทน Tavily</p>
+
+<h2>ห้าเมธอดของ Agent</h2>
+<p class="ag-where">Section 4.6 · p.99-100 · รูป 4.4</p>
+<p>
+  เล่มแบ่งงานของ <code>Agent</code> เป็นห้าเมธอด <code>_setup_tools()</code> เตรียม tool ตอนสร้าง agent, <code>run()</code> เป็นทางเข้า รับคำถาม สร้างกล่อง แล้ววนจนจบ,
+  <code>step()</code> ทำหนึ่งรอบคิดและลงมือ, <code>think()</code> ถาม LLM ว่าต่อไปทำอะไร และ <code>act()</code> รัน tool ที่ LLM ขอ แล้วเก็บผล
+</p>
+
+<ZoomableDiagram caption="run() วนเรียก step() ทุกรอบ step() ทำ think() แล้ว act() ผลทั้งหมดลงกล่อง (ปรับจากรูป 4.4)">
+  <svg viewBox="0 0 720 330" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="แถวบน 1 _setup_tools เตรียม tool ตอนสร้าง ไป 2 run สร้างกล่องแล้ววน ไป 3 step หนึ่งรอบคิดและลงมือ จาก step แยกลงไปที่ 4 think ถาม LLM กับ 5 act รัน tool ทั้งสองเก็บผลลงกล่อง ExecutionContext ลูกศรวนจาก step กลับเข้าตัวเอง" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag44a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    {METHODS.map((m, i) => (
+      <g>
+        <rect x={20 + i * 240} y="30" width="200" height="74" rx="8" style={i === 2 ? 'fill:var(--rd-accent);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width="1.5" />
+        <text x={120 + i * 240} y="62" text-anchor="middle" font-size="16" font-weight="700" font-family="ui-monospace, monospace" style={i === 2 ? 'fill:var(--rd-surface)' : 'fill:var(--rd-strong)'}>{m.n} {m.name}</text>
+        <text x={120 + i * 240} y="88" text-anchor="middle" font-size="14" style={i === 2 ? 'fill:var(--rd-surface)' : 'fill:var(--rd-ink)'}>{m.what}</text>
+        {i < 2 && <line x1={222 + i * 240} y1="67" x2={256 + i * 240} y2="67" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag44a-arr)" />}
+      </g>
+    ))}
+    <path d="M700 50 C 716 50 716 96 700 96" style="fill:none;stroke:var(--rd-accent-text)" stroke-width="2" marker-end="url(#ag44a-arr)" />
+    <line x1="530" y1="106" x2="470" y2="146" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag44a-arr)" />
+    <line x1="630" y1="106" x2="630" y2="146" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag44a-arr)" />
+    <rect x="360" y="150" width="170" height="64" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="445" y="178" text-anchor="middle" font-size="16" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">4 think()</text>
+    <text x="445" y="202" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ถาม LLM</text>
+    <rect x="550" y="150" width="150" height="64" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="625" y="178" text-anchor="middle" font-size="16" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">5 act()</text>
+    <text x="625" y="202" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">รัน tool</text>
+    <line x1="445" y1="216" x2="445" y2="240" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag44a-arr)" />
+    <line x1="625" y1="216" x2="625" y2="240" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag44a-arr)" />
+    <rect x="360" y="244" width="340" height="40" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="530" y="270" text-anchor="middle" font-size="15" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">ExecutionContext</text>
+    <text x="40" y="180" font-size="14" style="fill:var(--rd-muted)">step() วนซ้ำจนจบงาน</text>
+    <text x="40" y="204" font-size="14" style="fill:var(--rd-muted)">หรือครบ max_steps</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>constructor: บอกโมเดล tool และเพดานรอบ</h2>
+<p class="ag-where">Section 4.6.1 · p.100</p>
+<p>
+  constructor คือเมธอด <code>__init__</code> ที่ Python เรียกตอนสร้างออบเจกต์ ตอนสร้าง agent เราส่งของที่ทำมาในสามตอนก่อน <code>model</code> คือ <code>LlmClient</code>, <code>tools</code> คือ list ของ <code>BaseTool</code>, <code>instructions</code> คือ system prompt และ <code>max_steps</code> คือเพดานจำนวนรอบ ค่าเริ่มต้นคือ 10
+  เพดานนี้กันกรณีที่ agent เรียก tool ไปเรื่อย ๆ ไม่ยอมสรุป ในการรันของผมตั้งไว้ที่ 6
+</p>
+<CodeBlock lang="python" title="constructor กับ _setup_tools (listing 4.15-4.16)" code={listing415} />
+<p>
+  <code>_setup_tools()</code> ตอนนี้แค่คืน list เดิม แต่เล่มเผื่อไว้เป็นจุดต่อเติม เช่นเพิ่ม tool ประจำตัวให้ agent เองโดยผู้ใช้ไม่ต้องส่ง ซึ่งจะได้ใช้ในตอนที่ 16
+</p>
+
+<h2>run(): วนจนได้คำตอบ หรือจนครบรอบ</h2>
+<p class="ag-where">Section 4.6.2 · p.101-102</p>
+<p>
+  <code>run()</code> คืนของสองอย่างคู่กันในคลาส <code>AgentResult</code> คือคำตอบ (<code>output</code>) กับกล่องทั้งใบ (<code>context</code>) คนเรียกจะได้ย้อนดูได้ว่า agent ทำอะไรไปบ้างทุกขั้น
+</p>
+<p>
+  ถ้าไม่ได้ส่งกล่องมาก็สร้างใหม่ (รับกล่องที่มีอยู่แล้วได้ด้วย แต่บทนี้ยังไม่ได้ใช้) ห่อคำถามเป็น Event แรก แล้ววนเรียก <code>step()</code> ตราบที่ยังไม่มีคำตอบและยังไม่ครบ <code>max_steps</code> จบแต่ละรอบก็ดู event ล่าสุดว่าเป็นคำตอบสุดท้ายหรือยัง
+</p>
+<CodeBlock lang="python" title="AgentResult กับ run() (listing 4.17-4.18)" code={listing418} />
+<p>
+  คำถามคือรู้ได้ยังไงว่า event ไหนเป็นคำตอบสุดท้าย เล่มใช้กฎง่าย ๆ คือ event ที่ไม่มีทั้ง tool call และผลของ tool แปลว่า LLM ตอบมาเฉย ๆ ไม่ได้ขออะไรเพิ่ม ก็ถือว่าจบ แล้วหยิบข้อความ assistant ในนั้นเป็นคำตอบ
+  ในโค้ด <code>any(...)</code> ตอบ <code>True</code> ถ้ามีของสักชิ้นใน event ที่เป็นชนิดนั้น
+</p>
+<CodeBlock lang="python" title="ดูว่าจบหรือยัง (listing 4.19)" code={listing419} />
+<p>
+  ย้อนดู agent คูณเลขใน<a href="/reads/build-ai-agent/chapter-4-1/">ตอนที่ 12</a> รอบแรก (step 0) event สุดท้ายคือผลของเครื่องคิดเลข ยังไม่จบ รอบสอง (step 1) โมเดลตอบเป็นข้อความล้วน เข้ากฎข้อนี้ <code>run()</code> จึงเก็บข้อความนั้นเป็นคำตอบ แล้วออกจากวง ได้ <code>current_step</code> เป็น 2
+</p>
+
+<p>
+  แล้วถ้า LLM ไม่ได้ตอบอะไรกลับมาเลยล่ะ ผมลองให้ agent ทั้งตัวเรียก LLM ที่ไม่มีอยู่ ด้วย <code>LlmClient</code> ที่ชี้ไปที่ port ปิด แบบที่ลองใน<a href="/reads/build-ai-agent/chapter-4-3/">ตอนที่ 14</a>
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · Windows 11, โค้ดบทที่ 4 ของ repo, api_base ชี้ไปที่ port ที่ปิดอยู่" code={ourNoServer} />
+<p>
+  ทุกรอบได้ <code>LlmResponse</code> ที่ <code>content</code> ว่าง event ว่างเข้ากฎว่าจบ แต่ <code>_extract_final_result</code> หาข้อความไม่เจอ คืน <code>None</code> คำตอบจึงยังว่าง วนต่อจนครบ <code>max_steps</code>
+  และ <code>Agent</code> ของบทนี้ไม่ได้อ่าน <code>error_message</code> เลย <code>step()</code> เก็บลงกล่องแค่ <code>content</code> เหตุที่พังจึงไม่อยู่ในกล่องด้วย
+</p>
+
+<h2>step(): หนึ่งรอบคิดและลงมือ</h2>
+<p class="ag-where">Section 4.6.3 · p.102-103</p>
+<p>
+  <code>step()</code> ไล่ห้าจังหวะ เตรียมคำขอจากกล่อง ให้ <code>think()</code> ถาม LLM เก็บคำตอบลงกล่องเป็น Event ถ้าคำตอบมี tool call ก็ให้ <code>act()</code> รัน แล้วเก็บผลเป็นอีก Event สุดท้ายเพิ่มตัวนับรอบ
+</p>
+<p>
+  การเตรียมคำขออยู่ใน <code>_prepare_llm_request()</code> มันเอาของในทุก Event มาเรียงต่อกันเป็น list เดียว ใส่คำสั่งกับ tool แล้วตั้ง <code>tool_choice</code> เป็น <code>"auto"</code> ถ้ามี tool ให้โมเดลเลือกเองว่าจะใช้หรือไม่
+  ในการรันของผม รอบแรกจึงส่งของไป 1 ชิ้น (คำถาม) รอบสองส่ง 3 ชิ้น (คำถาม tool call และผลของ tool)
+</p>
+<CodeBlock lang="python" title="step() กับ _prepare_llm_request() (listing 4.20-4.21)" code={listing420} />
+<p>
+  ตอนนี้ส่งทุกอย่างในกล่องไปหมด สมมุติผลค้นในรอบสองยาวเป็นหน้า ๆ เราตัดให้สั้นลงก่อนส่งได้ที่เมธอดนี้เมธอดเดียว ส่วนกล่องยังเก็บของเต็มไว้ เพราะกล่องกับคำขอแยกกัน
+</p>
+
+<h2>think() กับ act()</h2>
+<p class="ag-where">Section 4.6.4 · p.103-105</p>
+<p>
+  <code>think()</code> สั้นที่สุด บรรทัดเดียว ส่งคำขอให้ <code>LlmClient</code> แล้วคืนคำตอบ ความยุ่งของการเตรียมคำขออยู่ใน <code>_prepare_llm_request()</code> ส่วนความยุ่งของการแปลงคำตอบอยู่ใน <code>LlmClient</code> แล้ว
+</p>
+<p>
+  <code>act()</code> ทำ dict จับคู่ชื่อกับ tool เหมือน toolbox ของบทที่ 3 แล้วรันทีละ tool call ตามลำดับ (ถ้าโมเดลขอหลายตัวพร้อมกัน โค้ดของบทนี้ก็ยังรอทีละตัว) โดยส่งกล่องให้ tool ทุกตัว มีสองทางที่พังได้ และเล่มจับไว้ทั้งคู่ ชื่อ tool ที่ไม่มีอยู่จริงได้ผลเป็น error ว่าหาไม่เจอ ส่วน tool ที่โยน error ระหว่างรันก็ถูก <code>try</code>/<code>except</code> จับไว้เป็นผลแบบ error
+</p>
+<CodeBlock lang="python" title="think() กับ act() (listing 4.22-4.23 จัดบรรทัดใหม่)" code={listing423} />
+<p>
+  ผมลองเรียก <code>act()</code> ตรง ๆ ด้วย tool call ที่ตั้งใจให้พังทั้งสองแบบ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · Python 3.13, act() ของเล่ม" code={ourActErr} />
+<p>
+  ทั้งสองกลายเป็น ToolResult สถานะ error โปรแกรมไม่ล้ม ผลพวกนี้จะไปอยู่ในกล่อง และรอบต่อไป LLM จะเห็นว่าพังเพราะอะไร แล้วเลือกเองว่าจะลอง tool อื่นหรือเปลี่ยนคำค้น เล่มนับข้อนี้เป็นข้อดีของ ReAct agent ล้มแล้วยังลุกต่อได้ แทนที่จะหยุดทั้งงาน
+</p>
+
+<h2>ลองรันจริงกับคำถามที่ต้องค้น</h2>
+<p>
+  เล่มไม่ได้ให้ผลรันที่ต้องค้นในหัวข้อนี้ ผมลองเองกับคำถามสามข้อ ให้ agent มีทั้ง search_web กับเครื่องคิดเลข ตั้ง system prompt ว่าให้ค้นเมื่อไม่แน่ใจข้อเท็จจริง และจับเวลารอบ <code>think()</code> กับ <code>act()</code>
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · Windows 11, llama3.2:3b, search_web ของผม · ข้อ 1 Dune" code={ourDune} />
+<p>
+  วงวนเดินครบตามที่ออกแบบ รอบแรกโมเดลขอค้น รอบสองอ่านผลแล้วตอบโดยไม่ขอ tool อีก <code>run()</code> จึงจบ คำตอบถูก (Frank Herbert, 1965) แต่ถ้าอ่านผลค้นดี ๆ จะเห็นว่าไม่มีทั้งชื่อคนเขียนและปีอยู่ในนั้นเลย โมเดลตอบจากความจำของตัวเอง ครั้งนี้บังเอิญจำถูก
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · ข้อ 2 ออสเตรเลีย ถามซ้ำสองครั้ง (ตัดผลค้นให้สั้น)" code={ourAus} />
+<p>
+  ข้อนี้พลาดทั้งสองครั้ง คนละแบบ ผลค้นมีจำนวนประชากรของทั้งประเทศ ส่วนชิ้นของ Canberra ถูกตัดก่อนถึงตัวเลข
+</p>
+<p>
+  ครั้งแรกโมเดลเอาเลขของทั้งประเทศมาตอบว่าเป็นของเมืองหลวง ครั้งที่สองตอบเลขที่ไม่มีในผลค้นเลย และอ้างสำนักงานสถิติของออสเตรเลียทั้งที่ผลค้นไม่ได้ให้ตัวเลขนี้ คำถามเดียวกัน ผลค้นแทบเหมือนกัน ได้คำตอบผิดสองแบบ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · ข้อ 3 หอไอเฟล (ตัดให้สั้น)" code={ourEiffel} />
+<p>
+  ข้อนี้สั่งให้ใช้ tool ชัด ๆ โมเดลค้นหนึ่งครั้ง ได้ชิ้นข้อความที่ไม่มีปี แล้วตอบ 1889 กับลบเลขเองว่าได้ 137 ปี ตัวเลขถูก แต่ไม่ได้เรียกเครื่องคิดเลข และไม่ได้มาจากผลค้น
+  ในการรัน agent กับโมเดลทั้ง 11 ครั้งของผมในบทนี้ (รวมตอนที่ 12 13 และ 16) llama3.2:3b เรียก tool อย่างมากครั้งเดียว ยังไม่เคยค้นต่ออีกรอบแบบโจทย์ Kipchoge ของเล่มที่ค้นสองครั้งแล้วคิดเลข
+</p>
+
+<ZoomableDiagram caption="เวลาส่วนใหญ่หมดไปกับ think() ที่รอโมเดล ส่วน act() ค้น Wikipedia ใช้ไม่ถึง 2 วินาที (วาดเอง จากผลรัน)">
+  <svg viewBox="-10 0 720 360" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="แถบเวลาสามแถบ ข้อ Dune think 17.7 วินาที act 1.6 วินาที think 6.6 วินาที รวม 26 วินาที ข้อออสเตรเลีย think 3.6 วินาที act 1.4 วินาที think 23.8 วินาที รวม 28.8 วินาที ข้อหอไอเฟล think 6.8 วินาที act 1.6 วินาที think 15.4 วินาที รวม 23.8 วินาที" font-family="Sarabun, sans-serif">
+    {BARS.map((b) => {
+      const xs = offsets(b.parts);
+      return (
+        <g>
+          <text x="20" y={b.y + 30} font-size="15" font-weight="700" style="fill:var(--rd-strong)">{b.label}</text>
+          {b.parts.map((p, j) => (
+            <g>
+              <rect x={xs[j]} y={b.y} width={p.s * PX} height="46" style={p.k === 'think' ? 'fill:var(--rd-note-soft);stroke:var(--rd-note)' : 'fill:var(--rd-good-soft);stroke:var(--rd-good)'} stroke-width="1.5" />
+              {p.k === 'think'
+                ? (p.s * PX < 100
+                  ? <text x={xs[j] + (p.s * PX) / 2} y={b.y + 20} text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">think<tspan x={xs[j] + (p.s * PX) / 2} dy="17">{p.s} s</tspan></text>
+                  : <text x={xs[j] + (p.s * PX) / 2} y={b.y + 29} text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">think {p.s} s</text>)
+                : <text x={xs[j] + (p.s * PX) / 2} y={b.y - 8} text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">act {p.s} s</text>}
+            </g>
+          ))}
+        </g>
+      );
+    })}
+    <line x1={X0} y1="290" x2={X0 + 30 * PX} y2="290" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    {[0, 10, 20, 30].map((t) => (
+      <g>
+        <line x1={X0 + t * PX} y1="286" x2={X0 + t * PX} y2="294" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={X0 + t * PX} y="312" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{t} วินาที</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  โค้ดของเล่มทำงานถูกทุกจังหวะแม้กับโมเดล 3B เรียก tool เก็บผล ส่งกลับ และหยุดเมื่อโมเดลตอบ ส่วนการอ่านผลค้นให้ดีแล้วตอบตามนั้นเป็นงานของโมเดล ซึ่งโมเดลเล็กในเครื่องผมยังทำได้ไม่ดี ผลพวกนี้บอกอะไรเกี่ยวกับโมเดลขนาด GPT ไม่ได้
+  ส่วนเวลา สามข้อใช้ 23.8 ถึง 28.8 วินาที เกือบทั้งหมดอยู่ใน <code>think()</code>
+</p>
+<p>
+  agent ตอนนี้ตอบเป็นข้อความอย่างเดียว ถ้าโปรแกรมอื่นต้องเอาคำตอบไปใช้ต่อ ข้อความอิสระแบบนี้แกะยาก <a href="/reads/build-ai-agent/chapter-4-5/">ตอนที่ 16</a> จะให้มันตอบเป็นแบบฟอร์ม แล้วพามันไปสอบ GAIA อีกรอบ
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'agent ของเล่มหยุดวนเมื่อไร',
+      choices: [
+        'เมื่อ tool คืนผลสำเร็จครั้งแรก',
+        'เมื่อ LLM ตอบโดยไม่ขอ tool หรือครบ max_steps',
+        'เมื่อ LLM ตอบว่า Final Answer',
+      ],
+      answer: 1,
+      why: '_is_final_response ถือว่า event ที่ไม่มี ToolCall และไม่มี ToolResult คือคำตอบสุดท้าย และลูป while ใน run() ก็หยุดเมื่อ current_step ถึง max_steps ด้วย คำว่า Final Answer เป็นของ ReAct ยุคข้อความที่ต้องแกะด้วย regex',
+    },
+    {
+      q: 'สมมุติ LLM ขอ tool ชื่อ search_wikipedia แต่ agent มีแค่ search_web จะเกิดอะไรขึ้น',
+      choices: [
+        'act() ใส่ผลแบบ error ว่าหา tool ไม่เจอ ให้ LLM เห็นรอบต่อไป',
+        'โปรแกรมล้มด้วย KeyError',
+        'act() เรียก search_web แทนให้เอง',
+      ],
+      answer: 0,
+      why: 'act() เช็กชื่อก่อนเสมอ ไม่มีใน tools_dict ก็ใส่ผล error "Tool ... not found" แล้วข้ามไป ผลนี้ลงกล่องและถูกส่งให้ LLM ในรอบถัดไป ผมลองแล้วได้ข้อความนี้จริง',
+    },
+    {
+      q: 'จากการรันข้อ Dune ทำไมผมบอกว่าคำตอบถูกแต่ไม่ได้มาจาก tool',
+      choices: [
+        'เพราะ agent ไม่ได้เรียก search_web เลย',
+        'เพราะคำตอบมาจากรอบแรกก่อนจะค้น',
+        'เพราะผลค้นไม่มีทั้งชื่อคนเขียนและปีที่พิมพ์',
+      ],
+      answer: 2,
+      why: 'agent เรียก search_web จริงหนึ่งครั้ง แต่ชิ้นข้อความของ Dune (franchise) พูดถึงยอดขายกับรางวัล ไม่มี Frank Herbert หรือ 1965 คำตอบถูกเพราะโมเดลจำได้ ไม่ใช่เพราะอ่านผลค้น',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

@@ -1,0 +1,349 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 14 ของ Build an AI Agent (From Scratch) · บทที่ 4 "Implementing a basic ReAct agent"
+// หัวข้อ 4.5 หน้า 93-98 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// โค้ดที่ติดเลข listing เป็นของเล่ม ตรงกับ repo ทางการ shangrilar/ai-agent-from-scratch (MIT) บางชิ้นตัดบรรทัดให้สั้น
+//   ใน repo _build_messages เรียกฟังก์ชัน build_messages ระดับโมดูล เนื้อในเหมือน listing 4.12
+// รันจริงบน Windows 11, Python 3.13, litellm จาก venv ของ repo, Ollama กับ llama3.2:3b เมื่อ 10 ธ.ค. 2026
+//   ส่ง api_base ผ่าน **config ของ LlmClient
+//   รันชี้ api_base ผิดที่ (port 59999 ที่ปิดอยู่) เป็นของผม ไม่ต้องใช้ Ollama
+// ภาพสามชิ้นวาดเอง ภาพแปลง content เป็น messages วาดเองจากโค้ด listing 4.12 กับผลรันคูณเลข (รอบที่สองของ agent)
+
+const TERMS = {
+  soc: {
+    term: 'Separation of concerns',
+    say: 'เซพเพอเรชัน ออฟ คอนเซิร์นส',
+    meaning: 'หลักแบ่งโค้ดให้แต่ละชิ้นดูแลเรื่องเดียว แก้เรื่องหนึ่งแล้วไม่ต้องไปแตะชิ้นอื่น',
+    root: '<i>concern</i> ในที่นี้แปลว่าเรื่องที่ต้องดูแล',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const contentVsApi = `# ของในกล่อง (ToolCall จาก event ที่ 1 ของการรันคูณเลข)
+ToolCall(tool_call_id="...", name="calculator",
+         arguments={"first_number": "1234", "second_number": "5678", "operator": "multiply"})
+
+# ที่ API ต้องการ (list ของ dict ที่มี role)
+{"role": "assistant", "content": None,
+ "tool_calls": [{"id": "...", "type": "function",
+                 "function": {"name": "calculator", "arguments": "{\\"first_number\\": ...}"}}]}`;
+
+const listing49 = `class LlmRequest(BaseModel):
+    instructions: List[str] = Field(default_factory=list)
+    contents: List[ContentItem] = Field(default_factory=list)
+    tools: List[BaseTool] = Field(default_factory=list)
+    tool_choice: Optional[str] = None`;
+
+const listing410 = `class LlmResponse(BaseModel):
+    content: List[ContentItem] = Field(default_factory=list)
+    error_message: Optional[str] = None
+    usage_metadata: Dict[str, Any] = Field(default_factory=dict)`;
+
+const listing411 = `class LlmClient:
+    def __init__(self, model: str, **config):
+        self.model = model
+        self.config = config
+
+    async def generate(self, request: LlmRequest) -> LlmResponse:
+        try:
+            messages = self._build_messages(request)
+            tools = [t.tool_definition for t in request.tools] if request.tools else None
+
+            response = await acompletion(
+                model=self.model,
+                messages=messages,
+                tools=tools,
+                **({"tool_choice": request.tool_choice} if request.tool_choice else {}),
+                **self.config
+            )
+            return self._parse_response(response)
+        except Exception as e:
+            return LlmResponse(error_message=str(e))`;
+
+const listing412 = `def _build_messages(self, request: LlmRequest) -> List[dict]:
+    messages = []
+    for instruction in request.instructions:
+        messages.append({"role": "system", "content": instruction})
+
+    for item in request.contents:
+        if isinstance(item, Message):
+            messages.append({"role": item.role, "content": item.content})
+
+        elif isinstance(item, ToolCall):
+            tool_call_dict = {"id": item.tool_call_id, "type": "function",
+                              "function": {"name": item.name,
+                                           "arguments": json.dumps(item.arguments)}}
+            if messages and messages[-1]["role"] == "assistant":   # ต่อท้าย assistant ตัวก่อน
+                messages[-1].setdefault("tool_calls", []).append(tool_call_dict)
+            else:                                                  # ไม่มีก็สร้างใหม่ content เป็น None
+                messages.append({"role": "assistant", "content": None,
+                                 "tool_calls": [tool_call_dict]})
+
+        elif isinstance(item, ToolResult):
+            messages.append({"role": "tool", "tool_call_id": item.tool_call_id,
+                             "content": str(item.content[0]) if item.content else ""})
+    return messages`;
+
+const ourErr = `# คำขอ 2 + 2 เดิม แต่ LlmClient ชี้ api_base ไปที่ port 59999 ซึ่งไม่มีอะไรเปิดอยู่
+client = LlmClient(model="ollama_chat/llama3.2:3b", api_base="http://localhost:59999")
+response = await client.generate(request)        # ไม่มี exception หลุดออกมา
+
+response.content        []
+response.usage_metadata {}
+response.error_message  'litellm.APIConnectionError: Ollama_chatException - Cannot connect
+                         to host localhost:59999 ... [The remote computer refused the
+                         network connection]'
+เวลา 13.5 วินาที`;
+
+const ourListing414 = `client = LlmClient(model="ollama_chat/llama3.2:3b",     # เล่มใช้ "gpt-5-mini"
+                   api_base="http://localhost:11434")    # ส่งเข้า **config
+
+request = LlmRequest(
+    instructions=["You are a helpful assistant."],
+    contents=[Message(role="user", content="What is 2 + 2?")],
+)
+response = await client.generate(request)
+
+for item in response.content:
+    if isinstance(item, Message):
+        print(item.content)`;
+
+const ourRun414 = `2 + 2 = 4
+
+response.content        [Message(role='assistant', content='2 + 2 = 4')]
+response.usage_metadata {'input_tokens': 39, 'output_tokens': 8}
+response.error_message  None
+เวลา 13.9 วินาที (รวมโหลดโมเดลครั้งแรก)`;
+
+const LEFT = [
+  { k: 'instructions', v: '"You are a helpful assistant"' },
+  { k: 'Message', v: 'user · What is 1234 * 5678?' },
+  { k: 'ToolCall', v: 'calculator · multiply' },
+  { k: 'ToolResult', v: 'success · 7006652.0' },
+];
+const RIGHT = [
+  { k: 'role: "system"', v: 'content: "You are a helpful..."' },
+  { k: 'role: "user"', v: 'content: "What is 1234 * 5678?"' },
+  { k: 'role: "assistant"', v: 'content: None + tool_calls' },
+  { k: 'role: "tool"', v: 'tool_call_id + "7006652.0"' },
+];
+---
+<p>
+  ในกล่อง <code>ExecutionContext</code> ของ<a href="/reads/build-ai-agent/chapter-4-2/">ตอนที่ 13</a> ทุกอย่างเป็นออบเจกต์ของเรา Message, ToolCall, ToolResult แต่ API ของ LLM ไม่รู้จักของพวกนี้ มันอยากได้ list ของ dict ที่มีช่อง <code>role</code>
+  ลองดู ToolCall ตัวเดียวกันในสองหน้าตา
+</p>
+<CodeBlock lang="python" title="ของชิ้นเดียวกัน สองหน้าตา (ผมเขียนเทียบจากการรันคูณเลข)" code={contentVsApi} />
+<p>
+  ต้องมีใครสักคนแปลไปกลับ ขาไปแปลออบเจกต์ในกล่องเป็น dict ขากลับแปลคำตอบของ API เป็นออบเจกต์ของเรา ตอนนี้สร้างชั้นที่ทำงานนี้ ซึ่งเป็นชิ้นที่สามจากสี่ชิ้นของ agent
+</p>
+<p class="ag-tone">โจทย์ท้ายตอนผมแต่งเอง โค้ดที่ติดเลข listing เป็นของเล่ม ส่วนกล่องที่เขียนว่า "ลองรันจริง" ผมรันในเครื่องตัวเองกับโมเดลเล็ก llama3.2:3b</p>
+
+<h2>ทำไมต้องมีชั้นแปล</h2>
+<p class="ag-where">Section 4.5-4.5.1 · p.93-94</p>
+<p>
+  นอกจากหน้าตาไม่ตรงกัน ผู้ให้บริการแต่ละเจ้าก็ยังต่างกันอีก LiteLLM จาก<a href="/reads/build-ai-agent/chapter-2-1/">ตอนที่ 4</a> ช่วยเก็บความต่างไปเยอะแล้ว แต่เรายังต้องจัดคำขอให้เป็นแบบเดียวกันทุกครั้ง และแปลงคำตอบให้เป็นแบบเดียวกันทุกครั้ง
+  ถ้าโยนงานแปลพวกนี้ไว้ในคลาส <code>Agent</code> โค้ดแปลจะกระจายไปทั่ว แก้ยาก เล่มจึงแยกเป็นสามชิ้น
+</p>
+<ul>
+  <li><strong><code>LlmRequest</code></strong> ห่อของที่จะส่ง คือคำสั่ง บทสนทนา และ tool เป็นที่พักของที่เลือกไว้ก่อนยิง API</li>
+  <li><strong><code>LlmClient</code></strong> ยิง API แปลง <code>LlmRequest</code> เป็นรูปแบบที่ API ต้องการ ยิง แล้วแปลงคำตอบกลับ</li>
+  <li><strong><code>LlmResponse</code></strong> คำตอบในหน้าตาเดียว ไม่ว่าจะมาจากเจ้าไหน</li>
+</ul>
+<p>
+  แต่ละชิ้นทำเรื่องเดียว <code>LlmRequest</code> ไม่รู้จักรูปแบบของ API ส่วน <code>LlmClient</code> ไม่รู้จัก <code>ExecutionContext</code> การแบ่งแบบนี้คือหลัก <ReadsTerm t={TERMS.soc} text="separation of concerns" /> ที่เล่มย้ำทั้งหัวข้อนี้
+</p>
+
+<ZoomableDiagram caption="ขาไปห่อเป็น LlmRequest แล้วแปลงเป็น dict ขากลับแปลงเป็น LlmResponse ที่ agent อ่านได้ (วาดเอง)">
+  <svg viewBox="0 30 720 206" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="Agent ส่ง LlmRequest ไปที่ LlmClient ซึ่งแปลงเป็น dict ส่งผ่าน LiteLLM ไปที่ API ของ LLM คำตอบดิบกลับมาที่ LlmClient แปลงเป็น LlmResponse กลับไปที่ Agent" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag43a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="20" y="80" width="110" height="100" rx="10" style="fill:var(--rd-accent);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="75" y="136" text-anchor="middle" font-size="17" font-weight="700" style="fill:var(--rd-surface)">Agent</text>
+    <line x1="132" y1="100" x2="266" y2="100" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag43a-arr)" />
+    <text x="200" y="90" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-accent-text)">LlmRequest</text>
+    <line x1="268" y1="160" x2="134" y2="160" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag43a-arr)" />
+    <text x="200" y="182" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-accent-text)">LlmResponse</text>
+    <rect x="270" y="70" width="170" height="120" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="355" y="110" text-anchor="middle" font-size="16" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">LlmClient</text>
+    <text x="355" y="138" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">แปลงไป แปลงกลับ</text>
+    <text x="355" y="162" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ผ่าน LiteLLM</text>
+    <line x1="442" y1="100" x2="566" y2="100" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag43a-arr)" />
+    <text x="504" y="90" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">list ของ dict</text>
+    <line x1="568" y1="160" x2="444" y2="160" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag43a-arr)" />
+    <text x="504" y="182" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">คำตอบดิบ</text>
+    <rect x="570" y="80" width="130" height="100" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="635" y="126" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">API ของ LLM</text>
+    <text x="635" y="150" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">OpenAI, Ollama ...</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>LlmRequest: เลือกว่าจะส่งอะไร</h2>
+<p class="ag-where">Section 4.5.2 · p.94-95</p>
+<p>
+  ก่อนเรียก LLM แต่ละครั้ง agent จัดของใส่ <code>LlmRequest</code> หนึ่งก้อน ก้อนนี้มีสี่ช่อง
+</p>
+<CodeBlock lang="python" title="LlmRequest (listing 4.9 ตัด docstring)" code={listing49} />
+<p>
+  <code>instructions</code> เป็น list ของข้อความหลายชิ้น แต่ละชิ้นกลายเป็นข้อความ role <code>system</code> หนึ่งข้อความ สมมุติ agent ของร้านค้ามีคำสั่งประจำตัวว่าให้ตอบสุภาพ แล้วโค้ดเติมอีกชิ้นตอนรันว่าวันนี้ร้านปิด 18:00 สองชิ้นนี้มาจากคนละที่ ใส่ list ไปได้เลยโดยไม่ต้องต่อเป็นก้อนเดียวเอง
+  ในบทนี้ agent ส่งชิ้นเดียว คือ system prompt ที่ตั้งตอนสร้าง agent
+  <code>contents</code> คือบทสนทนาเป็น Message, ToolCall และ ToolResult ส่วน <code>tools</code> เป็น <code>BaseTool</code> ทั้งตัว <code>LlmClient</code> จะดึง definition ออกมาเองตอนยิง
+</p>
+<p>
+  ช่อง <code>tool_choice</code> คุมว่าโมเดลเลือก tool ยังไง ตั้ง <code>"auto"</code> โมเดลเลือกเองว่าจะใช้ tool หรือตอบเลย ตั้ง <code>"required"</code> บังคับว่าต้องเรียก tool ค่าหลังนี้จะสำคัญตอนทำคำตอบเป็นแบบฟอร์มใน<a href="/reads/build-ai-agent/chapter-4-5/">ตอนที่ 16</a>
+</p>
+<p>
+  ที่ไม่มีใน <code>LlmRequest</code> ก็สำคัญพอกัน มันไม่ได้ถือ <code>ExecutionContext</code> หรือ Event ไว้เลย agent เป็นคนเลือกของจากกล่องมาใส่ <code>LlmRequest</code> จึงเป็นแค่ที่ใส่ของเฉย ๆ ส่วนการตัดสินใจว่าจะส่งอะไรอยู่ใน agent
+  ตอนนี้ agent ส่งทุก event ไปหมด เล่มบอกว่าบทที่ 6 จะมาเปลี่ยนตรงนี้ เพื่อใส่ความจำและการคุมขนาดของ context
+</p>
+
+<h2>LlmResponse: คำตอบหน้าตาเดียว ไม่ว่าจากเจ้าไหน</h2>
+<p class="ag-where">Section 4.5.3 · p.95</p>
+<CodeBlock lang="python" title="LlmResponse (listing 4.10 ตัด docstring)" code={listing410} />
+<p>
+  <code>content</code> เก็บสิ่งที่โมเดลตอบเป็นของชนิดเดียวกับในกล่อง คำตอบหนึ่งครั้งอาจมี Message อย่างเดียว ToolCall อย่างเดียว หรือมีทั้งสองอย่างก็ได้
+</p>
+<p>
+  อีกสองช่อง <code>error_message</code> กับ <code>usage_metadata</code> จะเห็นชัดตอนลองยิงจริงท้ายตอน ทั้งรอบที่สำเร็จและรอบที่พัง
+</p>
+
+<h2>LlmClient: ตัวแปลงไปหาผู้ให้บริการ</h2>
+<p class="ag-where">Section 4.5.4 · p.95-98</p>
+<p>
+  <code>LlmClient</code> รับชื่อโมเดล (เช่น <code>"gpt-5-mini"</code> หรือ <code>"anthropic/claude-sonnet-4-5"</code>) กับค่าตั้งเพิ่มอย่าง temperature ที่เก็บไว้ใน <code>**config</code> แล้วส่งต่อให้ทุกครั้ง
+  ผมใช้ช่องนี้ส่ง <code>api_base</code> ชี้ไปที่ Ollama ในเครื่อง
+</p>
+<CodeBlock lang="python" title="LlmClient (listing 4.11 ตัด docstring)" code={listing411} />
+<p>
+  <code>generate</code> ทำสามจังหวะ สร้าง messages จากคำขอ ดึง definition ของ tool ทุกตัวออกมาเป็น list แล้วเรียก <code>acompletion</code> ของ LiteLLM (ตัว async ที่ใช้มาตั้งแต่<a href="/reads/build-ai-agent/chapter-2-2/">ตอนที่ 5</a>) ได้ผลก็แปลงกลับ
+  บรรทัด <code>{'**({"tool_choice": ...} if ... else {})'}</code> แปลว่าใส่ <code>tool_choice</code> เฉพาะเมื่อคำขอตั้งค่าไว้ ไม่ได้ตั้งก็ไม่ส่งช่องนี้ไปเลย
+  ทั้งหมดอยู่ใน <code>try</code> ถ้าอะไรพัง ก็คืน <code>LlmResponse</code> ที่มีแต่ข้อความ error แทนการล้ม
+</p>
+
+<h3>แปลงของในกล่องเป็น messages</h3>
+<p>
+  ส่วนที่ซับซ้อนที่สุดคือ <code>_build_messages</code> คำสั่งแต่ละชิ้นเป็นข้อความ role <code>system</code>, Message เป็นข้อความธรรมดา, ToolResult เป็นข้อความ role <code>tool</code> ที่ผูกกับคำขอด้วย <code>tool_call_id</code>
+  ที่ยากคือ ToolCall: API ของ OpenAI ต้องการให้ tool call อยู่ในข้อความ assistant ก้อนเดียวกับข้อความของโมเดล แต่ในกล่องเราเก็บแยกเป็นคนละชิ้น
+</p>
+<p>
+  วิธีของเล่มคือ ถ้าข้อความก่อนหน้าเป็น assistant ให้ต่อ tool call ท้ายข้อความนั้น ซึ่งใช้ได้เพราะ agent เก็บของจากคำตอบเดียวกันไว้ติดกัน ถ้าไม่มี ก็สร้างข้อความ assistant ใหม่ที่ <code>content</code> เป็น <code>None</code>
+  (ข้อสังเกตของผม: ถ้าข้อความ assistant ก้อนก่อนมาจากคำตอบอื่น tool call ก็จะถูกต่อผิดก้อน แต่ใน agent ของบทนี้คำตอบที่มีแต่ข้อความทำให้งานจบ กรณีนี้จึงแทบไม่เกิด)
+</p>
+<CodeBlock lang="python" title="_build_messages (listing 4.12 จัดบรรทัดใหม่)" code={listing412} />
+<p>
+  ใน agent คูณเลขของผม รอบที่สองส่งของสามชิ้นในกล่องกับคำสั่งหนึ่งชิ้น ออกมาเป็นสี่ข้อความ โมเดลรอบแรกตอบเป็น tool call ล้วน ไม่มีข้อความ ToolCall จึงไปสร้างข้อความ assistant ใหม่ที่ <code>content</code> เป็น <code>None</code>
+</p>
+
+<ZoomableDiagram caption="รอบที่สองของ agent คูณเลข ของในกล่องสามชิ้นกับคำสั่งหนึ่งชิ้น กลายเป็นสี่ข้อความ (วาดเอง จาก listing 4.12 กับผลรัน)">
+  <svg viewBox="0 0 720 340" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ซ้ายคือของใน LlmRequest instructions You are a helpful assistant, Message user What is 1234 * 5678, ToolCall calculator multiply, ToolResult success 7006652.0 ขวาคือ messages ที่ส่ง API role system, role user, role assistant content None กับ tool_calls, role tool tool_call_id กับ 7006652.0 แต่ละแถวมีลูกศรจากซ้ายไปขวา" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag43b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="165" y="28" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">ใน LlmRequest</text>
+    <text x="545" y="28" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">messages ที่ส่ง API</text>
+    {LEFT.map((l, i) => (
+      <g>
+        <rect x="20" y={42 + i * 66} width="290" height="54" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="165" y={64 + i * 66} text-anchor="middle" font-size="14" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-accent-text)">{l.k}</text>
+        <text x="165" y={86 + i * 66} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{l.v}</text>
+        <line x1="312" y1={69 + i * 66} x2="386" y2={69 + i * 66} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag43b-arr)" />
+        <rect x="390" y={42 + i * 66} width="310" height="54" rx="8" style={i === 2 ? 'fill:var(--rd-note-soft);stroke:var(--rd-note)' : 'fill:var(--rd-surface-2);stroke:var(--rd-accent)'} stroke-width="1.5" />
+        <text x="545" y={64 + i * 66} text-anchor="middle" font-size="14" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">{RIGHT[i].k}</text>
+        <text x="545" y={86 + i * 66} text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">{RIGHT[i].v}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<h3>แปลงคำตอบกลับ</h3>
+<p>
+  ขากลับ <code>_parse_response</code> (listing 4.13) ทำงานตรงข้าม API ส่งคำตอบมาเป็น list ของตัวเลือก (ขอหลายคำตอบพร้อมกันได้) โค้ดใช้ตัวแรก ถ้ามีข้อความก็ห่อเป็น Message role assistant ถ้ามี tool call ก็สร้าง ToolCall ทีละตัว โดยแปลง arguments จากข้อความ JSON เป็น dict ด้วย <code>json.loads</code>
+  แล้วเก็บจำนวน token ขาเข้าขาออกลง <code>usage_metadata</code> คำตอบที่มีทั้งข้อความและ tool call ก็เก็บได้ครบ เพราะ <code>content</code> เป็น list อยู่แล้ว
+</p>
+
+<h2>ลองยิงหนึ่งครั้ง</h2>
+<p class="ag-where">Section 4.5.5 · p.98</p>
+<p>
+  ประกอบสามชิ้นเข้าด้วยกัน สร้าง client สร้างคำขอที่มีคำสั่งกับคำถามหนึ่งข้อ แล้วเรียก <code>generate</code> เล่มใช้ gpt-5-mini และบอกว่าจะได้ 4 ผมเปลี่ยนแค่ชื่อโมเดลกับที่อยู่ของ Ollama
+</p>
+<CodeBlock lang="python" title="ใช้ชั้นคุยกับ LLM (listing 4.14 เปลี่ยนโมเดล)" code={ourListing414} />
+<CodeBlock lang="text" title="ลองรันจริง · Windows 11, llama3.2:3b ผ่าน Ollama" code={ourRun414} />
+<p>
+  ได้ Message หนึ่งชิ้นว่า 2 + 2 = 4 ใช้ 39 token ขาเข้า ซึ่งรวมคำสั่งกับคำถาม และ 8 token ขาออก ไม่มี error
+  ส่วนอื่นของโค้ดไม่ต้องแก้เลยเมื่อเปลี่ยนจาก gpt-5-mini เป็นโมเดลในเครื่อง ประโยชน์ของการแยกชั้นเห็นตรงนี้ เรื่องเจ้าไหน ที่อยู่ไหน จบอยู่ใน <code>LlmClient</code> กับ LiteLLM
+</p>
+<p>
+  แล้วถ้าการเรียกพังล่ะ ผมสร้าง <code>LlmClient</code> ใหม่ที่ชี้ <code>api_base</code> ไปที่ port ที่ไม่มี server เปิดอยู่ แล้วส่งคำขอเดิม
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · Windows 11, โค้ดบทที่ 4 ของ repo, api_base ชี้ไปที่ port ที่ปิดอยู่" code={ourErr} />
+<p>
+  การเรียกพังแต่โปรแกรมไม่ล้ม ได้ <code>LlmResponse</code> กลับมาตามปกติ แค่ <code>content</code> ว่าง และเหตุที่พังอยู่ใน <code>error_message</code> คนที่เรียกจึงเลือกได้เองว่าจะลองใหม่หรือบอกผู้ใช้ แทนที่ทั้งโปรแกรมจะหยุดกลางทาง
+</p>
+<p>
+  <code>usage_metadata</code> รอบนี้ว่างเพราะไม่มี token ไหนถูกใช้ ต่างจากรอบที่สำเร็จที่ได้ 39 กับ 8 ตอนนี้ตัวเลขนี้แค่ถูกเก็บไว้ การเอาไปคิดค่าใช้จ่ายอยู่ในบทที่ 10
+</p>
+<p>
+  ชิ้นสุดท้ายคือคลาส <code>Agent</code> ที่ใช้ทั้งสามชิ้นนี้ ใน<a href="/reads/build-ai-agent/chapter-4-4/">ตอนที่ 15</a>
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'เน็ตหลุดระหว่างที่ LlmClient.generate กำลังเรียก API จะเกิดอะไรขึ้น',
+      choices: [
+        'ได้ LlmResponse ที่ content ว่าง พร้อม error_message',
+        'โปรแกรมล้มทันทีพร้อม exception',
+        'LlmClient ลองใหม่เองจนกว่าจะสำเร็จ',
+      ],
+      answer: 0,
+      why: 'generate ครอบทุกอย่างไว้ใน try แล้วคืน LlmResponse(error_message=str(e)) แทนการโยน error ต่อ ส่วนการลองใหม่ไม่ได้อยู่ในโค้ดของเล่ม เล่มบอกแค่ว่า agent เลือกได้ว่าจะลองใหม่หรือแจ้งผู้ใช้',
+    },
+    {
+      q: 'ทำไม _build_messages ต้องเอา ToolCall ไปต่อท้ายข้อความ assistant ตัวก่อนหน้า แทนที่จะสร้างข้อความใหม่ทุกครั้ง',
+      choices: [
+        'เพราะ LiteLLM รับข้อความได้ไม่เกินสี่ข้อความ',
+        'เพราะ ToolCall ไม่มีข้อมูลพอจะเป็นข้อความเอง',
+        'เพราะ API ต้องการ tool call อยู่ในข้อความ assistant ก้อนเดียวกัน',
+      ],
+      answer: 2,
+      why: 'ในกล่องเราเก็บ Message กับ ToolCall แยกชิ้น แต่ API ต้องการรวมไว้ในข้อความ assistant เดียว ถ้าข้อความก่อนหน้าไม่ใช่ assistant ก็สร้างใหม่ให้ content เป็น None อย่างที่เกิดในการรันคูณเลข',
+    },
+    {
+      q: 'สมมุติคุณอยากให้ agent ส่งแค่ 10 event ล่าสุดไปให้ LLM ควรแก้ที่ไหนตามการออกแบบของเล่ม',
+      choices: [
+        'ใน LlmClient._build_messages ให้ตัดข้อความเก่าทิ้ง',
+        'ในส่วนของ agent ที่เลือกของจาก ExecutionContext มาใส่ LlmRequest',
+        'ในคลาส LlmRequest ให้มันอ่าน ExecutionContext เอง',
+      ],
+      answer: 1,
+      why: 'การเลือกว่าจะส่งอะไรเป็นงานของ agent (_prepare_llm_request ที่จะเห็นในตอนถัดไป) LlmRequest เป็นแค่ที่ใส่ของ และ LlmClient ไม่รู้จัก ExecutionContext ตามหลักแยกหน้าที่ เล่มบอกว่าบทที่ 6 จะต่อเติมตรงนี้',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  li strong{
+    color:var(--rd-strong);
+  }
+</style>

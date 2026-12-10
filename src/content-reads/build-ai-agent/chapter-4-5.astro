@@ -1,0 +1,374 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 16 ของ Build an AI Agent (From Scratch) · บทที่ 4 "Implementing a basic ReAct agent" ช่วงท้าย
+// หัวข้อ 4.7 และ 4.8 กับ Summary หน้า 105-112 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// โค้ดที่ติดเลข listing เป็นของเล่ม (repo ทางการ shangrilar/ai-agent-from-scratch, MIT)
+//   _setup_tools ใน repo ต่างจาก listing 4.25 ที่พิมพ์: สร้าง schema ด้วย model_json_schema() เอง แล้วแปลง dict ด้วย model_validate
+//   ผมรันตามโค้ดใน repo
+// รันจริงบน Windows 11, Python 3.13, pydantic 2.12, Ollama กับ llama3.2:3b เมื่อ 10 ธ.ค. 2026 ตั้ง max_steps=6
+//   รีวิวสินค้ารันสามครั้ง คลาส Capital กับคำถามแคนาดาเป็นของผม (รันสองครั้ง)
+// GAIA ไม่ได้รัน (ชุดข้อมูลต้องขอสิทธิ์ server ของ Tavily ต้องมี key และใช้ GPT-5) ตัวเลขทั้งหมดในหัวข้อ GAIA เป็นของเล่ม p.111-112
+// ภาพผลสามครั้งวาดเองจากผลรัน ภาพผล GAIA ปรับจากตาราง 4.3
+
+const TERMS = {
+  closure: {
+    term: 'Closure',
+    say: 'โคลเชอร์',
+    meaning: 'ฟังก์ชันที่สร้างไว้ข้างในฟังก์ชันอื่น แล้วยังจำตัวแปรของฟังก์ชันที่ห่อมันไว้ได้ แม้ฟังก์ชันนั้นจะทำงานจบไปแล้ว',
+    root: 'มาจาก <i>close over</i> ปิดล้อมตัวแปรรอบตัวไว้กับตัวเอง',
+  },
+  hallucinate: {
+    term: 'Hallucinate',
+    say: 'ฮะลูซิเนต',
+    meaning: 'อาการที่ LLM แต่งข้อมูลซึ่งฟังดูน่าเชื่อแต่ไม่จริงขึ้นมาเอง เช่นตัวเลขหรือแหล่งอ้างอิงที่ไม่มีอยู่',
+    root: 'แปลตรงตัวว่าเห็นภาพหลอน มาจากละติน <i>hallucinari</i> ที่แปลว่าเพ้อ',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const listing425 = `def _setup_tools(self, tools: List[BaseTool]) -> List[BaseTool]:
+    if self.output_type is not None:
+        @tool(
+            name="final_answer",
+            description="Return the final structured answer matching the required schema."
+        )
+        def final_answer(output: self.output_type) -> self.output_type:
+            return output
+
+        tools = list(tools)          # ก๊อปปี้ list ไม่แตะของเดิม
+        tools.append(final_answer)
+        self.output_tool_name = "final_answer"
+
+    return tools`;
+
+const listing426 = `# ใน _prepare_llm_request() (listing 4.26)
+if self.output_tool_name:
+    tool_choice = "required"      # ต้องเรียก tool เท่านั้น
+elif self.tools:
+    tool_choice = "auto"
+else:
+    tool_choice = None
+
+# ใน _is_final_response() (listing 4.27)
+if self.output_tool_name:
+    for item in event.content:
+        if (isinstance(item, ToolResult)
+                and item.name == self.output_tool_name
+                and item.status == "success"):
+            return True
+    return False
+# ...ไม่มี output_type ก็ใช้กฎเดิม...
+
+# ใน _extract_final_result() (listing 4.28) หยิบ item.content[0] ของ final_answer ที่สำเร็จ
+# ได้ออบเจกต์ Pydantic ไม่ใช่ข้อความ`;
+
+const listing429 = `class SentimentAnalysis(BaseModel):
+    sentiment: Literal["positive", "negative", "neutral"]
+    confidence: float
+    key_phrases: List[str]
+
+agent = Agent(
+    model=LlmClient(model="ollama_chat/llama3.2:3b",      # เล่มใช้ "gpt-5-mini"
+                    api_base="http://localhost:11434"),
+    tools=[],
+    instructions="Analyze the sentiment of the provided text.",
+    output_type=SentimentAnalysis,
+    max_steps=6,                                          # ผมเติม เล่มใช้ค่าเริ่มต้น 10
+)
+result = await agent.run("This product exceeded my expectations! Highly recommend.")`;
+
+const ourDef = `# definition ของ final_answer ที่ _setup_tools() สร้าง (ตัดบรรทัดให้สั้น)
+{"name": "final_answer",
+ "description": "Return the final structured answer matching the required schema.",
+ "parameters": {"type": "object", "required": ["output"],
+   "properties": {"output": {"type": "object",
+       "required": ["sentiment", "confidence", "key_phrases"],
+       "properties": {
+         "sentiment":   {"type": "string", "enum": ["positive", "negative", "neutral"]},
+         "confidence":  {"type": "number"},
+         "key_phrases": {"type": "array", "items": {"type": "string"}}}}}}}
+
+tool_choice ที่ส่งไป: required`;
+
+const ourRuns = `ครั้งที่ 1 (23.1 วินาที)  output = None
+  [1] ข้อความ '{"name": "final_answer", "parameters": {"output": {"sentiment": "positive",
+              "confidence": 1, "key_phrases": ["exceeded", "highly", "recommend"]}}'
+  [5] ข้อความ '}' + backtick
+  steps used: 6   (ครบเพดาน)
+
+ครั้งที่ 2 (9.6 วินาที)  output = SentimentAnalysis(sentiment='positive', confidence=0.9,
+                                   key_phrases=['exceeded expectations', 'highly recommend'])
+  [1] tool call final_answer {"output": {"confidence": 0.9, "key_phrases": [...], "sentiment": "positive"}}
+  [2] ผลของ tool final_answer success
+  steps used: 1
+
+ครั้งที่ 3 (27.9 วินาที)  output = None
+  [1] tool call final_answer {"output": {"confidence": null, ...}}
+  [2] ผลของ tool final_answer error: '1 validation error for SentimentAnalysis
+      confidence  Input should be a valid number [type=float_type, input_value=None ...]'
+  [3]-[5] ข้อความ 'The sentiment of the provided text is overwhelmingly positive. ...'
+  steps used: 6   (ครบเพดาน)`;
+
+const ourCapital = `class Capital(BaseModel):          # ของผม
+    country: str
+    capital: str
+    source_title: str
+# tools=[search_web], output_type=Capital, คำถาม "What is the capital of Canada?"
+
+ครั้งที่ 1 (34.1 วินาที)  output = None
+  [1] tool call search_web {"query": "capital of Canada", "max_results": "5"}
+  [2] ผลค้น 'Title: Ottawa ... is the capital city of Canada. ...'
+  [3] ข้อความ '... The capital of Canada is Ottawa.'   แล้ววนจนครบ 6 รอบ
+
+ครั้งที่ 2 (5.4 วินาที)  output = Capital(country='Canada', capital='None', source_title='None')
+  [1] tool call final_answer ทันที ไม่ค้นก่อน`;
+
+const listing432 = `def create_gaia_agent(model: str, tools: list) -> Agent:      # listing 4.31
+    return Agent(
+        model=LlmClient(model=model),
+        tools=tools,
+        instructions=gaia_prompt,
+        output_type=GaiaOutput,
+        max_steps=15,
+    )
+
+SEMAPHORE = asyncio.Semaphore(3)
+
+async def solve_problem(agent: Agent, question: str) -> AgentResult:   # listing 4.32
+    async with SEMAPHORE:
+        return await agent.run(question)`;
+
+const SAMPLES = [
+  { t: 'ครั้งที่ 1', a: 'เขียน JSON เป็นข้อความ', b: 'ไม่ได้เรียก tool', end: 'ครบ 6 รอบ · None', good: false },
+  { t: 'ครั้งที่ 2', a: 'เรียก final_answer', b: 'confidence 0.9', end: '1 รอบ · ได้ออบเจกต์', good: true },
+  { t: 'ครั้งที่ 3', a: 'เรียก final_answer', b: 'confidence เป็น null', end: 'ครบ 6 รอบ · None', good: false },
+];
+
+const GAIA = [
+  { label: 'มี tool ค้นเว็บ', right: 7, cost: '$1.89' },
+  { label: 'ไม่มี tool ค้นเว็บ', right: 2, cost: '$0.26' },
+];
+---
+<p>
+  สมมุติร้านออนไลน์อยากให้ agent อ่านรีวิวทุกวัน แล้วส่งผลเข้าโปรแกรมที่ทำกราฟความพอใจของลูกค้า agent ของเราตอบมาว่า "รีวิวนี้เป็นบวก มั่นใจราว 85%" โปรแกรมกราฟต้องแกะประโยคนี้เอง
+  วันรุ่งขึ้นมันอาจตอบว่า "ความรู้สึกโดยรวมดีมาก (0.85)" โค้ดที่แกะไว้ก็พัง
+</p>
+<p>
+  ตอนนี้ให้ agent ตอบเป็นแบบฟอร์มที่โปรแกรมอื่นอ่านได้แน่นอน แล้วพามันไปสอบ GAIA อีกรอบ คราวนี้มี tool ค้นเว็บติดตัว
+</p>
+<p class="ag-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" และโจทย์ท้ายตอน ผมแต่งเองให้เห็นภาพ โค้ดที่ติดเลข listing เป็นของเล่ม ผล GAIA ทั้งหมดเป็นของเล่ม ส่วนกล่องที่เขียนว่า "ลองรันจริง" ผมรันในเครื่องตัวเองกับโมเดลเล็ก llama3.2:3b</p>
+
+<h2>ใช้ tool เป็นแบบฟอร์มคำตอบ</h2>
+<p class="ag-where">Section 4.7-4.7.1 · p.105-106</p>
+<p>
+  ใน<a href="/reads/build-ai-agent/chapter-2-2/">ตอนที่ 5</a> เราได้คำตอบเป็นแบบฟอร์มด้วยการส่งคลาส Pydantic ไปใน <code>response_format</code> ของการเรียก LLM ครั้งเดียว และใน<a href="/reads/build-ai-agent/chapter-2-4/">ตอนที่ 7</a> ก็ใช้ <code>GaiaOutput</code> สอบ GAIA แบบนี้
+  แต่ agent ของเราเรียก LLM หลายรอบ และคำตอบสุดท้ายคือข้อความที่ <code>_extract_final_result()</code> หยิบมาจากข้อความ assistant ไม่มีแบบฟอร์มคุมอยู่
+</p>
+<p>
+  ทางของเล่มใช้ของที่มีอยู่แล้ว สร้าง tool พิเศษชื่อ <code>final_answer</code> ที่ช่องรับค่าคือแบบฟอร์มที่เราอยากได้ พอ agent พร้อมตอบ มันต้องเรียก tool นี้โดยเติมข้อมูลให้ตรงแบบฟอร์ม เหมือนส่งคำตอบผ่านช่องกรอก แทนการเขียนเรียงความ
+  เล่มให้เหตุผลสองข้อ ใช้ทางเรียก tool เดิมจึงไม่ต้องเขียนกลไกใหม่ และโมเดลถูกฝึกเรียก tool ตาม schema มามากแล้ว
+</p>
+<p>
+  เล่มบอกด้วยว่าการเพิ่มความสามารถนี้มีประโยชน์สองต่อ ได้ทวนโครงของ <code>Agent</code> เพราะต้องแก้ห้าเมธอดที่เพิ่งเขียน (ตาราง 4.2) และได้เห็นแบบของการต่อเติม agent ที่บทหลัง ๆ ใช้ซ้ำ คือเพิ่มพารามิเตอร์ใหม่ที่ไม่ใส่ก็ได้ แล้วแก้เมธอดเดิมทีละนิด โดยไม่ต้องรื้อเขียนใหม่
+</p>
+<ol>
+  <li><code>__init__</code> รับพารามิเตอร์ใหม่ <code>output_type</code> เป็นคลาส Pydantic ของแบบฟอร์ม</li>
+  <li><code>_setup_tools()</code> สร้าง tool <code>final_answer</code> จากแบบฟอร์มนั้น</li>
+  <li><code>_prepare_llm_request()</code> บังคับให้โมเดลต้องเรียก tool</li>
+  <li><code>_is_final_response()</code> ถือว่าจบเมื่อ <code>final_answer</code> รันสำเร็จเท่านั้น</li>
+  <li><code>_extract_final_result()</code> คืนออบเจกต์ Pydantic จากผลของ <code>final_answer</code></li>
+</ol>
+
+<h2>แก้ห้าจุดใน Agent</h2>
+<p class="ag-where">Section 4.7.2 · p.106-108</p>
+<p>
+  constructor เพิ่มสองช่อง <code>output_type</code> กับ <code>output_tool_name</code> ซึ่งจะมีค่าเมื่อสร้าง <code>final_answer</code> แล้ว (listing 4.24) จุดที่น่าดูมีสองจุด คือการสร้าง <code>final_answer</code> ใน <code>_setup_tools()</code> (ที่ตอนที่แล้วแค่คืน list เดิม) กับ <code>tool_choice</code>
+</p>
+<CodeBlock lang="python" title="สร้าง final_answer ตอนตั้ง tool (listing 4.25)" code={listing425} />
+<p>
+  ฟังก์ชัน <code>final_answer</code> ไม่ได้ทำอะไรเลย รับค่าแล้วคืนค่าเดิม ประโยชน์อยู่ที่ชนิดของพารามิเตอร์ <code>output</code> คือคลาสแบบฟอร์ม ซึ่ง <code>final_answer</code> จำไว้ได้เพราะเป็น <ReadsTerm t={TERMS.closure} text="closure" /> ที่ห่อ <code>self.output_type</code> ไว้
+  สมมุติ <code>output_type</code> คือ <code>SentimentAnalysis</code> ที่มีสามช่อง <code>@tool</code> ก็สร้าง definition ที่ช่อง <code>output</code> ต้องกรอกสามช่องนั้น (เห็นของจริงในหัวข้อถัดไป)
+</p>
+<p>
+  เล่มบอกว่า <code>@tool</code> จัดการตรวจข้อมูลด้วย Pydantic ให้เอง ข้อมูลที่ไม่ตรงแบบฟอร์มจะไม่ผ่าน
+</p>
+<p>
+  ในโค้ดของ repo ส่วนนี้เขียนต่างจากที่พิมพ์ในเล่มนิดหน่อย repo สร้าง schema จากคลาสแบบฟอร์มเองด้วย <code>model_json_schema()</code> (เมธอดของ Pydantic ที่แปลงคลาสเป็น JSON schema) แล้วใช้ <code>model_validate</code> แปลง dict ที่โมเดลส่งมาเป็นออบเจกต์พร้อมตรวจไปด้วย ผมรันตามโค้ดของ repo
+</p>
+<p>
+  อีกสามจุดที่เหลือสั้นทั้งหมด ถ้ามี <code>final_answer</code> ให้ตั้ง <code>tool_choice</code> เป็น <code>"required"</code> เพื่อบังคับให้โมเดลเรียก tool แทนการตอบเป็นข้อความ เล่มบอกว่า OpenAI และผู้ให้บริการส่วนใหญ่รองรับค่านี้ (แต่ในการรันของผมข้างล่าง มันไม่ได้ผลทุกครั้ง)
+</p>
+<CodeBlock lang="python" title="อีกสามจุดที่แก้ (listing 4.26-4.28 ย่อ)" code={listing426} />
+
+<h2>ลองกับรีวิวสินค้า</h2>
+<p class="ag-where">Section 4.7.3 · p.108-109</p>
+<p>
+  เล่มให้ agent วิเคราะห์ความรู้สึกของรีวิวหนึ่งประโยค แบบฟอร์มมีสามช่อง ความรู้สึก (เลือกได้แค่ positive, negative หรือ neutral) ความมั่นใจเป็นตัวเลข และวลีสำคัญเป็น list เล่มบอกว่าจะได้ positive มั่นใจ 0.92 กับวลี "exceeded expectations" และ "highly recommend"
+</p>
+<CodeBlock lang="python" title="agent ที่ตอบเป็นแบบฟอร์ม (listing 4.29 เปลี่ยนโมเดล)" code={listing429} />
+<p>
+  ผมดู definition ที่ <code>_setup_tools()</code> สร้างก่อน แบบฟอร์มทั้งก้อนกลายเป็น schema ของช่อง <code>output</code> ส่วนตัวเลือกสามค่าของความรู้สึกกลายเป็น <code>enum</code> แบบที่เราเจอในบทที่ 3
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · Python 3.13, pydantic 2.12" code={ourDef} />
+<p>
+  แล้วรัน agent ด้วยรีวิวเดียวกันสามครั้ง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · Windows 11, llama3.2:3b ผ่าน Ollama · สามครั้ง (ตัดให้สั้น)" code={ourRuns} />
+
+<ZoomableDiagram caption="รีวิวเดียวกัน สามครั้ง ได้แบบฟอร์มครั้งเดียว อีกสองครั้งวนจนครบเพดาน (วาดเอง จากผลรัน)">
+  <svg viewBox="0 0 720 300" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="สามแถว ครั้งที่ 1 เขียน JSON เป็นข้อความ ไม่ได้เรียก tool จบที่ครบ 6 รอบ ได้ None ครั้งที่ 2 เรียก final_answer confidence 0.9 จบใน 1 รอบ ได้ออบเจกต์ ครั้งที่ 3 เรียก final_answer แต่ confidence เป็น null จบที่ครบ 6 รอบ ได้ None" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag45a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    {SAMPLES.map((s, i) => (
+      <g>
+        <text x="20" y={66 + i * 78} font-size="15" font-weight="700" style="fill:var(--rd-strong)">{s.t}</text>
+        <rect x="110" y={34 + i * 78} width="320" height="58" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="270" y={58 + i * 78} text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">{s.a}</text>
+        <text x="270" y={80 + i * 78} text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{s.b}</text>
+        <line x1="432" y1={63 + i * 78} x2="486" y2={63 + i * 78} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag45a-arr)" />
+        <rect x="490" y={34 + i * 78} width="210" height="58" rx="8" style={s.good ? 'fill:var(--rd-good-soft);stroke:var(--rd-good)' : 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)'} stroke-width="1.5" />
+        <text x="595" y={69 + i * 78} text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{s.end}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ครั้งที่ 2 ได้ตรงตามเล่ม เรียก <code>final_answer</code> รอบเดียว <code>result.output</code> เป็นออบเจกต์ <code>SentimentAnalysis</code> จริง ได้ positive กับวลีสองวลีเหมือนในเล่ม ความมั่นใจ 0.9 (เล่มได้ 0.92)
+</p>
+<p>
+  อีกสองครั้งพลาด ครั้งที่ 1 โมเดลไม่ได้เรียก tool เลย แต่เขียน JSON หน้าตาเหมือน tool call ออกมาเป็นข้อความ ทั้งที่ส่ง <code>tool_choice</code> เป็น <code>"required"</code> ในรอบนั้นค่านี้ที่ส่งผ่าน LiteLLM ไปถึง Ollama ไม่ได้บังคับให้โมเดลเรียก tool (ผมไม่ได้ไล่ดูว่าหลุดที่ชั้นไหน)
+</p>
+<p>
+  ครั้งที่ 3 เรียก tool ถูก แต่ส่งความมั่นใจเป็น <code>null</code> Pydantic ตีกลับเป็นผลแบบ error ตามที่ <code>act()</code> ออกแบบไว้ แต่แทนที่จะแก้แล้วเรียกใหม่ โมเดลกลับเขียนความเห็นเป็นข้อความต่ออีกสามรอบ
+</p>
+<p>
+  สองครั้งที่พลาดจบเหมือนกัน กฎใหม่นับว่าจบเฉพาะเมื่อ <code>final_answer</code> สำเร็จ ข้อความอิสระจึงไม่ทำให้หยุด agent วนจนครบ <code>max_steps</code> แล้วคืน <code>None</code> เพดานรอบเป็นตัวเดียวที่กันไม่ให้วนไปตลอด
+</p>
+<p>
+  เมื่อสำเร็จ ได้แบบฟอร์มที่ตรงหน้าตาแน่นอน แต่จะสำเร็จบ่อยแค่ไหนขึ้นกับว่าโมเดลทำตาม <code>"required"</code> หรือเปล่า โค้ดที่เรียก agent แบบนี้ต้องเตรียมรับ <code>None</code> ไว้ด้วย
+</p>
+<p>
+  ผมลองเพิ่มอีกแบบ ให้ agent มี tool ค้นเว็บพร้อมแบบฟอร์มของผมเอง ถามเมืองหลวงของแคนาดาสองครั้ง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · แบบฟอร์มของผม + search_web (ตัดให้สั้น)" code={ourCapital} />
+<p>
+  ครั้งแรกค้นเจอ Ottawa และรู้คำตอบแล้ว แต่ตอบเป็นข้อความ ไม่เรียก <code>final_answer</code> จึงวนจนครบเพดานโดยไม่ได้อะไร ครั้งที่สองกลับเรียก <code>final_answer</code> ทันทีโดยไม่ค้น และกรอกช่องเมืองหลวงเป็นคำว่า <code>'None'</code>
+  ครั้งหลังได้ออบเจกต์ที่ผ่านการตรวจของ Pydantic เพราะทุกช่องเป็นข้อความตามแบบ แต่ข้างในไม่มีคำตอบเลย แบบฟอร์มรับรองหน้าตา ไม่ได้รับรองว่าข้อมูลถูก
+</p>
+
+<h2>สอบ GAIA อีกรอบ คราวนี้มี tool</h2>
+<p class="ag-where">Section 4.8-4.8.1 · p.109-110</p>
+<p>
+  ใน<a href="/reads/build-ai-agent/chapter-2-4/">ตอนที่ 7</a> LLM ที่ไม่มี tool สอบ GAIA เจอเพดาน 25% เพราะสามในสี่ของยี่สิบข้อแรกระดับ 1 ต้องค้นเว็บหรืออ่านไฟล์ บทนี้เล่มเอาระบบสอบเดิมมาใช้เกือบทั้งหมด ทั้ง <code>GaiaOutput</code>, <code>gaia_prompt</code> และ <code>is_correct()</code>
+  ที่เปลี่ยนคือผู้สอบ จากการเรียก <code>acompletion()</code> ตรง ๆ เป็น agent ที่มี tool ค้นเว็บของ Tavily ผ่าน MCP (โหลดด้วย <code>load_mcp_tools</code> จาก<a href="/reads/build-ai-agent/chapter-4-2/">ตอนที่ 13</a>)
+</p>
+<CodeBlock lang="python" title="agent สำหรับสอบ GAIA (listing 4.31-4.32)" code={listing432} />
+<p>
+  agent ใช้ <code>GaiaOutput</code> เป็นแบบฟอร์มคำตอบผ่าน <code>final_answer</code> ที่เพิ่งสร้าง และได้เพดาน 15 รอบเพราะโจทย์ต้องค้นหลายครั้ง คำตอบอ่านจาก <code>result.output</code> แทนการแกะคำตอบของ LLM เอง
+</p>
+<p>
+  Semaphore ที่เจอใน<a href="/reads/build-ai-agent/chapter-2-2/">ตอนที่ 5</a> ตอนนี้จำกัดจำนวน agent ที่ทำโจทย์พร้อมกันเป็น 3 แทนการจำกัดการเรียก LLM แต่ละครั้งแบบเดิม เพราะ agent หนึ่งตัวเรียก LLM หลายรอบ จำกัดที่ระดับโจทย์จึงกัน API ล้นได้
+</p>
+<p>
+  ส่วนนี้ผมไม่ได้รัน ชุดข้อมูล GAIA ต้องขอสิทธิ์ก่อน server ของ Tavily ต้องมี key และเล่มสอบด้วย GPT-5 ตัวเลขข้างล่างเป็นของเล่มทั้งหมด
+</p>
+
+<h2>ผลสอบ: 7 จาก 10</h2>
+<p class="ag-where">Section 4.8.2 · p.110-112 · ตาราง 4.3</p>
+<p>
+  รอบนี้ไม่ได้ใช้ยี่สิบข้อชุดเดิม เล่มเลือกโจทย์ GAIA ระดับ 1 มา 10 ข้อ เฉพาะข้อที่เฉลยของ GAIA ระบุว่าต้องค้นเว็บ แล้วให้ GPT-5 สอบสองแบบ มี tool ค้นเว็บกับไม่มี
+  โจทย์คนละชุดกัน ตัวเลขข้างล่างจึงเอาไปเทียบตรง ๆ กับ 25% ของตอนที่ 7 ไม่ได้ ที่เทียบได้คือสองแบบในชุดเดียวกันนี้
+</p>
+
+<ZoomableDiagram caption="มี tool ค้นเว็บถูก 7 ข้อ ไม่มีถูก 2 ข้อ แต่ค่าใช้จ่ายสูงขึ้นราว 7 เท่า (ปรับจากตาราง 4.3)">
+  <svg viewBox="0 0 720 260" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="กราฟแท่งแนวนอนสองแท่ง มี tool ค้นเว็บ ถูก 7 จาก 10 ข้อ ค่าใช้จ่าย 1.89 ดอลลาร์ ไม่มี tool ค้นเว็บ ถูก 2 จาก 10 ข้อ ค่าใช้จ่าย 0.26 ดอลลาร์" font-family="Sarabun, sans-serif">
+    <g transform="translate(25 0)">
+    {GAIA.map((g, i) => (
+      <g>
+        <text x="20" y={62 + i * 80} font-size="15" font-weight="700" style="fill:var(--rd-strong)">{g.label}</text>
+        <rect x="180" y={36 + i * 80} width="400" height="40" rx="4" style="fill:var(--rd-surface);stroke:var(--rd-line)" stroke-width="1" />
+        <rect x="180" y={36 + i * 80} width={g.right * 40} height="40" rx="4" style={i === 0 ? 'fill:var(--rd-good-soft);stroke:var(--rd-good)' : 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)'} stroke-width="1.5" />
+        <text x={190} y={62 + i * 80} font-size="15" font-weight="700" style="fill:var(--rd-strong)">{g.right}/10</text>
+        <text x="600" y={62 + i * 80} font-size="15" style="fill:var(--rd-ink)">{g.cost}</text>
+      </g>
+    ))}
+    <text x="600" y="24" font-size="14" style="fill:var(--rd-muted)">ค่าใช้จ่าย</text>
+    <text x="335" y="210" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">GPT-5 · GAIA ระดับ 1 ที่ต้องค้นเว็บ 10 ข้อ</text>
+    </g>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ถูก 7 ข้อเทียบกับ 2 ข้อ เล่มเรียกว่าดีขึ้น 50 percentage point (จุดเปอร์เซ็นต์ คือผลต่างของสองเปอร์เซ็นต์ 70% ลบ 20%) แลกกับค่าใช้จ่ายรวมที่ขึ้นจาก $0.26 เป็น $1.89
+  เล่มอธิบายว่าตัวที่ไม่มี tool ตอบได้เฉพาะข้อที่บังเอิญมีในข้อมูลฝึก ส่วนตัวที่มี tool ไปเอาข้อมูลจาก Wikipedia บทความวิชาการ และเว็บอื่นมาได้
+</p>
+<p>
+  ข้อที่พลาดของตัวไม่มี tool มีสองแบบ ยอมรับว่าทำไม่ได้ (<code>is_solvable=False</code>) หรือ <ReadsTerm t={TERMS.hallucinate} text="hallucinate" /> คำตอบผิดออกมาเอง คล้ายกับที่โมเดล 3B ของผมแต่งตัวเลขประชากรใน<a href="/reads/build-ai-agent/chapter-4-4/">ตอนที่ 15</a>
+  เล่มยกตัวอย่างโจทย์จำนวนสตูดิโออัลบั้มของ Mercedes Sosa (เมร์เซเดส โซซา นักร้องชาวอาร์เจนตินา) ช่วงปี 2000 ถึง 2009 ตัวที่มีการค้นไปเจอใน Wikipedia ว่า 3 อัลบั้ม ซึ่งถูก ตัวที่ไม่มีการค้นเดาว่า 4
+</p>
+<p>
+  ตอนโจทย์พลาด เราย้อนดูได้ว่าพลาดตรงไหน เพราะ <code>AgentResult</code> ถือกล่องทั้งใบไว้ เล่มมีฟังก์ชัน <code>display_trace()</code> ไว้แสดงทุกขั้นให้อ่านง่ายใน Jupyter (สมุดโค้ดที่รันเป็นช่อง ๆ จาก<a href="/reads/build-ai-agent/chapter-2-1/">ตอนที่ 4</a>)
+  เล่มลองกับโจทย์ Kipchoge แล้วเล่าว่า trace แสดงให้เห็นว่า agent รู้ว่าต้องหาข้อมูลสองชิ้น ค้นทีละชิ้น แล้วตอบ ซึ่งก็คือวงจร ReAct ที่เปิดบทนี้มา
+</p>
+<p>
+  ที่ยังเหลือคือโจทย์ GAIA ระดับ 1 ส่วนไม่น้อยแนบไฟล์มาด้วย ทั้ง PDF ตาราง Excel รูป และเสียง agent ตอนนี้เปิดไฟล์พวกนี้ไม่ได้ บทที่ 5 ของเล่มจะเพิ่ม tool อ่าน PDF แกะตาราง ดูรูป และถอดเสียง เพื่อไปเก็บโจทย์ที่เหลือ
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'agent ที่ตั้ง output_type ไว้ โมเดลตอบเป็นข้อความว่า "รีวิวนี้เป็นบวก" โดยไม่เรียก final_answer จะเกิดอะไรขึ้น',
+      choices: [
+        'ยังไม่จบ วนต่อจน final_answer สำเร็จหรือครบ max_steps',
+        'จบทันที และ result.output เป็นข้อความนั้น',
+        'agent แปลงข้อความเป็น SentimentAnalysis ให้เอง',
+      ],
+      answer: 0,
+      why: 'ใน structured mode _is_final_response มองหาแค่ ToolResult ของ final_answer ที่สำเร็จ ข้อความเฉย ๆ ไม่นับ ในการรันของผมเกิดแบบนี้สองในสามครั้ง วนจนครบ 6 รอบแล้วได้ None',
+    },
+    {
+      q: 'ในการรันแบบฟอร์ม Capital ครั้งที่สอง ได้ capital เป็นคำว่า None แต่ Pydantic ยอมผ่าน เพราะอะไร',
+      choices: [
+        'เพราะ final_answer ไม่ได้ตรวจข้อมูลเลย',
+        'เพราะ Pydantic ข้ามการตรวจเมื่อไม่มี tool ค้นเว็บ',
+        'เพราะ "None" เป็นข้อความ ตรงกับชนิด str ที่ขอ',
+      ],
+      answer: 2,
+      why: 'Pydantic ตรวจว่าหน้าตาและชนิดตรงแบบฟอร์ม ข้อความ "None" เป็น str จึงผ่าน แบบฟอร์มรับรองรูปแบบ ไม่ได้รับรองว่าเนื้อในถูก ต่างจากครั้งที่ส่ง confidence เป็น null ซึ่งไม่ใช่ตัวเลขจึงไม่ผ่าน',
+    },
+    {
+      q: 'ในการสอบ GAIA บทนี้ Semaphore(3) จำกัดอะไร',
+      choices: [
+        'จำนวนการเรียก LLM พร้อมกันไม่เกิน 3 ครั้ง',
+        'จำนวน agent ที่ทำโจทย์พร้อมกันไม่เกิน 3 ตัว',
+        'จำนวนรอบของ agent แต่ละตัวไม่เกิน 3 รอบ',
+      ],
+      answer: 1,
+      why: 'solve_problem ครอบ agent.run ทั้งก้อนด้วย SEMAPHORE จึงจำกัดที่ระดับโจทย์ agent หนึ่งตัวเรียก LLM ได้หลายรอบข้างใน ส่วนจำนวนรอบคุมด้วย max_steps=15 ไม่เกี่ยวกับ Semaphore',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>
