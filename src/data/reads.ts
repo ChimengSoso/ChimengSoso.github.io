@@ -1672,6 +1672,36 @@ written(financialSoftwareGenai, 'chapter-5-2/', { draft: true, dateISO: '2026-12
 written(financialSoftwareGenai, 'chapter-5-3/', { draft: true, dateISO: '2026-12-07', readingMinutes: 7, videos: [] });
 written(financialSoftwareGenai, 'chapter-5-4/', { draft: true, dateISO: '2026-12-07', readingMinutes: 7, videos: [] });
 written(financialSoftwareGenai, 'chapter-5-5/', { draft: true, dateISO: '2026-12-07', readingMinutes: 7, videos: [] });
+// บทที่ 6 แตกห้าตอน: 6.1 = ต้นบทถึง 6.3 p.163-170 (Next.js, React, หน้า /uploads, Jest, getByRole, แถบเมนู), 6.2 = 6.4 p.170-175 (ตารางไฟล์, formatCurrency),
+// 6.3 = 6.5 p.175-181 (WireMock, mapping, reset, axios, NEXT_PUBLIC_API_URL, CORS, $NaN), 6.4 = 6.6 p.181-186 (templating, [id], params ที่เป็น Promise), 6.5 = 6.7-Summary p.186-193 (scatterplot, tooltip, tick, สี, Docker)
+// รันจริงบน Windows 11, Node 22, Next.js 16.5, React 19, MUI 9.6 (เล่ม 5), recharts 3.11 (เล่ม 2), WireMock 3.13.2 ใน Docker แม่แบบ dashboard กับ AppShell และข้อมูล batch ส่วนใหญ่เป็นของเรา
+splitChapter(financialSoftwareGenai, 6, [
+  [
+    'หน้าจอแรกด้วย Next.js',
+    'ทำไมหน้าจอเปลี่ยนเทคโนโลยีได้เพราะคุยผ่าน API, component state hook, หน้า /uploads จากโฟลเดอร์, เทสต์ Jest ที่หาด้วยบทบาทแล้วจับ h1 ซ้ำได้จริง และแยกแถบเมนูออกเป็น component',
+  ],
+  [
+    'ตารางไฟล์ล่าสุด และ formatCurrency',
+    'ตารางรายการสั่งซื้อที่กลายเป็นตารางไฟล์ ACH ตัวเลข 1866.9 กับ 1250000 ที่อ่านยาก ทำไม API ควรส่งตัวเลขดิบ ฟังก์ชันเดียวที่ห่อ Intl.NumberFormat และเทสต์ภาษาเยอรมันที่ตก',
+  ],
+  [
+    'API ปลอมด้วย WireMock',
+    'ทำหน้าจอก่อน API จริงเสร็จ WireMock ใน Docker ที่ build ไม่ผ่านเพราะตัดบรรทัด mapping ที่ต้อง reset, axios กับ NEXT_PUBLIC_API_URL, CORS ที่บล็อกเบราว์เซอร์ และ $NaN จากชื่อช่องที่ไม่ตรง',
+  ],
+  [
+    'หน้า batch ของไฟล์',
+    'mapping เดียวตอบได้ทุกไฟล์ด้วย templating, id ที่ไม่มีได้ 500, ชื่อไฟล์ที่เป็นลิงก์แต่ไม่มี href, โฟลเดอร์ [id] และ params ที่ Next.js 16 ส่งมาเป็น Promise',
+  ],
+  [
+    'กราฟจุด สี และขึ้น Docker',
+    'scatterplot ที่รับข้อมูลเป็น Readonly, tooltip กับ tick ที่ทำเอง, recharts 3 ที่เปลี่ยนชนิด, สีจากชื่อบริษัทที่คอนทราสต์ต่ำ และ URL ที่ฝังตอน build ซึ่งต้องเป็นที่อยู่ที่เบราว์เซอร์เห็น',
+  ],
+]);
+written(financialSoftwareGenai, 'chapter-6-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-6-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
+written(financialSoftwareGenai, 'chapter-6-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-6-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-6-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
 
 const promptEngineeringInPractice = chapterEpisodes('prompt-engineering-in-practice', PROMPT_ENGINEERING_IN_PRACTICE_CHAPTERS);
 // PE-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
