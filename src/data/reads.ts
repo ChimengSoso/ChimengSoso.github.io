@@ -1764,6 +1764,37 @@ written(financialSoftwareGenai, 'chapter-7-3/', { draft: true, dateISO: '2026-12
 written(financialSoftwareGenai, 'chapter-7-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
 written(financialSoftwareGenai, 'chapter-7-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
 written(financialSoftwareGenai, 'chapter-7-6/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+// บทที่ 8 แตกห้าตอน: 8.1 = ต้นบทถึง 8.3.4 p.239-247 (คำขอหลัง MVP, Gantt, error/exception/warning, ไฟล์ผิดสามระดับ, เก็บกวาดไวยากรณ์),
+// 8.2 = 8.4-8.5.3 p.247-256 (ENUM กับตารางรหัส, truncate, ทางแก้, TDD, ทางเดินในตัวแกะ, Pydantic), 8.3 = 8.6-8.6.1 p.256-263 (LEFT JOIN, API, exclude_none, ลำดับ route, บรรทัดต้นเหตุ),
+// 8.4 = 8.7-8.7.2 p.263-269 (หน้า Exceptions, valueGetter, ไอคอนเตือน), 8.5 = 8.8-Summary p.269-280 (component, สถิติ batch, Application, Grid)
+// รันจริงบน Windows 11, Python 3.13.9, FastAPI 0.166.0, Pydantic 2.14.4, PostgreSQL ใน Docker, Next.js 16.5.0, MUI 9.6 + MUI X DataGrid 9.19, Jest 30
+splitChapter(financialSoftwareGenai, 8, [
+  [
+    'ปัญหาสามระดับ และไฟล์ที่ผิดโดยตั้งใจ',
+    'ผู้ใช้ MVP ขอเห็น exception บนหน้าจอ error กับ warning ต่างกันตรงไหน เมื่อไรต้องหยุดไฟล์ จุดผิดระดับไฟล์ batch และ entry และไฟล์ผิด 12 ไฟล์จากตัวสร้างแบบ BDD',
+  ],
+  [
+    'ตัวแกะที่จดปัญหาลงฐานข้อมูล',
+    'ตารางรหัสกับระดับความร้ายแรง ตัวล้างตารางที่ต้องเว้นบางตาราง ทางแก้คู่กับรหัส เทสต์ที่ล้ม 11 ตัว และช่องที่ Pydantic ฟ้องแต่ไม่มีรหัสจนไฟล์ผิดดูสะอาด',
+  ],
+  [
+    'API ของ exception',
+    'ไฟล์ที่หายจากรายการเพราะ INNER JOIN, ทำไมเทสต์ทั้งรหัสและข้อความ, ช่องที่เป็น None, 422 จากลำดับ route และบรรทัดต้นเหตุที่แยกเป็นอีก endpoint',
+  ],
+  [
+    'หน้า Exceptions และไอคอนเตือน',
+    'DataGrid ที่วันที่กลายเป็น Invalid Date บน MUI X รุ่นใหม่ ปุ่มดูบรรทัดต้นเหตุ และ has_exceptions ที่ติดไอคอนแดงหน้ารายการไฟล์',
+  ],
+  [
+    'สถิติ batch และหน้าจอที่ยืดตามจอ',
+    'component เดียวใช้สองหน้า กล่องสถิติที่สลับรหัส 22 กับ 27 จนเทสต์ของเล่มเองตก คอลัมน์ Application และ Grid ของ MUI 9 ที่ใช้ size แทน xs',
+  ],
+]);
+written(financialSoftwareGenai, 'chapter-8-1/', { draft: true, dateISO: '2026-12-11', readingMinutes: 8, videos: [] });
+written(financialSoftwareGenai, 'chapter-8-2/', { draft: true, dateISO: '2026-12-11', readingMinutes: 7, videos: [] });
+written(financialSoftwareGenai, 'chapter-8-3/', { draft: true, dateISO: '2026-12-11', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-8-4/', { draft: true, dateISO: '2026-12-11', readingMinutes: 4, videos: [] });
+written(financialSoftwareGenai, 'chapter-8-5/', { draft: true, dateISO: '2026-12-11', readingMinutes: 6, videos: [] });
 
 const promptEngineeringInPractice = chapterEpisodes('prompt-engineering-in-practice', PROMPT_ENGINEERING_IN_PRACTICE_CHAPTERS);
 // PE-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)

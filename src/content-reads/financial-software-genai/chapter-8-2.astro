@@ -1,0 +1,398 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 2 ของบทที่ 8 · หัวข้อ 8.4-8.5.3 หน้า 247-256 ของเล่ม
+// รันจริงบน Windows 11, Python 3.13.9, Pydantic 2.14.4, psycopg 3.3.10, pytest 9.2.0, PostgreSQL ใน Docker (compose project fin8)
+// (SCRATCH fin8/run-notes/run.md ข้อ 0.2, 0.4, 0.5, 0.10, 0.11 และ 1 ส่วน 8.4-8.5, run-logs a1, a2, b1, i1)
+// ตาราง bank_routing_numbers, ตาราง invalid, รหัส 003 และ 005-013, ตัวแกะรอบ listing 8.12-8.15 เป็นของเรา
+
+const createTables = `-- listing 8.2-8.3 (p.247-248 ย่อ)
+CREATE TYPE ach_exception_severity AS ENUM ('error', 'warning', 'info');
+
+CREATE TABLE ach_exception_codes (
+    exception_code VARCHAR(3) NOT NULL UNIQUE,
+    exception_severity ACH_EXCEPTION_SEVERITY NOT NULL,
+    exception_description VARCHAR(255) NOT NULL, ...);
+
+CREATE TABLE ach_exceptions (
+    ach_files_id UUID NOT NULL REFERENCES ach_files(...),
+    ach_records_type_5_id UUID REFERENCES ach_records_type_5(...),  -- ว่างได้
+    ach_records_type_6_id UUID REFERENCES ach_records_type_6(...),  -- ว่างได้
+    record_number NUMERIC NOT NULL,
+    exception_code VARCHAR(3) NOT NULL REFERENCES ach_exception_codes(exception_code), ...);`;
+
+const truncateRun = `ลองรันจริง: TRUNCATE ทุกตาราง รวมสามตารางที่มากับระบบ (ใน transaction แล้ว rollback)
+codes left after a truncate of everything: 0
+ForeignKeyViolation insert or update on table "ach_exceptions" violates
+  foreign key constraint "ach_exceptions_exception_code_fkey"`;
+
+const test88 = `# listing 8.8 (p.251) แก้ชื่อตัวแปรหนึ่งจุดให้รันได้ ดูข้อความด้านล่าง
+def test_incorrect_immediate_destination(parser):
+    ach_filename = "invalid_immediate_destination.ach"
+    ...
+    expected_exceptions_count: int = 1
+    expected_exceptions_code: str = AchExceptions.INVALID_IMMEDIATE_DESTINATION.value
+    ach_files_id = SqlUtils.create_ach_file_record(ach_filename, "123456789")
+    parser.parse(ach_files_id, file_path)
+    exceptions = SqlUtils.get_exceptions()
+    assert len(exceptions) == expected_exceptions_count, ...
+    assert exceptions[0] == expected_exceptions_code, ...`;
+
+const redGreen = `ลองรันจริง: เทสต์ 12 ตัว (ไฟล์ผิด 11 จาก 12 ไฟล์ + ไฟล์ดี 1)
+invalid_account_number.ach ไม่มีเทสต์ของตัวเอง ผมไม่ได้เขียนให้
+ตัวแกะของบทที่ 7:
+E       AssertionError: Expected 1, but got []
+11 failed, 1 passed in 7.57s
+
+ตัวแกะใหม่:
+12 passed in 11.13s`;
+
+const codes814 = `# listing 8.14 (p.254 ย่อ) แปลชื่อช่องที่พังเป็นรหัส
+def get_exception_codes(self) -> list[str]:
+    exception_codes = []
+    for error in self.validation_errors:
+        if error['loc'][0] == 'file_id_modifier':
+            exception_codes.append(AchExceptions.INVALID_FILE_ID_MODIFIER.value)
+        elif error['loc'][0] == 'immediate_destination':
+            exception_codes.append(AchExceptions.INVALID_IMMEDIATE_DESTINATION.value)
+    return exception_codes`;
+
+const codes814Run = `ลองรันจริง: header ที่ blocking factor เป็น 20 และที่ record size เป็น 090
+Pydantic ฟ้องทั้งสองไฟล์ แต่ listing 8.14 ตามที่พิมพ์คืนรหัสเป็น
+[] []`;
+
+const fieldToCode = `# ฉบับของผม: จับคู่ชื่อช่องกับรหัสไว้ที่เดียว (ย่อ)
+FIELD_TO_CODE: dict[str, AchExceptions] = {
+    "file_id_modifier": AchExceptions.INVALID_FILE_ID_MODIFIER,
+    "immediate_destination": AchExceptions.INVALID_IMMEDIATE_DESTINATION,
+    "blocking_factor": AchExceptions.INVALID_BLOCKING_FACTOR,
+    "record_size": AchExceptions.INVALID_RECORD_SIZE,
+    ...
+}
+code = FIELD_TO_CODE.get(error["loc"][0])   # ช่องที่ไม่มีในรายการได้ None`;
+
+const pydantic = `# listing 8.16-8.17 (p.255-256)
+file_id_modifier: Annotated[str, StringConstraints(
+    pattern=r'^[A-Z0-9]$', min_length=1, max_length=1)]
+
+@field_validator('immediate_destination')
+@classmethod
+def validate_immediate_destination(cls, v):
+    try:
+        if BankRoutingSql().valid_bank_routing_number(v):
+            return v
+        else:
+            raise ValueError('immediate_destination is not a valid routing number')
+    except Exception:
+        raise ValueError('Unable to validate immediate_destination')`;
+
+const swallowed = `ลองรันจริง: destination 999999999 (ไม่มีในตาราง)
+('immediate_destination',) Value error, Unable to validate immediate_destination`;
+
+const fourRows = `ลองรันจริง: invalid_amount.ach (entry ที่ 2 มียอด "00AB 12500")
+record 4  012  error    Invalid Amount
+record 6  010  warning  Batch control totals do not match the entries
+record 7  007  warning  File control totals do not match the entries
+record 7  013  warning  File entry hash does not match the entries`;
+
+const TERMS = {
+  enumType: {
+    term: 'ENUM',
+    say: 'อีนัม',
+    meaning: 'ชนิดข้อมูลที่ประกาศรายการค่าไว้ล่วงหน้า ช่องที่ใช้ชนิดนี้ใส่ได้แค่ค่าในรายการ ใส่ค่าอื่นฐานข้อมูลจะปฏิเสธ',
+    root: 'ย่อจาก <i>enumeration</i> แปลว่าการไล่นับเป็นรายการ',
+  },
+  testcontainers: {
+    term: 'Testcontainers',
+    say: 'เทสต์คอนเทนเนอร์ส',
+    meaning: 'ไลบรารีที่เปิด container ของ Docker ขึ้นมาให้เทสต์ใช้ เช่นฐานข้อมูลใหม่เอี่ยมหนึ่งชุด แล้วทิ้งไปเมื่อเทสต์จบ ไม่มีข้อมูลค้างข้ามรอบ',
+  },
+  drillDown: {
+    term: 'Drill down',
+    say: 'ดริล ดาวน์',
+    meaning: 'เจาะจากภาพรวมลงไปหาจุดที่ละเอียดขึ้นทีละชั้น เช่นจากไฟล์ ลงไป batch แล้วลงไปรายการที่มีปัญหา',
+    root: '<i>drill</i> แปลว่าสว่าน เจาะลงไปตรง ๆ',
+  },
+  customException: {
+    term: 'Custom exception',
+    say: 'คัสตอม เอ็กเซปชัน',
+    meaning: 'คลาส error ที่เราสร้างเองโดยสืบทอดจาก Exception ของ Python เก็บข้อมูลเพิ่มตามที่งานต้องการ เช่นรายการช่องที่พัง',
+  },
+  validationErrors: {
+    term: 'e.errors() (Pydantic)',
+    say: 'อีดอตเออเรอส์',
+    meaning: 'รายการ error ที่ Pydantic คืนมาเมื่อตรวจไม่ผ่าน แต่ละตัวมี loc บอกว่าช่องไหน msg บอกว่าผิดอะไร',
+  },
+  fieldValidator: {
+    term: 'field_validator',
+    say: 'ฟิลด์ แวลิเดเตอร์',
+    meaning: 'decorator ของ Pydantic ที่ผูกฟังก์ชันตรวจของเราเข้ากับช่องหนึ่ง ฟังก์ชันคืนค่าถ้าผ่าน หรือ raise ValueError ถ้าไม่ผ่าน',
+  },
+  connectionPool: {
+    term: 'Connection pool',
+    say: 'คอนเนกชัน พูล',
+    meaning: 'ชุด connection ของฐานข้อมูลที่เปิดค้างไว้ให้ยืมใช้ซ้ำ ไม่ต้องเปิดใหม่ทุกครั้งที่ query ซึ่งช้า',
+  },
+} satisfies Record<string, ReadTerm>;
+
+// ทางเดินของหนึ่งบรรทัดในตัวแกะ (ของเรา) y ของแต่ละขั้น
+const steps = [
+  { y: 20, t: 'ยาวครบ 94 ตัวไหม' },
+  { y: 92, t: 'ขึ้นต้นด้วย 1 5 6 7 8 9 ไหม' },
+  { y: 164, t: 'เก็บบรรทัดดิบลงตารางของชนิดนั้น' },
+  { y: 236, t: 'ให้ Pydantic แกะทีละช่อง' },
+  { y: 308, t: 'เก็บแถวที่แกะแล้ว' },
+  { y: 380, t: 'บรรทัด 8 และ 9 เทียบยอดกับที่นับได้' },
+];
+---
+<p>
+  ไฟล์ผิด 12 ไฟล์จาก<a href="/reads/financial-software-genai/chapter-8-1/">ตอนที่ 35</a> พร้อมแล้ว ขั้นที่สองคือสอนตัวแกะไฟล์ให้จับปัญหาเหล่านั้น และจดลงฐานข้อมูลให้หน้าจอดึงไปแสดงได้ เล่มเดินแบบ <a href="/reads/financial-software-genai/chapter-2-2/">TDD</a> เขียนเทสต์ว่าต้องมีแถว exception ลงฐานข้อมูล ให้มันล้มก่อน แล้วค่อยเขียนโค้ดให้ผ่าน
+  แต่จะเขียนเทสต์แบบนั้นได้ ต้องมีที่ให้แถวนั้นลงก่อน
+</p>
+<p class="fs-tone">
+  ส่วนที่เป็นของผมบอกไว้ทุกที่ด้วยคำว่า "ลองรันจริง" หรือ "วาดเอง" รอบนี้ผมประกอบตัวแกะเองจากชิ้นที่เล่มพิมพ์ และรหัส exception ส่วนใหญ่ก็ตั้งเอง (บอกไว้ในกล่องท้ายหัวข้อแรก)
+</p>
+
+<h2>ที่เก็บ exception ในฐานข้อมูล</h2>
+<p class="fs-where">Section 8.4-8.4.1 · p.247-249 · Listings 8.2-8.5</p>
+<p>
+  เล่มเล่าว่าเดิมเก็บข้อความของ exception ไว้ในฐานข้อมูลตรง ๆ ข้อความเดิมซ้ำกันหลายแถว รอบนี้จึงแยกเป็นรหัส รหัสละหนึ่งแถว ระดับความร้ายแรงเป็น <ReadsTerm t={TERMS.enumType} text="ENUM" /> ชื่อ <code>ach_exception_severity</code> ใส่ได้แค่ error, warning หรือ info (info คือข้อมูลไว้แจ้งเฉย ๆ ไม่ใช่ปัญหา เล่มประกาศไว้แต่ทั้งบทยังไม่ได้ใช้)
+</p>
+<p>
+  ข้อเสียคือ ENUM ไม่อยู่ในมาตรฐาน SQL ฐานข้อมูลบางเจ้าไม่มี ทางเลือกคือทำตารางเล็ก ๆ เก็บค่าที่อนุญาต แล้วผูกด้วย <a href="/reads/financial-software-genai/chapter-5-1/">foreign key</a> ได้ผลแบบเดียวกัน
+</p>
+<CodeBlock lang="sql" title="listing 8.2-8.3 (p.247-248 ย่อ)" code={createTables} />
+<p>
+  ตาราง <code>ach_exceptions</code> ตารางเดียวเก็บ exception ทุกระดับ (warning ก็ลงตารางนี้ แยกกันด้วยระดับของรหัส) ทุกแถวต้องบอกไฟล์เสมอ จึงเป็น NOT NULL (ห้ามว่าง) ส่วนช่องที่ชี้ไปบรรทัด 5 (batch) กับบรรทัด 6 (entry) ว่างได้ เพราะ exception ระดับไฟล์ไม่มี batch หรือ entry ให้ชี้ อีกทางที่เล่มเอ่ยถึงคือแยกตารางตามระดับแล้วรวมด้วย <a href="/reads/financial-software-genai/chapter-5-5/">view</a> แต่เลือกตารางเดียว
+</p>
+<p>
+  รหัสใส่ลงไปตอนเปิดฐานข้อมูลครั้งแรก เป็นข้อมูลตั้งต้น (seed data) ที่เล่มมองว่าส่งไปพร้อมระบบ เล่มบอกว่าระบบของสถาบันการเงินมักมีตารางหรือค่าตั้งแบบนี้ที่กรอกตอนติดตั้ง แต่มันทำให้เทสต์ปวดหัว ฟังก์ชัน <code>truncate_all</code> (จาก<a href="/reads/financial-software-genai/chapter-5-5/">ตอนที่ 23</a>) ที่ล้างทุกตารางก่อนเทสต์ด้วย <a href="/reads/financial-software-genai/chapter-5-2/">TRUNCATE</a> (คำสั่งลบทุกแถวในตาราง จากตอนที่ 20) จะล้างรหัสทิ้งไปด้วย
+  ผมลองล้างทุกตารางดู โดยทำใน transaction แล้วสั่ง rollback (ย้อนทุกอย่างกลับเหมือนไม่เคยทำ) ข้อมูลจริงจึงไม่หาย
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={truncateRun} />
+<p>
+  รหัสหายหมด exception ตัวต่อไปก็ใส่ไม่ได้ เพราะ foreign key หารหัสไม่เจอ listing 8.5 จึงแก้สคริปต์ล้างตารางให้ข้ามสามตาราง คือ <code>ach_exception_codes</code>, <code>ach_recovery_options</code> (ทางแก้ของแต่ละรหัส ในหัวข้อถัดไป) และ <code>bank_routing_numbers</code> (รายชื่อ routing number ของธนาคารเรา ใช้ในหัวข้อ "ให้ Pydantic ตรวจช่อง") เล่มแนะนำต่อว่าควรเปลี่ยนชื่อฟังก์ชัน หรืออย่างน้อยเขียนหมายเหตุไว้ เพราะ truncate_all ไม่ได้ล้างทุกตารางแล้ว
+  วันหน้าถ้าฐานข้อมูลเทสต์จัดการยากขึ้น ทางที่นิยมคือ <ReadsTerm t={TERMS.testcontainers} text="Testcontainers" /> ที่ได้ฐานข้อมูลใหม่ทุกครั้งที่รันเทสต์ เหมาะกับการรันใน CI/CD
+</p>
+
+<details class="expander">
+  <summary>รหัส exception 13 ตัวในเครื่องผม (ตัวไหนมาจากเล่ม)</summary>
+  <div class="expander-body">
+    <p>เล่มพิมพ์รหัสไว้สามตัว 001 กับ 002 ใน listing 8.4 และ 004 ใน listing 8.7 กับเทสต์ของ API ตัวอื่นผมตั้งเองตามจุดผิดที่เล่มยกมาในหัวข้อ 8.3</p>
+    <ul>
+      <li>001 ความยาวบรรทัดไม่ใช่ 94 · 002 ชนิดบรรทัดที่ไม่รู้จัก · 004 file ID modifier ผิด (สามตัวนี้จากเล่ม)</li>
+      <li>003 immediate destination ไม่ใช่ธนาคารเรา · 005 blocking factor · 006 record size · 007 ยอดรวมของไฟล์ไม่ตรง (warning) · 013 entry hash ไม่ตรง (warning)</li>
+      <li>008 effective date · 009 SEC code · 010 ยอดรวมของ batch ไม่ตรง (warning)</li>
+      <li>011 เลขบัญชี · 012 ยอดเงิน</li>
+    </ul>
+  </div>
+</details>
+
+<h2>บอกทางแก้ไว้คู่กับรหัส</h2>
+<p class="fs-where">Section 8.4.2 · p.249-250 · Listings 8.6-8.7</p>
+<p>
+  จดว่าเกิดปัญหาอะไรได้แล้ว อีกครึ่งที่สำคัญเท่ากันคือ เจอแล้วต้องทำอะไร ไฟล์ ACH คือเงินที่เคลื่อน ถ้าไฟล์โหลดไม่ผ่านกลางทาง การโหลดซ้ำเฉย ๆ อาจทำให้รายการเข้าบัญชีซ้ำ ลูกค้าโดนตัดเงินสองรอบ
+</p>
+<p>
+  ผู้เขียนเล่าเหตุการณ์จริงที่ระบบหยุดงานกลางดึกเพราะยอดสองส่วนไม่ตรงกัน ที่แย่คือไม่มีใครเขียนไว้ว่าเจอแบบนี้ต้องทำอะไร คนที่ถูกตามมาจึงได้แต่ข้ามการตรวจไปก่อน และกว่าจะหาต้นเหตุเจอ เรื่องเดิมก็เกิดซ้ำอีกหลายครั้ง
+</p>
+<p>
+  listing 8.6 จึงเพิ่มตาราง <code>ach_recovery_options</code> ผูกกับรหัส รหัสหนึ่งมีทางแก้ได้หลายข้อ เป็นข้อความธรรมดาให้ผู้ใช้อ่าน listing 8.7 ใส่ไว้สามแถว รหัส 001 กับ 002 ให้ขอไฟล์ที่แก้แล้วจากผู้ส่ง รหัส 004 ให้ตั้ง file ID modifier ใหม่
+  เล่มบอกว่าแค่นี้พอเป็นจุดเริ่ม ใจความคือให้คิดเรื่องทางแก้ไปพร้อมกับตอนเขียนโค้ด ผู้ใช้ที่แก้ปัญหาเองได้ช่วยลดงาน support วันหน้าจะทำเป็นหน้าช่วยเหลือในแอป หรือเขียนคู่มือแก้ปัญหาไว้ใน <a href="/reads/financial-software-genai/chapter-2-1/">Confluence</a> ก็ได้
+</p>
+
+<h2>เทสต์ก่อน: ลองกับตัวแกะเดิม</h2>
+<p class="fs-where">Section 8.5-8.5.1 · p.250-252 · Listings 8.8-8.9</p>
+<p>
+  งานตรวจส่วนใหญ่ฝากไว้กับ <a href="/reads/financial-software-genai/chapter-4-5/">Pydantic</a> ได้ เติมข้อจำกัดให้แต่ละช่องแล้วมันตรวจให้ แต่บางเรื่องต้องดูมากกว่าช่องเดียว เช่น <a href="/reads/financial-software-genai/chapter-2-5/">trace number</a> (เลข 15 หลักท้ายรายการที่ใช้ตามรอยรายการนั้น) ต้องเรียงจากน้อยไปมาก เรื่องแบบนั้นเล่มจะทำนอก Pydantic
+  เทสต์แรกโหลดไฟล์ที่ destination ผิด แล้วตรวจว่ามี exception หนึ่งแถว และรหัสถูกตัว
+</p>
+<CodeBlock lang="python" title="listing 8.8 (p.251) ฉบับที่ผมรัน" code={test88} />
+<p>
+  ตามที่พิมพ์ในเล่ม บรรทัดสร้างแถวไฟล์ใช้ตัวแปร <code>filename</code> ที่ไม่มีอยู่ (ตัวที่มีคือ ach_filename) ผมแก้ชื่อนี้ ส่วนค่าที่สอง 123456789 หน้าตาเหมือน routing number ใน scenario แต่ในตารางของผมช่องนั้นคือ hash ของไฟล์ ผมคงค่าเดิมไว้เป็นค่าหลอก เพราะเทสต์นี้ไม่ได้ดู hash
+  รหัสใช้ชื่อจาก Enum ไม่พิมพ์ "003" ตรง ๆ จะได้เปลี่ยนเลขรหัสทีหลังได้
+</p>
+<p>
+  เทสต์ที่สองทำแบบเดียวกันกับ file ID modifier โค้ดซ้ำเกือบหมด listing 8.9 จึงดึงส่วนที่ซ้ำไปเป็นฟังก์ชัน <code>process_file_and_verify_exception</code> รับชื่อไฟล์ จำนวนที่คาด และรหัสที่คาด ซึ่งก็คือการ refactor โค้ดเทสต์ ผลเหมือนเดิมแต่ไม่ต้องเขียนซ้ำ
+</p>
+<p>
+  ผมใช้ฟังก์ชันเดียวกันนี้กับไฟล์ผิดทุกไฟล์ แล้วรันกับตัวแกะของบทที่ 7 ก่อน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={redGreen} />
+<p>
+  ตัวแกะเดิมไม่มีที่ให้จด exception เลย ทุกเทสต์ได้รายการว่าง ตัวเดียวที่ผ่านคือไฟล์ดีที่คาดว่าไม่มี exception ส่วนบรรทัด "ตัวแกะใหม่" คือผลหลังทำหัวข้อถัดไปเสร็จ
+</p>
+
+<h2>บรรทัดหนึ่งเดินผ่านตัวแกะยังไง</h2>
+<p class="fs-where">Section 8.5.2 · p.252-255 · Listings 8.10-8.15</p>
+<p>
+  เริ่มจาก schema ของ exception (listing 8.10) มี id ของไฟล์ ของ batch และของ entry กับเลขบรรทัดและรหัส เหตุผลที่เก็บ id ครบสามระดับ คือเวลายอดเงินในรายการหนึ่งผิด เรา <ReadsTerm t={TERMS.drillDown} text="drill down" /> ไปถึงรายการนั้นได้ทันที ถ้ารู้แค่ไฟล์ ไฟล์ที่มีเป็นพันรายการก็ต้องนั่งไล่หาเอง
+</p>
+<p>
+  ตรงนี้ listing ของเล่มไม่ตรงกันเอง schema เรียกช่องว่า ach_batch_id กับ ach_entry_id ตารางเรียก ach_records_type_5_id กับ ach_records_type_6_id และคำสั่ง INSERT ใน listing 8.11 ใส่แค่สามช่อง คือไฟล์ เลขบรรทัด และรหัส ถ้ารันตามที่พิมพ์ id ของ batch กับ entry จะไม่ถูกเก็บเลย
+</p>
+<p>
+  ผลคือ exception ของรายการจะดูเหมือนของระดับไฟล์ drill down ไม่ได้ ผมจึงจับคู่ชื่อให้ตรงแล้วเก็บครบ
+</p>
+<p>
+  เมธอด <code>_add_exception</code> (listing 8.12) เขียนแถว exception และถ้าได้บรรทัดดิบมาด้วย ก็เก็บบรรทัดนั้นลงตารางของบรรทัดที่แกะไม่ได้ (ของผมชื่อ ach_records_type_invalid ในรูปข้างล่างเรียกสั้น ๆ ว่าตาราง invalid) เหตุผลคือฐานข้อมูลแยกตารางตามชนิดบรรทัด บรรทัดที่ไม่รู้ชนิดจึงไม่มีตารางให้ลง แต่เรายังอยากเก็บมันไว้ดู
+</p>
+<p>
+  ส่วนการแกะแต่ละบรรทัด listing 8.13 ห่อ Pydantic ไว้ใน try (บล็อกที่ดัก error) ถ้าตรวจไม่ผ่าน ให้ raise (โยน error ออกไป) เป็น <code>AchParsingValidationError</code> ซึ่งเป็น <ReadsTerm t={TERMS.customException} text="custom exception" /> ที่ถือ <ReadsTerm t={TERMS.validationErrors} text="e.errors()" /> ของ Pydantic ไว้ แล้ว listing 8.15 วนแปลงแต่ละ error เป็นรหัส แล้วจดทีละแถว
+</p>
+<p>
+  ตัวแกะทั้งตัวเล่มไม่ได้พิมพ์ บอกแค่ว่าใช้สูตรเดียวกันกับบรรทัดทุกชนิด ผมประกอบเองเป็นหกขั้นตามรูป
+</p>
+
+<ZoomableDiagram caption="แต่ละบรรทัดผ่านหกขั้น รหัสแต่ละตัวถูกจับที่ขั้นต่างกัน (วาดเอง)">
+  <svg viewBox="0 0 760 478" role="img" aria-label="ซ้ายคือหกขั้นเรียงลงมา ยาวครบ 94 ตัวไหม, ขึ้นต้นด้วย 1 5 6 7 8 9 ไหม, เก็บบรรทัดดิบลงตารางของชนิดนั้น, ให้ Pydantic แกะทีละช่อง, เก็บแถวที่แกะแล้ว, บรรทัด 8 และ 9 เทียบยอดกับที่นับได้ ขวาคือกล่องรหัสที่จับได้ในแต่ละขั้น ขั้นแรกได้ 001 ขั้นที่สองได้ 002 สองรหัสนี้เก็บบรรทัดลงตาราง invalid ขั้นที่สี่ได้ 003 ถึง 006 จาก header, 008 009 จาก batch header, 011 012 จาก entry ขั้นสุดท้ายได้ warning 010, 007 และ 013" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <defs>
+      <marker id="fs82-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+      <marker id="fs82-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-bad)" />
+      </marker>
+      <marker id="fs82-note" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-note)" />
+      </marker>
+    </defs>
+    {steps.map((s, i) => (
+      <>
+        <rect x="20" y={s.y} width="360" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x="200" y={s.y + 28} text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">{s.t}</text>
+        {i < steps.length - 1 && (
+          <line x1="200" y1={s.y + 44} x2="200" y2={s.y + 68} style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs82-arr)" />
+        )}
+      </>
+    ))}
+    <line x1="380" y1="42" x2="436" y2="42" style="stroke:var(--rd-bad)" stroke-width="2" marker-end="url(#fs82-bad)" />
+    <text x="408" y="34" text-anchor="middle" font-size="14" style="fill:var(--rd-bad)">ไม่</text>
+    <line x1="380" y1="114" x2="436" y2="114" style="stroke:var(--rd-bad)" stroke-width="2" marker-end="url(#fs82-bad)" />
+    <text x="408" y="106" text-anchor="middle" font-size="14" style="fill:var(--rd-bad)">ไม่</text>
+    <rect x="440" y="20" width="300" height="116" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="2" />
+    <text x="458" y="48" font-size="15" font-family="monospace" font-weight="700" style="fill:var(--rd-strong)">001 ความยาวผิด</text>
+    <text x="458" y="120" font-size="15" font-family="monospace" font-weight="700" style="fill:var(--rd-strong)">002 ชนิดที่ไม่รู้จัก</text>
+    <text x="458" y="84" font-size="14" style="fill:var(--rd-ink)">เก็บบรรทัดลงตาราง invalid</text>
+    <line x1="380" y1="258" x2="436" y2="258" style="stroke:var(--rd-bad)" stroke-width="2" marker-end="url(#fs82-bad)" />
+    <text x="408" y="250" text-anchor="middle" font-size="14" style="fill:var(--rd-bad)">ไม่ผ่าน</text>
+    <rect x="440" y="200" width="300" height="116" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="2" />
+    <text x="458" y="226" font-size="14" style="fill:var(--rd-ink)">แปลงชื่อช่องเป็นรหัส แล้วจด error</text>
+    <text x="458" y="252" font-size="15" font-family="monospace" style="fill:var(--rd-strong)">header: 003 004 005 006</text>
+    <text x="458" y="276" font-size="15" font-family="monospace" style="fill:var(--rd-strong)">batch header: 008 009</text>
+    <text x="458" y="300" font-size="15" font-family="monospace" style="fill:var(--rd-strong)">entry: 011 012</text>
+    <line x1="380" y1="402" x2="436" y2="402" style="stroke:var(--rd-note)" stroke-width="2" marker-end="url(#fs82-note)" />
+    <text x="408" y="394" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ไม่ตรง</text>
+    <rect x="440" y="362" width="300" height="70" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="458" y="390" font-size="14" style="fill:var(--rd-ink)">จด warning</text>
+    <text x="458" y="416" font-size="15" font-family="monospace" style="fill:var(--rd-strong)">batch: 010 · ไฟล์: 007 013</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ขั้นที่ 3 เก็บบรรทัดดิบไว้ก่อนแกะ ตอนหลังจึงดึงบรรทัดต้นเหตุมาให้ผู้ใช้ดูได้ ขั้นสุดท้ายเทียบยอดรวมกับ entry hash ที่เขียนไว้ในบรรทัด 8 และ 9 กับยอดที่นับจากรายการที่แกะผ่าน ไม่ตรงก็จด warning ลงตาราง ach_exceptions ตารางเดียวกัน
+</p>
+
+<h3>ช่องที่พังแต่ไม่มีรหัส</h3>
+<p>
+  จุดที่ต้องระวังที่สุดอยู่ที่ <code>get_exception_codes</code> ใน listing 8.14 ซึ่งแปลง error ของ Pydantic เป็นรหัส โดยดูชื่อช่องจาก <code>loc</code>
+</p>
+<CodeBlock lang="python" title="listing 8.14 (p.254 ย่อ)" code={codes814} />
+<CodeBlock lang="text" title="ลองรันจริง" code={codes814Run} />
+<p>
+  ฟังก์ชันรู้จักแค่สองช่อง ช่องอื่นที่พังหลุดไปเงียบ ๆ Pydantic ฟ้องแล้ว แต่ได้รหัสเป็นรายการว่าง ไม่มีแถว exception ลงฐานข้อมูล แถวที่แกะแล้วก็ไม่ถูกเก็บเพราะแกะไม่ผ่าน ไฟล์จึงดูสะอาดบนหน้าจอ ทั้งที่ header ผิด
+  ตอนเล่มเขียนอาจมีแค่สองช่องนี้จริง แต่เมื่อเพิ่มการตรวจช่องใหม่ ต้องเพิ่มคำแปลตรงนี้ทุกครั้ง ผมเปลี่ยนเป็น dict ที่จับคู่ชื่อช่องกับรหัสไว้ที่เดียว ครบทุกช่องที่ตรวจ
+</p>
+<CodeBlock lang="python" title="ทางแก้ของผม" code={fieldToCode} />
+
+<h2>ให้ Pydantic ตรวจช่อง</h2>
+<p class="fs-where">Section 8.5.3 · p.255-256 · Listings 8.16-8.17</p>
+<p>
+  file ID modifier ตรวจง่าย ใช้ <code>Annotated</code> กับ <code>StringConstraints</code> ของ Pydantic แปะเงื่อนไขให้ช่อง ใส่ pattern <code>^[A-Z0-9]$</code> (regular expression ที่แปลว่า ทั้งช่องมีตัวพิมพ์ใหญ่หรือตัวเลขหนึ่งตัว) ไฟล์ที่มี <code>a</code> ตัวเล็กจึงไม่ผ่าน
+  immediate destination ยากกว่า เพราะต้องเทียบกับ routing number ของธนาคารเรา ซึ่งไม่ควรเขียนตายตัวในโค้ด เลขเปลี่ยนได้ (ไม่บ่อย) เมื่อธนาคารควบรวมหรือขายกิจการ จึงใช้ <ReadsTerm t={TERMS.fieldValidator} text="field_validator" /> ถามฐานข้อมูลตอนตรวจ
+</p>
+<CodeBlock lang="python" title="listing 8.16-8.17 (p.255-256)" code={pydantic} />
+<p>
+  ตาราง <code>bank_routing_numbers</code> เล่มไม่ได้พิมพ์ ผมสร้างเองมีเลขเดียวคือ 123456789 ส่วนคลาส <code>BankRoutingSql</code> ก็เป็นของผม พอโหลดไฟล์ที่ destination เป็น 999999999 ได้รหัส 003 ถูกต้อง แต่ข้อความ error ไม่ใช่ที่ตั้งใจ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={swallowed} />
+<p>
+  เพราะ raise ValueError ตัวแรกอยู่ใน try แล้ว <code>except Exception</code> ข้างล่างก็จับมันไว้ แล้ว raise ข้อความ "Unable to validate" แทน ข้อความเฉพาะที่บอกว่าเลขนี้ไม่ใช่ของธนาคารเราจึงไม่มีวันออกมา รหัสยังถูกเพราะรหัสดูจากชื่อช่อง แต่ใครที่อ่าน log จะแยกไม่ออกว่าเลขผิด หรือต่อฐานข้อมูลไม่ได้ วิธีแก้คือให้ try ครอบแค่บรรทัดที่ถามฐานข้อมูล
+</p>
+<p>
+  เรื่องความเร็ว การถามฐานข้อมูลทุกครั้งที่ตรวจหนึ่งช่องอาจช้าถ้าทำกับทุกบรรทัด แต่ file header มีบรรทัดเดียวต่อไฟล์ เล่มจึงยังไม่ห่วง แค่ให้จำไว้ ในเครื่องผมแต่ละไฟล์ใช้เวลาราว 1 วินาที เพราะการตรวจแต่ละครั้งเปิด connection ใหม่ ยังไม่มี <ReadsTerm t={TERMS.connectionPool} text="connection pool" /> ถ้าวันหน้าช้าจริง ผมคิดว่าใช้ pool หรือจำรายชื่อเลขไว้ในหน่วยความจำสักพักก็ช่วยได้
+</p>
+
+<h3>การตรวจใหม่เจอปัญหาเก่า</h3>
+<p>
+  เล่มเตือนว่าพอเริ่มตรวจ destination กับฐานข้อมูล จะต้องตามแก้เทสต์อีกเยอะ เพราะเทสต์เดิมใช้เลขที่ถูกรูปแบบแต่ไม่มีในฐานข้อมูล ผมเจอจริง ไฟล์ sample.ach ที่เทสต์ใช้มาตลอดมี destination 267084131 ได้รหัส 003 ทันที ผมเลยให้ฐานข้อมูลของเทสต์รู้จักเลขนี้อีกเลข เหมือนธนาคารที่มีหลาย routing number
+  ผลพลอยได้คือ <code>sample1.ach</code> (สำเนาของ <code>ppd-three-batches.ach</code>) จากตัวสร้างของ<a href="/reads/financial-software-genai/chapter-7-4/">ตอนที่ 32</a> ที่ entry hash เขียนตายตัว ตอนนี้ได้ warning 013 หนึ่งแถวพอดี การตรวจที่เพิ่มเข้ามาเจอบั๊กของตัวสร้างเดิมเอง
+</p>
+<p>
+  ก่อนไปดูหน้าจอ ควรรู้ไว้ว่าไฟล์ที่ผิดแค่จุดเดียวอาจได้ exception หลายแถว
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={fourRows} />
+<p>
+  ต้นเหตุมีแถวเดียวคือ 012 บรรทัดที่ 4 รายการที่ยอดเงินพังแกะไม่ผ่านจึงไม่ถูกนับ ยอดของ batch ยอดของไฟล์ และ entry hash ที่คำนวณได้ก็เลยไม่ตรงกับที่เขียนไว้ อีกสามแถวเป็นผลที่ตามมา คนที่อ่านรายการ exception ควรดูแถว error ก่อน เล่มบอกด้วยว่าเมื่อเมธอดแกะเริ่มซับซ้อนแบบนี้ ถึงเวลาแยกเป็นคลาสของบรรทัดแต่ละชนิด ออกจากตัวแกะหลัก
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ทำไม truncate_all ต้องข้ามตาราง ach_exception_codes',
+      choices: [
+        'ตารางนี้ใหญ่ ล้างทุกครั้งก่อนเทสต์แล้วเทสต์ช้าลงมาก',
+        'PostgreSQL ไม่ยอม TRUNCATE ตารางที่มีช่องชนิด ENUM',
+        'ล้างรหัสแล้ว exception ตัวต่อไปติด foreign key ใส่ไม่ได้',
+      ],
+      answer: 2,
+      why: 'ผมลองล้างทุกตาราง รหัสเหลือ 0 แล้วการใส่ exception ล้มด้วย ForeignKeyViolation',
+    },
+    {
+      q: 'header ที่ blocking factor เป็น 20 ผ่านตัวแกะตาม listing 8.14 แล้วเกิดอะไร',
+      choices: [
+        'Pydantic ฟ้อง แต่ไม่มีรหัสคู่ จึงไม่มีแถว exception',
+        'ได้ exception 005 หนึ่งแถว ตามรหัสของ blocking factor',
+        'ตัวแกะโยน error ออกมาจนการโหลดทั้งไฟล์หยุดกลางทาง',
+      ],
+      answer: 0,
+      why: 'listing 8.14 แปลแค่สองช่อง ช่องอื่นได้รายการว่าง ต้องเพิ่มคำแปลทุกครั้งที่ตรวจช่องใหม่',
+    },
+    {
+      q: 'ไฟล์ที่ยอดเงินของรายการเดียวผิด ได้ exception สี่แถว แถวไหนคือต้นเหตุ',
+      choices: [
+        '010 ยอดของ batch ไม่ตรงกับรายการ',
+        '012 Invalid Amount ที่บรรทัดของรายการนั้น',
+        '013 entry hash ของไฟล์ไม่ตรงกับรายการ',
+      ],
+      answer: 1,
+      why: 'รายการที่แกะไม่ผ่านไม่ถูกนับ ยอดของ batch ยอดของไฟล์ และ entry hash จึงไม่ตรงตามมา',
+    },
+  ]}
+/>
+
+<style>
+  .fs-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .fs-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

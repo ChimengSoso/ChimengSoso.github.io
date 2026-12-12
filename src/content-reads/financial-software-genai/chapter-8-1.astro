@@ -1,0 +1,394 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 1 ของบทที่ 8 · ต้นบทถึง 8.3.4 หน้า 239-247 ของเล่ม
+// รันจริงบน Windows 11, Python 3.13.9, pytest 9.2.0, pytest-bdd 9.0.1 (SCRATCH fin8/run-notes/run.md ข้อ 0.3 และ 1 ส่วน 8.3)
+// ตัวสร้างไฟล์ 18 ฉาก (ไฟล์ดี 6 ไฟล์ผิด 12) เป็นของเรา ประโยคใหม่ทุกประโยคของเรา ยกเว้น "I should have a file of the same name" ที่มาจากเล่ม
+// listing 8.1 (PlantUML) ไม่ได้รัน รูป Gantt วาดใหม่จากเนื้อของ listing 8.1 และรูป 8.1
+
+const gantt = `' listing 8.1 (p.240-241 ย่อ)
+@startgantt
+saturday are closed
+sunday are closed
+Project starts 2024-08-01
+[Database Design] starts 2024-08-01 and lasts 2 days
+[Exception API Design] starts at [Database Design]'s end and lasts 2 days
+...
+[Sprint Complete] happens at [UI Exception Changes]'s end
+@endgantt`;
+
+const badScenario = `# ฉากของเรา ต่อจากไวยากรณ์ในบทที่ 7
+Scenario: File level: lowercase file id modifier
+    Given I want to create an ACH file named "bad_files/invalid_file_id.ach"
+    And I want to have an immediate destination of "123456789"
+    And I want to have an immediate origin of "987654321"
+    And I want to have 1 batch with ACH debits only and a standard entry class code of "PPD"
+    And I want 3 entries per batch with random amounts between 100 and 300
+    And I want the file id modifier to be "a"
+    When my ACH is created
+    Then I should have a file of the same name`;
+
+const headerLine = `ลองรันจริง: บรรทัดแรกของ invalid_file_id.ach ที่ตัวสร้างทำ
+101 123456789 9876543212612100830a094101DEST NAME              ORIGIN NAME
+                                 ^
+                                 ตัวที่ 34 คือ file ID modifier ต้องเป็น A-Z หรือ 0-9`;
+
+const cleanup = `# ก่อน: ต้องพิมพ์ชื่อไฟล์ซ้ำ และจับค่าด้วย regular expression
+@given(parsers.re(r'I want to create an ACH file named "(?P<filename>.*)"'))
+@then(parsers.re('I should have a file named "(?P<expected_file_name>.*)"'))
+
+# หลัง (8.3.4): ใช้ parsers.parse และอ่านชื่อที่เก็บไว้แล้ว
+@given(parsers.parse('I want to create an ACH file named "{filename}"'))
+@then("I should have a file of the same name")`;
+
+const TERMS = {
+  gantt: {
+    term: 'Gantt chart',
+    say: 'แกนต์ ชาร์ต',
+    meaning: 'แผนภูมิที่วางงานเป็นแถบตามแกนวัน แถบยาวเท่าจำนวนวันที่ใช้ งานที่ต้องรออีกงานเสร็จก่อนจะเริ่มต่อท้ายงานนั้น เห็นทันทีว่างานทั้งหมดจบวันไหน',
+    root: 'ตั้งตามชื่อ Henry Gantt (เฮนรี แกนต์) วิศวกรชาวอเมริกันที่ใช้แผนภูมิแบบนี้คุมงานในโรงงานราวปี 1910',
+  },
+  exception: {
+    term: 'Exception',
+    say: 'เอ็กเซปชัน',
+    meaning: 'ในบทนี้หมายถึงกรณีที่ไฟล์ออกนอกกติกาจนควรหยุดไว้ก่อน ส่วนในภาษา Python คำเดียวกันคือวัตถุ error ที่ raise ได้ เล่มใช้ทั้งสองความหมาย',
+    root: 'จาก <i>except</i> แปลว่ายกเว้น คือกรณีที่ไม่เป็นไปตามปกติ',
+  },
+  severity: {
+    term: 'Severity',
+    say: 'ซีเวียริตี',
+    meaning: 'ระดับความร้ายแรงของปัญหา ใช้ตัดสินว่าต้องหยุดงาน ต้องเตือนคนทันที หรือจดไว้ดูทีหลังได้',
+  },
+  multitenant: {
+    term: 'Multitenant',
+    say: 'มัลติเทแนนต์',
+    meaning: 'ระบบชุดเดียวที่ให้ลูกค้าหลายรายใช้ร่วมกัน ข้อมูลของแต่ละรายต้องแยกขาดจากกัน ถ้าปนกันเมื่อไรคือข้อมูลรั่ว',
+    root: '<i>tenant</i> แปลว่าผู้เช่า เหมือนตึกหลังเดียวที่มีหลายห้องเช่า',
+  },
+  recordSize: {
+    term: 'Record size',
+    say: 'เรคคอร์ด ไซซ์',
+    meaning: 'ช่องใน file header ที่บอกความยาวของแต่ละบรรทัด ไฟล์ ACH ใช้ 094 เสมอ',
+  },
+  effectiveDate: {
+    term: 'Effective entry date',
+    say: 'เอฟเฟกทีฟ เอนทรี เดต',
+    meaning: 'วันที่ผู้ส่งไฟล์ต้องการให้เงินเข้าหรือออกจากบัญชี อยู่ใน batch header เขียนเป็นปีเดือนวันสองหลัก (YYMMDD)',
+  },
+  nsf: {
+    term: 'NSF (Insufficient funds)',
+    say: 'เอ็นเอสเอฟ',
+    meaning: 'เงินในบัญชีไม่พอสำหรับรายการที่จะตัด เป็นต้นเหตุเดียวกับเช็คเด้ง',
+  },
+  refactor: {
+    term: 'Refactor',
+    say: 'รีแฟกเตอร์',
+    meaning: 'ปรับโครงของโค้ดให้อ่านง่ายหรือแก้ง่ายขึ้น โดยที่ผลลัพธ์ของโปรแกรมเหมือนเดิมทุกอย่าง',
+    root: '<i>factor</i> ในคณิตศาสตร์คือตัวประกอบ <i>re-factor</i> คือจัดตัวประกอบชุดเดิมใหม่ ค่ายังเท่าเดิม',
+  },
+  zawinski: {
+    term: 'Jamie Zawinski',
+    say: 'เจมี ซาวินสกี',
+    meaning: 'โปรแกรมเมอร์ที่ทำเบราว์เซอร์ Netscape ในยุคแรก ประโยคแซว regular expression ของเขาถูกยกต่อกันมาหลายสิบปี',
+  },
+} satisfies Record<string, ReadTerm>;
+
+// Gantt: วันที่ 1-14 สิงหาคม 2024 (วันที่ 1 เป็นวันพฤหัส) เสาร์อาทิตย์คือวันที่ 3, 4, 10, 11
+const G = { x0: 236, w: 35 };
+const dayX = (d: number) => G.x0 + (d - 1) * G.w;
+const weekend = [3, 4, 10, 11];
+const bars: { label: string; from: number; to: number; y: number; ui?: boolean }[] = [
+  { label: 'Database Design', from: 1, to: 2, y: 96 },
+  { label: 'Exception API Design', from: 5, to: 6, y: 128 },
+  { label: 'ACH Processor', from: 7, to: 9, y: 160 },
+  { label: 'UI Exception Changes', from: 12, to: 14, y: 192 },
+  { label: 'Update fields screen', from: 1, to: 5, y: 256, ui: true },
+  { label: 'Update batch screen', from: 6, to: 8, y: 288, ui: true },
+];
+---
+<p>
+  MVP ถึงมือผู้ใช้แล้ว เสียงตอบกลับมีทั้งคนที่ชอบทางใหม่ของ dashboard และคนที่บ่นว่ายังขาดของอีกเยอะ (MVP ตั้งใจให้เล็ก ยังไม่ได้แทนระบบเดิมทั้งหมด ตาม<a href="/reads/financial-software-genai/chapter-7-1/">ตอนที่ 29</a>)
+  เรื่องที่ขอกันมากที่สุดคือ อยากเห็นบนหน้าจอว่าไฟล์ไหนมีปัญหา ปัญหาอะไร และต้องทำอะไรต่อ บทที่ 8 ทั้งบทจึงเป็นเรื่อง exception ของไฟล์ ACH ตอนนี้เริ่มจากคำถามว่าอะไรนับเป็นปัญหา แล้วสร้างไฟล์ที่ผิดโดยตั้งใจไว้ทดสอบ
+</p>
+<p class="fs-tone">
+  ช่วงที่ขึ้นต้นว่า "สมมุติ" เป็นตัวอย่างของผม ช่วงที่บอกว่า "ลองรันจริง" คือผลที่รันเองบน Windows 11 กับ Python 3.13 และ pytest-bdd ไฟล์ที่ผิดโดยตั้งใจทั้ง 12 ไฟล์และประโยคที่ใช้สร้างเป็นของผม
+  ภาพที่บอกว่าวาดเองหรือปรับจากรูปเป็นของผม ที่เหลือเล่าตามเล่ม
+</p>
+
+<h2>ผู้ใช้ขออะไรหลัง MVP</h2>
+<p class="fs-where">ต้นบท และ Section 8.1 · p.239-241 · Listing 8.1 · Figure 8.1</p>
+<p>
+  ข้อดีของการปล่อย <a href="/reads/financial-software-genai/chapter-7-1/">MVP</a> คือเราได้รู้ว่าผู้ใช้อยากได้อะไรก่อน แทนที่จะเดาเอง คราวนี้คำตอบชัด ผู้ใช้อยากเห็น exception ของไฟล์ ACH บนหน้าจอ และอยากค้นไฟล์ที่โหลดไว้
+  เรื่องแรกเร่งด่วนเพราะโปรเจกต์นี้เน้นรายการแบบ <a href="/reads/financial-software-genai/chapter-2-1/">PPD</a> (Prearranged Payment and Deposit รายการที่ตกลงกันไว้ล่วงหน้า จากตอนที่ 4) ซึ่งคือเงินเดือนและการจ่ายบิล ไฟล์ที่ติดปัญหาแล้วไม่มีใครรู้ แปลว่ามีคนไม่ได้เงินเดือนตรงวัน
+</p>
+<p>
+  งานแบบนี้มักมาเป็น <a href="/reads/financial-software-genai/chapter-1-1/">user story</a> (ประโยคสั้น ๆ ว่าผู้ใช้คนไหนอยากได้อะไร เพื่ออะไร) เล่มยกมาสองเรื่อง เรื่องแรก คนดูแลระบบอยากเห็นปัญหาที่เกิดตอนประมวลผลไฟล์ จะได้แก้ก่อนรายการเข้าบัญชีลูกค้าช้า อีกเรื่อง เขาอยากค้นรายการเฉพาะ ไว้ตอบลูกค้าที่โทรมาถาม
+  ถ้างานด่วน ทีมอาจรอ <a href="/reads/financial-software-genai/chapter-1-1/">sprint</a> (รอบทำงานสั้น ๆ ราวสองสัปดาห์) รอบถัดไปไม่ได้ ต้องรีบทำให้ทันวันที่กำหนด
+</p>
+<p>
+  สมมุติหัวหน้าบอกว่าต้องเสร็จภายในสองสัปดาห์ จะรู้ได้ยังไงว่าทัน เล่มแนะนำให้วาด <ReadsTerm t={TERMS.gantt} text="Gantt chart" /> ให้ผู้เกี่ยวข้องดู เริ่มนับถอยหลังจากเส้นตายแล้ววางงานลงไป ถ้าวางแล้วไม่พอดี แผนภูมินี้ก็เป็นหลักฐานที่ดีเวลาต้องขอเวลาเพิ่ม
+  เล่มเขียนด้วย <a href="/reads/financial-software-genai/chapter-4-1/">PlantUML</a> (เครื่องมือที่เขียนแผนภาพเป็นข้อความ) เหมือนที่เคยใช้ในบทก่อน ๆ
+</p>
+<CodeBlock lang="text" title="listing 8.1 (p.240-241 ย่อ) ผมไม่ได้รัน เพราะเครื่องนี้ไม่มี PlantUML" code={gantt} />
+<p>
+  สองบรรทัดแรกปิดวันเสาร์และอาทิตย์ (ไม่อยากทำงานล่วงเวลา) แต่ละงานบอกวันเริ่มกับจำนวนวัน หรือบอกว่าเริ่มเมื่องานไหนจบ แผนของเล่มมีสองสาย สายแรกคืองาน exception สี่ขั้น ตั้งแต่ Database Design ถึง UI Exception Changes อีกสายคือการแก้หน้าจอที่ผู้ใช้ขอ สองสายไม่ต้องรอกัน จึงให้คนละคนทำพร้อมกันได้
+</p>
+
+<ZoomableDiagram caption="แผนสองสัปดาห์: งาน exception สี่ขั้น กับงานหน้าจอที่ทำพร้อมกัน (ปรับจากรูป 8.1)">
+  <svg viewBox="0 0 760 384" role="img" aria-label="Gantt chart วันที่ 1 ถึง 14 สิงหาคม 2024 วันเสาร์อาทิตย์แรเงา งาน exception สี่แถว Database Design วันที่ 1-2, Exception API Design วันที่ 5-6, ACH Processor วันที่ 7-9, UI Exception Changes วันที่ 12-14 งานหน้าจอสองแถว Update fields screen วันที่ 1-5, Update batch screen วันที่ 6-8 และหมุด Sprint Complete ท้ายวันที่ 14" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    {weekend.map((d) => (
+      <rect x={dayX(d)} y="34" width={G.w} height="290" style="fill:var(--rd-surface-3)" />
+    ))}
+    {Array.from({ length: 14 }, (_, i) => (
+      <text x={dayX(i + 1) + G.w / 2} y="26" text-anchor="middle" font-size="14" style={weekend.includes(i + 1) ? 'fill:var(--rd-muted)' : 'fill:var(--rd-ink)'}>{i + 1}</text>
+    ))}
+    <text x="20" y="26" font-size="14" style="fill:var(--rd-muted)">สิงหาคม 2024</text>
+    <text x="20" y="68" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">งาน exception</text>
+    <text x="20" y="232" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">งานหน้าจอ</text>
+    {bars.map((b) => (
+      <>
+        <text x="20" y={b.y + 18} font-size="14" style="fill:var(--rd-ink)">{b.label}</text>
+        <rect x={dayX(b.from) + 2} y={b.y} width={(b.to - b.from + 1) * G.w - 4} height="24" rx="5" style={b.ui ? 'fill:var(--rd-note-soft);stroke:var(--rd-note)' : 'fill:var(--rd-accent);stroke:var(--rd-accent)'} stroke-width="1.5" />
+      </>
+    ))}
+    <text x="20" y="330" font-size="14" font-weight="700" style="fill:var(--rd-strong)">Sprint Complete</text>
+    <path d={`M${dayX(15)} 312 l10 12 l-10 12 l-10 -12 z`} style="fill:var(--rd-bad)" />
+  </svg>
+</ZoomableDiagram>
+
+<h2>วงจรสั้นสามขั้น ต่อหนึ่ง exception</h2>
+<p class="fs-where">Section 8.2 · p.241-242 · Figure 8.2</p>
+<p>
+  แต่ละ exception วิ่งผ่านสามขั้นจบในตัว ไม่รอให้ทำครบทุกชั้นก่อนค่อยไปชั้นถัดไป
+</p>
+<ol>
+  <li>สร้างไฟล์ ACH ที่มีปัญหานั้น ด้วยตัวสร้างไฟล์จาก<a href="/reads/financial-software-genai/chapter-7-4/">ตอนที่ 32</a> ที่สั่งงานด้วยประโยคแบบ <a href="/reads/financial-software-genai/chapter-2-3/">BDD</a> (Given / When / Then)</li>
+  <li>สอนตัวแกะไฟล์ (parser) ให้จับปัญหานั้นได้ จะลงมือแก้เลย หรือเขียนเทสต์ก่อนแบบ <a href="/reads/financial-software-genai/chapter-2-2/">TDD</a> (ให้เทสต์ล้มก่อน แล้วเขียนโค้ดให้ผ่าน) ก็ได้</li>
+  <li>แก้ dashboard ให้แสดงปัญหานั้น</li>
+</ol>
+<p>
+  เล่มแยกเล่าสามขั้นเป็นคนละหัวข้อเพื่อให้อ่านง่าย แต่งานจริงคือวนสามขั้นนี้ซ้ำทีละ exception และทุกรอบมักเจอจุดที่ปรับให้ดีขึ้นได้ บทนี้เดินตามลำดับนั้น ตอนนี้ (ตอนที่ 35) คือขั้นที่ 1 ตอนที่ 36 เป็นขั้นที่ 2 ส่วนตอนที่ 37-39 (API และหน้าจอ) เป็นขั้นที่ 3
+</p>
+
+<h2>error, exception และ warning</h2>
+<p class="fs-where">Section 8.2 · p.242-243 · Figure 8.3</p>
+<p>
+  สมมุติไฟล์หนึ่งมี batch control ที่บอกว่ามี 30 รายการ แต่นับจริงได้ 29 กับอีกไฟล์ที่มีบรรทัดขึ้นต้นด้วยเลข 2 ซึ่งไม่มีอยู่ในมาตรฐาน ACH เลย สองไฟล์นี้ผิดทั้งคู่ แต่หนักไม่เท่ากัน ไฟล์แรกธนาคารอาจยอมรับไปก่อนก็ได้ ไฟล์หลังโปรแกรมไม่มีที่ให้เก็บบรรทัดนั้นด้วยซ้ำ
+</p>
+<p>
+  เล่มจึงนิยามคำสามคำไว้ใช้ในเล่ม โดยบอกชัดว่าเป็นนิยามของผู้เขียนเอง ไม่ได้มาจาก <a href="/reads/financial-software-genai/chapter-2-1/">Nacha</a> (องค์กรที่ตั้งกติกาของ ACH) หรือมาตรฐานของวงการ
+</p>
+<ul>
+  <li><strong>error</strong> คือสิ่งที่ทำให้ประมวลผลต่อไม่ได้เลย เช่นบรรทัดชนิด 2 ที่ไม่มีตารางให้ลง</li>
+  <li><ReadsTerm t={TERMS.exception} text="exception" /> คือกรณีทางธุรกิจที่ควรหยุดไฟล์ไว้ เช่นรูปแบบไฟล์ผิด ข้อมูลในช่องผิด หรือเงื่อนไขที่ธุรกิจตั้งเอง อย่างยอดที่สูงเกินกำหนด หรือลูกค้าที่ถูกจับตา</li>
+  <li><strong>warning</strong> คือกรณีที่ต้องแจ้งให้รู้ แต่ไม่จำเป็นต้องหยุดไฟล์ ธุรกิจเลือกผ่อนปรนได้ เช่นยอดใน control record ไม่ตรง ซึ่งคือไฟล์แรกในตัวอย่างข้างบน</li>
+</ul>
+<p>
+  แล้วจะตัดสินยังไงว่าปัญหาไหนหนักแค่ไหน (ที่เรียกว่า <ReadsTerm t={TERMS.severity} text="severity" />) เล่มให้ถามสองข้อ ข้อแรก ร้ายแรงจนไปต่อไม่ได้ไหม เช่นช่องที่ต้องมีหายไป หรือข้อมูลผิดจนกู้คืนไม่ได้ ถ้าใช่ก็หยุดประมวลผล
+</p>
+<p>
+  ถ้าไม่ ถามข้อสอง ผู้ใช้ต้องรู้ตอนนี้เลยไหม ถ้าใช่ก็เตือนผู้ใช้ ถ้าไม่ก็จดลง log แล้วออกเป็นรายงาน error ไว้ตามแก้ทีหลัง ตัวอย่างของแต่ละทางอยู่ในรูปข้างล่าง
+</p>
+
+<ZoomableDiagram caption="คำถามสองข้อที่บอกว่าปัญหาไหนต้องหยุดงาน ต้องเตือนทันที หรือจดไว้ทีหลัง (ปรับจากรูป 8.3)">
+  <svg viewBox="0 0 760 290" role="img" aria-label="กล่องคำถามแรก ร้ายแรงจนไปต่อไม่ได้ไหม ถ้าใช่ ลงไปที่หยุดประมวลผล เช่นช่องที่ต้องมีหายไป ข้อมูลผิดจนกู้ไม่ได้ ถ้าไม่ ไปที่คำถามที่สอง ผู้ใช้ต้องรู้ตอนนี้ไหม ถ้าใช่ ลงไปที่เตือนผู้ใช้ เช่นใกล้วงเงินต่อวัน ยอดใน control ไม่ตรง ถ้าไม่ ลงไปที่จด log และออกรายงาน error" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <defs>
+      <marker id="fs81-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="20" y="20" width="300" height="54" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="170" y="53" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ร้ายแรงจนไปต่อไม่ได้ไหม</text>
+    <rect x="400" y="20" width="340" height="54" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="570" y="53" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ผู้ใช้ต้องรู้ตอนนี้ไหม</text>
+    <line x1="320" y1="47" x2="396" y2="47" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs81-arr)" />
+    <text x="358" y="39" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ไม่</text>
+    <line x1="170" y1="74" x2="170" y2="132" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs81-arr)" />
+    <text x="182" y="108" font-size="14" style="fill:var(--rd-ink)">ใช่</text>
+    <line x1="480" y1="74" x2="480" y2="132" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs81-arr)" />
+    <text x="492" y="108" font-size="14" style="fill:var(--rd-ink)">ใช่</text>
+    <line x1="660" y1="74" x2="660" y2="132" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs81-arr)" />
+    <text x="672" y="108" font-size="14" style="fill:var(--rd-ink)">ไม่</text>
+    <rect x="20" y="136" width="300" height="100" rx="10" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="2" />
+    <text x="170" y="166" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">หยุดประมวลผล</text>
+    <text x="170" y="192" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ช่องที่ต้องมีหายไป</text>
+    <text x="170" y="214" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ข้อมูลผิดจนกู้ไม่ได้</text>
+    <rect x="400" y="136" width="164" height="100" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="482" y="166" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">เตือนผู้ใช้</text>
+    <text x="482" y="192" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ใกล้วงเงินต่อวัน</text>
+    <text x="482" y="214" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ยอดใน control ไม่ตรง</text>
+    <rect x="580" y="136" width="160" height="100" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="660" y="166" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">จด log</text>
+    <text x="660" y="192" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">แล้วออกรายงาน</text>
+    <text x="660" y="214" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">error ไว้ตามแก้</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ผู้เขียนเคยต้องดูแลระบบกลางดึก เจอโค้ดที่ตรวจเงื่อนไขหนึ่งแล้วหยุดงาน โดยไม่มีคำอธิบายเลยว่าเงื่อนไขนี้เกิดจากอะไร แก้ยังไง สำคัญแค่ไหน และหลายครั้งมันไม่สำคัญพอจะหยุดงาน สุดท้ายมีคนคอมเมนต์บรรทัดตรวจนั้นทิ้งเพื่อให้งานผ่าน
+</p>
+<p>
+  ด้านกลับก็มีปัญหา ข้อความเตือนและรายงานที่ออกมาเยอะเกินมักถูกผู้ใช้กดปิดไปก่อนจะมีใครแก้ ต้องหาจุดสมดุลที่เหมาะกับแต่ละงาน
+</p>
+<p>
+  ฝั่ง Federal Reserve (หนึ่งใน <a href="/reads/financial-software-genai/chapter-2-1/">ACH operator</a> ศูนย์กลางที่รับไฟล์จากธนาคารแล้วคัดส่งต่อ) มีสถานะของไฟล์อีกชุดหนึ่ง accept คือรับไฟล์แล้ว pend (เพนด์ มาจาก pending แปลว่ารอการตัดสิน) คือพักไว้ให้ธนาคารยืนยันว่าจะรับหรือไม่ มักเกิดเมื่อรูปแบบหรือเนื้อไฟล์น่าสงสัย และ reject คือไม่รับ ทั้งจากที่ Fed ปฏิเสธเอง หรือธนาคารตัดสินใจปฏิเสธไฟล์ที่พักไว้
+</p>
+<p>
+  ข้อสุดท้ายของหัวข้อนี้ ถ้าธนาคารแก้ไฟล์ให้ผ่าน ต้องมี <a href="/reads/financial-software-genai/chapter-7-5/">audit trail</a> และอาจต้องบอกผู้ส่งไฟล์ด้วย ไม่อย่างนั้นวันที่มีคนโทรมาถาม จะคุยกันไม่รู้เรื่อง เล่มยกตัวอย่าง file ID (ตัวที่แยกไฟล์ของวันเดียวกัน) ที่ถูกแก้จากตัวเลขเป็นตัวอักษรเงียบ ๆ เจ้าหน้าที่ธนาคารยืนยันว่าไม่เห็นไฟล์นั้น ขณะที่ลูกค้าเห็นรายการเข้าบัญชีไปแล้ว
+</p>
+
+<h2>ไฟล์ที่ผิดโดยตั้งใจ สามระดับ</h2>
+<p class="fs-where">Section 8.3-8.3.3 · p.244-246</p>
+<p>
+  ตัวสร้างไฟล์จาก<a href="/reads/financial-software-genai/chapter-7-4/">ตอนที่ 32</a> ทำไฟล์ที่ถูกได้อย่างเดียว ซึ่งเหมาะกับ <a href="/reads/financial-software-genai/chapter-2-3/">happy path</a> ที่ทำกันก่อน ตอนนี้ต้องการไฟล์ที่ผิดทีละจุด เล่มมองว่าไวยากรณ์ของตัวสร้างควรยืดหยุ่นขึ้น และวันหน้าอาจรับไฟล์ CSV มาแปลงเป็นไฟล์ ACH ให้ปรับช่องได้ง่าย
+</p>
+<p>
+  เล่มบอกแค่ว่าอยากได้ exception อะไรบ้าง ไม่ได้พิมพ์ประโยคสร้างไฟล์ผิดให้ ผมจึงเพิ่มประโยคเอง ประโยคละหนึ่งจุดผิด เช่นตั้ง file ID modifier ตั้ง blocking factor ใส่ยอดเงินที่มีตัวอักษร หรือแทรกบรรทัดที่สั้นเกิน แล้วเขียน 12 ฉาก ได้ไฟล์ผิด 12 ไฟล์ ไฟล์ละหนึ่งปัญหา
+</p>
+<CodeBlock lang="gherkin" title="ฉากหนึ่งในสิบสองฉากของผม (ย่อ ประโยค file id modifier เป็นของผม ที่เหลือเป็นไวยากรณ์ของเล่ม)" code={badScenario} />
+<CodeBlock lang="text" title="ลองรันจริง (ทั้ง 18 ฉาก ไฟล์ดี 6 ไฟล์ผิด 12 ผ่านหมด)" code={headerLine} />
+<p>
+  ตัวอักษร <code>a</code> ตัวเล็กอยู่ตรงตำแหน่งที่ 34 ของ file header ช่องนี้แยกไฟล์ที่ส่งวันเดียวกันออกจากกัน ต้องเป็นตัวพิมพ์ใหญ่ A-Z หรือเลข 0-9 จุดผิดเล็กแค่ตัวเดียวแบบนี้คือสิ่งที่ตัวแกะต้องจับให้ได้ เล่มแบ่งจุดผิดที่อยากทดสอบเป็นสามระดับตามชนิดของบรรทัด
+</p>
+
+<ZoomableDiagram caption="จุดผิดแต่ละแบบอยู่ในบรรทัดชนิดไหนของไฟล์ ACH (วาดเอง)">
+  <svg viewBox="0 0 760 360" role="img" aria-label="ซ้ายคือไฟล์ ACH หกบรรทัด 1 file header, 5 batch header, 6 entry สองบรรทัด, 8 batch control, 9 file control ขวาคือกล่องสามกล่อง ระดับไฟล์ record 1 และ 9 มี file ID modifier, immediate destination, blocking factor, record size, ยอดรวมของไฟล์, entry hash ระดับ batch record 5 และ 8 มี effective date, SEC code, ยอดรวมของ batch ระดับ entry record 6 มี account number, amount, เงินไม่พอ NSF" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <rect x="20" y="30" width="300" height="36" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="38" y="54" font-size="15" font-family="monospace" font-weight="700" style="fill:var(--rd-accent-text)">1</text>
+    <text x="64" y="54" font-size="15" style="fill:var(--rd-ink)">file header</text>
+    <rect x="44" y="76" width="276" height="36" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="62" y="100" font-size="15" font-family="monospace" font-weight="700" style="fill:var(--rd-strong)">5</text>
+    <text x="88" y="100" font-size="15" style="fill:var(--rd-ink)">batch header</text>
+    <rect x="68" y="122" width="252" height="36" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-good)" stroke-width="2" />
+    <text x="86" y="146" font-size="15" font-family="monospace" font-weight="700" style="fill:var(--rd-strong)">6</text>
+    <text x="112" y="146" font-size="15" style="fill:var(--rd-ink)">entry</text>
+    <rect x="68" y="168" width="252" height="36" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-good)" stroke-width="2" />
+    <text x="86" y="192" font-size="15" font-family="monospace" font-weight="700" style="fill:var(--rd-strong)">6</text>
+    <text x="112" y="192" font-size="15" style="fill:var(--rd-ink)">entry</text>
+    <rect x="44" y="214" width="276" height="36" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="62" y="238" font-size="15" font-family="monospace" font-weight="700" style="fill:var(--rd-strong)">8</text>
+    <text x="88" y="238" font-size="15" style="fill:var(--rd-ink)">batch control</text>
+    <rect x="20" y="260" width="300" height="36" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="38" y="284" font-size="15" font-family="monospace" font-weight="700" style="fill:var(--rd-accent-text)">9</text>
+    <text x="64" y="284" font-size="15" style="fill:var(--rd-ink)">file control</text>
+
+    <rect x="360" y="20" width="380" height="112" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2.5" />
+    <text x="378" y="46" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">ระดับไฟล์ · record 1 และ 9</text>
+    <text x="378" y="72" font-size="14" style="fill:var(--rd-ink)">file ID modifier · immediate destination</text>
+    <text x="378" y="96" font-size="14" style="fill:var(--rd-ink)">blocking factor · record size</text>
+    <text x="378" y="120" font-size="14" style="fill:var(--rd-ink)">ยอดรวมของไฟล์ · entry hash</text>
+    <rect x="360" y="146" width="380" height="88" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-note)" stroke-width="2.5" />
+    <text x="378" y="172" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ระดับ batch · record 5 และ 8</text>
+    <text x="378" y="198" font-size="14" style="fill:var(--rd-ink)">effective date · SEC code</text>
+    <text x="378" y="222" font-size="14" style="fill:var(--rd-ink)">ยอดรวมของ batch</text>
+    <rect x="360" y="248" width="380" height="64" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-good)" stroke-width="2.5" />
+    <text x="378" y="274" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ระดับ entry · record 6</text>
+    <text x="378" y="300" font-size="14" style="fill:var(--rd-ink)">account number · amount · เงินไม่พอ (NSF)</text>
+  </svg>
+</ZoomableDiagram>
+
+<h3>ระดับไฟล์</h3>
+<p>
+  อยู่ในบรรทัด 1 (file header) กับ 9 (file control) นอกจาก file ID modifier ข้างบน ยังมี immediate destination ซึ่งต้องเป็น <a href="/reads/financial-software-genai/chapter-2-1/">routing number</a> ของธนาคารเรา ช่องนี้ดูเป็นเรื่องเล็ก แต่ถ้าไม่ตรงแปลว่าเรากำลังเปิดไฟล์ที่ตั้งใจส่งให้ธนาคารอื่น ซึ่งคือข้อมูลลูกค้ารั่ว มีภาระทางกฎหมายตามมา เล่มถือเป็นเหตุใหญ่ที่ต้องดึงหลายทีมมาช่วยกัน
+</p>
+<p>
+  ข้อมูลไปผิดที่แบบนี้เกิดได้หลายจุดในงานการเงิน ทั้งเก็บหรือดึงรูปภาพ แสดงรายการในแอปธนาคาร ส่ง statement หรือส่งข้อความผิดคน ยิ่งระบบเป็นแบบ <ReadsTerm t={TERMS.multitenant} text="multitenant" /> ก็ยิ่งต้องระวัง
+  การตรวจช่องนี้ต้องมีรายชื่อ routing number ของธนาคารเราเก็บไว้ และธนาคารหนึ่งอาจมีหลายเลข เพราะการควบรวมกิจการ
+</p>
+<p>
+  สองช่องถัดมาไม่ควรเปลี่ยนเลย <a href="/reads/financial-software-genai/chapter-2-4/">blocking factor</a> เป็น 10 เสมอ ส่วน <ReadsTerm t={TERMS.recordSize} text="record size" /> เป็น 094 เสมอ ในทางทฤษฎีช่องนี้ใช้บอกความยาวบรรทัดแบบอื่นได้ แต่ระบบจริงถือว่าเป็น 94 แล้วไม่อ่านช่องนี้ เล่มใช้สองช่องนี้เป็นโอกาสทำประโยคแบบทั่วไปที่ตั้งค่าช่องไหนก็ได้ ไม่ต้องแยกประโยคละช่อง ของผมคือ <code>I want the blocking factor to be "20"</code> กับ record size "090"
+</p>
+<p>
+  ปิดท้ายด้วยบรรทัด 9 (file control) ยอดรวมที่เขียนไว้ในบรรทัดนี้ต้องตรงกับยอดที่คำนวณจากรายการจริง และ <a href="/reads/financial-software-genai/chapter-2-4/">entry hash</a> ต้องตรงกับผลบวก entry hash ของทุก batch ตัดเหลือ 10 หลักขวา (entry hash ของ batch คือผลบวกเลขธนาคารผู้รับของทุกรายการ ใช้เช็กว่าไม่มีรายการหายหรือถูกแก้) ช่องหลังนี้คือช่องที่ตัวสร้างของ<a href="/reads/financial-software-genai/chapter-7-4/">ตอนที่ 32</a> เขียนตายตัวไว้ ผมแก้ตัวสร้างให้คำนวณจริงแล้วในรอบนี้
+</p>
+
+<h3>ระดับ batch</h3>
+<p>
+  อยู่ในบรรทัด 5 (batch header) กับ 8 (batch control) ปัญหาระดับนี้ไม่จำเป็นต้องทำให้ทั้งไฟล์ถูกปฏิเสธ ระบบอาจปฏิเสธแค่ batch นั้น ซึ่งอาจลามไปปฏิเสธทั้งไฟล์ หรือธนาคารอาจขอให้ผู้ส่งส่งไฟล์ใหม่มาแทน
+</p>
+<p>
+  <ReadsTerm t={TERMS.effectiveDate} text="effective date" /> ที่หายหรือผิดรูปเป็น error เพราะไม่รู้ว่าจะลงรายการวันไหน กู้คืนไม่ได้ ต้องขอไฟล์ใหม่ <a href="/reads/financial-software-genai/chapter-2-4/">SEC code</a> (Standard Entry Class รหัสสามตัวอักษรใน batch header ที่บอกชนิดรายการของทั้ง batch PPD ก็เป็นรหัสหนึ่งในนี้) ที่ไม่อยู่ในรายการที่ใช้ได้ก็เป็น error ที่ batch โดนปฏิเสธ บางรหัสเปลี่ยนวิธีแกะรายการด้วย เล่มยังเน้น PPD ต่อไปทั้งบท
+  ส่วนยอดใน batch control ที่ไม่ตรง เล่มให้เป็น warning ในทางปฏิบัติมักทำให้ไฟล์โดนปฏิเสธ แต่ก็แก้ยอดให้ตรงกับรายการแล้วรับไฟล์ได้
+</p>
+
+<h3>ระดับ entry</h3>
+<p>
+  อยู่ในบรรทัด 6 นอกจากรูปแบบผิดแล้ว ปัญหาระดับนี้ผูกกับบัญชีในระบบของเรามากกว่า เลขบัญชีอาจรูปแบบผิดหรือหาในระบบไม่เจอ ยอดเงินอาจมีจุดทศนิยมหรือช่องว่างปนมา และ <ReadsTerm t={TERMS.nsf} text="NSF" /> เงินในบัญชีไม่พอ
+  ข้อหลังนี้เปิดงานใหม่ได้อีกเยอะ ตั้งแต่ต้องมีตารางลูกค้าและบัญชี ไปจนถึงคิดค่าธรรมเนียมรายการที่ตัดไม่ผ่าน ไฟล์ของผมมีแค่เลขบัญชีที่มีเครื่องหมาย - และ / ปน กับยอดเงินที่มีตัวอักษร ส่วนบัญชีที่หาไม่เจอกับ NSF ต้องมีตารางบัญชีลูกค้าก่อน
+</p>
+
+<h2>ทำความสะอาดประโยคของตัวสร้าง</h2>
+<p class="fs-where">Section 8.3.4 · p.246-247</p>
+<p>
+  ตัวสร้างไฟล์เป็นเครื่องมือภายใน ไม่มีลูกค้าใช้ จึงเป็นที่ฝึก <ReadsTerm t={TERMS.refactor} text="refactor" /> ได้ดี ลองแก้แล้วดูผลกระทบโดยไม่ต้องกลัว เล่มแก้สองจุด
+</p>
+<p>
+  จุดแรก ประโยคตรวจผลต้องพิมพ์ชื่อไฟล์ซ้ำทั้งที่ประโยค Given บอกไปแล้ว เวลาก๊อปปี้ฉากไปทำฉากใหม่แล้วลืมแก้ชื่อตรงนี้ เทสต์ก็พัง เล่มเปลี่ยนเป็นประโยคที่ไม่มีชื่อ แล้วให้โค้ดอ่านชื่อจาก <code>setup_info['filename']</code> (dictionary ที่ประโยคต้นฉากใช้จดค่าไว้ให้ประโยคหลัง ๆ จาก<a href="/reads/financial-software-genai/chapter-7-4/">ตอนที่ 32</a>)
+  จุดที่สอง <a href="/reads/financial-software-genai/chapter-7-2/">parsers.re</a> ที่จับค่าด้วย <a href="/reads/financial-software-genai/chapter-1-3/">regular expression</a> อ่านยากเกินจำเป็น เปลี่ยนเป็น <a href="/reads/financial-software-genai/chapter-4-2/">parsers.parse</a> ที่เขียนแค่ <code>{'{filename}'}</code>
+</p>
+<CodeBlock lang="python" title="ก่อนและหลังแก้ (ตาม p.246)" code={cleanup} />
+<p>
+  เล่มยกมุกของ <ReadsTerm t={TERMS.zawinski} text="Jamie Zawinski" /> มาประกอบ ใจความคือ คนที่เจอปัญหาแล้วคิดว่าใช้ regular expression แก้ได้ สุดท้ายจะได้ "two problems" (p.246) คือปัญหาเดิมบวกกับ regex ที่ต้องดูแลเพิ่ม
+  แต่ก็อย่าแต่งเครื่องมือภายในจนเลยเถิด ฝ่ายธุรกิจคงไม่ปลื้ม ถ้าเรามีเครื่องสร้างไฟล์ ACH ที่ครบเครื่อง แต่ยังไม่มีอะไรไว้ประมวลผลไฟล์เหล่านั้นเลย
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ยอดใน batch control ไม่ตรงกับรายการ เล่มจัดเป็นอะไร',
+      choices: [
+        'error เพราะยอดไม่ตรงแปลว่าประมวลผลไฟล์ต่อไม่ได้',
+        'ไม่ใช่ปัญหา เพราะยอดเงินในแต่ละรายการยังถูก',
+        'warning ต้องแจ้งให้รู้ แต่ธุรกิจยอมรับหรือแก้ยอดได้',
+      ],
+      answer: 2,
+      why: 'warning คือกรณีที่ต้องแจ้งแต่ไม่จำเป็นต้องหยุดไฟล์ ส่วนบรรทัดชนิด 2 ที่ไม่มีที่เก็บคือ error',
+    },
+    {
+      q: 'ทำไม immediate destination ที่ไม่ตรงกับ routing number ของธนาคารเราถึงเป็นเรื่องใหญ่',
+      choices: [
+        'เพราะช่องนี้ใช้คำนวณ entry hash ของทั้งไฟล์',
+        'เพราะเรากำลังเปิดไฟล์ของธนาคารอื่น ข้อมูลลูกค้ารั่ว',
+        'เพราะ Federal Reserve จะ pend ไฟล์แบบนี้ทุกครั้ง',
+      ],
+      answer: 1,
+      why: 'ไฟล์ที่ไม่ได้ส่งมาหาเราคือข้อมูลของลูกค้าธนาคารอื่น ต้องตรวจกับรายชื่อ routing number ของเราเอง ซึ่งอาจมีหลายเลขเพราะการควบรวมกิจการ',
+    },
+    {
+      q: 'เล่มเปลี่ยนประโยคตรวจผลเป็น "I should have a file of the same name" เพื่ออะไร',
+      choices: [
+        'ไม่ต้องพิมพ์ชื่อไฟล์ซ้ำ ก๊อปปี้ฉากแล้วลืมแก้ก็ไม่พัง',
+        'ให้ pytest-bdd จับค่าได้เร็วขึ้นโดยไม่ใช้ regex',
+        'ให้ตัวสร้างตั้งชื่อไฟล์เองแบบสุ่มทุกครั้งที่รัน',
+      ],
+      answer: 0,
+      why: 'ชื่อไฟล์เก็บไว้ใน setup_info ตั้งแต่ประโยค Given แล้ว โค้ดอ่านจากตรงนั้นได้เลย',
+    },
+  ]}
+/>
+
+<style>
+  .fs-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .fs-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>
