@@ -1,0 +1,339 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 1 ของบทที่ 10 · ต้นบท, 10.1, 10.2, 10.2.1, 10.2.2 หน้า 311-319 ของเล่ม
+// รันจริงบน Windows 11, Python 3.13, psycopg 3.3.10, PostgreSQL ใน Docker (compose project fin10)
+// (SCRATCH fin10/run-notes/run.md ข้อ 0.2-0.4, 0.8, run-logs a1-a4)
+// ของเรา: สี่บริษัทปลอมจาก gen_company_data.py, ach_company_id = เลขภาษีของทุกบริษัท, ชื่อตารางพหูพจน์
+// listing 10.8 รันตามเล่มไม่ผ่าน (สามจุด) ฉบับที่ใช้คือฉบับแก้ของเรา, PlantUML ของรูป 10.1 ไม่ได้รัน
+
+const companyDdl = `-- listing 10.1 (p.314 ย่อ)
+CREATE TABLE company (
+    company_id     UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name           VARCHAR(255) NOT NULL,
+    tax_id_type    TIN_TYPE NOT NULL DEFAULT 'EIN',
+    tax_id_number  VARCHAR(9) NOT NULL,
+    ach_company_id NUMERIC(10) NOT NULL,
+    duns           NUMERIC(9) DEFAULT NULL,
+    logo           BYTEA DEFAULT NULL,
+    website        VARCHAR(255) DEFAULT NULL,
+    industry       INDUSTRY_TYPE DEFAULT NULL,
+    ...
+);`;
+
+const enumDdl = `-- listing 10.2 (p.315 ย่อ)
+CREATE TYPE industry_type AS ENUM ('basic materials', ..., 'utilities');
+CREATE TYPE tin_type AS ENUM ('SSN', 'EIN', 'ITIN', 'ATIN', 'PTIN');
+
+-- listing 10.3 (p.315) อ่านรายการค่าของ ENUM กลับมา
+SELECT e.enumlabel AS label
+  FROM pg_type AS t
+  JOIN pg_enum AS e ON t.oid = e.enumtypid
+ WHERE t.typname = 'tin_type';`;
+
+const enumRun = `ลองรันจริง: listing 10.3
+ enumlabel
+-----------
+ SSN
+ EIN
+ ITIN
+ ATIN
+ PTIN
+(5 rows)`;
+
+const phoneDdl = `-- listing 10.5 (p.316 ย่อ)
+CREATE TABLE company_phone (
+    company_id   UUID NOT NULL REFERENCES company(company_id) ON DELETE CASCADE ...,
+    phone_type   VARCHAR(25) NOT NULL,
+    phone_number NUMERIC(10) NOT NULL,
+    extension    NUMERIC(5) DEFAULT NULL,
+    ...
+    PRIMARY KEY (company_id, phone_type),
+    UNIQUE (phone_number, extension)
+);`;
+
+const phoneRun = `ลองรันจริง: สองบริษัทใส่เบอร์เดียวกัน ชนิด main ทั้งคู่
+3035550199 ไม่มี extension (NULL)   ใส่ได้ทั้งสองบริษัท
+3035550198 extension 12             บริษัทที่สองโดน UniqueViolation`;
+
+const initSql = `-- listing 10.7 (p.318 ย่อ) init.sql ที่เหลือแต่บรรทัดเรียกไฟล์อื่น
+\\i /docker-entrypoint-initdb.d/sql/create_tables.sql
+\\i /docker-entrypoint-initdb.d/sql/general_ach_data.sql
+\\i /docker-entrypoint-initdb.d/sql/elemental_resources_inc.sql`;
+
+const insert108 = `-- listing 10.8 (p.318 ย่อ)
+DO $$
+DECLARE
+    saved_uuid UUID;
+BEGIN
+    WITH company_insert AS (
+        INSERT INTO company (name, tax_id_number, duns, industry, logo)
+        VALUES ('Elemental Resources Inc.', 459876543,
+                123456789, 'basic materials', 'data:image/webp;base64,...')
+        RETURNING company_id
+    )
+    SELECT company_id INTO saved_uuid FROM company_insert;
+
+    INSERT INTO company_address (saved_uuid, address_line_1, city, state, zip_code)
+    VALUES (saved_uuid, '123 Mineral Lane', 'Boulder', 'CO', 80301);
+
+    INSERT INTO company_phone (saved_uuid, phone_number)
+    VALUES (saved_uuid, '7192662837');
+END
+$$;`;
+
+const insertRun = `ลองรันจริง: listing 10.8 ตามเล่ม ทีละรอบ
+รอบ 1  ERROR: null value in column "ach_company_id" of relation "company"
+              violates not-null constraint
+       (เติม ach_company_id แล้วรันใหม่)
+รอบ 2  ERROR: column "saved_uuid" of relation "company_address" does not exist
+
+SELECT count(*) FROM company;   ->  0`;
+
+const TERMS = {
+  blocker: {
+    term: 'Blocker',
+    say: 'บล็อกเกอร์',
+    meaning: 'งานที่ต้องเสร็จก่อน งานอื่นที่พึ่งมันจึงจะเริ่มได้ ถ้างานนี้ช้า งานที่รออยู่ก็ช้าตาม',
+    root: '<i>block</i> แปลว่าขวางทาง',
+  },
+  ein: {
+    term: 'EIN (Employer Identification Number)',
+    say: 'อี ไอ เอ็น',
+    meaning: 'เลขประจำตัวผู้เสียภาษีเก้าหลักที่สรรพากรสหรัฐ (IRS) ออกให้บริษัท ใช้ยื่นภาษีและจ่ายเงินเดือน คล้ายเลขผู้เสียภาษีของนิติบุคคลบ้านเรา',
+    root: '<i>employer</i> แปลว่านายจ้าง เพราะเดิมออกให้ผู้ที่จ้างพนักงาน',
+  },
+  duns: {
+    term: 'DUNS number',
+    say: 'ดันส์ นัมเบอร์',
+    meaning: 'เลขเก้าหลักที่บริษัท Dun & Bradstreet ออกให้ธุรกิจแต่ละแห่ง หลายบริการขอเลขนี้ตอนลงทะเบียนเป็นบริษัท เช่นการรับงานจากรัฐบาลสหรัฐ',
+    root: 'ย่อจาก <i>Data Universal Numbering System</i> และพ้องกับชื่อ Dun ของบริษัทที่ออกเลข',
+  },
+  bytea: {
+    term: 'BYTEA',
+    say: 'ไบต์ เอ',
+    meaning: 'ชนิดคอลัมน์ของ PostgreSQL ที่เก็บข้อมูลดิบเป็นไบต์ เช่นไฟล์รูป แทนที่จะเก็บเป็นข้อความ',
+    root: 'มาจาก <i>byte array</i> คือแถวของไบต์',
+  },
+  cdn: {
+    term: 'CDN (Content Delivery Network)',
+    say: 'ซี ดี เอ็น',
+    meaning: 'เครือข่ายเซิร์ฟเวอร์ที่กระจายอยู่หลายที่ คอยส่งไฟล์อย่างรูปหรือวิดีโอจากเครื่องที่ใกล้ผู้ใช้ที่สุด หน้าเว็บจึงโหลดเร็วและไม่ไปกินแรงเซิร์ฟเวอร์หลัก',
+  },
+  enumLabel: {
+    term: 'pg_type / pg_enum',
+    say: 'พีจี ไทป์ / พีจี อีนัม',
+    meaning: 'ตารางระบบของ PostgreSQL ที่เก็บว่าฐานข้อมูลมีชนิดข้อมูลอะไรบ้าง และ ENUM แต่ละตัวมีค่าอะไรบ้าง เรา query มันได้เหมือนตารางธรรมดา',
+    root: '<i>pg</i> ย่อจาก PostgreSQL',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  สมมุติร้านกาแฟเล็ก ๆ ร้านหนึ่งจ่ายเงินเดือนพนักงานสิบสองคนผ่าน ACH พนักงานแต่ละคนสนใจเรื่องเดียว คือเงินของตัวเองเข้าบัญชีครบไหม แต่เจ้าของร้านอยากรู้มากกว่านั้น วันนี้ batch เงินเดือนออกไปเท่าไร เข้าธนาคารแล้วหรือยัง และเดือนนี้จ่ายมากกว่าปกติไหม
+  บทที่ 10 ทำหน้าจอให้คำถามแบบเจ้าของร้าน คือ dashboard ระดับบริษัท ตอนนี้วางตารางเก็บข้อมูลบริษัทกับข้อมูลทดลอง
+</p>
+<p class="fs-tone">
+  ช่วงที่ขึ้นต้นว่า "สมมุติ" เป็นตัวอย่างของผม ช่วงที่บอกว่า "ลองรันจริง" คือผลที่รันเองบน Windows 11 กับ Python 3.13 และ PostgreSQL ใน Docker สี่บริษัทปลอมในข้อมูลทดลองเป็นของผม
+  ภาพที่บอกว่าวาดเองเป็นของผม ที่เหลือเล่าตามเล่ม
+</p>
+
+<h2>ลูกค้าบริษัทอยากเห็น batch ของตัวเอง</h2>
+<p class="fs-where">ต้นบท และ Section 10.2 · p.311, 313</p>
+<p>
+  เล่มแยกลูกค้าของธนาคารเป็นสองแบบ ลูกค้าบุคคลไม่สนรายละเอียดของ <a href="/reads/financial-software-genai/chapter-2-1/">batch</a> ขอแค่รายการของเขาลงบัญชีถูก ส่วนลูกค้าบริษัทอยากเห็นยอดรวมของทั้ง batch เพราะทุกรายการในนั้นเป็นเงินของบริษัท คนทั่วไปดูยอดในบัญชีทีละรายการ บริษัทต้องดูทั้ง batch
+  ธนาคารจึงทำหน้าจอเสริมให้ลูกค้าบริษัท มีทั้งรายงาน การเตือน และการคุมวงเงิน เล่มย้ำว่าของพวกนี้เป็นบริการที่ธนาคารเพิ่มเอง ไม่ใช่ส่วนหนึ่งของมาตรฐาน ACH
+</p>
+<p>
+  จุดที่ต้องจำไว้ตลอดบท batch ในไฟล์ที่เรารับเข้ามาไม่จำเป็นต้องมาจากลูกค้าของเรา อาจเป็นบริษัทอื่น หรือคู่ค้าที่รับส่งรายการเข้าธนาคารแทนคนอื่น ในข้อมูลทดลองของผมมีไฟล์ของ Acme Payroll ที่ไม่อยู่ในตารางบริษัทเลย ในสายตาของระบบ บริษัทที่ไม่ใช่ลูกค้ากับลูกค้าที่ยังไม่ได้กรอกข้อมูลดูเหมือนกัน คือหาในตารางไม่เจอ query ทุกตัวที่ผูก batch เข้ากับบริษัทจึงต้องรับกรณีนี้
+  เล่มเกริ่นด้วยว่าพอมีตารางบริษัทแล้ว วันหน้าธนาคารเป็นฝ่ายสร้างไฟล์ ACH ขึ้นเองได้ด้วย (ที่ผ่านมาเราทำแต่ฝั่งรับไฟล์) ซึ่งไม่อยู่ในขอบเขตของเล่ม
+</p>
+
+<h2>สี่กล่อง กับงานที่ต้องเสร็จก่อน</h2>
+<p class="fs-where">Section 10.1 · p.312 · Figure 10.1</p>
+<p>
+  งานของ sprint นี้นอกจากตารางกับ API คือกล่องสี่กล่องบน dashboard ของบริษัท ข้อมูลบริษัท (Company Information) batch ล่าสุด (Recent Company Batches) ไฟล์ที่รอรับ (Expected Files) และวงเงิน (Company Limits)
+  ตารางข้อมูลบริษัทเป็น <ReadsTerm t={TERMS.blocker} text="blocker" /> ของรอบนี้ เพราะกล่องส่วนใหญ่ต้องอ่านจากมัน
+</p>
+<p>
+  แต่เล่มชี้ว่าบางกล่องเริ่มก่อนได้ ตารางไฟล์ที่รอรับผูกกับบริษัทแค่ foreign key ตัวเดียว ทีมเขียนส่วนอื่นไปก่อนแล้วค่อยเติม foreign key ทีหลังได้โดยแทบไม่ต้องแก้ ส่วนกล่องที่แสดงข้อมูลลูกค้าต้องรอตารางเสร็จระดับหนึ่งจริง ๆ
+</p>
+<p>
+  แผนของรอบนี้ (รูป 10.1) เป็น <a href="/reads/financial-software-genai/chapter-8-1/">Gantt chart</a> ยาวสองสัปดาห์ งานข้อมูลบริษัทกับงานวงเงินทำจริงในบทนี้ วงเงินคือกล่องที่สี่ (<a href="/reads/financial-software-genai/chapter-10-6/">ตอนที่ 49</a>)
+  ที่ไม่ได้ลงมือมีสองกลุ่ม การต่อ API ภายนอกเพื่อส่งการเตือน กับงานตามข้อกำหนดของทางการ ซึ่งในแผนมีแค่ชื่องาน "FDIC logo" กับ "PAYROLL batches" (FDIC คือหน่วยงานรัฐของสหรัฐที่ประกันเงินฝากธนาคาร) เล่มไม่ได้เล่าต่อว่าสองงานนี้ทำอะไร
+</p>
+
+<h2>ตารางของบริษัท</h2>
+<p class="fs-where">Section 10.2.1 · p.313-317 · Listings 10.1-10.5</p>
+<p>
+  ตาราง company เก็บเลขสองชุดที่ดูคล้ายกันแต่ใช้คนละงาน ชุดแรกคือเลขผู้เสียภาษี ในสหรัฐมีหลายชนิด คนทั่วไปมี SSN บริษัทมักใช้ <ReadsTerm t={TERMS.ein} text="EIN" /> และยังมี ITIN อีก (เลขภาษีของคนที่ไม่มีสิทธิ์ถือ SSN ข้อนี้ผมเติม เล่มแค่ไล่ชื่อ)
+  เล่มจึงแยกเป็นสองคอลัมน์ tax_id_type บอกชนิด tax_id_number เก็บเลข แทนที่จะตั้งชื่อคอลัมน์ว่า ein ตรง ๆ ค่าตั้งต้นของชนิดเป็น EIN เพราะลูกค้าเป็นบริษัท
+</p>
+<p>
+  ชุดที่สองคือ ach_company_id ตรงกับช่อง Company Identification ใน batch header (record ชนิด 5) ของไฟล์ ACH ช่องนี้กว้าง 10 ตัว และต้องเติมศูนย์ข้างหน้าให้ครบตอนสร้างไฟล์ คนนิยมใส่ EIN หรือเลขที่ดัดแปลงจาก EIN แต่ไม่ได้บังคับ ในข้อมูลของผมใช้เลขภาษีเป็นค่านี้ทุกบริษัท batch ผูกกับบริษัทด้วยค่าในช่องนี้ ไม่มี foreign key เพราะ batch ของบริษัทที่ไม่ใช่ลูกค้าก็ต้องบันทึกได้เหมือนกัน
+  ระวังอย่างหนึ่ง คอลัมน์เป็น NUMERIC(10) ซึ่งทิ้งศูนย์ข้างหน้าเอง ผมใส่ 0000000123 แล้วได้ 123 กลับมา ตอนเอาไปเทียบกับช่องในไฟล์จึงต้องเติมศูนย์คืน (<a href="/reads/financial-software-genai/chapter-10-4/">ตอนที่ 47</a>)
+</p>
+<CodeBlock lang="sql" title="listing 10.1 (p.314 ย่อ)" code={companyDdl} />
+<p>
+  คำสั่งสร้างตารางในเล่มใช้ชื่อเอกพจน์ (company, company_address, company_phone) แต่ query ที่ตามมาในบทเรียก companies, company_addresses, company_phones ผมใช้ชื่อพหูพจน์ตาม query ทั้งบท รวมทั้งในรูปข้างล่าง เรื่องนี้เล่าต่อใน<a href="/reads/financial-software-genai/chapter-10-2/">ตอนที่ 45</a>
+</p>
+<p>
+  คอลัมน์ที่เหลือมี <ReadsTerm t={TERMS.duns} text="DUNS" /> ที่หลายบริการขอตอนลงทะเบียนบริษัท อุตสาหกรรม (industry) ไว้กรองรายงานและแคมเปญการตลาดตามกลุ่มธุรกิจ และ logo ที่เก็บเป็น <ReadsTerm t={TERMS.bytea} text="BYTEA" />
+  เล่มยอมรับว่ารูปควรอยู่นอกฐานข้อมูล หน้าจอจะเร็วกว่า แต่ถ้าจะทำแบบนั้นต้องพาเทคโนโลยีใหม่เข้ามา เช่นที่เก็บไฟล์ AWS S3 หรือ <ReadsTerm t={TERMS.cdn} text="CDN" /> รอบนี้เลยเก็บในฐานข้อมูลเพื่อความง่าย
+</p>
+
+<h3>ENUM หรือตารางแยก</h3>
+<p>
+  industry กับ tax_id_type ใช้ <a href="/reads/financial-software-genai/chapter-8-2/">ENUM</a> (ชนิดข้อมูลที่รับได้แค่ค่าในรายการ จากตอนที่ 36) ฐานข้อมูลจะปัดตกค่าที่สะกดผิดให้เลย เล่มบอกว่าทางเลือกอื่นคือเก็บเป็นข้อความธรรมดา หรือเก็บเป็นเลขรหัสแล้วมีตารางแยกบอกว่าเลขไหนแปลว่าอะไร
+  บางทีมเลือกตารางแยก เพราะเพิ่มค่าใหม่ได้โดยไม่ต้องขอเปลี่ยนโครงฐานข้อมูล รอบนี้ค่ามีไม่กี่ตัวและแทบไม่เปลี่ยน เล่มจึงใช้ ENUM
+</p>
+<p>
+  อีกเหตุผลที่คนชอบตารางแยกคือดึงรายการค่ามาใช้ง่าย สมมุติหน้าจอกรอกข้อมูลบริษัทต้องมี dropdown ให้เลือกชนิดเลขภาษี listing 10.3 ตอบเรื่องนี้ ENUM ก็อ่านค่ากลับมาได้ ด้วยการ join ตารางระบบ <ReadsTerm t={TERMS.enumLabel} text="pg_type กับ pg_enum" />
+</p>
+<CodeBlock lang="sql" title="listing 10.2-10.3 (p.315 ย่อ)" code={enumDdl} />
+<CodeBlock lang="text" title="ลองรันจริง" code={enumRun} />
+
+<h3>ที่อยู่กับเบอร์โทร</h3>
+<p>
+  ตาราง company_address มีชนิดที่อยู่สองแบบ ที่อยู่ส่งจดหมาย (mailing) กับที่ตั้งจริง (street) บรรทัดที่อยู่สี่บรรทัดไว้ใส่ชั้นหรือแผนก แล้วตามด้วยเมือง รัฐ และรหัสไปรษณีย์
+  ตาราง company_phone เก็บเบอร์แยกชนิด (main, fax, mobile และอื่น ๆ) ทั้งสองตารางใช้ <a href="/reads/financial-software-genai/chapter-5-1/">primary key</a> คู่ คือ company_id กับชนิด บริษัทหนึ่งจึงมีที่อยู่ได้ชนิดละหนึ่งแห่ง และเบอร์ได้ชนิดละหนึ่งเบอร์ ผมลองใส่ซ้ำแล้วฐานข้อมูลปฏิเสธจริงทั้งสองตาราง ส่วน <code>ON DELETE CASCADE</code> ก็แบบเดียวกับใน<a href="/reads/financial-software-genai/chapter-5-1/">ตอนที่ 19</a> ลบบริษัทแล้วที่อยู่กับเบอร์หายตาม
+</p>
+<CodeBlock lang="sql" title="listing 10.5 (p.316 ย่อ)" code={phoneDdl} />
+<p>
+  บรรทัด <code>UNIQUE (phone_number, extension)</code> เล่มตั้งใจให้เบอร์หนึ่งใช้ได้กับบริษัทเดียว แต่ผมลองแล้วมันกันได้แค่ครึ่งเดียว ในผลข้างล่าง UniqueViolation คือชื่อ error ที่ psycopg ส่งกลับมาเวลาใส่ค่าซ้ำกับที่มีอยู่
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={phoneRun} />
+<p>
+  เหตุผลคือ PostgreSQL มองว่า NULL ไม่เท่ากับ NULL เบอร์เดียวกันที่ไม่มีเบอร์ต่อจึงไม่นับว่าซ้ำ ซึ่งเป็นกรณีของเบอร์ส่วนใหญ่ ถ้าอยากกันจริงต้องเขียนเพิ่ม เช่นใน PostgreSQL 15 ขึ้นไปใช้ <code>UNIQUE NULLS NOT DISTINCT</code>
+  อีกจุดเล็ก ๆ listing 10.5 สร้างชนิด phone_type เป็น ENUM ไว้ แต่คอลัมน์ phone_type ในตารางเป็น VARCHAR(25) ชนิดนั้นจึงไม่ถูกใช้เลย
+</p>
+
+<ZoomableDiagram caption="หนึ่งบริษัทมีที่อยู่กับเบอร์โทรได้ชนิดละหนึ่ง และผูกกับ batch ด้วยค่าของ ach_company_id (วาดเอง)">
+  <svg viewBox="0 0 760 370" role="img" aria-label="ตาราง companies อยู่กลาง มีคอลัมน์ company_id, name, tax_id_type ค่าตั้งต้น EIN, tax_id_number, ach_company_id 10 ตัว, duns, logo แบบ BYTEA, website และ industry ทางซ้ายมีตาราง company_addresses ที่มี primary key เป็น company_id กับ address_type และตาราง company_phones ที่มี primary key เป็น company_id กับ phone_type พร้อม UNIQUE phone_number กับ extension ทั้งสองต่อเส้นเข้า company_id ทางขวามี batch header ชนิด 5 ที่มี company_identification 10 ตัว ต่อกับ ach_company_id ด้วยเส้นประ หมายเหตุว่าเทียบกันด้วยค่า ไม่มี foreign key" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <rect x="290" y="20" width="200" height="262" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="390" y="46" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">companies</text>
+    <line x1="290" y1="56" x2="490" y2="56" style="stroke:var(--rd-line-strong)" stroke-width="1" />
+    {['company_id (PK)', 'name', "tax_id_type ('EIN')", 'tax_id_number', 'ach_company_id', 'duns', 'logo (BYTEA)', 'website', 'industry'].map((f, i) => (
+      <text x="304" y={78 + i * 22} font-size="14" style={f === 'ach_company_id' ? 'fill:var(--rd-strong);font-weight:700' : 'fill:var(--rd-ink)'}>{f}</text>
+    ))}
+
+    <rect x="20" y="20" width="240" height="120" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="140" y="46" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">company_addresses</text>
+    <line x1="20" y1="56" x2="260" y2="56" style="stroke:var(--rd-line-strong)" stroke-width="1" />
+    <text x="34" y="78" font-size="14" style="fill:var(--rd-ink)">company_id + address_type (PK)</text>
+    <text x="34" y="100" font-size="14" style="fill:var(--rd-ink)">address_line_1 ถึง 4</text>
+    <text x="34" y="122" font-size="14" style="fill:var(--rd-ink)">city, state, zip_code</text>
+
+    <rect x="20" y="170" width="240" height="120" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="140" y="196" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">company_phones</text>
+    <line x1="20" y1="206" x2="260" y2="206" style="stroke:var(--rd-line-strong)" stroke-width="1" />
+    <text x="34" y="228" font-size="14" style="fill:var(--rd-ink)">company_id + phone_type (PK)</text>
+    <text x="34" y="250" font-size="14" style="fill:var(--rd-ink)">phone_number, extension</text>
+    <text x="34" y="272" font-size="14" style="fill:var(--rd-bad)">UNIQUE (phone_number, extension)</text>
+
+    <path d="M260 74 L290 74" style="fill:none;stroke:var(--rd-accent)" stroke-width="2" />
+    <path d="M260 224 L275 224 L275 74 L290 74" style="fill:none;stroke:var(--rd-accent)" stroke-width="2" />
+
+    <rect x="520" y="130" width="220" height="96" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="630" y="156" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">batch header (ชนิด 5)</text>
+    <line x1="520" y1="166" x2="740" y2="166" style="stroke:var(--rd-line-strong)" stroke-width="1" />
+    <text x="534" y="188" font-size="14" style="fill:var(--rd-ink)">company_name (16 ตัว)</text>
+    <text x="534" y="210" font-size="14" style="fill:var(--rd-strong);font-weight:700">company_identification (10 ตัว)</text>
+    <path d="M490 166 L505 166 L505 206 L520 206" style="fill:none;stroke:var(--rd-note)" stroke-width="2" stroke-dasharray="6 4" />
+    <text x="630" y="252" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">เทียบกันด้วยค่า ไม่มี foreign key</text>
+
+    <text x="140" y="320" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">หนึ่งบริษัท หลายแถว (ชนิดละหนึ่ง)</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>ข้อมูลบริษัทปลอมไว้ทดลอง</h2>
+<p class="fs-where">Section 10.2.2 · p.317-319 · Listings 10.6-10.8</p>
+<p>
+  ตารางว่างทำหน้าจอไม่ได้ เล่มจึงให้ ChatGPT ช่วยแต่งบริษัทปลอม prompt สั้นมาก ประมาณว่า จากรายชื่ออุตสาหกรรมนี้ "create fake company names, address information, and logos for each industry" (p.317) แล้วขอเลข EIN กับ DUNS แบบสุ่มเพิ่ม
+  ผมไม่ได้รัน prompt นี้ ใช้แค่บริษัทเดียวที่เล่มพิมพ์ไว้ คือ Elemental Resources Inc. ที่ 123 Mineral Lane เมือง Boulder รัฐ Colorado เลขภาษี 459876543 และ DUNS 123456789
+</p>
+<p>
+  เกร็ดจากเล่ม ขอเบอร์สนุก ๆ มาใส่ก็ได้ เช่นสายด่วนที่โทรไปฟังเพลงของวง Hall and Oates (ฮอลล์ แอนด์ โอตส์) ซึ่ง listing 10.8 ใช้เป็นเบอร์หลักของ Elemental
+</p>
+<p>
+  อีกสี่บริษัทผมสร้างเองด้วยสคริปต์เล็ก ๆ ให้รายการมีห้าแถวเหมือนรูป 10.2 ของเล่ม ทุกค่าเป็นของปลอมที่ดูออกว่าปลอม เลขภาษี 100000003 ถึง 100000005 เบอร์ขึ้นต้น 555 เว็บลงท้าย <code>.example.test</code> และโลโก้เป็นวงกลมสีที่สคริปต์วาดเป็น PNG ขนาด 48 x 48 พิกเซล
+  มีแค่ Stellar Services ที่ผมใช้เลขภาษี 345678901 ตามเล่ม เพราะ listing ในบทนี้ค้นบริษัทด้วยเลขนี้
+</p>
+<p>
+  ข้อมูลบริษัททำให้ init.sql ของ Docker (<a href="/reads/financial-software-genai/chapter-3-2/">ตอนที่ 10</a>) ยาวเกินจะดูแล เล่มจึงย้ายคำสั่งทั้งหมดไปไว้ในโฟลเดอร์ sql แยกเป็นไฟล์ สร้างตาราง ข้อมูล ACH ทั่วไป และไฟล์ละบริษัท แล้วให้ init.sql เหลือแค่บรรทัด <code>\i</code> ที่สั่งให้ psql อ่านไฟล์อื่นมารันต่อ
+</p>
+<CodeBlock lang="sql" title="listing 10.7 (p.318 ย่อ)" code={initSql} />
+
+<h3>สคริปต์ใส่บริษัทที่รันไม่ผ่าน</h3>
+<p>
+  บริษัทหนึ่งใส่ด้วย <a href="/reads/financial-software-genai/chapter-5-3/">DO $$</a> หนึ่งบล็อก (listing 10.8) ใส่ตาราง company ก่อน เก็บ company_id ที่ฐานข้อมูลสุ่มให้ไว้ในตัวแปร saved_uuid แล้วใช้ค่านั้นใส่ที่อยู่กับเบอร์โทร เพื่อให้ foreign key หาบริษัทเจอ
+  เล่มบอกว่าให้ ChatGPT ใช้บล็อกนี้เป็นแม่แบบ แล้วเติมข้อมูลของบริษัทที่มันแต่งไว้ จะได้ไม่ต้องก๊อปปี้วางเองทีละช่อง
+</p>
+<CodeBlock lang="sql" title="listing 10.8 (p.318 ย่อ)" code={insert108} />
+<p>
+  ผมรันบล็อกนี้ตามเล่มกับตารางของ listing 10.1 ไม่ผ่าน และพังทีละจุด
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={insertRun} />
+<ul>
+  <li>INSERT แรกไม่ใส่ ach_company_id ซึ่งตารางกำหนด NOT NULL ไว้</li>
+  <li>INSERT ที่อยู่กับเบอร์โทรเขียนชื่อตัวแปร saved_uuid ในวงเล็บรายชื่อคอลัมน์ ตรงนั้นต้องเป็นชื่อคอลัมน์ company_id ส่วน saved_uuid อยู่ใน VALUES ถูกแล้ว</li>
+  <li>INSERT เบอร์โทรไม่ใส่ phone_type ซึ่งเป็น NOT NULL และไม่มีค่าตั้งต้น ต่อให้แก้ข้อสองแล้วก็ยังพัง</li>
+</ul>
+<p>
+  บล็อก DO ทำงานเป็นก้อนเดียว พังตรงไหนก็ย้อนทั้งหมด ตาราง company จึงยังมี 0 แถว ผมใช้ฉบับที่แก้ครบสามจุด ส่วน logo ที่เล่มใส่เป็นข้อความ <code>'data:image/webp;base64,...'</code> ลงคอลัมน์ BYTEA ผ่านได้ เพราะ PostgreSQL แปลงตัวอักษรของข้อความเป็นไบต์ให้เอง ในข้อความ error จะเห็นช่องนี้เป็น <code>\x646174613a...</code> คือไบต์ของคำว่า data: นั่นเอง
+  ถ้าจะใช้ AI ช่วยต่อแม่แบบแบบที่เล่มแนะนำ ต้องรันดูก่อน ไม่อย่างนั้นความผิดในแม่แบบจะถูกก๊อปปี้ไปทุกบริษัท
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ทำไมเล่มเก็บเลขภาษีเป็นสองคอลัมน์ tax_id_type กับ tax_id_number แทนที่จะมีคอลัมน์ ein คอลัมน์เดียว',
+      choices: [
+        'เพราะ EIN ยาวเกินกว่าที่คอลัมน์เดียวจะเก็บได้',
+        'เพราะเลขภาษีในสหรัฐมีหลายชนิด เช่น SSN, EIN, ITIN',
+        'เพราะ ach_company_id ต้องใช้คอลัมน์ชนิดแยกต่างหาก',
+      ],
+      answer: 1,
+      why: 'ชนิดของเลขเปลี่ยนได้ตามลูกค้า แยกชนิดออกมาเป็น ENUM แล้วตั้งค่าตั้งต้นเป็น EIN เพราะลูกค้าส่วนใหญ่เป็นบริษัท',
+    },
+    {
+      q: 'บริษัท A กับ B ใส่เบอร์ 3035550199 โดยไม่มีเบอร์ต่อ ตาราง company_phone ตาม listing 10.5 ทำอะไร',
+      choices: [
+        'รับทั้งสองแถว เพราะ NULL ไม่นับว่าซ้ำกัน',
+        'ปฏิเสธแถวของ B ด้วย UniqueViolation',
+        'ปฏิเสธเพราะ phone_type ต้องเป็นค่าใน ENUM',
+      ],
+      answer: 0,
+      why: 'UNIQUE เทียบ (phone_number, extension) และ PostgreSQL ถือว่า NULL ไม่เท่ากับ NULL ถ้ามีเบอร์ต่อเหมือนกันจึงจะโดนปฏิเสธ',
+    },
+    {
+      q: 'listing 10.8 รันตามเล่มแล้ว INSERT แรกพัง ตาราง company เหลือกี่แถว',
+      choices: [
+        'หนึ่งแถว เพราะ INSERT แรกเสร็จไปก่อนแล้ว',
+        'หนึ่งแถว แต่ไม่มีที่อยู่กับเบอร์โทร',
+        'ศูนย์แถว เพราะทั้งบล็อก DO ย้อนกลับทั้งหมด',
+      ],
+      answer: 2,
+      why: 'บล็อก DO ทำงานเป็นก้อนเดียว ข้อผิดพลาดจุดไหนก็ทำให้ทุกคำสั่งในบล็อกย้อนกลับ ผมนับได้ 0 แถว',
+    },
+  ]}
+/>
+
+<style>
+  .fs-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .fs-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

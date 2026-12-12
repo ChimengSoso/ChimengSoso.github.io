@@ -1821,6 +1821,43 @@ written(financialSoftwareGenai, 'chapter-9-1/', { draft: true, dateISO: '2026-12
 written(financialSoftwareGenai, 'chapter-9-2/', { draft: true, dateISO: '2026-12-12', readingMinutes: 6, videos: [] });
 written(financialSoftwareGenai, 'chapter-9-3/', { draft: true, dateISO: '2026-12-12', readingMinutes: 7, videos: [] });
 written(financialSoftwareGenai, 'chapter-9-4/', { draft: true, dateISO: '2026-12-12', readingMinutes: 7, videos: [] });
+// บทที่ 10 แตกหกตอน: 10.1 = ต้นบทถึง 10.2.2 p.311-319 (ลูกค้าบริษัท, blocker, ตารางบริษัท ENUM ที่อยู่ เบอร์, ข้อมูลปลอม, listing 10.8 ที่รันไม่ผ่าน),
+// 10.2 = 10.2.3-10.2.4 p.319-326 (Testcontainers, ชื่อตารางที่ไม่ตรงกัน, API รายชื่อ, regex ของโลโก้, หน้ารายการ), 10.3 = 10.3-10.4 p.326-333 (หน้า dashboard,
+// ไฟล์ ACH ของบริษัท, ชื่อยาวเกิน 16, แถวที่เป็นผลคูณ, JSON_AGG), 10.4 = 10.5 p.333-337 (batch ล่าสุดเป็นการค้นหา, ชื่อที่ตกทาง UUID, LPAD),
+// 10.5 = 10.6 p.337-344 (ไฟล์ที่รอรับ, file_loaded, วันหยุดที่เขียนผิดช่อง), 10.6 = 10.7-Summary p.344-354 (วงเงิน, ตรวจที่ batch control, ยอดที่ไม่ใช่รายวัน, modal ของ exception)
+// รันจริงบน Windows 11, Python 3.13, FastAPI 0.166.0, Pydantic 2.14.4, psycopg 3.3.10, testcontainers 4.15.0, PostgreSQL ใน Docker, Next.js 16.5.0, MUI X DataGrid 9.19
+splitChapter(financialSoftwareGenai, 10, [
+  [
+    'ข้อมูลบริษัท: ตารางและบริษัทปลอม',
+    'ลูกค้าบริษัทอยากเห็นอะไรมากกว่าคนทั่วไป ตารางบริษัทกับเลขภาษีหลายชนิด ach_company_id สิบหลัก UNIQUE ที่ไม่กันเบอร์ซ้ำ และสคริปต์ใส่บริษัทของเล่มที่รันไม่ผ่านสามจุด',
+  ],
+  [
+    'Testcontainers และหน้ารายการบริษัท',
+    'เทสต์ที่เปิดฐานข้อมูลของตัวเอง ชื่อตารางที่ไม่ตรงกันในเล่ม API รายชื่อบริษัท โลโก้เสียรูปเดียวที่ทำให้ทั้งรายการพัง และ DataGrid ที่คลิกได้ทั้งแถว',
+  ],
+  [
+    'dashboard ของบริษัท และแถวที่เป็นผลคูณ',
+    'หน้า dashboard สี่กล่อง ไฟล์ ACH ของบริษัทที่ชื่อยาวเกินช่อง 16 ตัว สอง LEFT JOIN ที่ได้ 6 แถวไม่ใช่ 5 และ JSON_AGG ที่ให้ฐานข้อมูลรวมเป็น array',
+  ],
+  [
+    'batch ล่าสุดของบริษัท',
+    'endpoint ค้นหาห้าทาง ชื่อที่มีจุดหรือเลข 0 ตกไปทาง UUID จนได้ 500 COALESCE ชื่อของบริษัทที่ไม่ใช่ลูกค้า และ join ข้อความกับตัวเลขที่ต้องเติมศูนย์',
+  ],
+  [
+    'ไฟล์ที่รอรับ',
+    'ตารางรอบของไฟล์ file_loaded ที่ดูแค่วันเดียวกัน อัปโหลดชื่อเดิมสองครั้งได้สองแถว และการเลื่อนวันหยุดไปวันจันทร์ที่เขียนลงผิดช่อง',
+  ],
+  [
+    'วงเงินของบริษัท และ exception ที่บอกชื่อบริษัท',
+    'เพดานเดบิตเครดิต ตรวจที่ batch control จนได้ exception ทุก batch ยอดต่อวันที่ไม่มีวันที่ใน query สีแดงเขียว และ modal ที่บอกบริษัทกับทางแก้',
+  ],
+]);
+written(financialSoftwareGenai, 'chapter-10-1/', { draft: true, dateISO: '2026-12-12', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-10-2/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-10-3/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-10-4/', { draft: true, dateISO: '2026-12-12', readingMinutes: 4, videos: [] });
+written(financialSoftwareGenai, 'chapter-10-5/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-10-6/', { draft: true, dateISO: '2026-12-12', readingMinutes: 7, videos: [] });
 
 const promptEngineeringInPractice = chapterEpisodes('prompt-engineering-in-practice', PROMPT_ENGINEERING_IN_PRACTICE_CHAPTERS);
 // PE-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
