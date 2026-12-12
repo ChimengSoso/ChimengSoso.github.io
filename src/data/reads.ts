@@ -1728,6 +1728,42 @@ written(financialSoftwareGenai, 'chapter-6-2/', { draft: true, dateISO: '2026-12
 written(financialSoftwareGenai, 'chapter-6-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
 written(financialSoftwareGenai, 'chapter-6-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
 written(financialSoftwareGenai, 'chapter-6-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+// บทที่ 7 แตกหกตอน: 7.1 = ต้นบทถึง listing 7.4 p.194-199 (MVP, ชิ้นส่วน, NaN, NUMERIC, Decimal), 7.2 = listing 7.5 ถึง 7.3.1 p.199-207 (schema, query, แปลงชื่อ, BDD),
+// 7.3 = 7.4-7.4.2 p.207-215 (TDD 404, AchBatchesResponse, pylint plugin, จัดกลุ่ม batch), 7.4 = 7.4.3-7.6 p.215-224 (อัปโหลด, Docker, CORS, แยกแพ็กเกจ, ตัวสร้างไฟล์),
+// 7.5 = 7.7-7.8 p.224-231 (NextAuth, token, TLS ผ่าน nginx), 7.6 = 7.9-Summary p.231-236 (Playwright, ปิด MVP, แก้ปัญหา)
+// รันจริงบน Windows 11, Python 3.13.9, FastAPI 0.166.0, PostgreSQL + nginx 1.31.10 ใน Docker, Next.js 16.5.0 + next-auth 5 beta, Playwright (Python) บน Edge
+splitChapter(financialSoftwareGenai, 7, [
+  [
+    'MVP และ NaN ตัวแรกบนของจริง',
+    'MVP คือของเล็กที่สุดที่ยังเรียนรู้จากลูกค้าได้ ต่อหน้าจอกับ API จริงครั้งแรกได้ $NaN และยอดเงินที่ย้ายจากข้อความเป็น NUMERIC แล้วกลายเป็น 100 เท่า',
+  ],
+  [
+    'API ที่ส่งยอดเงิน และเทสต์ BDD',
+    'แยก schema ของ API ออกจากฐานข้อมูล query สามชั้นไปหา type 9 ชั้นแปลงชื่อระหว่าง API กับหน้าจอ และฉากทดสอบที่ฝ่ายธุรกิจอ่านออก',
+  ],
+  [
+    'endpoint batch แบบ TDD',
+    'จาก 404 ไปข้อความตายตัวแล้วข้อมูลจริง ฐานข้อมูลเป็นแหล่งความจริง pylint plugin และโค้ดจัดกลุ่ม batch ที่ใช้ช่องซึ่ง API ไม่ได้ส่ง',
+  ],
+  [
+    'อัปโหลด ขึ้น Docker และไฟล์ ACH ที่สร้างเอง',
+    'ฟังก์ชันอัปโหลดเดียวสำหรับสองทาง CORS ใน Docker แพ็กเกจที่ใช้ตอนพัฒนา และตัวสร้างไฟล์ที่ยอดเงินถูกแต่ block count กับ entry hash เขียนตายตัว',
+  ],
+  [
+    'หน้า login, token และ TLS',
+    'NextAuth ที่ล็อก /uploads token ที่ API ตรวจแต่หน้าเว็บก็อ่านได้ ใบรับรองที่เบราว์เซอร์ไม่เชื่อ และ header Host ที่ทำให้ login พังหลัง nginx',
+  ],
+  [
+    'Playwright และปัญหาที่เจอตอนประกอบ MVP',
+    'เทสต์จากมุมผู้ใช้ด้วย get_by_role กล่องที่ visible แล้วแต่ยังจาง และ error ของ CORS ที่ต้นเหตุคือ 500 จาก Pydantic',
+  ],
+]);
+written(financialSoftwareGenai, 'chapter-7-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-7-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
+written(financialSoftwareGenai, 'chapter-7-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-7-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-7-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-7-6/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
 
 const promptEngineeringInPractice = chapterEpisodes('prompt-engineering-in-practice', PROMPT_ENGINEERING_IN_PRACTICE_CHAPTERS);
 // PE-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
