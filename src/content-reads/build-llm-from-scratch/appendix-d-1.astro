@@ -1,0 +1,288 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 28 ของ Build a Large Language Model (From Scratch) · ภาคผนวก D หัวข้อเปิด, Section D.1-D.2 (p.313-317)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม กราฟวาดจากเลขที่รันได้จริง เป็นกราฟแบบเดียวกับรูป D.1-D.2 (บอกเลขรูปของเล่มใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0)
+// รันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU ได้ warmup_steps 27 ตรงกับที่เล่มพิมพ์
+// เล่มเขียนในข้อความและใต้รูป D.1-D.2 ว่า warmup 20 ก้าว ซึ่งขัดกับเลข 27 ที่โค้ดพิมพ์ ตอนนี้ใช้ 27 ตามโค้ดและผลรัน
+// แผนที่ความครบของภาคผนวกอยู่ที่ docs/reads/build-llm-from-scratch/coverage/appendix-d.md
+
+const setupCode = `torch.manual_seed(123)
+model = GPTModel(GPT_CONFIG_124M)    # config เดียวกับบทที่ 5 (context 256)
+model.to(device)
+model.eval()
+# โหลด the-verdict.txt แล้วแบ่ง 90 / 10 เป็น train_loader กับ val_loader
+# batch_size=2, max_length=stride=256 เหมือนตอนที่ 24 ทุกค่า`;
+
+const warmupCode = `n_epochs = 15
+initial_lr = 0.0001
+peak_lr = 0.01
+
+total_steps = len(train_loader) * n_epochs     # 9 x 15 = 135
+warmup_steps = int(0.2 * total_steps)          # 20% ของทั้งหมด
+print(warmup_steps)                            # 27
+
+optimizer = torch.optim.AdamW(model.parameters(), weight_decay=0.1)
+lr_increment = (peak_lr - initial_lr) / warmup_steps
+global_step = -1
+track_lrs = []
+
+for epoch in range(n_epochs):
+    for input_batch, target_batch in train_loader:
+        optimizer.zero_grad()
+        global_step += 1
+        if global_step < warmup_steps:         # ยังอยู่ช่วง warmup
+            lr = initial_lr + global_step * lr_increment
+        else:
+            lr = peak_lr
+        for param_group in optimizer.param_groups:
+            param_group["lr"] = lr             # ตั้ง lr ให้ optimizer ก่อนก้าวนี้
+        track_lrs.append(optimizer.param_groups[0]["lr"])
+        # ของจริงจะคิด loss, backward และ step ตรงนี้ เล่มละไว้`;
+
+const warmupOut = `27
+lr_increment = 0.00036666666666666667
+ก้าว 0, 1, 2:    0.0001  0.000467  0.000833
+ก้าว 25, 26:     0.009267  0.009633
+ก้าว 27 ถึง 134: 0.01`;
+
+const cosineCode = `import math
+
+min_lr = 0.1 * initial_lr                      # 0.00001
+total_training_steps = total_steps             # 135 เล่มตั้งชื่อนี้ในโค้ดวาดกราฟ
+...
+        if global_step < warmup_steps:
+            lr = initial_lr + global_step * lr_increment
+        else:                                  # หลัง warmup ลดตามเส้น cosine
+            progress = ((global_step - warmup_steps) /
+                        (total_training_steps - warmup_steps))
+            lr = min_lr + (peak_lr - min_lr) * 0.5 * (
+                1 + math.cos(math.pi * progress))`;
+
+const cosineOut = `ก้าว 27:  0.01          (สูงสุด)
+ก้าว 28:  0.0099979
+ก้าว 81:  0.005005      (ครึ่งทางของช่วงลด)
+ก้าว 134: 0.0000121     (ก้าวสุดท้าย)`;
+
+// lr ต่อก้าว คิดด้วยสูตรเดียวกับโค้ดของเล่ม (ตัวเลขตรงกับที่ผมรันและจดไว้)
+const N = 135;
+const W = 27;
+const I0 = 0.0001;
+const PEAK = 0.01;
+const MIN = 0.1 * I0;
+const warmOnly = (s: number) => (s < W ? I0 + s * ((PEAK - I0) / W) : PEAK);
+const withCos = (s: number) =>
+  s < W ? I0 + s * ((PEAK - I0) / W) : MIN + (PEAK - MIN) * 0.5 * (1 + Math.cos((Math.PI * (s - W)) / (N - W)));
+const gx = (s: number) => 80 + s * 3.9;
+const gy = (lr: number) => 300 - lr * 24000;
+const STEPS = Array.from({ length: N }, (_, s) => s);
+const curve = (f: (s: number) => number) => STEPS.map((s) => `${gx(s).toFixed(1)},${gy(f(s)).toFixed(1)}`).join(' ');
+const Y_TICKS = [
+  { v: 0, t: '0' },
+  { v: 0.0025, t: '0.0025' },
+  { v: 0.005, t: '0.005' },
+  { v: 0.0075, t: '0.0075' },
+  { v: 0.01, t: '0.01' },
+];
+const X_TICKS = [0, 27, 54, 81, 108, 134];
+
+// ศัพท์ใหม่ของตอนนี้ คำที่ตอนก่อนแกะแล้ว (learning rate, epoch, batch, optimizer, AdamW, weight decay, loss,
+// gradient, overfitting ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  warmup: {
+    term: 'Learning rate warmup',
+    say: 'เลิร์นนิง เรต วอร์มอัพ',
+    meaning: 'การเริ่มฝึกด้วย learning rate ต่ำ แล้วค่อย ๆ เพิ่มทีละก้าวจนถึงค่าสูงสุดที่ตั้งไว้ ก้าวช่วงแรกจึงขยับ weight แค่นิดเดียว',
+    root: '<i>warm up</i> คืออุ่นเครื่อง แบบที่นักกีฬาวอร์มก่อนลงแข่ง',
+  },
+  cosine: {
+    term: 'Cosine decay (cosine annealing)',
+    say: 'โคไซน์ ดีเคย์ (โคไซน์ อะนีลลิง)',
+    meaning: 'การลด learning rate หลังช่วง warmup ไปตามเส้นโค้งครึ่งลูกคลื่นของ cosine ลดช้าตอนต้น เร็วตรงกลาง แล้วช้าอีกทีตอนท้าย จนเกือบถึงค่าต่ำสุด',
+    root: '<i>cosine</i> คือฟังก์ชันตรีโกณที่เรียนกันในชั้นมัธยม <i>annealing</i> คือการอบอ่อนโลหะ เผาให้ร้อนแล้วปล่อยให้เย็นลงช้า ๆ ให้เนื้อโลหะเข้าที่ ชื่อนี้ยืมภาพการ "ค่อย ๆ เย็นลง" มาใช้กับ learning rate',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ในตอนที่ 25 เราฝึกด้วย learning rate 0.0004 ตั้งแต่ก้าวแรกยันก้าวสุดท้าย ทั้งที่ช่วงแรก weight ยังเป็นเลขสุ่ม ส่วนช่วงท้ายโมเดลใกล้จุดที่ดีแล้ว ถ้าก้าวยาวเท่ากันทุกช่วงแบบนี้ เหมาะจริงหรือ
+  ภาคผนวก D ของเล่มเพิ่มสามเทคนิคเข้าไปใน loop ฝึก คือ warmup, cosine decay และ gradient clipping (ต่อจากนี้ผมเรียกสั้น ๆ ว่าสามท่า) ตอนนี้ดูสองท่าแรกที่ให้ learning rate เปลี่ยนไปตามก้าว ท่าที่สามกับการฝึกจริงอยู่ตอนหน้า
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) ตรงกับเลขที่เล่มพิมพ์ ช่วงที่ขึ้นต้นว่า "สมมุติ" กับส่วนที่บอกว่าผมเติม เป็นของผม กราฟสองรูปวาดจากเลขที่ผมรันได้ เป็นกราฟแบบเดียวกับรูป D.1 และ D.2 ของเล่ม</p>
+
+<h2>เริ่มจากของเดิมของบทที่ 5</h2>
+<p class="bl-where">หัวข้อเปิดภาคผนวก · p.313-314</p>
+<p>
+  เล่มบอกว่าเทคนิคในภาคผนวกนี้ใช้ได้กับฟังก์ชันฝึกทั้งตอน pretraining ของบทที่ 5 และตอน fine-tune ในบทที่ 6-7 ที่จะตามมา
+</p>
+<p>
+  ภาคผนวกเริ่มด้วยการสร้างของชุดเดิมขึ้นมาใหม่ ให้รันได้ด้วยตัวเอง คือ GPTModel ตัวใหม่ด้วย seed 123 เรื่องสั้น The Verdict และ data loader ที่แบ่ง 90 / 10 ค่าเหมือนตอนที่ 24 ทุกตัว ชุดฝึกจึงมี 9 batch เท่าเดิม
+</p>
+
+<CodeBlock lang="python" title="เตรียมโมเดลกับข้อมูล (ย่อ)" code={setupCode} />
+
+<h2>warmup: ค่อย ๆ เร่ง learning rate</h2>
+<p class="bl-where">Section D.1 · p.314-316</p>
+<p>
+  สมมุติเราขับรถออกจากซอย เราไม่กดคันเร่งจมตั้งแต่ล้อเริ่มหมุน แต่ค่อย ๆ เร่งจนได้ความเร็วที่ตั้งใจ <ReadsTerm t={TERMS.warmup} text="learning rate warmup" /> ทำแบบเดียวกันกับการฝึก
+  เริ่มที่ learning rate ต่ำ (<code>initial_lr</code>) แล้วเพิ่มทีละก้าวจนถึงค่าสูงสุด (<code>peak_lr</code>)
+</p>
+<p>
+  เล่มให้เหตุผลว่ากันการขยับแรง ๆ ช่วงแรกที่ทำให้การฝึกเสียหลัก ส่วนที่ผมเติม: ตอนที่ weight ยังเป็นเลขสุ่ม gradient ยังชี้ทางได้ไม่ดีนัก ถ้าก้าวยาวตั้งแต่แรก โมเดลอาจกระโดดไปไกลผิดทาง
+</p>
+<p>
+  ตัวอย่างของเล่มตั้งไว้ว่าฝึก 15 epoch เริ่มที่ 0.0001 และขึ้นไปสุดที่ 0.01 จำนวนก้าว warmup นับเป็นก้าว ไม่ได้นับเป็น epoch เล่มบอกว่าปกติตั้งไว้ราว 0.1% ถึง 20% ของก้าวทั้งหมด ตัวอย่างนี้ใช้ 20%
+  9 batch คูณ 15 epoch ได้ 135 ก้าว 20% ของ 135 คือ 27 ก้าว
+  ค่าสูงสุด 0.01 เป็นค่าของตัวอย่างนี้ ตอนฝึกจริงในตอนหน้าเล่มใช้ค่าสูงสุด 0.001
+</p>
+
+<CodeBlock lang="python" title="loop ตัวอย่างของ warmup (ไม่มีการฝึกจริง)" code={warmupCode} />
+
+<p>
+  loop นี้มีโครงแบบ loop ฝึก แต่ทำแค่ตั้ง learning rate แล้วจดไว้ ส่วนคิด loss กับขยับ weight เล่มละไว้ เพราะอยากให้เห็นแค่ว่า learning rate เดินยังไง
+  <code>global_step</code> นับก้าวทั้งหมดข้าม epoch และเริ่มที่ -1 แบบเดียวกับตอนที่ 25 ก้าวแรกจึงเป็นก้าวที่ 0
+</p>
+<p>
+  ทุกก้าวของช่วง warmup เพิ่ม learning rate เท่ากันคือ (0.01 - 0.0001) / 27 = 0.000367 เส้นจึงขึ้นเป็นเส้นตรง แบบนี้เรียกว่า linear warmup
+  learning rate ถูกตั้งใส่ <code>param_group["lr"]</code> ทุกก้าว เพราะ optimizer อย่าง AdamW อ่าน lr จากตรงนั้นตอนสั่ง <code>step()</code>
+  <code>optimizer.param_groups</code> คือรายการกลุ่มของ weight ที่ optimizer ดูแล แต่ละกลุ่มมีค่าตั้งของตัวเอง เช่น lr และ weight decay โมเดลนี้ส่ง weight ทั้งหมดเข้าไปทีเดียวจึงมีกลุ่มเดียว แต่โค้ดวนทุกกลุ่มไว้เผื่อ
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (ตัดมาบางก้าว)" code={warmupOut} />
+
+<ZoomableDiagram caption="warmup 27 ก้าวจาก 0.0001 ขึ้นถึง 0.01 แล้วคงที่ (ลองรันจริง ปรับจากรูป D.1 ของเล่ม)">
+  <svg viewBox="0 0 640 400" style="display:block;margin:0 auto;max-width:768px" role="img" aria-label="กราฟ learning rate ต่อก้าว เริ่มที่ 0.0001 ที่ก้าว 0 ขึ้นเป็นเส้นตรงจนถึง 0.01 ที่ก้าว 27 แล้วคงที่ 0.01 จนถึงก้าว 134" font-family="Sarabun, sans-serif">
+    {Y_TICKS.map((t) => (
+      <g>
+        <line x1="80" y1={gy(t.v)} x2="606" y2={gy(t.v)} style="stroke:var(--rd-line)" stroke-width="1" />
+        <text x="72" y={gy(t.v) + 5} text-anchor="end" font-size="14" style="fill:var(--rd-muted)">{t.t}</text>
+      </g>
+    ))}
+    {X_TICKS.map((s) => (
+      <text x={gx(s)} y="322" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{s}</text>
+    ))}
+    <text x="343" y="348" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ก้าวที่ (9 ก้าวต่อ epoch รวม 135 ก้าว)</text>
+    <text x="20" y="40" font-size="14" style="fill:var(--rd-muted)">learning rate</text>
+    <polyline points={curve(warmOnly)} style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" />
+    <circle cx={gx(0)} cy={gy(I0)} r="4.5" style="fill:var(--rd-accent)" />
+    <circle cx={gx(27)} cy={gy(PEAK)} r="4.5" style="fill:var(--rd-accent)" />
+    <text x={gx(0) + 12} y={gy(I0) - 10} font-size="14" style="fill:var(--rd-ink)">ก้าว 0: 0.0001</text>
+    <text x={gx(27) + 10} y={gy(PEAK) + 26} font-size="14" style="fill:var(--rd-accent-text)">ก้าว 27: ถึง 0.01</text>
+    <text x="400" y={gy(PEAK) + 26} font-size="14" style="fill:var(--rd-ink)">คงที่ 0.01 ไปจนจบ</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ถ้าเปิดเล่มอ่านเอง ข้อความกับใต้รูป D.1 เขียนว่า warmup 20 ก้าว แต่โค้ดของเล่มเองพิมพ์ 27 (ผมรันได้ 27) ตอนนี้ใช้ 27 ตามโค้ด
+</p>
+
+<h2>cosine decay: ค่อย ๆ ผ่อนลงตอนท้าย</h2>
+<p class="bl-where">Section D.2 · p.316-317</p>
+<p>
+  กลับไปที่รถคันเดิม ใกล้ถึงที่จอดเราก็ค่อย ๆ ผ่อนคันเร่ง ไม่ได้ขับเร็วสุดไปจนชนประตูบ้าน การฝึกก็คล้ายกัน ช่วงท้ายโมเดลอยู่ใกล้จุดที่ loss ต่ำแล้ว ถ้ายังก้าวยาวเท่าเดิมอาจก้าวเลยจุดนั้นไป
+  เล่มบอกว่าการลดก้าวช่วงท้ายช่วยลดโอกาสก้าวเลยจุดต่ำสุดของ loss และทำให้การฝึกช่วงหลังนิ่ง
+</p>
+<p>
+  ท่าที่เล่มใช้คือ <ReadsTerm t={TERMS.cosine} text="cosine decay" /> หลัง warmup จบ learning rate จะลดลงตามเส้นโค้งครึ่งลูกคลื่นของ cosine จนเกือบถึงค่าต่ำสุด (<code>min_lr</code>) ตอนจบการฝึก ในโค้ดเล่มเขียน comment ว่า cosine annealing ซึ่งเป็นอีกชื่อของท่าเดียวกัน
+</p>
+
+<CodeBlock lang="python" title="เพิ่ม cosine decay หลัง warmup (ส่วนที่เปลี่ยน)" code={cosineCode} />
+
+<p>
+  ตัวแปร <code>progress</code> บอกว่าเดินมากี่ส่วนของช่วงลดแล้ว ก้าวที่ 27 เป็น 0 ไล่ขึ้นไปจนเกือบ 1 ที่ก้าวสุดท้าย
+  ตัวที่ทำให้เป็นเส้นโค้งคือ 0.5 × (1 + cos(π × progress)) โดย π คือ 3.14... และ cos ของ 0, π/2 และ π คือ 1, 0 และ -1
+  ผมลองแทนค่าสามจุดให้เห็น progress 0 ได้ 1, progress 0.5 ได้ 0.5 และ progress 1 ได้ 0
+</p>
+<p>
+  ตัวเลขนี้คูณกับระยะห่างระหว่างค่าสูงสุดกับค่าต่ำสุด แล้วบวก <code>min_lr</code> คืน ตอนต้นของช่วงลด learning rate จึงเท่าค่าสูงสุด กลางทางเหลือครึ่งหนึ่ง และปลายทางเหลือ <code>min_lr</code>
+  ในตัวอย่างนี้ <code>min_lr</code> ตั้งเป็นหนึ่งในสิบของ <code>initial_lr</code> คือ 0.00001
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (ตัดมาบางก้าว)" code={cosineOut} />
+
+<ZoomableDiagram caption="warmup 27 ก้าว แล้วลดตามเส้น cosine จนเกือบถึงค่าต่ำสุดตอนจบ (ลองรันจริง ปรับจากรูป D.2 ของเล่ม)">
+  <svg viewBox="0 0 640 400" style="display:block;margin:0 auto;max-width:768px" role="img" aria-label="กราฟ learning rate ต่อก้าว ช่วงก้าว 0 ถึง 27 ขึ้นเป็นเส้นตรงจาก 0.0001 ถึง 0.01 จากนั้นลดเป็นเส้นโค้ง ช้าตอนต้น เร็วตรงกลาง ก้าว 81 เหลือ 0.005 และก้าว 134 เหลือ 0.0000121" font-family="Sarabun, sans-serif">
+    <rect x={gx(0)} y="60" width={gx(27) - gx(0)} height="240" style="fill:var(--rd-surface-2)" />
+    {Y_TICKS.map((t) => (
+      <g>
+        <line x1="80" y1={gy(t.v)} x2="606" y2={gy(t.v)} style="stroke:var(--rd-line)" stroke-width="1" />
+        <text x="72" y={gy(t.v) + 5} text-anchor="end" font-size="14" style="fill:var(--rd-muted)">{t.t}</text>
+      </g>
+    ))}
+    {X_TICKS.map((s) => (
+      <text x={gx(s)} y="322" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{s}</text>
+    ))}
+    <text x="343" y="348" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ก้าวที่</text>
+    <text x="20" y="22" font-size="14" style="fill:var(--rd-muted)">learning rate</text>
+    <text x={(gx(0) + gx(27)) / 2} y="48" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">warmup</text>
+    <text x={(gx(27) + 606) / 2} y="48" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">cosine decay</text>
+    <polyline points={curve(withCos)} style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" />
+    <circle cx={gx(27)} cy={gy(PEAK)} r="4.5" style="fill:var(--rd-accent)" />
+    <circle cx={gx(81)} cy={gy(withCos(81))} r="4.5" style="fill:var(--rd-accent)" />
+    <circle cx={gx(134)} cy={gy(withCos(134))} r="4.5" style="fill:var(--rd-accent)" />
+    <text x={gx(27) + 12} y={gy(PEAK) + 30} font-size="14" style="fill:var(--rd-ink)">ก้าว 27: 0.01</text>
+    <text x={gx(81) + 12} y={gy(withCos(81)) - 10} font-size="14" style="fill:var(--rd-ink)">ก้าว 81 (ครึ่งทาง): 0.005</text>
+    <line x1={gx(134)} y1="232" x2={gx(134)} y2={gy(withCos(134)) - 8} style="stroke:var(--rd-line-strong)" stroke-width="1" />
+    <text x="606" y="222" text-anchor="end" font-size="14" style="fill:var(--rd-ink)">ก้าว 134: 0.0000121</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ก้าวสุดท้ายได้ 0.0000121 ยังไม่ถึง 0.00001 พอดี เพราะ <code>progress</code> ของก้าวที่ 134 คือ 107 / 108 ไม่ถึง 1 ส่วนเส้นช่วงลดดูช้าตอนต้นและตอนท้าย เร็วตรงกลาง ก้าวที่ 28 ลดจาก 0.01 แค่ 0.0000021 แต่ช่วงกลางลดก้าวละราว 0.00015
+</p>
+<p>
+  ทั้ง warmup และ cosine decay เป็นแค่เลขคณิตจากตัวนับก้าว ไม่ต้องดูค่า loss ไม่ต้องคิดอะไรเพิ่มจากโมเดล จึงวาดกราฟได้ก่อนเริ่มฝึกจริงแบบที่เล่มทำ และทั้งคู่ยังไม่ได้แตะ gradient เลย
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ฝึก 15 epoch ข้อมูลมี 9 batch และตั้ง warmup ไว้ 20% ของก้าวทั้งหมด warmup กี่ก้าว',
+      choices: ['3 epoch', '20 ก้าว', '27 ก้าว', '135 ก้าว'],
+      answer: 2,
+      why: 'ก้าวทั้งหมด 9 x 15 = 135 และ int(0.2 x 135) = 27 เลข 20 ในข้อความของเล่มไม่ตรงกับที่โค้ดพิมพ์ ส่วน 135 คือก้าวทั้งหมด',
+    },
+    {
+      q: 'ช่วง warmup ของตัวอย่างนี้ learning rate เพิ่มขึ้นแบบไหน',
+      choices: ['ก้าวละ 0.000367 เท่ากัน', 'เพิ่มเป็นสองเท่าทุกก้าว', 'เพิ่มทีเดียวตอนจบ epoch แรก'],
+      answer: 0,
+      why: 'lr_increment คือ (0.01 - 0.0001) / 27 = 0.000367 บวกเท่ากันทุกก้าว เส้นจึงเป็นเส้นตรง เรียกว่า linear warmup',
+    },
+    {
+      q: 'หลัง warmup cosine decay ลด learning rate ยังไง',
+      choices: [
+        'ลดลงเท่ากันทุกก้าวจนเหลือ 0',
+        'ช้าตอนต้น เร็วตรงกลาง ช้าตอนท้าย',
+        'ลดลงครึ่งหนึ่งทุก epoch',
+      ],
+      answer: 1,
+      why: 'ตัวคูณ 0.5 × (1 + cos(π × progress)) เป็นครึ่งลูกคลื่น ในรอบที่รัน ก้าว 28 ลดไปแค่ 0.0000021 ช่วงกลางลดก้าวละราว 0.00015 และก้าวสุดท้ายเหลือ 0.0000121',
+    },
+    {
+      q: 'เล่มให้เหตุผลว่าการลด learning rate ช่วงท้ายช่วยเรื่องอะไร',
+      choices: ['ทำให้ฝึกเสร็จเร็วขึ้น', 'ทำให้ใช้หน่วยความจำน้อยลง', 'ทำให้ไม่ต้องใช้ชุดตรวจ', 'กันก้าวเลยจุดต่ำสุดของ loss'],
+      answer: 3,
+      why: 'ก้าวที่สั้นลงช่วงท้ายทำให้ weight ขยับทีละน้อยตอนที่ใกล้จุดที่ดีแล้ว การฝึกช่วงหลังจึงนิ่ง จำนวนก้าวและหน่วยความจำเท่าเดิม',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

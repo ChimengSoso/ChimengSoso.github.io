@@ -2513,6 +2513,19 @@ written(buildLlmFromScratch, 'chapter-5-2/', { draft: true, dateISO: '2026-12-10
 written(buildLlmFromScratch, 'chapter-5-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
 written(buildLlmFromScratch, 'chapter-5-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
 written(buildLlmFromScratch, 'chapter-5-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+// ภาคผนวก D (p.313-321) วางต่อจากบทที่ 5 แตกสองตอน: หัวข้อเปิดกับ D.1-D.2 warmup และ cosine decay, D.3-D.4 gradient clipping กับ train_model ที่ฝึก 15 epoch
+addAppendix(buildLlmFromScratch, 'D', 5, [
+  [
+    'warmup กับ cosine decay: learning rate ที่ขึ้นแล้วค่อย ๆ ลง',
+    '135 ก้าวที่ warmup 27 ก้าว (เล่มเขียนว่า 20) จาก 0.0001 ขึ้นก้าวละ 0.000367 ถึง 0.01 แล้วลดตามครึ่งลูกคลื่น cosine เหลือ 0.005 ที่ครึ่งทาง และ 0.0000121 ที่ก้าวสุดท้าย',
+  ],
+  [
+    'gradient clipping และ train_model ที่รวมสามท่า',
+    'L2 norm ของ matrix ที่ได้ 5 ย่อด้วย 1/5 gradient สูงสุด 0.0411 เหลือ 0.0185 เพราะ norm รวม 2.22 ฝึก 15 epoch ได้ 0.035 กับ 6.936 ก้าว 28 ที่ norm พุ่ง 33.1 และรอบเทียบกับ train_model_simple',
+  ],
+]);
+written(buildLlmFromScratch, 'appendix-d-1/', { draft: true, dateISO: '2026-12-11', readingMinutes: 4, videos: [] });
+written(buildLlmFromScratch, 'appendix-d-2/', { draft: true, dateISO: '2026-12-11', readingMinutes: 6, videos: [] });
 
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
