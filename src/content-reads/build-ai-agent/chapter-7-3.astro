@@ -1,0 +1,335 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 30 ของ Build an AI Agent (From Scratch) · บทที่ 7 "Planning and reflection for complex tasks"
+// หัวข้อ 7.3-7.3.4 หน้า 209-213 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// reflection, Agent, LlmClient เป็นของ repo ของเล่ม (scratch_agents/planning.py มี listing 7.4) listing 7.5-7.7 พิมพ์ตามเล่ม search_web เป็นของผม (ค้น Wikipedia แทน Tavily)
+// รันจริงบน Windows 11, Python 3.13, Ollama กับ llama3.2:3b (temperature 0, seed 7) เมื่อ 12 ธ.ค. 2026 เล่มใช้ gpt-5-mini
+//   instructions ใน N2, M2, N3 เป็นของผม บอกไว้ในกล่องผลรัน
+// ภาพสี่จังหวะวาดเอง ภาพทางของเล่มเทียบกับการรันของผมวาดเองจากผลรัน
+
+const TERMS = {
+  overhead: {
+    term: 'Overhead',
+    say: 'โอเวอร์เฮด',
+    meaning: 'ต้นทุนส่วนเกินที่ต้องจ่ายเพิ่มโดยไม่ได้งานเพิ่ม เช่นเวลาและ token ที่ใช้เรียก LLM อีกรอบ',
+    root: 'เดิมเป็นศัพท์บัญชี หมายถึงค่าใช้จ่ายที่ลอยอยู่ "เหนือหัว" งานหลัก เช่นค่าเช่าและค่าไฟ',
+  },
+  flag: {
+    term: 'Flag',
+    say: 'แฟล็ก',
+    meaning: 'ค่าจริงหรือเท็จ (True หรือ False) ที่โค้ดใช้บอกสัญญาณว่าเกิดเรื่องนี้หรือยัง',
+    root: 'แปลว่าธง เหมือนยกธงขึ้นเมื่อมีเรื่องต้องบอก',
+  },
+  synthesis: {
+    term: 'Synthesis',
+    say: 'ซินธีซิส',
+    meaning: 'การเอาข้อมูลหลายชิ้นจากหลายแหล่งมารวมและเรียบเรียงเป็นข้อสรุปเดียว',
+    root: 'กรีก <i>syn</i> (ด้วยกัน) กับ <i>thesis</i> (วางลง) คือวางของหลายชิ้นลงรวมกัน',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const listingReflect = `@tool
+def reflection(analysis: str, need_replan: bool = False) -> str:
+    """Pause and analyze progress before continuing.
+
+    WHEN TO USE:      (สี่จังหวะ แต่ละจังหวะมีประโยคตัวอย่างหนึ่งประโยค)
+    1. PROGRESS REVIEW  ทำขั้นที่มีความหมายเสร็จ
+       "Kipchoge's record found: 2:01:09. Moving to moon distance research."
+    2. ERROR ANALYSIS   tool พังหรือได้ผลแปลก
+       "Wikipedia tool failed. Cause: service unavailable. Alternative: use web search."
+    3. RESULT SYNTHESIS รวมข้อมูลจากหลายแหล่ง
+    4. SELF CHECK       ก่อนตอบ
+       "Have all required data: marathon pace 20.81km/h, moon distance 356,500km. ..."
+    WHEN NOT TO USE:  (หลังเรียก tool ทุกครั้ง, งานง่าย, ทุกอย่างเป็นไปตามคาด)
+    Args:
+        analysis: Your assessment of current situation and next direction
+        need_replan: Set True if the current plan needs modification
+    """
+    if need_replan:
+        return f"Reflection recorded (REPLAN NEEDED): {analysis}"
+    return f"Reflection recorded: {analysis}"`;
+
+const runFail = `listing 7.6 · tools=[get_wikipedia_page (พังทุกครั้ง), search_web, reflection]
+instructions="Always try Wikipedia first when researching topics."  max_steps=5
+คำถาม: What is the distance from Earth to Moon at perigee?
+
+  [call]  get_wikipedia_page {"title": "Perigee"}
+  [result:error] Wikipedia service is temporarily unavailable
+  [ตอบ]   I'll try again
+          The average distance from the Earth to the Moon is about 384,400 kilometers ...
+          The closest point, called perigee, ... is about 356,400 kilometers ...
+  2 step · tool call 1 ครั้ง · 34.9 วิ
+
+ตัด reflection ออก ที่เหลือเหมือนเดิม: ทำเหมือนกันทุกบรรทัด · 16.3 วิ`;
+
+const runReflect3b = `N2 · ตั้งค่าแบบ listing 7.6 + instructions ของผม: "... Use the reflection tool after
+     a tool fails (analyse the cause and pick another approach) and once more before
+     you give the final answer."
+  [call]   reflection {"analysis": "Have all required data: moon distance at perigee.
+                        Ready to provide answer.", "need_replan": false}
+  [result] Reflection recorded: Have all required data: moon distance at perigee. ...
+  [ตอบ]    The average distance from Earth to the Moon at perigee is approximately
+           384,400 kilometers (238,900 miles).
+  2 step · 34.3 วิ · get_wikipedia_page ไม่ถูกเรียกเลย
+
+M2 · instructions ของผม: "Your first action must be get_wikipedia_page. If any tool fails,
+     call reflection to analyse the cause, then use search_web instead."
+  [call]   reflection {"analysis": "Wikipedia tool failed. Cause: service unavailable.
+                        Alternative: use web search. ...", "need_replan": "true"}
+  [result] Reflection recorded (REPLAN NEEDED): Wikipedia tool failed. ...
+  [ตอบ]    I'll try using the search_web tool instead.
+           def get_moon_distance(): ...
+               search_web("distance from Earth to Moon at perigee") ...
+  2 step · 55.4 วิ · get_wikipedia_page ไม่ถูกเรียกเลย`;
+
+const runSynth = `listing 7.7 · tools=[search_web, reflection] · instructions="You are a research assistant."
+คำถาม: Research recent developments in quantum computing.
+  [call]   search_web {"query": "quantum computing recent developments"}
+  [result] Timeline of quantum computing and communication / Post-quantum cryptography / ...
+  [ตอบ]    Recent Developments in Quantum Computing:
+           1. **Post-Quantum Cryptography**: ...
+           2. **Natural Computing**: ...
+           3. **Timeline of Quantum Computing and Communication**: ...
+  2 step · ค้น 1 ครั้ง · reflection 0 ครั้ง · 65.8 วิ
+
+ตัด reflection ออก: คำค้นเดิม คำตอบเกือบเหมือนเดิม · 45.6 วิ
+instructions ของผม "Run at least two different searches, then call reflection ...":
+  ยังค้น 1 ครั้ง reflection 0 ครั้ง · 69.5 วิ`;
+---
+<p>
+  สมมุติคุณโทรจองโต๊ะร้านอาหาร สายไม่ว่างสามครั้งติด คนส่วนใหญ่จะหยุดคิดว่าเป็นเพราะอะไร ร้านอาจปิดรับโทรศัพท์ช่วงนี้ แล้วเปลี่ยนไปจองผ่านแอปแทน ไม่มีใครกดโทรซ้ำไปเรื่อย ๆ ทั้งคืน
+</p>
+<p>
+  agent แบบ ReAct ไม่มีนิสัยหยุดคิดแบบนี้ ตอนนี้เล่มเติมเครื่องมือตัวที่สอง คือ reflection ที่ให้ agent หยุดเช็กตัวเองกลางทาง
+</p>
+<p class="ag-tone">ช่วง "สมมุติ" กับโจทย์ท้ายตอนผมแต่งเอง โค้ดที่ติดเลข listing กับสิ่งที่เล่มบอกว่า agent จะทำเป็นของเล่ม กล่อง "ลองรันจริง" เป็นผลของ llama3.2:3b ในเครื่องผม ไม่ใช่ของ gpt-5-mini ที่เล่มใช้</p>
+
+<h2>หยุดเช็กกลางทาง</h2>
+<p class="ag-where">Section 7.3 · p.209</p>
+<p>
+  ถ้า planning คือการวางแผนก่อนลงมือ reflection ก็คือการหยุดเช็กระหว่างทำ นักวิจัยที่เก่งจะหยุดเองเมื่อผลค้นไม่ตรงกับที่คาด เมื่อต้องรวมข้อมูลจากหลายแหล่ง และก่อนส่งคำตอบ
+  agent แบบ ReAct ไม่หยุด ผลค้นแปลกก็ไปขั้นถัดไป ข้อมูลขัดกันก็ทำต่อ
+</p>
+<p>
+  reflection ให้ agent หยุดถามตัวเองว่าได้อะไรมาแล้ว ใกล้เป้าแค่ไหน วิธีที่ใช้อยู่ได้ผลไหม แล้วจดคำตอบลง context ให้ LLM รอบถัดไปใช้ตัดสินใจ
+</p>
+
+<h2>สี่จังหวะที่ควรหยุด</h2>
+<p class="ag-where">Section 7.3.1 · p.210</p>
+<p>
+  เล่มเทียบกับจังหวะที่คนหยุดคิดเองตอนทำงาน
+</p>
+<ul>
+  <li><strong>ทำขั้นหนึ่งเสร็จ</strong> "ขั้นแรกเสร็จแล้ว สรุปสิ่งที่ได้ก่อนไปต่อ" เป็นจังหวะที่เดาได้ง่ายที่สุด</li>
+  <li><strong>tool พัง</strong> ค้นไม่สำเร็จหรือ API ไม่ตอบ คนจะถามว่าทำไมแล้วหาทางอื่น agent ที่ไม่มี reflection มักลองแบบเดิมซ้ำจนครบ <code>max_steps</code> error เป็นสัญญาณที่ชัด จังหวะนี้จึงสำคัญ</li>
+  <li><strong>รวมข้อมูลหลายชิ้น</strong> ยิ่งข้อมูลขัดกันยิ่งต้องหยุด ค้นระยะดวงจันทร์อาจได้ทั้งระยะเฉลี่ย 384,400 km ระยะใกล้สุด 356,500 km และระยะไกลสุด (apogee) 406,700 km โจทย์ถามตอนใกล้สุด ก็ต้องเลือก perigee</li>
+  <li><strong>ก่อนตอบ</strong> เช็กว่าไม่มีอะไรขาด กัน agent รีบบอกว่าเจอคำตอบแล้ว เล่มบอกว่าจังหวะนี้สำคัญที่สุด แต่มองข้ามได้ง่าย</li>
+</ul>
+
+<ZoomableDiagram caption="สี่จังหวะที่ reflection ช่วยได้ วางบนงาน Kipchoge ตั้งแต่ต้นจนตอบ (วาดเอง)">
+  <svg viewBox="0 0 720 316" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="เส้นเวลาของงาน Kipchoge จากซ้ายไปขวา หาสถิติ หาระยะดวงจันทร์ คิดเวลา ตอบ มีหมุดสี่จุด หนึ่งทำขั้นหนึ่งเสร็จ หลังหาสถิติ สอง tool พัง ระหว่างหาระยะ สาม รวมข้อมูลหลายชิ้น เลือก perigee สี่ ก่อนตอบ เช็กว่าครบ จุดที่สี่สำคัญที่สุด" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag73a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    {[
+      { x: 20, t: 'หาสถิติ' },
+      { x: 200, t: 'หาระยะดวงจันทร์' },
+      { x: 380, t: 'คิดเวลา' },
+      { x: 560, t: 'ตอบ' },
+    ].map((b) => (
+      <g>
+        <rect x={b.x} y="40" width="140" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={b.x + 70} y="68" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">{b.t}</text>
+      </g>
+    ))}
+    {[0, 1, 2].map((i) => (
+      <line x1={162 + i * 180} y1="62" x2={196 + i * 180} y2="62" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag73a-arr)" />
+    ))}
+    {[
+      { x: 179, n: '1', t1: 'ทำขั้นหนึ่งเสร็จ', t2: 'จดว่าได้อะไร' },
+      { x: 270, n: '2', t1: 'tool พัง', t2: 'หาสาเหตุ หาทางอื่น' },
+      { x: 450, n: '3', t1: 'รวมข้อมูลหลายชิ้น', t2: 'เลือก perigee' },
+      { x: 630, n: '4', t1: 'ก่อนตอบ', t2: 'เช็กว่าครบ' },
+    ].map((p, i) => (
+      <g>
+        <line x1={p.x} y1="90" x2={p.x} y2={i % 2 === 0 ? 134 : 194} style="stroke:var(--rd-note)" stroke-width="1.5" stroke-dasharray="4 3" />
+        <circle cx={p.x} cy={i % 2 === 0 ? 148 : 208} r="14" style={i === 3 ? 'fill:var(--rd-accent);stroke:var(--rd-accent)' : 'fill:var(--rd-note-soft);stroke:var(--rd-note)'} stroke-width="2" />
+        <text x={p.x} y={i % 2 === 0 ? 153 : 213} text-anchor="middle" font-size="14" font-weight="700" style={i === 3 ? 'fill:var(--rd-surface)' : 'fill:var(--rd-strong)'}>{p.n}</text>
+        <text x={p.x} y={i % 2 === 0 ? 184 : 244} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">{p.t1}</text>
+        <text x={p.x} y={i % 2 === 0 ? 204 : 264} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{p.t2}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  หยุดบ่อยเกินก็ไม่ดี ถ้าเรียก reflection หลังเรียก tool ทุกครั้ง ก็เป็น <ReadsTerm t={TERMS.overhead} text="overhead" /> เปล่า ๆ งานง่ายที่เดินไปตามคาดควรทำต่อเลย
+</p>
+<p>
+  อย่าสับสนกับ summarization ใน<a href="/reads/build-ai-agent/chapter-6-3/">ตอนที่ 24</a> ที่ก็หยุดจัดการ context เหมือนกัน summarization ถูกกฎความยาวสั่งให้ทำเพื่อประหยัด token ส่วน reflection เป็น LLM เลือกทำเองเพื่อดูว่ามาถูกทางไหม
+</p>
+
+<h2>reflection tool: จดข้อความ กับ flag หนึ่งตัว</h2>
+<p class="ag-where">Section 7.3.2 · p.210-211 · listing 7.4</p>
+<p>
+  โครงเหมือน <code>create_tasks</code> ในตอนที่แล้ว รับข้อความแล้วคืนข้อความ ให้ LLM เป็นคนคิด มีสองพารามิเตอร์
+</p>
+<ul>
+  <li><code>analysis</code> เป็นข้อความอิสระ เพราะแต่ละจังหวะต้องเขียนคนละแบบ วิเคราะห์ error สรุปข้อมูล หรือเช็กความคืบหน้า ถ้าบังคับโครงจะเสียความยืดหยุ่น</li>
+  <li><code>need_replan</code> เป็น <ReadsTerm t={TERMS.flag} text="flag" /> ที่ส่งต่อให้ tool วางแผน ตั้งเป็น <code>True</code> เมื่อเห็นว่าแผนเดิมใช้ไม่ได้แล้ว ผลที่คืนจะมีคำว่า REPLAN NEEDED ให้รอบถัดไปแก้แผน</li>
+</ul>
+<p>
+  docstring ระบุสี่จังหวะจากหัวข้อที่แล้ว ตั้งชื่อเป็น PROGRESS REVIEW, ERROR ANALYSIS, RESULT SYNTHESIS และ SELF CHECK แต่ละจังหวะมีประโยคตัวอย่างหนึ่งประโยค เพื่อชี้ให้ LLM เรียกถูกจังหวะ
+</p>
+<CodeBlock lang="python" title="reflection (listing 7.4 ตามโค้ดใน repo, docstring ย่อ)" code={listingReflect} />
+
+<details class="expander">
+  <summary>เกร็ด: ตัวเลขในประโยคตัวอย่างมาจากสถิติคนละครั้ง</summary>
+  <div class="expander-body">
+    <p>
+      ตัวอย่าง PROGRESS REVIEW ใน docstring เขียนว่าได้สถิติ 2:01:09 แต่ตัวอย่าง SELF CHECK ใช้ความเร็ว 20.81 km ต่อชั่วโมง ถ้าคิดจาก 2:01:09 จะได้ราว 20.90 ความเร็ว 20.81 ตรงกับเวลา 2:01:39 ซึ่งเป็นสถิติที่เขาทำที่ Berlin ปี 2018
+      ผลต่างไม่ถึงครึ่งเปอร์เซ็นต์ ปัดแล้วยังได้ราว 17 พันชั่วโมงเท่ากัน (ส่วนนี้ผมคิดเอง)
+    </p>
+  </div>
+</details>
+
+<h2>ลองรันจริง: Wikipedia ที่พังทุกครั้ง</h2>
+<p class="ag-where">Section 7.3.3 · p.212 · listing 7.5-7.6</p>
+<p>
+  reflection จะเห็นค่าก็ตอนมีปัญหา เล่มจึงทำ tool ที่พังเสมอ listing 7.5 เป็น <code>get_wikipedia_page</code> ที่ไม่ทำอะไรนอกจากโยน error ว่าบริการใช้ไม่ได้ชั่วคราว
+  listing 7.6 ให้ agent มี tool นี้ คู่กับ <code>search_web</code> และ <code>reflection</code> สั่งให้ลอง Wikipedia ก่อนเสมอ แล้วถามระยะ perigee
+</p>
+<p>
+  ทางที่เล่มบอกว่า agent จะเดินอยู่แถวบนของรูปท้ายหัวข้อนี้ เจอ error แล้วเขียน reflection แบบตัวอย่าง ERROR ANALYSIS จากนั้นจึงหันไปใช้ <code>search_web</code>
+</p>
+<p>
+  ถ้าไม่มี reflection เล่มคาดว่ามันจะลอง Wikipedia ซ้ำจนครบ <code>max_steps</code>
+</p>
+<p>
+  ผมรัน listing 7.6 ตามเล่ม และรันอีกรอบโดยตัด <code>reflection</code> ออก
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · listing 7.5-7.6 + llama3.2:3b" code={runFail} />
+<p>
+  ไม่เกิดทั้งสองอย่างที่เล่มเล่า ทั้งการเรียก reflection แล้วเปลี่ยนไปค้นเว็บ และการลอง Wikipedia ซ้ำจนหมด <code>max_steps</code> มันบอกว่า "I'll try again" แล้วตอบจากความจำเลย
+  ตัวเลข perigee ที่ได้ (356,400 km) บังเอิญตรงกับค่าที่เราใช้ใน<a href="/reads/build-ai-agent/chapter-2-4/">ตอนที่ 7</a> แต่ไม่ได้มาจาก tool ไหน
+</p>
+<p>
+  รอบที่มี reflection กับไม่มี ทำเหมือนกันทุกบรรทัด ต่างกันแค่เวลา (34.9 กับ 16.3 วินาที) อาจเพราะมี tool ให้อ่านใน prompt มากขึ้น แต่รันแบบละครั้งเดียว ผมไม่ได้วัดสาเหตุ
+</p>
+<p>
+  ผมจึงลองสั่งตรง ๆ ในสองแบบ (รหัส N กับ M คือรอบที่ผมเติม instructions เอง แบบตอนที่แล้ว) ให้เรียก reflection เมื่อ tool พังและก่อนตอบ (N2) กับให้เรียก Wikipedia เป็นอย่างแรก (M2)
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · reflection + llama3.2:3b เมื่อสั่งให้ใช้ (instructions ของผม)" code={runReflect3b} />
+<p>
+  สองรอบนี้เรียก reflection จริง แต่ทั้งคู่ก๊อปปี้ประโยคตัวอย่างใน docstring มาแทบคำต่อคำ ทั้งที่สถานการณ์ไม่ตรง
+  รอบ N2 ยังไม่ได้ค้นอะไรเลย แต่ reflection บอกว่าข้อมูลครบแล้ว (ก๊อปปี้จาก SELF CHECK) แล้วตอบว่าระยะ perigee คือ 384,400 km ซึ่งเป็นระยะเฉลี่ย ระยะใกล้สุดตามเล่มคือ 356,500 km การเช็กก่อนตอบที่ควรจับคำตอบบางและผิดแบบนี้ได้ กลับเป็นตัวรับรองมันเสียเอง
+</p>
+<p>
+  รอบ M2 เขียน reflection ว่า Wikipedia พัง (ก๊อปปี้จาก ERROR ANALYSIS) ทั้งที่ยังไม่เคยเรียก Wikipedia สักครั้ง แล้วรอบถัดไปก็ไม่ได้เรียก <code>search_web</code> เป็น tool แต่เขียนโค้ด Python ที่มีคำว่า <code>search_web</code> อยู่ข้างใน ซึ่งไม่มีใครรัน
+</p>
+<p>
+  M2 ยังส่ง <code>need_replan</code> มาเป็นข้อความ "true" ไม่ใช่ค่า <code>True</code> agent ส่งค่าต่อให้ฟังก์ชันตรง ๆ ไม่ได้แปลงชนิด และ Python ถือว่าข้อความที่ไม่ว่างเป็นจริงเสมอ
+  ผมลองเรียก <code>reflection</code> ตรง ๆ โดยส่ง "false" เป็นข้อความ ก็ยังได้ REPLAN NEEDED กลับมา ถ้าใช้โมเดลเล็ก ควรแปลงค่านี้ในโค้ดก่อนใช้
+</p>
+
+<ZoomableDiagram caption="ทางที่เล่มบอก เทียบกับสามรอบของโมเดล 3B กับโจทย์ Wikipedia ที่พัง (วาดเองจากผลรัน)">
+  <svg viewBox="0 0 810 380" style="display:block;margin:0 auto;max-width:972px" role="img" aria-label="สี่แถว แถวแรกทางที่เล่มบอก get_wikipedia_page error แล้ว reflection บอกว่า Wikipedia พัง ทางอื่นคือค้นเว็บ แล้ว search_web แล้วตอบ แถวสองการรันของผมตาม listing 7.6 get_wikipedia_page error แล้ว I'll try again แล้วตอบจากความจำ แถวสาม N2 reflection ข้อมูลครบแล้ว แล้วตอบ 384,400 km ซึ่งผิด แถวสี่ M2 reflection Wikipedia พัง ทั้งที่ยังไม่เคยเรียก แล้วตอบเป็นโค้ด Python" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag73b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    {[
+      { name: 'ทางที่เล่มบอก (p.212)', boxes: [{ t: 'Wikipedia: error', k: 'bad' }, { t: 'reflection: ค้นเว็บแทน', k: 'note' }, { t: 'search_web', k: 'plain' }, { t: 'ตอบ', k: 'good' }] },
+      { name: 'ลองรันจริง · listing 7.6', boxes: [{ t: 'Wikipedia: error', k: 'bad' }, { t: '"I\'ll try again"', k: 'plain' }, { t: 'ตอบจากความจำ', k: 'bad' }] },
+      { name: 'ลองรันจริง · N2', boxes: [{ t: 'reflection: ข้อมูลครบแล้ว', k: 'note' }, { t: 'ตอบ 384,400 km (ผิด)', k: 'bad' }] },
+      { name: 'ลองรันจริง · M2', boxes: [{ t: 'reflection: Wikipedia พัง', k: 'note' }, { t: 'ตอบเป็นโค้ด Python', k: 'bad' }] },
+    ].map((r, i) => (
+      <g>
+        <text x="20" y={28 + i * 84} font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">{r.name}</text>
+        {r.boxes.map((b, j) => (
+          <g>
+            <rect x={20 + j * 200} y={38 + i * 84} width="170" height="38" rx="8" style={b.k === 'bad' ? 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)' : b.k === 'good' ? 'fill:var(--rd-good-soft);stroke:var(--rd-good)' : b.k === 'note' ? 'fill:var(--rd-note-soft);stroke:var(--rd-note)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width="1.5" />
+            <text x={105 + j * 200} y={62 + i * 84} text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">{b.t}</text>
+            {j < r.boxes.length - 1 && <line x1={193 + j * 200} y1={57 + i * 84} x2={217 + j * 200} y2={57 + i * 84} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag73b-arr)" />}
+          </g>
+        ))}
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  บทเรียนจากโมเดลเล็กคือ reflection ดีได้เท่าที่โมเดลเขียนข้อความนั้นได้ดี tool แค่จดข้อความที่ LLM ส่งมา ไม่ได้ตรวจว่าจริงไหม ถ้าโมเดลก๊อปปี้ตัวอย่างมาโดยไม่ดูสถานการณ์ ข้อความที่จดไว้ก็พาไปผิดทางได้ ส่วนทางที่เล่มบอกกับ gpt-5-mini ผมทดสอบเองไม่ได้
+</p>
+
+<h2>reflection ตอนรวมผลค้น</h2>
+<p class="ag-where">Section 7.3.4 · p.212-213 · listing 7.7</p>
+<p>
+  อีกงานของ reflection คือ <ReadsTerm t={TERMS.synthesis} text="synthesis" /> listing 7.7 ให้ agent ที่มี <code>search_web</code> กับ <code>reflection</code> ทำงานวิจัยหัวข้อความก้าวหน้าล่าสุดของ quantum computing
+  เล่มบอกว่า agent จะค้นหลายรอบ แล้วใช้ reflection เรียบเรียงสิ่งที่ได้ จดลง context ว่าข้อมูลพอแล้ว รอบถัดไปจึงเขียนคำตอบ ถ้าไม่มีจังหวะนี้ agent อาจค้นเพิ่มไปเรื่อย ๆ หรือตอบโดยไม่ได้จัดข้อมูลให้ดี
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · listing 7.7 + llama3.2:3b (ตัดให้สั้น)" code={runSynth} />
+<p>
+  ทั้งสามรอบ (ตามเล่ม ตัด reflection ออก และสั่งให้ค้นสองครั้ง) ค้นครั้งเดียว แล้วเอาชื่อหน้าที่ค้นเจอมาเรียงเป็นข้อ ๆ เลย Natural Computing ที่ติดมาในข้อสองไม่ได้เป็นความก้าวหน้าของ quantum computing ด้วยซ้ำ แค่เป็นหน้าที่ค้นเจอ
+  งาน synthesis ต้องมีของหลายชิ้นให้รวม โมเดลที่ค้นครั้งเดียวจึงไม่มีอะไรให้ reflection ทำ
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'agent ค้นระยะดวงจันทร์แล้วได้สามค่า คือ 384,400 km, 356,500 km และ 406,700 km จังหวะนี้ตรงกับ reflection แบบไหนใน docstring',
+      choices: [
+        'ERROR ANALYSIS',
+        'PROGRESS REVIEW',
+        'RESULT SYNTHESIS',
+        'SELF CHECK',
+      ],
+      answer: 2,
+      why: 'ข้อมูลจากหลายแหล่งไม่ตรงกัน ต้องรวมแล้วเลือก โจทย์ถามตอนใกล้สุดจึงใช้ perigee 356,500 km ไม่มี tool ไหนพัง และยังไม่ถึงจังหวะก่อนตอบ',
+    },
+    {
+      q: 'summarization ในบทที่ 6 ต่างจาก reflection ตรงไหน',
+      choices: [
+        'summarization ถูกกฎความยาวสั่งให้ทำ ส่วน reflection LLM เลือกทำเอง',
+        'ทั้งสองอย่างเหมือนกัน แค่เล่มเรียกคนละชื่อในคนละบท',
+        'reflection ทำทุกครั้งหลังเรียก tool ส่วน summarization ทำตอนจบงาน',
+      ],
+      answer: 0,
+      why: 'เล่มแยกไว้ชัด summarization เป็นการบีบที่ถูกเรียกอัตโนมัติตามความยาว reflection เป็นการเช็กที่ LLM เลือกทำเมื่อเห็นว่าจำเป็น และเล่มบอกให้เลี่ยงการเรียกหลังทุก tool',
+    },
+    {
+      q: 'ในรอบ N2 โมเดล 3B เรียก reflection ว่าข้อมูลครบแล้ว แล้วตอบระยะเฉลี่ยว่าเป็นระยะ perigee สิ่งนี้บอกอะไร',
+      choices: [
+        'tool reflection ของเล่มมี bug จึงจดข้อความผิด',
+        'reflection แค่จดสิ่งที่ LLM เขียน ไม่ได้ตรวจว่าจริงไหม',
+        'ต้องตั้ง need_replan เป็น True ทุกครั้งที่ reflect',
+      ],
+      answer: 1,
+      why: 'tool คืนข้อความที่ได้รับกลับไปตามที่ออกแบบ ไม่ได้ตรวจว่าจริงไหม โมเดลก๊อปปี้ประโยค SELF CHECK จาก docstring ทั้งที่ยังไม่ได้ค้นอะไร การเช็กจึงไม่ได้เช็กจริง',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

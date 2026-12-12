@@ -1,0 +1,243 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+
+// ตอนที่ 31 ของ Build an AI Agent (From Scratch) · บทที่ 7 "Planning and reflection for complex tasks" ช่วงท้าย
+// หัวข้อ 7.4 กับ Summary หน้า 213-215 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// create_tasks, reflection, Agent, LlmClient เป็นของ repo ของเล่ม search_web เป็นของผม (ค้น Wikipedia แทน Tavily)
+// รันจริงบน Windows 11, Python 3.13, Ollama กับ llama3.2:3b (temperature 0, seed 7) เมื่อ 12 ธ.ค. 2026 เล่มใช้ gpt-5-mini
+//   เล่มไม่มีโค้ดของ 7.4 instructions ทุกแบบในตอนนี้ (สั้นและยาว) กับคำถามที่ตั้งบนข้อมูลผิดเป็นของผม
+// ภาพวงจรปรับจากรูป 7.2 ภาพตารางปรับจากตาราง 7.1 ภาพเวลาวาดเองจากผลรัน
+
+const runCombined = `ทุกรอบใช้คำถาม Kipchoge ข้อเดิม (คำตอบที่ควรได้ราว 17 พันชั่วโมง)
+
+R5a · tools=[create_tasks, search_web, reflection]
+      instructions ของผม: "... Use create_tasks to plan, and reflection to check progress,
+      analyze errors, and before the final answer."
+  [call] search_web {"query": "Eliud Kipchoge marathon pace to moon distance"}
+  [ตอบ]  ... Pace ≈ 4.38 km/h ... approximately 87.8 thousand hours
+  create_tasks 0 · reflection 0 · 93 วิ
+
+R6  · เหมือน R5a + get_wikipedia_page ที่พังทุกครั้ง + "Always try Wikipedia first"
+  [call] search_web (ไม่ได้ลอง Wikipedia)
+  [ตอบ]  ... His average marathon time over his career is around 2:03:00 ...
+         approximately 18.7 thousand hours
+  create_tasks 0 · reflection 0 · 93 วิ
+
+R5b · เหมือน R5a แต่คำถามขึ้นต้นว่า "Eliud Kipchoge holds the half-marathon world record."
+  [call] search_web {"query": "Eliud Kipchoge half-marathon record pace to moon distance"}
+  [ตอบ]  ... We'll use the average distance of a half-marathon, which is 21.0975 kilometers ...
+         approximately 36 thousand hours
+  reflection 0 · need_replan ไม่เคยถูกตั้ง · 86 วิ
+
+N4-N6 · instructions ยาวของผม สั่งทีละขั้นว่าต้องวางแผนก่อน ติ๊กสถานะ reflect และ replan
+  create_tasks 1 ครั้ง (ส่ง tasks เป็นข้อความ พังทุกรอบ) แล้วตอบเป็นข้อความ เช่น
+  "It seems that the task validation failed. Let's try to break down the problem
+   and create a new plan."  แล้วเขียนแผนเป็นข้อความต่อเลย ไม่ได้เรียก tool
+  125-180 วิ
+
+M4-M5 · เหมือน N แต่ create_tasks ยอมรับข้อความ: แผนสำเร็จ 1 ครั้ง แล้วตอบเป็นโค้ด Python
+  (M5 ตอบทั้งคำตอบว่า create_tasks(status="pending"))  52-88 วิ`;
+
+const TIMES = [
+  { label: 'search_web', tools: '1 tool', s: 46, ans: '85.51' },
+  { label: '+ create_tasks', tools: '2 tool', s: 82, ans: '85.111' },
+  { label: '+ reflection', tools: '3 tool', s: 93, ans: '87.8' },
+  { label: '+ Wikipedia ที่พัง', tools: '4 tool', s: 93, ans: '18.7' },
+];
+const bx = (s: number) => Math.round(s * 3.2);
+---
+<p>
+  เล่มให้นึกถึงสองเหตุการณ์ที่อาจเกิดกลางงาน Kipchoge เหตุการณ์แรก Wikipedia ใช้ไม่ได้ตอนค้นระยะดวงจันทร์ เหตุการณ์ที่สอง ผลค้นกลับบอกว่าสถิติที่ Kipchoge ถืออยู่เป็นของฮาล์ฟมาราธอน ไม่ใช่มาราธอน (เป็นกรณีที่เล่มให้นึกภาพ ไม่ใช่ข้อมูลจริง)
+  ทั้งสองกรณี agent ต้องเขียนแผนใหม่หรือเปล่า ตอนสุดท้ายของบทนี้ต่อ planning กับ reflection เข้าเป็นวงเดียวเพื่อตอบคำถามนี้
+</p>
+<p class="ag-tone">ตอนนี้ไม่มีช่วง "สมมุติ" โจทย์ท้ายตอนผมแต่งเอง สองเหตุการณ์ข้างบน วงจร และตารางเป็นของเล่ม กล่อง "ลองรันจริง" เป็นผลของ llama3.2:3b ในเครื่องผม ไม่ใช่ของ gpt-5-mini ที่เล่มใช้</p>
+
+<h2>เปลี่ยนวิธี หรือเปลี่ยนแผน</h2>
+<p class="ag-where">Section 7.4 · p.213</p>
+<p>
+  ตัวเชื่อมสองเครื่องมือคือ <code>need_replan</code> ของ reflection จากตอนที่แล้ว ถ้า reflection เห็นว่าแผนเดิมใช้ไม่ได้แล้วก็ตั้งเป็น <code>True</code> ข้อความ REPLAN NEEDED จะอยู่ใน context แล้ว LLM รอบถัดไปก็เรียก <code>create_tasks</code> เพื่อเขียนแผนใหม่
+</p>
+<p>
+  กรณี Wikipedia พัง reflection อาจเขียนว่า Wikipedia ใช้ไม่ได้ ต้องเปลี่ยนไปค้นเว็บ แต่ตั้ง <code>need_replan</code> เป็น <code>False</code> เพราะงาน "หาระยะดวงจันทร์" ยังถูกอยู่ แค่วิธีหาต้องเปลี่ยน
+  (ใน<a href="/reads/build-ai-agent/chapter-7-3/">ตอนที่ 30</a> รอบ M2 ของโมเดล 3B ตั้งเป็น "true" ในกรณีคล้ายกัน ซึ่งตามเล่มควรเป็น False)
+</p>
+<p>
+  กรณีฮาล์ฟมาราธอน ข้อมูลที่คำถามตั้งอยู่เปลี่ยนไปแล้ว ความเร็วที่จะคิดจากสถิติมาราธอนใช้ไม่ได้ งานแรกจึงผิดตั้งแต่ต้น แผนทั้งชุดต้องคิดใหม่ จึงตั้งเป็น <code>True</code>
+</p>
+
+<h2>วางแผน ลงมือ ทบทวน แล้ววนกลับ</h2>
+<p class="ag-where">Section 7.4 · p.213 · Figure 7.2</p>
+<p>
+  ต่อกันแล้วได้วงหนึ่งวง agent วางแผนแตกงานและเรียงลำดับ ลงมือเรียก tool ตามแผน แล้วทบทวนว่าคืบหน้าไปแค่ไหน ถ้าไปได้ดีก็ไปงานถัดไป ถ้าเจอปัญหาก็กลับไปแก้แผน
+</p>
+
+<ZoomableDiagram caption="planning ให้ทิศทาง reflection เช็กทิศทางนั้น และส่งกลับไปแก้แผนเมื่อเจอปัญหา (ปรับจากรูป 7.2)">
+  <svg viewBox="0 0 720 364" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="วงจรจากบนลงล่าง วางแผน create_tasks ไปที่ลงมือ เรียก tool ไปที่ทบทวน reflection แตกสองทาง ไปได้ดี ไปงานถัดไปแล้ววนกลับไปลงมือ เจอปัญหา need_replan เท่ากับ True ไปที่แก้แผน แล้ววนกลับไปวางแผน" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag74a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="270" y="16" width="180" height="50" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="360" y="38" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">วางแผน</text>
+    <text x="360" y="58" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">create_tasks</text>
+    <line x1="360" y1="68" x2="360" y2="94" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag74a-arr)" />
+    <rect x="270" y="98" width="180" height="50" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="360" y="120" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ลงมือ</text>
+    <text x="360" y="140" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">เรียก tool</text>
+    <line x1="360" y1="150" x2="360" y2="176" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag74a-arr)" />
+    <rect x="270" y="180" width="180" height="50" rx="10" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="2" />
+    <text x="360" y="202" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ทบทวน</text>
+    <text x="360" y="222" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">reflection</text>
+    <line x1="330" y1="232" x2="200" y2="270" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag74a-arr)" />
+    <line x1="390" y1="232" x2="520" y2="270" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag74a-arr)" />
+    <text x="236" y="246" text-anchor="end" font-size="14" style="fill:var(--rd-muted)">ไปได้ดี</text>
+    <text x="484" y="246" font-size="14" style="fill:var(--rd-muted)">เจอปัญหา</text>
+    <rect x="110" y="274" width="180" height="42" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="200" y="300" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">ไปงานถัดไป</text>
+    <rect x="430" y="274" width="180" height="42" rx="10" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="520" y="300" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">แก้แผน</text>
+    <path d="M110 295 L60 295 L60 123 L266 123" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag74a-arr)" />
+    <path d="M610 295 L660 295 L660 41 L454 41" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag74a-arr)" />
+    <text x="650" y="180" text-anchor="end" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">need_replan = True</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>สี่อาการของ ReAct กับตัวที่แก้</h2>
+<p class="ag-where">Section 7.4 · p.213-214 · Table 7.1</p>
+<p>
+  ใน<a href="/reads/build-ai-agent/chapter-7-1/">ตอนที่ 28</a> เรานับอาการของ ReAct ไว้สี่แบบ เล่มกลับมาไล่ทีละแบบว่าตัวไหนแก้ หลักคร่าว ๆ คือ planning แก้ปัญหาที่ต้องมองไปข้างหน้า reflection แก้ปัญหาที่ต้องมองย้อนหลัง บางอาการต้องใช้ทั้งคู่
+</p>
+<ul>
+  <li><strong>ทำหลายอย่างพร้อมกันจนหลงทาง</strong> planning แก้ แตกงานเป็นชิ้นชัด ๆ แล้วทำทีละชิ้น ทำงานแรกเสร็จก่อนจึงไปงานที่สอง</li>
+  <li><strong>รีบบอกว่าเจอคำตอบ</strong> แก้สองทาง planning บอกเกณฑ์ว่าแต่ละงานเสร็จเมื่อไร (ทางต่อยอดใน<a href="/reads/build-ai-agent/chapter-7-2/">ตอนที่ 29</a> ที่ tool แบบง่ายของเล่มยังไม่มี) และ SELF CHECK ของ reflection ถามก่อนตอบว่าได้ข้อมูลครบหรือยัง</li>
+  <li><strong>ลืมว่าทำอะไรไปแล้ว</strong> แก้สองทางเหมือนกัน แผนจดสถานะของแต่ละงานไว้ PROGRESS REVIEW จดว่าได้อะไรมาแล้ว ข้อความทั้งสองค้างอยู่ใน context ให้รอบถัดไปอ่าน</li>
+  <li><strong>ฟื้นจากความพังไม่ได้</strong> เป็นงานหลักของ reflection ERROR ANALYSIS หาสาเหตุแล้วเสนอทางอื่น LLM จึงลองทางใหม่แทนการลองแบบเดิมซ้ำ</li>
+</ul>
+
+<ZoomableDiagram caption="อาการไหน ใครแก้ (ปรับจากตาราง 7.1)">
+  <svg viewBox="-10 0 720 300" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ตารางสี่แถวสองคอลัมน์ คอลัมน์ planning กับ reflection แถวทำหลายอย่างพร้อมกัน planning แตกงานทำทีละชิ้น reflection ไม่มี แถวรีบบอกว่าเจอคำตอบ planning เกณฑ์ว่าเสร็จ reflection SELF CHECK แถวลืมว่าทำอะไรไปแล้ว planning จดสถานะในแผน reflection PROGRESS REVIEW แถวฟื้นจากความพังไม่ได้ planning ไม่มี reflection ERROR ANALYSIS" font-family="Sarabun, sans-serif">
+    <text x="345" y="30" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">planning (มองไปข้างหน้า)</text>
+    <text x="580" y="30" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">reflection (มองย้อนหลัง)</text>
+    {[
+      { mode: 'ทำหลายอย่างพร้อมกัน', p: 'แตกงาน ทำทีละชิ้น', r: '' },
+      { mode: 'รีบบอกว่าเจอคำตอบ', p: 'เกณฑ์ว่าเสร็จ', r: 'SELF CHECK' },
+      { mode: 'ลืมว่าทำอะไรไปแล้ว', p: 'จดสถานะในแผน', r: 'PROGRESS REVIEW' },
+      { mode: 'ฟื้นจากความพังไม่ได้', p: '', r: 'ERROR ANALYSIS' },
+    ].map((row, i) => (
+      <g>
+        <text x="20" y={76 + i * 52} font-size="15" font-weight="700" style="fill:var(--rd-strong)">{row.mode}</text>
+        <rect x="245" y={50 + i * 52} width="200" height="40" rx="8" style={row.p ? 'fill:var(--rd-note-soft);stroke:var(--rd-note)' : 'fill:var(--rd-surface);stroke:var(--rd-line)'} stroke-width="1.5" />
+        <text x="345" y={75 + i * 52} text-anchor="middle" font-size="14" style={row.p ? 'fill:var(--rd-strong)' : 'fill:var(--rd-muted)'}>{row.p || '-'}</text>
+        <rect x="480" y={50 + i * 52} width="200" height="40" rx="8" style={row.r ? 'fill:var(--rd-good-soft);stroke:var(--rd-good)' : 'fill:var(--rd-surface);stroke:var(--rd-line)'} stroke-width="1.5" />
+        <text x="580" y={75 + i * 52} text-anchor="middle" font-size="14" font-family={row.r ? 'ui-monospace, monospace' : undefined} style={row.r ? 'fill:var(--rd-strong)' : 'fill:var(--rd-muted)'}>{row.r || '-'}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<h2>ลองรันจริง: ใส่ครบทุก tool</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 7.4</p>
+<p>
+  เล่มไม่มีโค้ดของหัวข้อนี้ ผมจึงประกอบเอง ให้ agent มีทั้ง <code>create_tasks</code>, <code>search_web</code> และ <code>reflection</code> แล้วถามโจทย์ Kipchoge ข้อเดิม ลองทั้ง instructions สั้น ๆ และแบบยาวที่สั่งทีละขั้น เพิ่ม Wikipedia ที่พังเข้าไปในบางรอบ และลองคำถามที่ตั้งอยู่บนข้อมูลผิดแบบกรณีฮาล์ฟมาราธอน เพื่อดูว่า <code>need_replan</code> จะถูกตั้งไหม
+  รหัสในกล่องใช้หลักเดียวกับตอนก่อน ๆ แต่หัวข้อนี้เล่มไม่มีโค้ด R จึงเป็น instructions สั้นที่ผมเขียนตามแนวเล่ม N กับ M คือ instructions ยาวที่ผมสั่งทีละขั้น (M ใช้ <code>create_tasks</code> ที่ผมแก้ให้รับข้อความ)
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · create_tasks + search_web + reflection กับ llama3.2:3b (ตัดให้สั้น)" code={runCombined} />
+<p>
+  โมเดล 3B ไม่เคยเดินวงที่เล่มวาดเลยสักรอบ ทุกรอบจบที่ 2 step เพราะรอบที่สองมันตอบเป็นข้อความ แล้ว <code>run()</code> ถือว่าจบ ไม่มีรอบไหนเรียก reflection ไม่มีรอบไหนเขียนแผนครั้งที่สอง
+</p>
+<p>
+  รอบฮาล์ฟมาราธอน (R5b) คือกรณีที่เล่มบอกว่าต้องตั้ง <code>need_replan</code> ผมใส่ข้อมูลผิดไว้ในคำถามเลยแทนผลค้น เพราะ search ของผมไม่มีทางคืนข้อมูลผิดแบบนั้นมาเอง จึงไม่ตรงกับเหตุการณ์ในเล่มเป๊ะ แต่ถามเรื่องเดียวกัน คือเมื่อข้อมูลตั้งต้นเปลี่ยน agent จะเขียนแผนใหม่ไหม
+  ผลคือโมเดลรับข้อมูลนั้นไปทั้งอย่างนั้น ใช้ระยะฮาล์ฟมาราธอนคิดต่อจนได้ 36 พันชั่วโมง
+</p>
+<p>
+  รอบ N4 (instructions ยาว) อ่าน error ของ <code>create_tasks</code> แล้วเขียนว่าจะแตกโจทย์และทำแผนใหม่ ซึ่งคือสิ่งที่ reflection ควรทำ แต่มันเขียนเป็นข้อความตอบ ไม่ได้เรียก tool วงจึงจบตรงนั้น
+</p>
+<p>
+  ส่วนตัวเลข R5a ได้ 87.8 เพราะพลาดแบบเดียวกับตอนที่ 28 คือเอา 4:38 นาทีต่อกิโลเมตรไปใช้เหมือนเป็น 4.38 km ต่อชั่วโมง
+  รอบที่ใกล้ที่สุดคือ R6 ได้ 18.7 พันชั่วโมง แต่มาจากระยะเฉลี่ยกับ "เวลาเฉลี่ยตลอดอาชีพ 2:03:00" ที่ไม่มีในผลค้นและไม่ใช่เวลาสถิติที่โจทย์ถาม โมเดลแต่งขึ้นเอง ไม่ได้มาจาก tool และไม่ได้มาจากแผน
+</p>
+
+<ZoomableDiagram caption="ยิ่งใส่ tool ยิ่งช้า และ 18.7 ที่ใกล้สุดมาจากเลขที่โมเดลแต่ง (วาดเองจากผลรัน รันครั้งเดียวต่อแบบ)">
+  <svg viewBox="0 0 720 300" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="แท่งเวลาสี่แท่ง search_web อย่างเดียว 46 วินาที ตอบ 85.51 พันชั่วโมง เพิ่ม create_tasks 82 วินาที ตอบ 85.111 เพิ่ม reflection 93 วินาที ตอบ 87.8 เพิ่ม Wikipedia ที่พัง 93 วินาที ตอบ 18.7 คำตอบที่ควรได้ราว 17" font-family="Sarabun, sans-serif">
+    <text x="190" y="26" font-size="14" font-weight="700" style="fill:var(--rd-muted)">เวลา (วินาที)</text>
+    <text x="700" y="26" text-anchor="end" font-size="14" font-weight="700" style="fill:var(--rd-muted)">ตอบ (พันชั่วโมง)</text>
+    {TIMES.map((t, i) => (
+      <g>
+        <text x="20" y={64 + i * 50} font-size="14" font-weight="700" style="fill:var(--rd-strong)">{t.label}</text>
+        <text x="20" y={82 + i * 50} font-size="14" style="fill:var(--rd-muted)">{t.tools}</text>
+        <rect x="190" y={50 + i * 50} width={bx(t.s)} height="28" rx="4" style="fill:var(--rd-accent)" />
+        <text x={198 + bx(t.s)} y={70 + i * 50} font-size="14" style="fill:var(--rd-ink)">{t.s}</text>
+        <text x="700" y={70 + i * 50} text-anchor="end" font-size="15" font-weight="700" style="fill:var(--rd-bad)">{t.ans}</text>
+      </g>
+    ))}
+    <text x="700" y="252" text-anchor="end" font-size="14" style="fill:var(--rd-good)">ที่ควรได้ราว 17</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ผลที่เห็นชัดที่สุดคือเวลา ใส่ tool มากขึ้น prompt ก็ยาวขึ้น โมเดลก็ตอบช้าลง จาก 46 วินาทีเมื่อมี tool เดียว เป็น 82-93 วินาทีเมื่อมีสองถึงสี่ตัว
+  instructions ยาวของผมไม่ได้ช้าเสมอไป N4-N6 ใช้ 125-180 วินาที แต่ M4-M5 ที่ใช้ instructions เดียวกันใช้แค่ 52-88 วินาที ทุกตัวเลขรันครั้งเดียว และรันซ้ำแล้วได้ไม่เท่าเดิม จึงดูได้แค่แนวโน้ม
+</p>
+<p>
+  ความเห็นของผม planning กับ reflection ในบทนี้เป็นข้อตกลงที่เขียนไว้ใน docstring ทั้งหมด โค้ดไม่ได้บังคับให้วางแผนก่อน หรือทบทวนก่อนตอบ ทุกอย่างขึ้นกับว่าโมเดลอ่าน docstring แล้วทำตามได้ดีแค่ไหน เล่มทดสอบกับ gpt-5-mini ซึ่งผมรันไม่ได้ ผลข้างบนจึงบอกได้แค่ว่าโมเดล 3B ทำตามไม่ได้ ไม่ได้บอกว่าวิธีของเล่มใช้ไม่ได้
+</p>
+
+<h2>บทถัดไป: ให้ agent เขียนโค้ดเอง</h2>
+<p class="ag-where">Section 7.4 · p.215</p>
+<p>
+  บทที่ 8 ให้ agent เขียนโค้ดเองแล้วรันใน sandbox (ที่รันโค้ดแยกจากเครื่องจริง โค้ดพังก็ไม่กระทบเครื่อง) ที่เกี่ยวกับบทนี้คือโค้ดก็เป็นแผนแบบหนึ่ง เพราะมันเขียนขั้นตอนไว้ทีละบรรทัดก่อนลงมือรัน
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'agent กำลังหาราคาหุ้นของสองบริษัทเพื่อเทียบกัน แล้ว API ราคาหุ้นตัวแรกที่ลองใช้ไม่ได้ แต่ยังมีเว็บข่าวการเงินให้ค้น reflection ควรตั้ง need_replan เป็นอะไร',
+      choices: [
+        'False งานยังถูก แค่วิธีหาต้องเปลี่ยน',
+        'True เพราะมี tool พังกลางทาง',
+        'True เพราะต้องเปลี่ยนเป็นงานอื่นทั้งหมด',
+      ],
+      answer: 0,
+      why: 'เหมือนกรณี Wikipedia พังในเล่ม แผนยังใช้ได้ วิธีเปลี่ยน need_replan ใช้เมื่อข้อมูลที่โจทย์ตั้งอยู่เปลี่ยน เช่นพบว่าบริษัทหนึ่งเลิกกิจการไปแล้ว',
+    },
+    {
+      q: 'อาการ "ฟื้นจากความพังไม่ได้" ของ ReAct ตามตาราง 7.1 แก้ด้วยอะไรเป็นหลัก',
+      choices: [
+        'planning ที่แตกงานละเอียดขึ้น',
+        'SELF CHECK ก่อนตอบ',
+        'ERROR ANALYSIS ของ reflection',
+      ],
+      answer: 2,
+      why: 'อาการนี้ต้องมองย้อนหลังว่าพังเพราะอะไร แล้วเสนอทางใหม่ ตารางของเล่มให้ช่อง planning ว่างไว้ และเขียนช่อง reflection ว่า ERROR ANALYSIS',
+    },
+    {
+      q: 'จากการรันของผม ข้อไหนพูดได้ตรงกับผลที่สุด',
+      choices: [
+        'planning กับ reflection ใช้ไม่ได้จริงกับงานหลายขั้น',
+        'โมเดล 3B ตัวนี้ไม่เดินวงเอง ส่วนโมเดลของเล่ม ผลชุดนี้บอกไม่ได้',
+        'ใส่ tool มากขึ้นทำให้คำตอบแม่นขึ้น แม้จะช้าลง',
+      ],
+      answer: 1,
+      why: 'ผลรันมาจาก llama3.2:3b รุ่นเดียว รันแบบละครั้งเดียว และคำตอบไม่ได้แม่นขึ้นเมื่อเพิ่ม tool มีแต่ช้าลง จึงสรุปไปถึง gpt-5-mini หรือถึงวิธีของเล่มไม่ได้',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

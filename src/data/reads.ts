@@ -2420,6 +2420,30 @@ written(buildAiAgent, 'chapter-6-3/', { draft: true, dateISO: '2026-12-10', read
 written(buildAiAgent, 'chapter-6-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
 written(buildAiAgent, 'chapter-6-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
 written(buildAiAgent, 'chapter-6-6/', { draft: true, dateISO: '2026-12-10', readingMinutes: 8, videos: [] });
+// บทที่ 7 (p.201-215) แตกสี่ตอน: เปิดบทกับ 7.1 ReAct พังตรงไหนและเวลาคิด, 7.2 tool วางแผน, 7.3 tool ทบทวนงาน, 7.4 ต่อเป็นวงเดียวกับปิดบท
+// รันคู่กับ llama3.2:3b ผ่าน Ollama ในเครื่อง (12 ธ.ค. 2026) ค้น Wikipedia แทน Tavily โมเดล 3B ไม่เคยเดินวงวางแผน ติ๊ก ทบทวน ตามที่เล่มเล่า ผลของ gpt-5-mini เป็นของเล่ม
+splitChapter(buildAiAgent, 7, [
+  [
+    'ให้ agent มีเวลาคิด: ReAct พังตรงไหนกับงานหลายขั้น',
+    'agent ที่ค้นครั้งเดียวแล้วตอบ 85.51 พันชั่วโมง ขับรถโดยไม่เปิด GPS สี่อาการของ ReAct นักวิจัยที่แตกโจทย์ก่อนค้น spec ของนักพัฒนา chain-of-thought และแผนกับการทบทวนที่เป็นแค่ข้อความใน context',
+  ],
+  [
+    'Planning: tool ที่จดแผนเป็น checklist ลงใน context',
+    'โจทย์ Kipchoge สี่งาน คำถามสภาพอากาศที่ไม่ต้องมีแผน Task กับ create_tasks checklist ที่ติ๊กตามตัวอย่างของเล่ม listing ที่พิมพ์ได้ dict แทน checklist และโมเดล 3B ที่ติ๊กทุกงานว่าเสร็จก่อนได้ผลค้น',
+  ],
+  [
+    'Reflection: หยุดเช็กตัวเองกลางทาง',
+    'โทรจองร้านที่สายไม่ว่าง สี่จังหวะที่ควรหยุด need_replan Wikipedia ที่พังทุกครั้ง โมเดลที่ลอกประโยคตัวอย่างจน reflection รับรองคำตอบผิด และงานรวมผลค้นที่ค้นแค่ครั้งเดียว',
+  ],
+  [
+    'วางแผนกับทบทวนเป็นวงเดียว: เปลี่ยนวิธี หรือเปลี่ยนแผน',
+    'Wikipedia พังกับข้อมูลฮาล์ฟมาราธอนที่ผิด วงจรวางแผน ลงมือ ทบทวน ตารางสี่อาการกับตัวที่แก้ ใส่ครบทุก tool แล้วช้าลงแต่ไม่แม่นขึ้น และ sandbox ในบทที่ 8',
+  ],
+]);
+written(buildAiAgent, 'chapter-7-1/', { draft: true, dateISO: '2026-12-12', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-7-2/', { draft: true, dateISO: '2026-12-12', readingMinutes: 7, videos: [] });
+written(buildAiAgent, 'chapter-7-3/', { draft: true, dateISO: '2026-12-12', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-7-4/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
 
 const buildLlmFromScratch = chapterEpisodes('build-llm-from-scratch', BUILD_LLM_FROM_SCRATCH_CHAPTERS);
 // BLLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)

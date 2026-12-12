@@ -1,0 +1,340 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 29 ของ Build an AI Agent (From Scratch) · บทที่ 7 "Planning and reflection for complex tasks"
+// หัวข้อ 7.2-7.2.4 หน้า 204-209 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// Task, create_tasks, Agent, LlmClient เป็นของ repo ของเล่ม (scratch_agents/planning.py มี listing 7.1-7.2) search_web เป็นของผม (ค้น Wikipedia แทน Tavily)
+// รันจริงบน Windows 11, Python 3.13, Ollama กับ llama3.2:3b (temperature 0, seed 7) เมื่อ 12 ธ.ค. 2026 เล่มใช้ gpt-5-mini
+//   instructions ที่สั่งให้วางแผนก่อน (N1, M1) กับ create_tasks ที่ยอมรับ tasks เป็นข้อความ (M1) เป็นของผม
+// ภาพ checklist ปรับจากตัวอย่าง p.208 (ข้อมูลของเล่ม รันผ่าน create_tasks ตัวจริง) ภาพสามรอบของโมเดล 3B วาดเองจากผลรัน
+
+const TERMS = {
+  decompose: {
+    term: 'Decompose',
+    say: 'ดีคอมโพส',
+    meaning: 'แตกของใหญ่ชิ้นเดียวออกเป็นชิ้นย่อยที่จัดการง่าย',
+    root: '<i>de-</i> คือแยกออก <i>compose</i> คือประกอบ แยกสิ่งที่ประกอบกันอยู่ออกจากกัน',
+  },
+  granularity: {
+    term: 'Granularity',
+    say: 'แกรนูลาริตี',
+    meaning: 'ความละเอียดของการแบ่ง แบ่งเป็นชิ้นใหญ่ไม่กี่ชิ้น หรือชิ้นเล็กหลายชิ้น',
+    root: 'มาจาก <i>granule</i> ที่แปลว่าเม็ดเล็ก ๆ แบบเม็ดน้ำตาล',
+  },
+  dependency: {
+    term: 'Dependency',
+    say: 'ดีเพนเดนซี',
+    meaning: 'งานหนึ่งต้องรออีกงานเสร็จก่อนถึงจะเริ่มได้',
+    root: '<i>depend</i> คือพึ่งพา',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const listingTask = `class Task(BaseModel):
+    content: str
+    status: Literal["pending", "in_progress", "completed"]
+
+    def __str__(self):
+        if self.status == "pending":
+            return f"[ ] {self.content}"
+        elif self.status == "in_progress":
+            return f"[>] **{self.content}**"
+        elif self.status == "completed":
+            return f"[x] ~~{self.content}~~"
+        return self.content
+
+@tool
+def create_tasks(tasks: List[Task]) -> str:
+    """Create or update a task plan.
+
+    WHEN TO USE:      (งานค้นหลายขั้น หรือต้องรวมข้อมูลจากหลายแหล่ง)
+    WHEN NOT TO USE:  (ค้นครั้งเดียวก็ตอบได้ หรือขั้นตอนตรงไปตรงมา)
+    HOW TO USE:       (เขียนใหม่ทั้งรายการ งานที่เสร็จเป็น completed
+                       งานต่อไปเป็น in_progress งานที่เหลือเป็น pending)
+    """
+    result = []
+    for task in tasks:
+        result.append(str(Task.model_validate(task)))   # เล่มพิมพ์ไว้ว่า str(task)
+    return "\\n".join(result)`;
+
+const runChecklist = `create_tasks ตัวจริงของ repo · ข้อมูลตัวอย่างของเล่ม p.208 ส่งเป็น dict แบบที่ LLM ส่ง
+
+step 1 (วางแผน)
+[ ] Find Kipchoge marathon world record time
+[ ] Calculate pace in km/h
+[ ] Find Earth-Moon distance at perigee
+[ ] Calculate time and convert to thousands of hours
+
+step 3 (หลังค้นสถิติเสร็จใน step 2)
+[x] ~~Find Kipchoge marathon world record time~~
+[>] **Calculate pace in km/h**
+[ ] Find Earth-Moon distance at perigee
+[ ] Calculate time and convert to thousands of hours
+
+listing 7.2 ตามที่พิมพ์ในเล่ม (str(task)) กับข้อมูล step 1 ชุดเดียวกัน
+{'content': 'Find Kipchoge marathon world record time', 'status': 'pending'}
+{'content': 'Calculate pace in km/h', 'status': 'pending'}
+...`;
+
+const runPlan3b = `R2 · tools=[create_tasks, search_web] · instructions ของเล่ม (listing 7.3)
+  [call] search_web {"query": "Eliud Kipchoge marathon pace to moon"}
+  [ตอบ]  ... approximately 85.111 thousand hours
+  create_tasks 0 ครั้ง · 2 step · 82 วิ
+
+N1 · เพิ่ม instructions ของผม: "Your FIRST action must be a create_tasks call ...
+     After you finish each step, call create_tasks again with the updated statuses"
+  (ทั้งหมดนี้มาในคำตอบเดียวของ LLM ก่อนได้ผลอะไรกลับมา)
+  [call] create_tasks {"tasks": "[{\\"content\\": \\"Eliud Kipchoge marathon pace\\", \\"status\\": \\"pending\\"}, ...]"}
+  [call] create_tasks  (สามงานเป็น in_progress พร้อมกัน)
+  [call] search_web {"query": "Eliud Kipchoge marathon pace to Moon distance"}
+  [call] create_tasks  (สามงานเป็น completed พร้อมกัน)
+  [result:error] create_tasks: 1 validation error for Task
+                 Input should be a valid dictionary or instance of Task [input_value='[' ...]
+  (create_tasks พังแบบเดียวกันทั้งสามครั้ง)
+  [ตอบ]  โค้ด Python: moon_distance_km = 384400, marathon_pace_kmh = 8.81 ...
+  2 step · 113 วิ
+
+M1 · instructions เดิม + create_tasks ที่แปลงข้อความ JSON เป็น list ก่อน (ของผม)
+  [call]   create_tasks (ส่งเป็นข้อความ JSON เหมือนเดิม)
+  [result] [ ] Eliud Kipchoge marathon pace
+           [ ] Moon distance
+           [ ] Marathon pace to Moon distance conversion
+  [ตอบ]  โค้ด Python: marathon_pace = 4.37  # minutes per mile
+                       moon_distance = 2388550  # miles ...
+  2 step · 54 วิ`;
+---
+<p>
+  สมมุติคุณต้องจัดงานเลี้ยงเกษียณให้หัวหน้าในสองสัปดาห์ ถ้าเริ่มจากโทรจองร้านทันที อาจได้ร้านที่จุคนไม่พอ เพราะยังไม่รู้ว่ามีคนมากี่คน คนส่วนใหญ่จึงจดก่อน ถามจำนวนคน ตั้งงบ หาร้าน สั่งของขวัญ แล้วค่อยไล่ทำทีละข้อ ทำเสร็จก็ขีดฆ่า
+</p>
+<p>
+  รายการแบบนี้คือแผนเล็ก ๆ ตอนที่แล้วเราเห็นว่า agent ที่ไม่มีแผนรีบตอบโจทย์ Kipchoge ทั้งที่ข้อมูลยังไม่ครบ ตอนนี้จะสร้าง tool ให้มันจดรายการแบบนี้ลงใน context ได้
+</p>
+<p class="ag-tone">ช่วง "สมมุติ" กับโจทย์ท้ายตอนผมแต่งเอง โค้ดที่ติดเลข listing เป็นของเล่ม กล่อง "ลองรันจริง" เป็นผลของ llama3.2:3b ในเครื่องผม ไม่ใช่ของ gpt-5-mini ที่เล่มใช้</p>
+
+<h2>แตกโจทย์เป็นงานที่ติ๊กได้</h2>
+<p class="ag-where">Section 7.2 · p.204-205</p>
+<p>
+  หัวใจของ planning คือ <ReadsTerm t={TERMS.decompose} text="decompose" /> แตกปัญหาใหญ่เป็นชิ้นที่จัดการได้ เล่มยกตัวอย่างว่า agent ที่ค้นทันทีด้วยคำว่า "Kipchoge moon hours" อาจได้ผลไม่ตรง แล้วลองคำใหม่ไปเรื่อย ๆ จนหลงทาง (ตัว 3B ในตอนที่แล้วพลาดอีกแบบ คือค้นครั้งเดียวแล้วตอบเลย)
+  เล่มแตกคำถามนี้เป็นสี่งาน
+</p>
+<ol>
+  <li>หาสถิติมาราธอนของ Kipchoge แล้วคิดเป็นความเร็ว</li>
+  <li>หาระยะถึงดวงจันทร์ตอนใกล้สุด (perigee)</li>
+  <li>คิดเวลา = ระยะ ÷ ความเร็ว</li>
+  <li>ปัดเป็นหลักพันชั่วโมง</li>
+</ol>
+<p>
+  ข้อดีคือแต่ละงานรู้ชัดว่าเมื่อไรเสร็จ "เจอสถิติแล้วหรือยัง" "ได้ระยะดวงจันทร์แล้วหรือยัง" ตอบได้ทันทีว่าใช่หรือไม่
+</p>
+
+<h2>ไม่ใช่ทุกคำถามที่ต้องมีแผน</h2>
+<p class="ag-where">Section 7.2.1 · p.205</p>
+<p>
+  การวางแผนต้องเรียก LLM เพิ่ม ถาม "วันนี้อากาศที่โซลเป็นยังไง" แล้วได้แผน "1. ยืนยันเมือง 2. ค้นสภาพอากาศ 3. สรุปผล" ก็เปลืองทั้ง token และเวลา เพราะค้นครั้งเดียวก็ตอบได้ งานที่มีขั้นตอนตายตัวอยู่แล้ว เช่น "แปลข้อความนี้ให้หน่อย" ก็ไม่ต้องวางแผน
+</p>
+<p>
+  งานที่ควรวางแผนคืองานที่ต้องค้นหลายรอบแบบโจทย์ Kipchoge หรืองานที่ต้องเอาข้อมูลหลายชิ้นมารวมกัน เช่นเทียบราคาหุ้นของสองบริษัท
+  agent ต้องแยกสองแบบนี้เองให้ได้ วิธีของเล่มคือเขียนลงไปใน docstring ของ tool (ข้อความอธิบายใต้ชื่อฟังก์ชัน ที่ <code>@tool</code> ใช้เป็นคำอธิบาย tool ให้ LLM อ่าน <a href="/reads/build-ai-agent/chapter-4-2/">ตอนที่ 13</a>) ว่าเมื่อไรควรใช้และเมื่อไรไม่ควร
+</p>
+
+<h2>ออกแบบให้ง่ายไว้ก่อน</h2>
+<p class="ag-where">Section 7.2.2 · p.205-206</p>
+<p>
+  ก่อนเขียนโค้ด เล่มตัดสินใจสามเรื่อง ทุกเรื่องเลือกทางที่ง่ายกว่า
+</p>
+<ul>
+  <li><strong>แผนเดียวต่อคำถาม</strong> ระบบใหญ่อาจต้องมีแผนหลักกับแผนย่อย แต่นั่นต้องมี logic เลือกว่าจะดูแผนไหน ส่วนใหญ่แผนเดียวก็พอ</li>
+  <li><strong>เขียนแผนใหม่ทั้งรายการทุกครั้ง</strong> การแก้เฉพาะจุด เช่น "เปลี่ยนงานที่ 3 เป็นเสร็จ" ประหยัด token กว่า แต่ต้องคอยตามสถานะให้ตรง และพังง่ายเมื่อชี้เลขข้อผิด แผนยาว 5-10 งาน เขียนใหม่ทั้งหมดก็เสีย token เพิ่มไม่มาก</li>
+  <li><strong>สถานะสามแบบ</strong> ยังไม่เริ่ม (<code>pending</code>) กำลังทำ (<code>in_progress</code>) เสร็จแล้ว (<code>completed</code>) LLM ดูแล้วรู้ทันทีว่าต้องทำอะไรต่อ</li>
+</ul>
+
+<h2>Task กับ create_tasks</h2>
+<p class="ag-where">Section 7.2.2 · p.206-207 · listing 7.1-7.2</p>
+<p>
+  <code>Task</code> เป็นคลาส Pydantic (ไลบรารีที่ตรวจว่าข้อมูลมีช่องและชนิดตรงตามที่ประกาศ <a href="/reads/build-ai-agent/chapter-2-2/">ตอนที่ 5</a>) มีสองช่อง คือเนื้องานกับสถานะ <code>Literal[...]</code> จำกัดให้สถานะเป็นได้แค่สามคำนั้น
+  จุดที่น่าสนใจอยู่ที่ <code>__str__</code> เมธอดที่ Python เรียกเมื่อสั่ง <code>str(task)</code> มันแปลงแต่ละงานเป็นบรรทัดแบบ to-do list งานที่ยังไม่เริ่มเป็นช่องว่าง <code>[ ]</code> งานที่กำลังทำเป็น <code>[&gt;]</code> ตัวหนา งานที่เสร็จเป็น <code>[x]</code> ขีดฆ่า (ตัวหนากับขีดฆ่าเขียนแบบ Markdown) เป็นรูปแบบที่ใช้กันทั่วไป LLM จึงเข้าใจได้ง่าย
+</p>
+<p>
+  tool <code>create_tasks</code> สร้างด้วย <code>@tool</code> จาก<a href="/reads/build-ai-agent/chapter-4-2/">ตอนที่ 13</a> รับรายการ <code>Task</code> แปลงแต่ละงานเป็นบรรทัด แล้วต่อกันคืนไป ผลนี้กลายเป็น <code>ToolResult</code> ใน context ให้ LLM รอบถัดไปเห็นแผน
+  ของที่ยาวที่สุดคือ docstring เพราะเป็นสิ่งที่ LLM ใช้ตัดสินว่าจะเรียก tool นี้เมื่อไร มีสามส่วน เมื่อไรควรใช้ เมื่อไรไม่ควรใช้ และใช้ยังไง
+</p>
+<CodeBlock lang="python" title="Task กับ create_tasks (listing 7.1-7.2 ตามโค้ดใน repo, docstring ย่อเป็นไทย)" code={listingTask} />
+<p>
+  ตัวโค้ดสั้นจนดูเหมือนไม่ได้ทำอะไร เล่มตั้งใจให้เป็นแบบนั้น LLM เข้าใจและเขียนภาษาเก่งอยู่แล้ว การคิดแผนกับการตามสถานะจึงให้ LLM ทำ tool มีหน้าที่เดียวคือจดแผนลง context
+</p>
+
+<h2>ลองรันจริง: checklist ตามตัวอย่างของเล่ม</h2>
+<p class="ag-where">Section 7.2.3 · p.207-208 · listing 7.3</p>
+<p>
+  listing 7.3 สร้าง <code>Agent</code> ที่มี <code>create_tasks</code> กับ <code>search_web</code> บอกใน instructions แค่ว่าเป็นผู้ช่วยที่วางแผนก่อนทำงานซับซ้อน แล้วถามโจทย์ Kipchoge
+  ตัวอย่างในเล่มเล่าว่า agent เรียก <code>create_tasks</code> ใน step 1 ได้แผนสี่งาน step 2 ค้นสถิติ step 3 เรียก <code>create_tasks</code> อีกครั้งเพื่อติ๊กงานแรกว่าเสร็จ แล้วชี้ไปที่งานถัดไป
+</p>
+<p>
+  ผมเอาข้อมูลแผนสองชุดนี้ของเล่มส่งเข้า <code>create_tasks</code> ตัวจริงตรง ๆ โดยไม่ผ่าน LLM ในรูป dict (ข้อมูลแบบ ชื่อช่อง: ค่า ที่ได้จาก JSON ที่ LLM ส่งมาตอนเรียก tool)
+  กล่องข้างล่างมีสามช่วง สองช่วงแรกคือ checklist ที่ได้ ช่วงสุดท้ายคือผลถ้าพิมพ์ listing 7.2 ตามเล่มตรง ๆ เหตุผลอยู่ใต้รูป
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · create_tasks ของ repo กับข้อมูลตัวอย่างของเล่ม (ไม่มี LLM)" code={runChecklist} />
+
+<ZoomableDiagram caption="แผนเดียวกันเขียนใหม่ทั้งรายการ งานแรกถูกขีดฆ่า งานถัดไปขึ้นเป็นตัวหนา (ปรับจากตัวอย่าง p.208)">
+  <svg viewBox="0 0 720 304" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ซ้ายคือแผนใน step 1 สี่บรรทัด ทุกบรรทัดเป็นช่องว่าง ตรงกลางคือ step 2 search_web ค้นสถิติ ขวาคือแผนใน step 3 บรรทัดแรกเป็นเครื่องหมายถูกและขีดฆ่า บรรทัดที่สองเป็นลูกศรตัวหนา Calculate pace in km/h สองบรรทัดที่เหลือยังเป็นช่องว่าง" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag72a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="20" y="28" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">step 1 · create_tasks</text>
+    <rect x="20" y="40" width="290" height="216" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    {['Find Kipchoge record time', 'Calculate pace in km/h', 'Find Moon distance at perigee', 'Calculate time, thousands of hours'].map((t, i) => (
+      <g>
+        <text x="36" y={78 + i * 50} font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-muted)">[ ]</text>
+        <text x="70" y={78 + i * 50} font-size="14" style="fill:var(--rd-ink)">{t}</text>
+      </g>
+    ))}
+    <line x1="314" y1="148" x2="402" y2="148" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag72a-arr)" />
+    <text x="358" y="128" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">step 2</text>
+    <text x="358" y="176" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-accent-text)">search_web</text>
+    <text x="358" y="196" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ค้นสถิติ</text>
+    <text x="410" y="28" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">step 3 · create_tasks อีกครั้ง</text>
+    <rect x="410" y="40" width="290" height="216" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="426" y="78" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-good)">[x]</text>
+    <text x="460" y="78" font-size="14" text-decoration="line-through" style="fill:var(--rd-muted)">Find Kipchoge record time</text>
+    <rect x="420" y="104" width="272" height="34" rx="6" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="426" y="128" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">[&gt;]</text>
+    <text x="460" y="128" font-size="14" font-weight="700" style="fill:var(--rd-strong)">Calculate pace in km/h</text>
+    <text x="426" y="178" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-muted)">[ ]</text>
+    <text x="460" y="178" font-size="14" style="fill:var(--rd-ink)">Find Moon distance at perigee</text>
+    <text x="426" y="228" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-muted)">[ ]</text>
+    <text x="460" y="228" font-size="14" style="fill:var(--rd-ink)">Calculate time, thousands of hours</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  สองช่วงแรกที่ได้จากโค้ดของ repo ตรงกับในเล่มทุกตัวอักษร แผนอยู่ใน context แล้ว LLM รอบถัดไปก็อ่านแบบที่คนเหลือบดู to-do list เห็นทันทีว่าอะไรเสร็จ อะไรกำลังทำ อะไรยังค้าง
+</p>
+<p>
+  ช่วงสุดท้ายคือจุดที่เล่มไม่ได้บอก listing 7.2 ที่พิมพ์ในเล่มเขียนแค่ <code>str(task)</code> แต่ตอน agent เรียก tool มันส่งค่าที่ LLM ให้มาต่อตรง ๆ แต่ละงานจึงเป็น dict ไม่ใช่ <code>Task</code>
+  <code>__str__</code> เป็นของคลาส <code>Task</code> dict ธรรมดาไม่มีทางไปถึงมัน ผลจึงออกมาเป็นข้อความดิบของ dict
+  โค้ดใน repo เติม <code>Task.model_validate(task)</code> (แปลง dict เป็น <code>Task</code> และตรวจชนิดไปพร้อมกัน) ถ้าพิมพ์ตามเล่มเองให้เติมตรงนี้ด้วย
+</p>
+<p>
+  อีกเรื่องที่เล่มเตือนคือ <ReadsTerm t={TERMS.granularity} text="granularity" /> ถ้าแบ่งงานละเอียดเกิน agent ต้องเรียก <code>create_tasks</code> เพื่อติ๊กสถานะบ่อย งานก็ช้าลง ควรรวมงานเป็นก้อนที่มีความหมาย LLM เป็นคนเลือกความละเอียดเองทุกครั้งที่เรียก แต่เราเอียงมันได้ผ่าน docstring เช่นเติมคำใบ้ "Group related lookups into a single task" ลงใน docstring หรือใน instructions
+</p>
+
+<h2>ต่อยอดได้ แต่เพิ่มเมื่อจำเป็น</h2>
+<p class="ag-where">Section 7.2.4 · p.208-209</p>
+<p>
+  tool นี้ตั้งใจให้เรียบง่าย ถ้างานซับซ้อนกว่านี้ เล่มชี้ทางต่อยอดไว้สามทาง
+</p>
+<ul>
+  <li><strong>เกณฑ์ว่าเสร็จ</strong> เขียนให้ชัดว่างานเสร็จเมื่อไร เช่น "ยืนยันเวลาสถิติและระยะทางของมาราธอนได้แล้ว" แทน "หาสถิติ" LLM จะตัดสินได้แม่นขึ้น</li>
+  <li><strong>แบ่งเป็นชั้น</strong> งานใหญ่ (task) แตกเป็นการกระทำย่อย (action) เช่นงานวิจัยตลาดมีค้นคู่แข่ง A ค้นคู่แข่ง B แล้วเทียบผล</li>
+  <li><strong>บอก <ReadsTerm t={TERMS.dependency} text="dependency" /></strong> หาสถิติ Kipchoge กับหาระยะดวงจันทร์ไม่ขึ้นต่อกัน ทำพร้อมกันได้ แต่คิดเวลาต้องรอทั้งสองงาน</li>
+</ul>
+<p>
+  ทุกทางเพิ่มโค้ดมาก ต้องดูแลแผนผังว่างานไหนรองานไหน ตามโครงที่ซ้อนกัน และจัดการงานที่ทำพร้อมกัน เล่มแนะนำให้เติมทีละน้อยเมื่อ tool แบบง่ายแก้ปัญหาไม่ได้จริง ๆ
+  ที่ได้ผลกว่าโครงซับซ้อนคือใส่คำถามสั้น ๆ ลงใน docstring ให้ LLM ถามตัวเอง ได้แก่ ต้องรู้อะไรบ้างถึงจะแก้โจทย์นี้ได้ ทำลำดับไหนถึงจะเร็ว และจะรู้ได้ยังไงว่าแต่ละขั้นเสร็จแล้ว
+</p>
+
+<h2>ลองรันจริง: โมเดล 3B กับ tool วางแผน</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 7.2.3</p>
+<p>
+  ทีนี้ให้ LLM เป็นคนเรียกเอง ผมรัน listing 7.3 ตามเล่มกับ llama3.2:3b แล้วลองเพิ่มคำสั่งของผมอีกสองแบบ เมื่อแบบแรกไม่ได้ผล
+</p>
+<p>
+  รหัสหน้าแต่ละรอบในกล่องผลรันของบทนี้ R คือตั้งค่าตามเล่ม N กับ M คือรอบที่ผมเติม instructions เอง (ในตอนนี้ M ใช้ <code>create_tasks</code> ที่ผมแก้ด้วย) ตัวเลขต่อท้ายเป็นลำดับที่ผมรัน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · listing 7.3 + llama3.2:3b สามแบบ (ตัดให้สั้น)" code={runPlan3b} />
+<p>
+  แบบแรก (R2) ตาม instructions ของเล่ม โมเดลไม่แตะ <code>create_tasks</code> เลย ค้นครั้งเดียวแล้วตอบตัวเลขผิดแบบเดียวกับตอนที่แล้ว
+</p>
+<p>
+  แบบที่สอง (N1) ผมสั่งตรง ๆ ว่าต้องวางแผนก่อน มันเรียกจริงสามครั้ง แต่ทั้งหมดอยู่ในคำตอบเดียว ก่อนจะได้ผลค้นสักบรรทัด แผนแรกทุกงานเป็น <code>pending</code> แผนที่สองทุกงานเป็น <code>in_progress</code> พร้อมกัน แผนที่สามติ๊กทุกงานว่าเสร็จ ทั้งที่ยังไม่ได้ทำอะไร และทั้งสามครั้งพัง
+</p>
+<p>
+  สาเหตุคือมันส่ง <code>tasks</code> มาเป็นข้อความหนึ่งก้อนที่หน้าตาเหมือน JSON ไม่ใช่ list ตามที่ tool ประกาศไว้
+  ถ้า <code>tasks</code> เป็นข้อความ <code>for task in tasks</code> จะวนได้ทีละตัวอักษร ตัวแรกคือ <code>[</code> ซึ่งไม่ใช่ <code>Task</code> Pydantic จึงปฏิเสธ
+</p>
+<p>
+  แบบที่สาม (M1) ผมแก้ <code>create_tasks</code> ให้แปลงข้อความ JSON เป็น list ก่อน (ส่วนนี้ของผม docstring เหมือนเดิม) คราวนี้แผนสำเร็จ ได้ checklist สามงาน แต่รอบถัดมาโมเดลตอบเป็นโค้ด Python ระยะดวงจันทร์ 2,388,550 ไมล์ ซึ่งมากกว่าค่าจริง (ราว 238,900 ไมล์) สิบเท่า
+  <code>run()</code> จบเมื่อ LLM ตอบเป็นข้อความโดยไม่เรียก tool (<a href="/reads/build-ai-agent/chapter-4-4/">ตอนที่ 15</a>) งานจึงจบตรงนั้น แผนไม่เคยถูกติ๊กเลยสักข้อ
+</p>
+
+<ZoomableDiagram caption="สามแบบกับโมเดล 3B ไม่มีรอบไหนวนวางแผน ค้น ติ๊ก (วาดเองจากผลรัน)">
+  <svg viewBox="-10 0 720 316" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="สามแถว แถวแรก instructions ของเล่ม create_tasks 0 ครั้ง search_web 1 ครั้ง ตอบ 85.111 พันชั่วโมง 82 วินาที แถวสอง instructions ของผม create_tasks 3 ครั้งพังทุกครั้ง ส่ง tasks เป็นข้อความ ตอบเป็นโค้ด Python 113 วินาที แถวสาม create_tasks ที่แปลงข้อความ แผนสำเร็จ 1 ครั้ง ตอบเป็นโค้ด Python ไม่ได้ค้นเลย 54 วินาที" font-family="Sarabun, sans-serif">
+    {[
+      { name: 'instructions ของเล่ม', plan: 'create_tasks 0 ครั้ง', planBad: true, mid: 'search_web 1 ครั้ง', end: 'ตอบ 85.111 พันชั่วโมง', t: '82 วิ' },
+      { name: 'instructions ของผม', plan: 'create_tasks 3 ครั้ง พังทุกครั้ง', planBad: true, mid: 'ส่ง tasks เป็นข้อความ', end: 'ตอบเป็นโค้ด Python', t: '113 วิ' },
+      { name: 'create_tasks ที่แปลงข้อความ', plan: 'แผนสำเร็จ 1 ครั้ง', planBad: false, mid: 'ไม่ได้ค้นเลย', end: 'ตอบเป็นโค้ด Python', t: '54 วิ' },
+    ].map((r, i) => (
+      <g>
+        <text x="20" y={34 + i * 92} font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">{r.name}</text>
+        <rect x="20" y={44 + i * 92} width="220" height="40" rx="8" style={r.planBad ? 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)' : 'fill:var(--rd-good-soft);stroke:var(--rd-good)'} stroke-width="1.5" />
+        <text x="130" y={69 + i * 92} text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">{r.plan}</text>
+        <rect x="252" y={44 + i * 92} width="190" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="347" y={69 + i * 92} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{r.mid}</text>
+        <rect x="454" y={44 + i * 92} width="180" height="40" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+        <text x="544" y={69 + i * 92} text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">{r.end}</text>
+        <text x="646" y={69 + i * 92} font-size="14" style="fill:var(--rd-muted)">{r.t}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เรื่องแรกที่ได้จากสามแบบนี้ tool วางแผนช่วยได้ก็ต่อเมื่อโมเดลเรียกมันซ้ำตามจังหวะของงาน โมเดล 3B ตัวนี้ไม่เคยทำแบบนั้นเลย เล่มใช้ gpt-5-mini ซึ่งใหญ่กว่ามาก ผมทดสอบรุ่นนั้นไม่ได้ จึงบอกได้แค่ว่าโมเดลเล็กไม่ทำ
+  เรื่องที่สอง tool ที่รับ list ของออบเจกต์อย่าง <code>create_tasks</code> อาจเจอโมเดลเล็กส่งค่ามาเป็นข้อความแทน list แบบที่เห็นข้างบน ถ้าใช้โมเดลเล็ก ควรเผื่อตรงนี้ไว้ในโค้ด
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ผู้ใช้ถามว่า "ตอนนี้ที่เชียงใหม่ฝนตกไหม" agent ควรเรียก create_tasks หรือเปล่า',
+      choices: [
+        'ควร เพราะทุกคำถามควรมีแผนก่อนเสมอ',
+        'ไม่ควร ค้นครั้งเดียวก็ตอบได้',
+        'ควร แต่แบ่งงานให้ละเอียดที่สุด',
+      ],
+      answer: 1,
+      why: 'docstring ของ create_tasks บอกไว้ว่าไม่ต้องใช้กับคำถามที่ค้นครั้งเดียวก็ตอบได้ เล่มยกตัวอย่างคำถามสภาพอากาศที่โซลไว้แบบเดียวกัน',
+    },
+    {
+      q: 'ทำไมเล่มให้ create_tasks เขียนแผนใหม่ทั้งรายการทุกครั้ง แทนที่จะแก้แค่ข้อที่เปลี่ยน',
+      choices: [
+        'เพราะโค้ดง่ายกว่า และแผน 5-10 งานเสีย token เพิ่มไม่มาก',
+        'เพราะการเขียนใหม่ทั้งหมดประหยัด token กว่าแก้ทีละข้อ',
+        'เพราะ LLM แก้ทีละข้อในรายการไม่ได้เลย',
+      ],
+      answer: 0,
+      why: 'การแก้เฉพาะจุดประหยัด token กว่าด้วยซ้ำ แต่ต้องมี logic ตามว่าแผนตอนนี้เป็นยังไง และพังง่ายเมื่อชี้เลขข้อผิด เล่มเลือกความง่ายแลกกับ token ที่เพิ่มนิดหน่อย',
+    },
+    {
+      q: 'พิมพ์ listing 7.2 ตามเล่ม (str(task)) แล้วให้ agent เรียก จะได้อะไรกลับมา',
+      choices: [
+        'checklist แบบ [ ] กับ [x] เหมือนในเล่ม',
+        'error เพราะ str() ใช้กับ dict ไม่ได้',
+        'ข้อความดิบของ dict ทีละบรรทัด',
+      ],
+      answer: 2,
+      why: 'agent ส่งค่าที่ LLM ให้มาต่อตรง ๆ ค่าแต่ละงานจึงเป็น dict str() ของ dict ไม่ได้ผ่าน __str__ ของ Task โค้ดใน repo จึงเติม Task.model_validate(task) ก่อน',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>
