@@ -1,0 +1,325 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 25 ของ Build a Large Language Model (From Scratch) · บทที่ 5 Section 5.2 (p.146-151)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0)
+// ฝึกจริง 10 epoch บน CPU: Windows 11, Python 3.12, torch 2.15.0 CPU, 12 คอร์ ใช้เวลา 2,022.8 วินาที (33.7 นาที)
+// สองบรรทัดแรกของ log ตรงกับเล่ม หลังจากนั้นตัวเลขกับข้อความไม่ตรงกับเล่ม (ลำดับการคำนวณทศนิยมต่างกันตามเวอร์ชันและจำนวน thread)
+// ข้อความที่บอกว่าเหมือนในเรื่องสั้นทุกตัวอักษร ผมค้นใน the-verdict.txt แล้ว
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-5.md
+
+const trainCode = `def train_model_simple(model, train_loader, val_loader,
+                       optimizer, device, num_epochs,
+                       eval_freq, eval_iter, start_context, tokenizer):
+    train_losses, val_losses, track_tokens_seen = [], [], []
+    tokens_seen, global_step = 0, -1
+
+    for epoch in range(num_epochs):
+        model.train()
+        for input_batch, target_batch in train_loader:
+            optimizer.zero_grad()                    # ล้าง gradient ของ batch ก่อน
+            loss = calc_loss_batch(input_batch, target_batch, model, device)
+            loss.backward()                          # คิด gradient
+            optimizer.step()                         # ขยับ weight
+            tokens_seen += input_batch.numel()
+            global_step += 1
+
+            if global_step % eval_freq == 0:         # ทุก eval_freq ก้าว วัดครั้งหนึ่ง
+                train_loss, val_loss = evaluate_model(
+                    model, train_loader, val_loader, device, eval_iter)
+                train_losses.append(train_loss)
+                val_losses.append(val_loss)
+                track_tokens_seen.append(tokens_seen)
+                print(f"Ep {epoch+1} (Step {global_step:06d}): "
+                      f"Train loss {train_loss:.3f}, "
+                      f"Val loss {val_loss:.3f}")
+
+        generate_and_print_sample(                   # จบ epoch ให้เขียนตัวอย่างหนึ่งครั้ง
+            model, tokenizer, device, start_context)
+    return train_losses, val_losses, track_tokens_seen`;
+
+const helpCode = `def evaluate_model(model, train_loader, val_loader, device, eval_iter):
+    model.eval()                                 # ปิด dropout ให้ผลนิ่ง
+    with torch.no_grad():                        # ไม่ต้องจดกราฟ ประหยัดแรง
+        train_loss = calc_loss_loader(train_loader, model, device, num_batches=eval_iter)
+        val_loss = calc_loss_loader(val_loader, model, device, num_batches=eval_iter)
+    model.train()
+    return train_loss, val_loss
+
+def generate_and_print_sample(model, tokenizer, device, start_context):
+    model.eval()
+    context_size = model.pos_emb.weight.shape[0]
+    encoded = text_to_token_ids(start_context, tokenizer).to(device)
+    with torch.no_grad():
+        token_ids = generate_text_simple(
+            model=model, idx=encoded,
+            max_new_tokens=50, context_size=context_size)
+    decoded_text = token_ids_to_text(token_ids, tokenizer)
+    print(decoded_text.replace("\\n", " "))      # พิมพ์ให้อยู่บรรทัดเดียว
+    model.train()`;
+
+const runCode = `torch.manual_seed(123)
+model = GPTModel(GPT_CONFIG_124M)
+model.to(device)
+optimizer = torch.optim.AdamW(model.parameters(), lr=0.0004, weight_decay=0.1)
+num_epochs = 10
+train_losses, val_losses, tokens_seen = train_model_simple(
+    model, train_loader, val_loader, optimizer, device,
+    num_epochs=num_epochs, eval_freq=5, eval_iter=5,
+    start_context="Every effort moves you", tokenizer=tokenizer
+)`;
+
+const logOut = `Ep 1 (Step 000000): Train loss 9.781, Val loss 9.933
+Ep 1 (Step 000005): Train loss 8.111, Val loss 8.339
+Every effort moves you,,,,,,,,,,,,.
+Ep 2 (Step 000010): Train loss 6.843, Val loss 7.043
+Ep 2 (Step 000015): Train loss 6.095, Val loss 6.605
+Every effort moves you, the to the"". ", the. ". ", the", and, and, the. ...
+Ep 3 (Step 000020): Train loss 11.076, Val loss 11.062
+Ep 3 (Step 000025): Train loss 5.577, Val loss 6.515
+Every effort moves you, and I had to the and I had to the to the of the and, and I had.
+Ep 4 ...
+Every effort moves you, and I had been the of the of the of the of the of the ...
+Ep 5 (Step 000040): Train loss 4.670, Val loss 6.325
+Every effort moves you know it's an--and it was his pictures--and it.
+...
+Ep 7 (Step 000060): Train loss 3.078, Val loss 6.128
+Every effort moves you know it was not that the picture--I had the fact by his last word. ...
+...
+Ep 10 (Step 000085): Train loss 1.029, Val loss 6.254
+Every effort moves you know," was not that my hostess was "interesting": on that point
+I could have given Miss Croft the fact, and that, in the moment--as Jack himself, ...`;
+
+// loss ที่ log ทุก 5 ก้าว จากการฝึกจริงของผม (eval_iter=5)
+const TRAIN = [9.781, 8.111, 6.843, 6.095, 11.076, 5.577, 5.355, 5.055, 4.670, 4.771, 3.563, 3.615, 3.078, 2.288, 2.255, 1.777, 1.466, 1.029];
+const VAL = [9.933, 8.339, 7.043, 6.605, 11.062, 6.515, 6.460, 6.439, 6.325, 6.307, 6.236, 6.171, 6.128, 6.125, 6.153, 6.221, 6.217, 6.254];
+const px = (i: number) => 70 + i * 5 * 6;
+const py = (v: number) => 320 - v * 24;
+const line = (arr: number[]) => arr.map((v, i) => `${px(i)},${py(v)}`).join(' ');
+
+// แปดขั้นของ loop การฝึก (ปรับจากรูป 5.11)
+const LOOP = [
+  { n: '3', t: 'zero_grad() ล้าง gradient เก่า' },
+  { n: '4', t: 'คิด loss ของ batch นี้' },
+  { n: '5', t: 'backward() หา gradient' },
+  { n: '6', t: 'step() ขยับ weight' },
+  { n: '7', t: 'ทุก 5 ก้าว พิมพ์ loss ชุดฝึกและชุดตรวจ' },
+];
+
+// ศัพท์ใหม่ของตอนนี้ คำที่ตอนก่อนแกะแล้ว (epoch, loss, optimizer, learning rate, gradient, overfitting,
+// training loop, validation set, dropout, torch.no_grad() ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  adamw: {
+    term: 'Adam / AdamW',
+    say: 'แอดัม / แอดัม ดับเบิลยู',
+    meaning: 'optimizer ที่ปรับขนาดก้าวให้ weight แต่ละตัวแยกกัน โดยจำทิศทางและขนาดของ gradient รอบก่อน ๆ ไว้ AdamW คือ Adam ที่ทำ weight decay แยกออกมาให้ถูกวิธี นิยมใช้ฝึก LLM',
+    root: 'Adam ย่อจาก <i>adaptive moment estimation</i> (ประมาณ moment แบบปรับตัวได้ moment ในสถิติคือค่าเฉลี่ยแบบต่าง ๆ ในที่นี้คือค่าเฉลี่ยของ gradient กับค่าเฉลี่ยของ gradient ยกกำลังสอง) ตัว W มาจาก <i>weight decay</i>',
+  },
+  decay: {
+    term: 'Weight decay',
+    say: 'เวต ดีเคย์',
+    meaning: 'การหดค่า weight ลงนิดหนึ่งทุกก้าว ทำให้ weight ที่ใหญ่เกินจำเป็นเสียเปรียบ ช่วยลด overfitting ค่า 0.1 ในโค้ดคือความแรงของการหด',
+    root: '<i>decay</i> คือเสื่อมหรือค่อย ๆ ลดลง',
+  },
+  memorize: {
+    term: 'Memorization',
+    say: 'เมมโมไรเซชัน',
+    meaning: 'อาการที่โมเดลเขียนข้อความจากชุดฝึกออกมาตรงทุกตัวอักษร แทนที่จะแต่งประโยคใหม่ เป็นผลของ overfitting เมื่อข้อมูลน้อยและฝึกหลายรอบ',
+    root: '<i>memory</i> คือความจำ <i>memorize</i> คือท่องจำ',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  มีตัววัดแล้ว ถึงเวลาฝึกจริง ผมปล่อยให้ GPT ราว 162 ล้านพารามิเตอร์ของเรา (น้อยกว่า 163 ล้านของตอนที่ 21 นิดหน่อยเพราะ context เหลือ 256) อ่านเรื่องสั้นเรื่องเดียววนสิบรอบบน CPU ของโน้ตบุ๊ก loss จะลดเหลือเท่าไร และโมเดลจะเขียนอะไรออกมาในแต่ละรอบ
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) ตัวเลขหลังสองบรรทัดแรกของ log กับข้อความที่โมเดลเขียนเป็นของรอบที่ผมรัน ไม่ตรงกับเล่ม ตรงไหนเป็นเลขของเล่มจะบอกไว้ ที่ผมคิดหรือเติมเองจะมีคำว่า "ผม" นำหน้า ภาพผมวาดเอง</p>
+
+<h2>loop การฝึกแปดขั้น</h2>
+<p class="bl-where">Section 5.2 · Listing 5.3 · p.146-147</p>
+<p>
+  loop นี้คือ loop เดียวกับที่ฝึก neural network เล็ก ๆ ในตอนที่ 16 ไม่มีอะไรพิเศษสำหรับ LLM ในรูปข้างล่างมีแปดขั้น ขั้น 1 วนทีละ epoch ขั้น 2 วนทีละ batch ขั้น 3-6 ทำทุก batch คือล้าง gradient เก่า คิด loss คิด gradient ด้วย <code>backward()</code> แล้วขยับ weight ด้วย <code>step()</code>
+  ขั้น 7-8 เพิ่มมาไว้ดูความคืบหน้า ขั้น 7 ทุก ๆ ไม่กี่ก้าวพิมพ์ loss ของชุดฝึกและชุดตรวจ ขั้น 8 จบแต่ละ epoch ให้โมเดลเขียนข้อความตัวอย่างหนึ่งครั้ง
+</p>
+<p>
+  เล่มบอกว่าตั้งใจให้ loop เรียบที่สุดเพื่อให้อ่านง่าย เทคนิคเสริมที่ใช้กันในงานจริงอยู่ในภาคผนวก D ซึ่งเป็นตอนถัดจากบทนี้ ได้แก่ learning rate warmup (ค่อย ๆ เพิ่ม learning rate ช่วงแรก) cosine decay หรือ cosine annealing (ค่อย ๆ ลด learning rate ลงตามเส้นโค้งรูป cosine) และ gradient clipping (ตัดขนาด gradient ไม่ให้ใหญ่เกิน)
+</p>
+
+<ZoomableDiagram caption="loop การฝึก ขั้น 3-6 ทำทุก batch ขั้น 7-8 ไว้ดูความคืบหน้า (ปรับจากรูป 5.11)">
+  <svg viewBox="0 0 640 450" style="display:block;margin:0 auto;max-width:768px" role="img" aria-label={`ขั้น 1 วนทีละ epoch ขั้น 2 วนทีละ batch ข้างในมี ${LOOP.map((s) => `ขั้น ${s.n} ${s.t}`).join(' ')} จบ epoch แล้วขั้น 8 เขียนข้อความตัวอย่าง`} font-family="Sarabun, sans-serif">
+    <rect x="30" y="14" width="580" height="380" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="50" y="42" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">1</text>
+    <text x="74" y="42" font-size="15" font-weight="700" style="fill:var(--rd-strong)">วนทีละ epoch (10 รอบ)</text>
+    <rect x="56" y="58" width="528" height="260" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="76" y="86" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">2</text>
+    <text x="100" y="86" font-size="15" font-weight="700" style="fill:var(--rd-strong)">วนทีละ batch (9 batch ต่อ epoch)</text>
+    {LOOP.map((s, i) => (
+      <g>
+        <rect x="84" y={100 + i * 42} width="472" height="34" rx="7" style={i === 4 ? 'fill:var(--rd-surface);stroke:var(--rd-note)' : 'fill:var(--rd-surface);stroke:var(--rd-line-strong)'} stroke-width="1.5" />
+        <text x="102" y={122 + i * 42} font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">{s.n}</text>
+        <text x="126" y={122 + i * 42} font-size="15" style="fill:var(--rd-ink)">{s.t}</text>
+      </g>
+    ))}
+    <rect x="56" y="334" width="528" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="76" y="362" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">8</text>
+    <text x="100" y="362" font-size="15" style="fill:var(--rd-ink)">จบ epoch: ให้โมเดลเขียนต่อจาก "Every effort moves you"</text>
+  </svg>
+</ZoomableDiagram>
+
+<CodeBlock lang="python" title="Listing 5.3 train_model_simple" code={trainCode} />
+
+<p>
+  <code>tokens_seen</code> นับว่าโมเดลเห็นไปกี่ token แล้ว <code>input_batch.numel()</code> คือจำนวนตัวเลขใน batch คือ 2 x 256 = 512 ต่อก้าว ส่วน <code>global_step</code> นับก้าวทั้งหมด 9 batch x 10 epoch = 90 ก้าว
+  <code>eval_freq</code> คือวัด loss ทุกกี่ก้าว <code>eval_iter</code> คือวัดจากกี่ batch (ใช้ในตัวช่วยหัวข้อถัดไป) <code>global_step</code> เริ่มที่ -1 แล้วบวก 1 หลังขยับ weight ก้าวแรกจึงนับเป็นก้าวที่ 0 ซึ่งหาร <code>eval_freq</code> ลงตัว log บรรทัดแรกจึงพิมพ์หลังก้าวแรกพอดี
+</p>
+
+<h2>ตัวช่วยสองตัว: วัด loss และเขียนตัวอย่าง</h2>
+<p class="bl-where">Section 5.2 · p.147-148</p>
+<p>
+  <code>evaluate_model</code> สลับเป็นโหมด eval ปิด dropout ให้ผลนิ่ง ใส่ <code>torch.no_grad()</code> เพราะแค่วัด ไม่ได้ฝึก แล้วคิด loss จาก <code>eval_iter</code> batch แรกของแต่ละชุด เสร็จแล้วสลับกลับเป็นโหมดฝึก
+  <code>generate_and_print_sample</code> ให้โมเดลเขียนต่อ 50 token จากข้อความเริ่ม ด้วย <code>generate_text_simple</code> ของตอนที่ 22 ตัวเลขบอกความคืบหน้า ข้อความตัวอย่างให้เราเห็นด้วยตาว่าโมเดลเขียนเป็นยังไง
+</p>
+
+<CodeBlock lang="python" title="evaluate_model และ generate_and_print_sample" code={helpCode} />
+
+<h2>AdamW แล้วกดฝึก</h2>
+<p class="bl-where">Section 5.2 · p.148-149</p>
+<p>
+  ตอนที่ 16 เราใช้ SGD ซึ่งขยับ weight ทุกตัวด้วยสูตรเดียวกัน ตอนนี้เล่มเปลี่ยนเป็น <ReadsTerm t={TERMS.adamw} text="AdamW" /> ซึ่งปรับขนาดก้าวให้ weight แต่ละตัวตามประวัติ gradient ของมันเอง
+  ที่ต่างจาก Adam ธรรมดาคือวิธีทำ <ReadsTerm t={TERMS.decay} text="weight decay" /> ที่ลงโทษ weight ค่าใหญ่ เล่มบอกว่าแบบของ AdamW คุมความซับซ้อนของโมเดลได้ดีกว่า โมเดลจึงใช้กับข้อมูลใหม่ได้ดีกว่า และเป็นตัวที่นิยมใช้ฝึก LLM ส่วน learning rate 0.0004 เล่มไม่ได้บอกว่าเลือกมาจากไหน
+</p>
+
+<CodeBlock lang="python" title="ฝึก 10 epoch (lr 0.0004, weight_decay 0.1)" code={runCode} />
+
+<p>
+  เล่มบอกว่าบน MacBook Air ใช้ราว 5 นาที บนเครื่องผม (CPU 12 คอร์ ใช้จริง 10 thread) ใช้ 33.7 นาที เวลาแต่ละ epoch ตั้งแต่ 72 ถึง 468 วินาที ไม่สม่ำเสมอเพราะเครื่องทำงานอื่นอยู่ด้วย จึงอย่าใช้เลขนี้เทียบความเร็วเครื่อง
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (ย่อ ตัดบาง epoch ออก)" code={logOut} />
+
+<p>
+  บรรทัดแรก 9.781 ต่ำกว่า 10.98 ของตอนที่ 24 เพราะวัดหลังขยับ weight ไปแล้วหนึ่งก้าว และชุดฝึกวัดจากแค่ 5 batch แรก (<code>eval_iter=5</code>) ก้าวที่ 20 loss กระโดดไป 11 แล้วกลับลง ดูกล่องท้ายตอน
+</p>
+<p>
+  สองบรรทัดแรกตรงกับเล่มทุกหลัก หลังจากนั้นเริ่มต่าง เช่นเล่มพิมพ์ epoch 2 ว่า 6.661 ของผมได้ 6.843 และบรรทัดสุดท้ายเล่มได้ loss ชุดฝึก 0.391 ของผมได้ 1.029 (ทั้งคู่วัด 5 batch)
+  การฝึกแบบนี้ไวต่อเศษทศนิยมมาก เวอร์ชันของ torch กับจำนวน thread ที่ต่างกันเปลี่ยนลำดับการบวกเลขนิดเดียว พอผ่านไปหลายสิบก้าวผลก็แยกทาง แต่ภาพรวมเหมือนกัน
+</p>
+<p>
+  ดูข้อความตัวอย่างจะเห็นโมเดลโตขึ้นทีละขั้น epoch แรกเติมได้แค่ลูกน้ำ ช่วง epoch 2 ถึง 4 วนคำที่เจอบ่อยอย่าง the, and, of epoch 5 เริ่มเป็นวลี และ epoch 10 เป็นประโยคที่อ่านรู้เรื่อง ของเล่มก็ไล่ขั้นแบบเดียวกัน แต่ข้อความคนละชุด
+</p>
+
+<h2>loss ชุดฝึกลง loss ชุดตรวจค้าง</h2>
+<p class="bl-where">Section 5.2 · p.149-151</p>
+<p>
+  เล่มมีโค้ดวาดกราฟ loss ทั้งสองชุดคู่กัน แกนนอนเป็น epoch และมีแกนบนบอกจำนวน token ที่โมเดลเห็นแล้ว ผมวาดใหม่จากเลขที่ log ได้จริง แกนนอนเป็นก้าวที่ 0 ถึง 85
+</p>
+
+<ZoomableDiagram caption="loss ชุดฝึกกับชุดตรวจ วัดทุก 5 ก้าว (ลองรันจริง ปรับจากรูป 5.12)">
+  <svg viewBox="-10 0 640 421" style="display:block;margin:0 auto;max-width:768px" role="img" aria-label="กราฟ loss จากก้าว 0 ถึง 85 ชุดฝึกเริ่ม 9.78 ลงเหลือ 1.03 ชุดตรวจเริ่ม 9.93 ลงถึงราว 6.1 ที่ก้าว 60-65 แล้วขึ้นเล็กน้อยเป็น 6.25 ก้าวที่ 20 ทั้งสองชุดกระโดดขึ้นไปราว 11 แล้วกลับลงในก้าวถัดไป" font-family="Sarabun, sans-serif">
+    {[0, 2, 4, 6, 8, 10, 12].map((v) => (
+      <g>
+        <line x1="70" y1={py(v)} x2="600" y2={py(v)} style="stroke:var(--rd-line)" stroke-width="1" />
+        <text x="60" y={py(v) + 5} text-anchor="end" font-size="14" style="fill:var(--rd-muted)">{v}</text>
+      </g>
+    ))}
+    {[0, 20, 40, 60, 80].map((s) => (
+      <text x={70 + s * 6} y="346" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{s}</text>
+    ))}
+    <text x="335" y="372" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ก้าวที่ (9 ก้าวต่อ epoch)</text>
+    <text x="20" y="30" font-size="14" style="fill:var(--rd-muted)">loss</text>
+    <polyline points={line(TRAIN)} style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" />
+    <polyline points={line(VAL)} style="fill:none;stroke:var(--rd-note)" stroke-width="2.5" stroke-dasharray="7 4" />
+    {TRAIN.map((v, i) => <circle cx={px(i)} cy={py(v)} r="3.5" style="fill:var(--rd-accent)" />)}
+    {VAL.map((v, i) => <circle cx={px(i)} cy={py(v)} r="3.5" style="fill:var(--rd-note)" />)}
+    <text x={px(4) + 12} y={py(11.07) + 4} font-size="14" style="fill:var(--rd-ink)">ก้าว 20 กระโดดไป 11</text>
+    <text x={px(17) - 4} y={py(1.03) + 20} text-anchor="end" font-size="14" style="fill:var(--rd-accent-text)">ชุดฝึก 1.03</text>
+    <text x={px(17) - 4} y={py(6.25) - 12} text-anchor="end" font-size="14" style="fill:var(--rd-ink)">ชุดตรวจ 6.25</text>
+    <line x1="430" y1="40" x2="462" y2="40" style="stroke:var(--rd-accent)" stroke-width="2.5" />
+    <text x="470" y="45" font-size="14" style="fill:var(--rd-ink)">ชุดฝึก</text>
+    <line x1="430" y1="64" x2="462" y2="64" style="stroke:var(--rd-note)" stroke-width="2.5" stroke-dasharray="7 4" />
+    <text x="470" y="69" font-size="14" style="fill:var(--rd-ink)">ชุดตรวจ</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  สองเส้นลงพร้อมกันช่วงแรก แปลว่าโมเดลกำลังเรียน แต่หลัง epoch 2 สองเส้นแยกกัน ชุดฝึกลงต่อไปจนเหลือราว 1 ชุดตรวจค้างอยู่แถว 6.1 ถึง 6.3 แล้วเริ่มขึ้นเล็กน้อยตั้งแต่ epoch 8
+</p>
+<p>
+  ตัวเลขใน log วัดชุดฝึกจากแค่ 5 batch แรก ผมจึงวัดซ้ำด้วยทุก batch ตอนจบแต่ละ epoch ได้ภาพเดียวกัน ชุดตรวจต่ำสุดที่ epoch 7 (6.139) จบที่ 6.280 ชุดฝึกจบที่ 0.911 ส่วน log ของเล่มจบที่ 0.391 กับ 6.452
+</p>
+<p>
+  ช่องห่างแบบนี้คือ overfitting (ตอนที่ 6) โมเดลเก่งกับข้อความที่ฝึก แต่ทายข้อความที่ไม่เคยเห็นได้ไม่ดีขึ้น
+</p>
+<p>
+  ข้อความตัวอย่างยืนยันอีกทาง ประโยคของ epoch 10 ที่ว่า my hostess was "interesting": on that point I could have given Miss Croft the มีอยู่ในเรื่องสั้นตรงทุกตัวอักษร ผมค้นในไฟล์แล้วเจอ
+  อาการนี้เรียกว่า <ReadsTerm t={TERMS.memorize} text="memorization" /> เล่มก็ชวนค้นแบบเดียวกันกับวลี quite insensible to the irony ในข้อความที่เล่มได้ (p.150)
+</p>
+<p>
+  เล่มบอกว่าอาการนี้เป็นเรื่องที่คาดไว้แล้ว เพราะข้อมูลเล็กมากและเราวนซ้ำหลายรอบ การฝึกจริงมักใช้ข้อมูลก้อนใหญ่มากและวนแค่รอบเดียว ซึ่งจะไม่เกิด overfitting แบบนี้
+</p>
+
+<details class="expander">
+  <summary>ก้าวที่ 20 ที่ loss กระโดดไป 11 (เฉพาะรอบของผม)</summary>
+  <p>
+    ใน log ของผม ก้าวที่ 20 loss ทั้งสองชุดขึ้นไป 11.08 และ 11.06 สูงกว่าตอนยังไม่ฝึก (ราว 10.98) แล้วห้าก้าวถัดมาก็กลับมาที่ 5.58 กับ 6.52 ตามปกติ ของเล่มไม่มีอาการนี้
+    ผมเดาว่าเป็นอาการที่ weight ถูกขยับแรงเกินไปหนึ่งครั้ง แล้วการฝึกดึงกลับมาได้เอง ผมไม่ได้ตรวจหาสาเหตุ และ log ทุก 5 ก้าว จึงบอกไม่ได้ว่าเกิดที่ก้าวไหนแน่
+    ที่น่าสังเกตคือ loop ของเราใช้ learning rate 0.0004 ตั้งแต่ก้าวแรก ไม่มี warmup และไม่มี gradient clipping ซึ่งเป็นสองอย่างที่ภาคผนวก D เพิ่มเข้ามา
+  </p>
+</details>
+
+<p>
+  ตอนหน้าดูวิธีเลือกคำที่ไม่ต้องหยิบตัวที่น่าจะเป็นที่สุดทุกครั้ง ซึ่งช่วยให้โมเดลไม่ท่องประโยคเดิมออกมา
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ในหนึ่ง batch ของ train_model_simple ขั้นไหนเป็นตัวขยับ weight',
+      choices: ['optimizer.zero_grad()', 'loss.backward()', 'evaluate_model()', 'optimizer.step()'],
+      answer: 3,
+      why: 'zero_grad ล้าง gradient เก่า backward คิด gradient ใหม่ step เอา gradient ไปขยับ weight ส่วน evaluate_model แค่วัด loss',
+    },
+    {
+      q: 'หลัง epoch 2 loss ชุดฝึกลงต่อเรื่อย ๆ แต่ชุดตรวจค้างอยู่แถว 6 แปลว่าอะไร',
+      choices: [
+        'โมเดลเริ่มท่องจำชุดฝึก',
+        'โค้ดวัด loss ของชุดตรวจผิด ต้องแก้ calc_loss_loader',
+        'ต้องฝึกต่ออีกหลาย epoch แล้วชุดตรวจจะลงตามเอง',
+      ],
+      answer: 0,
+      why: 'ช่องห่างระหว่างสองเส้นคือ overfitting ฝึกต่อในรอบของผม ชุดตรวจกลับขึ้นด้วยซ้ำ และข้อความตัวอย่างเป็นประโยคจากเรื่องสั้นตรงทุกตัวอักษร',
+    },
+    {
+      q: 'evaluate_model สั่ง model.eval() ก่อนวัดเพื่ออะไร',
+      choices: ['ให้ฝึกเร็วขึ้น', 'ล้าง gradient', 'ปิด dropout', 'ย้ายโมเดลไป CPU'],
+      answer: 2,
+      why: 'dropout สุ่มปิดบางค่าตอนฝึก ถ้าเปิดไว้ตอนวัด loss จะแกว่งตามการสุ่ม เสร็จแล้วฟังก์ชันสลับกลับเป็น model.train()',
+    },
+    {
+      q: 'เล่มบอกว่าการฝึก LLM ในงานจริงมักต่างจากที่เราทำยังไง',
+      choices: ['ใช้ข้อมูลน้อยกว่า วนมากกว่า', 'ไม่วัด loss ของชุดตรวจ', 'ใช้ข้อมูลมากกว่า วนน้อยกว่า'],
+      answer: 2,
+      why: 'เราวนเรื่องสั้นเรื่องเดียว 10 รอบจึงท่องจำ งานจริงใช้ข้อมูลมหาศาลและวนประมาณหนึ่งรอบ',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

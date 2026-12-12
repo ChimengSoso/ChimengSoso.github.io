@@ -2485,6 +2485,34 @@ written(buildLlmFromScratch, 'chapter-4-2/', { draft: true, dateISO: '2026-12-10
 written(buildLlmFromScratch, 'chapter-4-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
 written(buildLlmFromScratch, 'chapter-4-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
 written(buildLlmFromScratch, 'chapter-4-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
+// บทที่ 5 (p.128-168) แตกห้าตอน: หัวข้อเปิดบทกับ 5.1.1-5.1.2 loss, 5.1.3 ชุดฝึกกับชุดตรวจ, 5.2 ฝึกจริง, 5.3 temperature กับ top-k (Exercise 5.1-5.3), 5.4-5.5 เซฟ โหลด weight ของ OpenAI (Exercise 5.4-5.6) และสรุปท้ายบท
+splitChapter(buildLlmFromScratch, 5, [
+  [
+    'วัดว่าโมเดลเขียนผิดแค่ไหน: จากความน่าจะเป็นเป็น loss',
+    'target ที่เลื่อนไปหนึ่งคำ ความน่าจะเป็น 0.0000745 ของคำตอบที่ถูก log เฉลี่ย กลับเครื่องหมายได้ 10.7940 cross_entropy บรรทัดเดียว และ perplexity 48,725',
+  ],
+  [
+    'ชุดฝึกกับชุดตรวจ: loss ของเรื่องสั้นทั้งเรื่อง',
+    'The Verdict 5,145 token แบ่ง 90 / 10 batch ฝึก 9 ก้อน batch ตรวจ 1 ก้อน calc_loss_loader และ loss 10.98 ของโมเดลที่ยังไม่ฝึก',
+  ],
+  [
+    'ฝึกจริง 10 epoch: loss ลดแต่โมเดลเริ่มท่องจำ',
+    'loop การฝึกแปดขั้น AdamW 33.7 นาทีบน CPU ข้อความที่โตจากลูกน้ำเป็นประโยค และช่องห่าง 1.03 กับ 6.25 ของ overfitting',
+  ],
+  [
+    'temperature กับ top-k: ให้โมเดลสุ่มอย่างมีขอบเขต',
+    'สุ่ม 1,000 ครั้งได้ forward 582 ครั้ง หาร logits ด้วย temperature ตัดคำนอก k อันดับด้วย -inf ฟังก์ชัน generate และ Exercise 5.1-5.3',
+  ],
+  [
+    'เซฟ โหลด และ weight ของ OpenAI',
+    'ไฟล์ 653 MB กับ 1.95 GB ฝึกต่อด้วย optimizer เดิม ย้าย weight ของ GPT-2 ใส่ GPTModel ข้อความที่ตรงกับเล่มทุกคำ และ Exercise 5.4-5.6',
+  ],
+]);
+written(buildLlmFromScratch, 'chapter-5-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
+written(buildLlmFromScratch, 'chapter-5-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 3, videos: [] });
+written(buildLlmFromScratch, 'chapter-5-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
+written(buildLlmFromScratch, 'chapter-5-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
+written(buildLlmFromScratch, 'chapter-5-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
 
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
