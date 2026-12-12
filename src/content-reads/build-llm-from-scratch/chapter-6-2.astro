@@ -1,0 +1,285 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 31 ของ Build a Large Language Model (From Scratch) · บทที่ 6 Section 6.3 (p.175-181)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0)
+// รันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU ตัวเลขทุกตัวตรงกับเล่ม
+// ของผมเอง: ความยาว token ของข้อความในชุดฝึก (ต่ำสุด 2 มัธยฐาน 32 เฉลี่ย 30.4 สูงสุด 120) และป้ายของ batch แรก (seed 123)
+// token ID ในภาพการเติม 50256 เป็นตัวอย่างของเล่ม (รูป 6.6)
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-6.md
+
+const eotCode = `import tiktoken
+tokenizer = tiktoken.get_encoding("gpt2")
+print(tokenizer.encode("<|endoftext|>", allowed_special={"<|endoftext|>"}))`;
+
+const datasetCode = `class SpamDataset(Dataset):
+    def __init__(self, csv_file, tokenizer, max_length=None, pad_token_id=50256):
+        self.data = pd.read_csv(csv_file)
+        self.encoded_texts = [                       # แปลงทุกข้อความเป็น token ID ไว้ก่อน
+            tokenizer.encode(text) for text in self.data["Text"]
+        ]
+        if max_length is None:                       # ไม่บอกความยาว: ใช้ข้อความที่ยาวที่สุด
+            self.max_length = self._longest_encoded_length()
+        else:                                        # บอกความยาว: ข้อความที่ยาวเกินถูกตัด
+            self.max_length = max_length
+            self.encoded_texts = [t[:self.max_length] for t in self.encoded_texts]
+        self.encoded_texts = [                       # เติม 50256 จนครบ max_length
+            t + [pad_token_id] * (self.max_length - len(t))
+            for t in self.encoded_texts
+        ]
+
+    def __getitem__(self, index):                    # คืนคู่ (token ID ทั้งแถว, ป้าย 0 หรือ 1)
+        encoded = self.encoded_texts[index]
+        label = self.data.iloc[index]["Label"]       # iloc: หยิบแถวตามลำดับที่ index
+        return (torch.tensor(encoded, dtype=torch.long),   # long: จำนวนเต็ม
+                torch.tensor(label, dtype=torch.long))
+
+    def __len__(self):                               # มีกี่ข้อความ
+        return len(self.data)
+
+    def _longest_encoded_length(self):               # ไล่หาแถวที่ยาวที่สุด
+        return max(len(t) for t in self.encoded_texts)`;
+
+const makeCode = `train_dataset = SpamDataset(csv_file="train.csv", max_length=None, tokenizer=tokenizer)
+print(train_dataset.max_length)
+
+val_dataset = SpamDataset(csv_file="validation.csv",
+                          max_length=train_dataset.max_length, tokenizer=tokenizer)
+test_dataset = SpamDataset(csv_file="test.csv",
+                           max_length=train_dataset.max_length, tokenizer=tokenizer)`;
+
+const loaderCode = `num_workers = 0          # จำนวน process ช่วยโหลดข้อมูล 0 คือโหลดใน process หลัก (เล่ม: รันได้บนเครื่องส่วนใหญ่)
+batch_size = 8
+torch.manual_seed(123)
+
+train_loader = DataLoader(dataset=train_dataset, batch_size=batch_size,
+                          shuffle=True, num_workers=num_workers, drop_last=True)
+val_loader = DataLoader(dataset=val_dataset, batch_size=batch_size,
+                        num_workers=num_workers, drop_last=False)
+test_loader = DataLoader(dataset=test_dataset, batch_size=batch_size,
+                         num_workers=num_workers, drop_last=False)
+
+for input_batch, target_batch in train_loader:
+    pass                 # วนให้จบ เหลือ batch สุดท้ายไว้ดูขนาด
+print("Input batch dimensions:", input_batch.shape)
+print("Label batch dimensions", target_batch.shape)
+print(f"{len(train_loader)} training batches")
+print(f"{len(val_loader)} validation batches")
+print(f"{len(test_loader)} test batches")`;
+
+const loaderOut = `Input batch dimensions: torch.Size([8, 120])
+Label batch dimensions torch.Size([8])
+130 training batches
+19 validation batches
+38 test batches`;
+
+// ตัวอย่างการเติม 50256 ของเล่ม (รูป 6.6)
+const PAD_ROWS = [
+  { text: 'This is the first text message', ids: ['1212', '318', '262', '717', '2420', '3275'] },
+  { text: 'This is another text message', ids: ['1212', '318', '1194', '2420', '3275'] },
+  { text: 'This is the third text message, which is very long', ids: ['1212', '318', '262', '2368', '2420', '3275', '11', '543', '318', '845', '890'] },
+];
+const CELL = 54;
+
+// ความยาวข้อความในชุดฝึก (ของผม) บนแกน 0-120 token
+const AX = (t: number) => 50 + t * 5;
+
+// ป้ายของ batch แรกในรอบที่ผมรัน (seed 123)
+const FIRST_LABELS = [0, 0, 1, 0, 0, 0, 1, 0];
+
+// ศัพท์ใหม่ของตอนนี้ คำที่ตอนก่อนแกะแล้ว (padding, special token, token ID, tiktoken, batch,
+// Dataset / DataLoader, drop_last, num_workers, context size ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  truncate: {
+    term: 'Truncate',
+    say: 'ทรังเคต',
+    meaning: 'ตัดส่วนท้ายของข้อความที่ยาวเกินกำหนดทิ้ง ให้เหลือแค่ความยาวที่ตั้งไว้',
+    root: 'มาจากละติน <i>truncare</i> แปลว่าตัดกิ่ง ตัดยอด ลำต้นไม้ที่ถูกตัดยอดก็ใช้คำเดียวกันนี้',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ในชุดฝึก 1,045 ข้อความของตอนที่แล้ว ผมนับความยาวเป็น token ได้ตั้งแต่ 2 ถึง 120 token ครึ่งหนึ่งยาวไม่เกิน 32 token แต่ batch ที่ป้อนเข้าโมเดลต้องเป็น tensor สี่เหลี่ยม ทุกแถวยาวเท่ากัน ข้อความยาวไม่เท่ากันแบบนี้จะเรียงเป็นแถวเดียวกันได้ยังไง
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม รันบนเครื่องเดียวกับตอนที่ 30 ส่วนที่ผมนับเพิ่มในตอนนี้คือความยาวข้อความในชุดฝึก กับป้ายของ batch แรก</p>
+
+<h2>ตัดให้สั้น หรือเติมให้ยาว</h2>
+<p class="bl-where">Section 6.3 · Figure 6.6 · p.175-176</p>
+<p>
+  ตอนบทที่ 2 ปัญหานี้ไม่มี เพราะเราใช้หน้าต่างเลื่อนหั่นเรื่องสั้นเป็นท่อนยาวเท่ากันเอง ตอนนี้แต่ละข้อความคือหนึ่งตัวอย่างที่มีป้ายของมัน หั่นไม่ได้ เล่มจึงให้เลือกสองทาง
+</p>
+<p>
+  ทางแรกคือ <ReadsTerm t={TERMS.truncate} text="truncate" /> ทุกข้อความให้ยาวเท่าข้อความที่สั้นที่สุด คิดเร็ว แต่ในชุดฝึกของเราข้อความที่สั้นที่สุดยาว 2 token ทุกข้อความจะเหลือแค่สองคำแรก ทางที่สองคือเติมข้อความที่สั้นกว่าให้ยาวเท่าข้อความที่ยาวที่สุด เนื้อหาครบทุกคำ เล่มเลือกทางนี้ ซึ่งก็คือ padding ที่เจอในตอนที่ 5
+</p>
+<p>
+  ตัวที่ใช้เติม (padding token) คือ special token <code>&lt;|endoftext|&gt;</code> ของ GPT-2 ที่เจอในตอนที่ 5 เช่นกัน เล่มไม่ได้ต่อสตริงนี้ท้ายข้อความ แต่ต่อ token ID ของมันหลัง encode แล้ว ซึ่งคือ 50256 เช็กได้ด้วย tiktoken
+</p>
+<p>
+  ถ้าสงสัยว่า 50256 ที่เติมจะไปปนกับเนื้อความไหม ตัวเติมอยู่ท้ายข้อความเสมอ และ causal mask ของตอนที่ 10 ทำให้คำจริงมองไม่เห็นสิ่งที่อยู่หลังมัน ตอนที่ 32 จะกลับมาดูว่าตำแหน่งท้ายแถวที่เห็นตัวเติมด้วยยังใช้ได้ยังไง
+</p>
+
+<CodeBlock lang="python" title="token ID ของ <|endoftext|>" code={eotCode} />
+<CodeBlock lang="text" title="ลองรันจริง" code="[50256]" />
+
+<ZoomableDiagram caption="แปลงเป็น token ID แล้วเติม 50256 จนยาวเท่าแถวที่ยาวที่สุด (ปรับจากรูป 6.6)">
+  <svg viewBox="0 0 700 347" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="ข้อความสามข้อความ This is the first text message ได้ 6 token เติม 50256 ห้าตัว This is another text message ได้ 5 token เติม 50256 หกตัว This is the third text message, which is very long ได้ 11 token ยาวที่สุดจึงไม่ต้องเติม ทุกแถวยาว 11 ช่องเท่ากัน" font-family="Sarabun, sans-serif">
+    {PAD_ROWS.map((r, i) => (
+      <g>
+        <text x="58" y={36 + i * 92} font-size="15" style="fill:var(--rd-strong)">{r.text}</text>
+        {Array.from({ length: 11 }, (_, k) => (
+          <g>
+            <rect x={58 + k * CELL} y={48 + i * 92} width={CELL - 4} height="34" rx="5" style={k < r.ids.length ? 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)' : 'fill:var(--rd-note-soft);stroke:var(--rd-note)'} stroke-width="1.2" />
+            <text x={58 + k * CELL + (CELL - 4) / 2} y={70 + i * 92} text-anchor="middle" font-size="14" style={k < r.ids.length ? 'fill:var(--rd-ink)' : 'fill:var(--rd-strong)'}>{k < r.ids.length ? r.ids[k] : '50256'}</text>
+          </g>
+        ))}
+      </g>
+    ))}
+    <text x="58" y="296" font-size="14" style="fill:var(--rd-muted)">แถวที่สามยาวที่สุด (11 token) จึงไม่ต้องเติม</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>SpamDataset: ชุดฝึกเป็นตัวกำหนดความยาว</h2>
+<p class="bl-where">Section 6.3 · Listing 6.4 · p.176-178</p>
+<p>
+  <code>SpamDataset</code> สืบจาก <code>Dataset</code> ของ PyTorch แบบเดียวกับตอนที่ 6 มันทำสามอย่างตอนสร้าง คืออ่านไฟล์ CSV แปลงทุกข้อความเป็น token ID แล้วเติม 50256 จนทุกแถวยาวเท่ากัน ความยาวเป้าหมายมาจากสองทาง ถ้าไม่บอก <code>max_length</code> มันหาแถวที่ยาวที่สุดเอง ถ้าบอก มันตัดแถวที่ยาวเกินทิ้งก่อนแล้วค่อยเติม
+</p>
+<p>
+  DataLoader เรียก <code>__len__</code> เพื่อรู้ว่ามีกี่ข้อความ แล้วเรียก <code>__getitem__</code> ทีละ index ซึ่งคืนคู่ของ token ID ทั้งแถวกับป้าย 0 หรือ 1
+</p>
+
+<CodeBlock lang="python" title="Listing 6.4 SpamDataset (ย่อ _longest_encoded_length เหลือบรรทัดเดียว)" code={datasetCode} />
+
+<p>
+  สร้างชุดฝึกโดยไม่บอกความยาว ได้ <code>max_length</code> = 120 ตรงกับเล่ม เล่มบอกว่า 120 token เป็นความยาวปกติของ SMS ส่วนโมเดลรับได้สูงสุด 1,024 token ตาม context length ถ้าข้อมูลของเรามีข้อความยาวกว่านั้นก็ส่ง <code>max_length=1024</code> กันไม่ให้เกิน
+</p>
+<p>
+  ชุดตรวจกับชุดทดสอบใช้ 120 ตามชุดฝึก ข้อความที่ยาวเกิน 120 ในสองชุดนี้จะถูกตัด เล่มบอกว่าการตัดนี้ไม่จำเป็น จะส่ง <code>max_length=None</code> ให้ทั้งสองชุดก็ได้ ขอแค่ไม่มีข้อความเกิน 1,024 token
+</p>
+
+<CodeBlock lang="python" title="สร้างสามชุด ชุดตรวจกับชุดทดสอบใช้ความยาวของชุดฝึก" code={makeCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code="120" />
+
+<p>
+  ผมลองนับต่อว่าเติมไปเยอะแค่ไหน ข้อความในชุดฝึกยาวเฉลี่ย 30.4 token แต่ทุกแถวถูกเติมจนยาว 120 แถวทั่วไปจึงเป็น 50256 ราวสามในสี่ แถวที่ไม่ต้องเติมเลยมีแค่ข้อความที่ยาว 120 token พอดี
+</p>
+
+<ZoomableDiagram caption="ข้อความในชุดฝึกส่วนใหญ่สั้นกว่า 120 มาก (ลองรันจริง วาดเอง)">
+  <svg viewBox="0 0 700 250" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="แถวสมมุติยาว 120 ช่องของข้อความที่ยาวเท่าค่าเฉลี่ย ช่วงแรกราว 30 ช่องเป็น token จริง ที่เหลือราว 90 ช่องเป็น 50256 แกนล่างบอกข้อความสั้นสุด 2 token มัธยฐาน 32 เฉลี่ย 30.4 ยาวสุด 120" font-family="Sarabun, sans-serif">
+    <text x="50" y="34" font-size="15" font-weight="700" style="fill:var(--rd-strong)">แถวสมมุติที่ยาวเท่าค่าเฉลี่ย 30.4 token</text>
+    <rect x={AX(0)} y="50" width={AX(30.4) - AX(0)} height="44" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <rect x={AX(30.4)} y="50" width={AX(120) - AX(30.4)} height="44" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x={(AX(0) + AX(30.4)) / 2} y="77" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">token จริง</text>
+    <text x={(AX(30.4) + AX(120)) / 2} y="77" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">50256 ราว 90 ช่อง</text>
+    <line x1={AX(0)} y1="128" x2={AX(120)} y2="128" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    {[
+      { t: 2, label: 'สั้นสุด 2', y: 160, anchor: 'start' },
+      { t: 30.4, label: 'เฉลี่ย 30.4', y: 186, anchor: 'end' },
+      { t: 32, label: 'มัธยฐาน 32', y: 160, anchor: 'start' },
+      { t: 120, label: 'ยาวสุด 120', y: 160, anchor: 'end' },
+    ].map((m) => (
+      <g>
+        <line x1={AX(m.t)} y1="120" x2={AX(m.t)} y2={m.y - 16} style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={AX(m.t) + (m.anchor === 'start' ? 4 : -4)} y={m.y} text-anchor={m.anchor} font-size="14" style="fill:var(--rd-ink)">{m.label}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ถัดจากนี้ไม่นาน (p.179) เล่มตั้ง Exercise 6.1 ไว้ ให้ลองเติมทุกข้อความจนยาว 1,024 token ซึ่งเป็นความยาวสูงสุดที่โมเดลรับได้ แล้วดูว่าผลการแยกสแปมเปลี่ยนไปยังไง ผลของข้อนี้ต้องเทียบกับโมเดลที่ฝึกเสร็จแล้ว จึงอยู่ในตอนที่ 34
+</p>
+
+<h2>data loader: batch ละ 8 ข้อความ</h2>
+<p class="bl-where">Section 6.3 · Figure 6.7 · Listing 6.5 · p.179-181</p>
+<p>
+  data loader ของบทนี้หน้าตาเหมือนของบทที่ 2 ต่างกันที่เป้าหมาย ตอนนั้น (ตอนที่ 6) เป้าหมายของแต่ละแถวคือแถว token เดิมที่เลื่อนไปหนึ่งช่อง ตอนนี้เป้าหมายของแต่ละแถวเหลือเลขเดียว คือป้าย 0 (ham) หรือ 1 (spam) batch หนึ่งจึงมีสองก้อน ก้อนข้อความขนาด 8 x 120 กับก้อนป้ายยาว 8
+</p>
+<p>
+  ชุดฝึกสลับลำดับทุกรอบ (<code>shuffle=True</code>) และทิ้ง batch สุดท้ายที่ไม่ครบ (<code>drop_last=True</code>) ส่วนชุดตรวจกับชุดทดสอบไม่สลับและไม่ทิ้ง เพราะใช้แค่วัดผล ต้องนับให้ครบทุกข้อความ
+</p>
+
+<CodeBlock lang="python" title="Listing 6.5 สร้าง data loader สามตัว แล้วดูขนาด" code={loaderCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={loaderOut} />
+
+<p>
+  คิดตามเลขได้ ชุดฝึก 1,045 / 8 = 130.6 ได้ 130 batch เต็ม อีก 5 ข้อความที่เหลือถูกทิ้ง (แต่ละรอบเป็น 5 ข้อความคนละชุด เพราะสลับลำดับใหม่ทุกรอบ) ชุดตรวจ 149 / 8 = 18.6 ได้ 19 batch โดย batch สุดท้ายมี 5 ข้อความ ชุดทดสอบ 300 / 8 = 37.5 ได้ 38 batch โดย batch สุดท้ายมี 4 ข้อความ
+</p>
+
+<ZoomableDiagram caption="ป้ายของ batch แรกในรอบที่ผมรัน (ลองรันจริง ปรับจากรูป 6.7)">
+  <svg viewBox="-11 0 700 433" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label={`batch มี 8 แถว แต่ละแถวเป็น token ID ของข้อความตามด้วย 50256 จนครบ 120 ช่อง ขนาด 8 x 120 ด้านขวาเป็นป้าย 8 ตัว คือ ${FIRST_LABELS.join(', ')} 1 คือ spam 0 คือ ham`} font-family="Sarabun, sans-serif">
+    <text x="40" y="30" font-size="15" font-weight="700" style="fill:var(--rd-strong)">input_batch [8, 120]</text>
+    <text x="580" y="30" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">target_batch [8]</text>
+    {FIRST_LABELS.map((lab, i) => (
+      <g>
+        <text x="40" y={66 + i * 40} font-size="14" style="fill:var(--rd-muted)">{i + 1}</text>
+        <rect x="64" y={46 + i * 40} width="440" height="30" rx="5" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+        <text x="76" y={66 + i * 40} font-size="14" style="fill:var(--rd-ink)">token ID ของข้อความ แล้วเติม 50256 จนครบ 120</text>
+        <rect x="560" y={46 + i * 40} width="40" height="30" rx="5" style={lab === 1 ? 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)' : 'fill:var(--rd-surface);stroke:var(--rd-line-strong)'} stroke-width="1.5" />
+        <text x="580" y={66 + i * 40} text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{lab}</text>
+      </g>
+    ))}
+    <text x="580" y="384" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">1 = spam · 0 = ham</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ข้อมูลพร้อมแล้ว ตอนหน้าโหลด GPT-2 แล้วเปลี่ยนชั้นสุดท้ายให้ตอบสองประเภท แทนที่จะทายหนึ่งใน 50,257 คำ
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ถ้าตัดทุกข้อความในชุดฝึกให้ยาวเท่าข้อความที่สั้นที่สุด จะเกิดอะไร',
+      choices: [
+        'ทุกข้อความเหลือแค่ 2 token แรก',
+        'ฝึกช้าลงมากเพราะต้องเติม 50256',
+        'โมเดลอ่าน token 50256 ไม่ออก',
+      ],
+      answer: 0,
+      why: 'ข้อความที่สั้นที่สุดในชุดฝึกยาว 2 token การตัดให้เท่ากันจึงทิ้งเนื้อหาเกือบหมด เล่มจึงเลือกเติมให้ยาวเท่าข้อความที่ยาวที่สุดแทน',
+    },
+    {
+      q: 'ชุดตรวจถูกเติมหรือตัดให้ยาวเท่าไร',
+      choices: ['1,024 token เสมอ', 'ความยาวของข้อความที่ยาวที่สุดในชุดตรวจเอง', '120 token ตามชุดฝึก'],
+      answer: 2,
+      why: 'โค้ดส่ง max_length=train_dataset.max_length ซึ่งคือ 120 ข้อความที่ยาวกว่านั้นในชุดตรวจจะถูกตัด เล่มบอกว่าจะส่ง None ก็ได้ถ้าไม่มีข้อความเกิน 1,024 token',
+    },
+    {
+      q: 'target_batch ของหนึ่ง batch ในบทนี้มีขนาดเท่าไร',
+      choices: ['[8, 120]', '[8]', '[8, 2]', '[120]'],
+      answer: 1,
+      why: 'แต่ละข้อความมีป้ายเลขเดียว 0 หรือ 1 batch ละ 8 ข้อความจึงได้ป้าย 8 ตัว ส่วน [8, 120] คือขนาดของ input_batch',
+    },
+    {
+      q: 'ชุดฝึกมี 1,045 ข้อความ ทำไมได้ 130 batch ไม่ใช่ 131',
+      choices: [
+        'batch สุดท้ายยาวเกิน 120 token',
+        'shuffle ทำให้ข้อความหายไปหนึ่ง batch',
+        'drop_last=True ทิ้ง 5 ข้อความที่เหลือ',
+      ],
+      answer: 2,
+      why: '130 x 8 = 1,040 เหลือ 5 ข้อความซึ่งไม่ครบ 8 จึงถูกทิ้ง ชุดตรวจกับชุดทดสอบตั้ง drop_last=False จึงเก็บ batch สุดท้ายที่ไม่ครบไว้',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

@@ -1,0 +1,333 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 32 ของ Build a Large Language Model (From Scratch) · บทที่ 6 Section 6.4-6.5 (p.181-190)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0)
+// รันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU ตัวเลขและข้อความทุกตัวตรงกับเล่ม
+// ไม่ได้ใช้ gpt_download.py (ต้องลง TensorFlow) ใช้ไฟล์ gpt2-small-124M.pth แบบเดียวกับตอนที่ 27
+// ของผมเอง: นับพารามิเตอร์ (163,037,184 ก่อนเปลี่ยนหัว, 124,441,346 หลังเปลี่ยน, ฝึกได้ 1,538 แล้ว 7,090,946)
+// และการเช็ก causal mask ด้วยการเปลี่ยน token ที่สี่ (แถวแรกไม่เปลี่ยน แถวสุดท้ายเปลี่ยน)
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-6.md
+
+const configCode = `CHOOSE_MODEL = "gpt2-small (124M)"
+BASE_CONFIG = {
+    "vocab_size": 50257,
+    "context_length": 1024,      # ความยาวเต็มของ GPT-2
+    "drop_rate": 0.0,
+    "qkv_bias": True             # GPT-2 มี bias ใน query, key, value
+}
+model_configs = {
+    "gpt2-small (124M)": {"emb_dim": 768, "n_layers": 12, "n_heads": 12},
+    # medium, large, xl เหมือนตอนที่ 27
+}
+BASE_CONFIG.update(model_configs[CHOOSE_MODEL])
+
+model = GPTModel(BASE_CONFIG)
+# เล่ม: download_and_load_gpt2(...) แล้ว load_weights_into_gpt(model, params) (Listing 6.6)
+# ผม: model.load_state_dict(torch.load("gpt2-small-124M.pth"))
+model.eval()`;
+
+const checkOut = `Every effort moves you forward.
+
+The first step is to understand the importance of your work`;
+
+const freezeCode = `for param in model.parameters():          # แช่แข็งทั้งตัวก่อน
+    param.requires_grad = False
+
+torch.manual_seed(123)
+num_classes = 2
+model.out_head = torch.nn.Linear(          # Listing 6.7 หัวใหม่ 768 -> 2
+    in_features=BASE_CONFIG["emb_dim"],
+    out_features=num_classes
+)
+
+for param in model.trf_blocks[-1].parameters():   # ปลดบล็อกสุดท้าย
+    param.requires_grad = True
+for param in model.final_norm.parameters():       # และ LayerNorm ตัวท้าย
+    param.requires_grad = True`;
+
+const countOut = `params before: 163037184
+Linear(in_features=768, out_features=50257, bias=False)
+after head only: total 124441346 trainable 1538
+after last block + final_norm: trainable 7090946 frozen 117350400`;
+
+const fwdCode = `inputs = tokenizer.encode("Do you have time")
+inputs = torch.tensor(inputs).unsqueeze(0)     # เพิ่มมิติ batch
+print("Inputs:", inputs)
+print("Inputs dimensions:", inputs.shape)
+
+with torch.no_grad():
+    outputs = model(inputs)
+print("Outputs:\\n", outputs)
+print("Outputs dimensions:", outputs.shape)
+print("Last output token:", outputs[:, -1, :])`;
+
+const fwdOut = `Inputs: tensor([[5211,  345,  423,  640]])
+Inputs dimensions: torch.Size([1, 4])
+Outputs:
+ tensor([[[-1.5854,  0.9904],
+         [-3.7235,  7.4548],
+         [-2.2661,  6.6049],
+         [-3.5983,  3.9902]]])
+Outputs dimensions: torch.Size([1, 4, 2])
+Last output token: tensor([[-3.5983,  3.9902]])`;
+
+const causalCode = `with torch.no_grad():
+    a = model(torch.tensor([[5211, 345, 423, 640]]))   # Do you have time
+    b = model(torch.tensor([[5211, 345, 423, 999]]))   # เปลี่ยนแค่ token ที่สี่
+# allclose: ค่าทุกตัวเท่ากัน (ภายในเศษทศนิยมเล็ก ๆ) หรือไม่
+print(torch.allclose(a[:, 0], b[:, 0]))   # ผลของ token แรกเหมือนเดิมไหม
+print(torch.allclose(a[:, 3], b[:, 3]))   # ผลของ token สุดท้ายเหมือนเดิมไหม`;
+
+// ชั้นของโมเดลจากล่างขึ้นบน (ปรับจากรูป 6.9-6.10)
+const LAYERS = [
+  { y: 20, t: 'out_head ใหม่ 768 → 2', train: true },
+  { y: 76, t: 'final LayerNorm', train: true },
+  { y: 132, t: 'transformer block ที่ 12', train: true },
+  { y: 196, t: 'transformer block ที่ 1-11', train: false },
+  { y: 252, t: 'token + positional embedding', train: false },
+];
+
+const WORDS = ['Do', 'you', 'have', 'time'];
+
+// ศัพท์ใหม่ของตอนนี้ คำที่ตอนก่อนแกะแล้ว (transformer block, layer normalization, nn.Linear, mask, causal attention,
+// parameter, logits, config, weight tying ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  head: {
+    term: 'Classification head',
+    say: 'คลาสสิฟิเคชัน เฮด',
+    meaning: 'ชั้นสุดท้ายของโมเดลที่เปลี่ยนตัวเลขข้างในเป็นคะแนนของแต่ละประเภท ในบทนี้คือ nn.Linear ที่รับ 768 ค่า ส่งออก 2 ค่า (ham กับ spam) คนละเรื่องกับ attention head ของบทที่ 3',
+    root: '<i>head</i> คือหัว ส่วนบนสุดของโมเดลที่วางทับตัวโมเดลหลัก ถอดเปลี่ยนตามงานได้',
+  },
+  freeze: {
+    term: 'Freeze (requires_grad = False)',
+    say: 'ฟรีซ',
+    meaning: 'การล็อก weight ของบางชั้นไม่ให้ขยับตอนฝึก PyTorch จะไม่คิด gradient ให้ weight ที่ requires_grad เป็น False optimizer จึงไม่แตะมัน',
+    root: '<i>freeze</i> คือแช่แข็ง ชั้นที่แช่แข็งยังทำงานตามปกติตอนส่งข้อมูลผ่าน แค่ไม่เปลี่ยนค่า',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ข้อมูลพร้อมแล้ว แต่ปลายทางของ GPT-2 ยังไม่ตรงกับงาน ทุกตำแหน่งของมันให้คะแนน 50,257 ค่า หนึ่งค่าต่อหนึ่งคำในคลังคำ ไว้ทายคำถัดไป ส่วนงานของเราต้องการแค่สองค่า คือ ham กับ spam ตอนนี้ดูว่าเล่มแก้ตรงไหนของโมเดล และปล่อยให้ส่วนไหนเรียนเพิ่ม
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม รันบนเครื่องเดียวกับตอนที่ 30 weight ของ GPT-2 ผมโหลดจากไฟล์ .pth แบบตอนที่ 27 ส่วนที่ผมรันเพิ่มในตอนนี้คือการนับพารามิเตอร์กับการเช็ก causal mask</p>
+
+<h2>โหลด GPT-2 ตัวเดิม</h2>
+<p class="bl-where">Section 6.4 · Listing 6.6 · p.181-183</p>
+<p>
+  เล่มตั้งค่าแบบเดียวกับตอนที่ 27 คือ GPT-2 ขนาดเล็ก 124M context length 1,024 ปิด dropout และเปิด bias ใน query, key, value แล้วโหลด weight ของ OpenAI ด้วย <code>gpt_download.py</code> ซึ่งต้องลง TensorFlow ผมใช้ไฟล์ <code>gpt2-small-124M.pth</code> ที่เป็น weight ชุดเดียวกันแทน เหมือนตอนที่ 27
+</p>
+
+<CodeBlock lang="python" title="ตั้งค่าแล้วโหลด GPT-2 small" code={configCode} />
+
+<p>
+  เช็กว่า weight เข้าที่ด้วยการให้มันเขียนต่อจาก "Every effort moves you" อีก 15 token ได้ประโยคอ่านรู้เรื่องตรงกับเล่มทุกคำ
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={checkOut} />
+
+<p>
+  เล่มลองถามโมเดลตัวนี้ว่าข้อความชิงโชคเป็นสแปมไหมตรงนี้ ผลคือมันพิมพ์คำถามซ้ำ ซึ่งเราเห็นไปแล้วตอนเปิดตอนที่ 30 เล่มสรุปว่าเป็นอาการที่คาดไว้ เพราะโมเดลผ่านแค่ pretraining ยังไม่เคยผ่าน instruction fine-tuning
+</p>
+
+<h2>เปลี่ยนหัว: 50,257 ทางเหลือ 2 ทาง</h2>
+<p class="bl-where">Section 6.5 · Figure 6.9 · p.183-185</p>
+<p>
+  ชั้นสุดท้ายของ GPTModel ชื่อ <code>out_head</code> เป็น <code>nn.Linear</code> ที่รับ 768 ค่าต่อ token แล้วส่งออก 50,257 ค่า เล่มสั่ง <code>print(model)</code> ให้เห็นโครงทั้งตัว คือ embedding สองชั้น transformer block 12 ตัวที่หน้าตาเหมือนกัน <code>final_norm</code> แล้วจบที่ <code>out_head</code> ตามที่ประกอบไว้ในบทที่ 4
+</p>
+<p>
+  ทางของเล่มคือถอด <code>out_head</code> ทิ้ง ใส่ <ReadsTerm t={TERMS.head} text="classification head" /> ตัวใหม่ที่รับ 768 ค่าเหมือนเดิม แต่ส่งออกแค่ 2 ค่า ช่อง 0 เป็นคะแนนของ ham ช่อง 1 เป็นคะแนนของ spam ส่วนอื่นของโมเดลเหมือนเดิมทุกอย่าง
+</p>
+<p>
+  งานมีสองประเภท ใช้ช่องเดียวก็พอ (ค่าสูงแปลว่า spam) แต่เล่มบอกว่าต้องเปลี่ยนฟังก์ชัน loss ตามไปด้วย และไม่ลงรายละเอียดในเล่ม (ชี้ไปบทความของผู้เขียน) จึงเลือกแบบทั่วไปที่จำนวนช่องเท่ากับจำนวนประเภท ถ้าแยกข่าวเป็นเทคโนโลยี กีฬา การเมือง ก็ใช้สามช่อง
+  ข้อดีที่ผมเห็นของแบบนี้คือใช้ cross entropy ตัวเดิมของตอนที่ 24 ได้เลย (ตอนที่ 33)
+</p>
+
+<h2>แช่แข็งเกือบทั้งตัว</h2>
+<p class="bl-where">Section 6.5 · Listing 6.7 · Figure 6.10 · Exercise 6.2 · p.185-187</p>
+<p>
+  ข้อมูลฝึกมีแค่ 1,045 ข้อความ ต้องขยับ weight ทั้ง 124 ล้านตัวด้วยหรือเปล่า ในรอบของเรา ส่วนที่ฝึกจริงมีแค่ราว 7 ล้านตัว ที่เหลืออยู่นิ่ง
+</p>
+<p>
+  เหตุผลของเล่ม (p.185) คือชั้นล่าง ซึ่งหมายถึงชั้นที่อยู่ใกล้ทางเข้า มักเก็บเรื่องภาษาทั่วไปที่ใช้ได้กับแทบทุกงาน ส่วนชั้นบนใกล้ทางออกเป็นที่ที่ต้องปรับให้เข้ากับงานใหม่ นี่เป็นภาพรวมที่เล่มเล่า ไม่ใช่สิ่งที่เราวัดเอง
+</p>
+<p>
+  ในโค้ด เล่ม<ReadsTerm t={TERMS.freeze} text="แช่แข็ง (freeze)" />ทุกชั้นก่อน ด้วยการตั้ง <code>requires_grad = False</code> ให้ทุก weight แล้วค่อยใส่หัวใหม่ หัวที่สร้างใหม่มี <code>requires_grad = True</code> มาเอง ถึงตรงนี้จึงมีแค่หัวที่ฝึกได้
+  เล่มบอกว่าฝึกแค่หัวก็ใช้ได้ แต่ผู้เขียนบอกว่าลองแล้ว ปลดให้ฝึกเพิ่มอีกนิดได้ผลดีขึ้นชัด (p.186 ชี้ไปภาคผนวก B) จึงปลด transformer block ตัวสุดท้ายกับ LayerNorm ตัวท้ายที่ต่อมันเข้ากับหัวด้วย รวมกับหัวใหม่ จึงมีสามชั้นบนสุดที่ฝึกได้
+</p>
+
+<CodeBlock lang="python" title="แช่แข็ง ใส่หัวใหม่ (Listing 6.7) แล้วปลดบล็อกสุดท้ายกับ LayerNorm ตัวท้าย" code={freezeCode} />
+
+<p>
+  ผมนับพารามิเตอร์ทีละขั้นเพื่อให้เห็นขนาดของแต่ละส่วน
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง: ผมนับเพิ่ม (sum ของ p.numel() แยกตาม requires_grad)" code={countOut} />
+
+<p>
+  ก่อนเปลี่ยนหัวมี 163,037,184 ตัว หัวเดิมขนาด 768 x 50,257 = 38,597,376 ตัว ถอดออกแล้วใส่หัวใหม่ 768 x 2 + 2 = 1,538 ตัว เหลือ 124,441,346 ตัว ใกล้เลข 124M ในชื่อโมเดล
+  +2 คือ bias ที่ <code>nn.Linear</code> ใส่มาให้เองถ้าไม่สั่งปิด หัวเดิมของ GPT-2 ปิดไว้ (<code>bias=False</code>) หัวใหม่ไม่ได้ปิด
+</p>
+
+<details class="expander">
+  <summary>ทำไมไม่ตรงกับ 124,412,160 ของตอนที่ 21</summary>
+  <p>
+    ตอนที่ 21 เล่าแล้วว่าเลข 124M ไม่นับหัวเดิม เพราะ GPT-2 ใช้ weight ชุดเดียวกับ token embedding (weight tying) ส่วนที่ต่างกัน 29,186 ตัว มาจาก bias ของ query, key, value ที่ตอนนั้นปิดไว้ (12 บล็อก x 3 x 768 = 27,648) บวกหัวใหม่ 1,538
+  </p>
+</details>
+<p>
+  หลังแช่แข็ง มีแค่ 1,538 ตัวที่ฝึกได้ พอปลดบล็อกสุดท้ายกับ LayerNorm ตัวท้าย ส่วนที่ฝึกได้โตเป็น 7,090,946 ตัว ราว 5.7% ของโมเดล อีก 117,350,400 ตัวอยู่นิ่งตลอดการฝึก
+</p>
+
+<ZoomableDiagram caption="โมเดลหลังเปลี่ยนหัว: ชั้นที่ฝึกกับชั้นที่แช่แข็ง (ปรับจากรูป 6.9-6.10)">
+  <svg viewBox="15 0 700 391" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="โมเดลจากล่างขึ้นบน token และ positional embedding กับ transformer block ที่ 1-11 ถูกแช่แข็ง รวม 117,350,400 ตัว transformer block ที่ 12, final LayerNorm และ out_head ใหม่ 768 ไป 2 ฝึกได้ รวม 7,090,946 ตัว out_head เดิม 768 ไป 50,257 ถูกถอดออก" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="c63-up" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    {LAYERS.map((l) => (
+      <g>
+        <rect x="40" y={l.y} width="300" height="40" rx="8" style={l.train ? 'fill:var(--rd-surface-2);stroke:var(--rd-accent)' : 'fill:var(--rd-surface);stroke:var(--rd-line)'} stroke-width={l.train ? 2.5 : 1.5} stroke-dasharray={l.train ? undefined : '6 4'} />
+        <text x="190" y={l.y + 26} text-anchor="middle" font-size="15" font-weight={l.train ? 700 : 400} style={l.train ? 'fill:var(--rd-strong)' : 'fill:var(--rd-muted)'}>{l.t}</text>
+      </g>
+    ))}
+    <line x1="190" y1="76" x2="190" y2="61" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c63-up)" />
+    <line x1="190" y1="132" x2="190" y2="117" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c63-up)" />
+    <line x1="190" y1="196" x2="190" y2="173" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c63-up)" />
+    <line x1="190" y1="252" x2="190" y2="237" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c63-up)" />
+    <line x1="190" y1="324" x2="190" y2="293" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c63-up)" />
+    <text x="190" y="342" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">token ID ของข้อความ</text>
+
+    <path d="M352 20 H362 V172 H352" style="fill:none;stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="374" y="90" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">ฝึก</text>
+    <text x="374" y="112" font-size="15" style="fill:var(--rd-ink)">7,090,946 ตัว</text>
+    <path d="M352 196 H362 V292 H352" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="374" y="238" font-size="15" font-weight="700" style="fill:var(--rd-muted)">แช่แข็ง</text>
+    <text x="374" y="260" font-size="15" style="fill:var(--rd-ink)">117,350,400 ตัว</text>
+
+    <rect x="470" y="20" width="220" height="40" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-bad)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="580" y="46" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">out_head เดิม 768 → 50,257</text>
+    <text x="580" y="82" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ถอดออก</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ตรงนี้เล่มตั้ง Exercise 6.2 ไว้ ให้ลองไม่แช่แข็งเลย ฝึกทั้ง 124 ล้านตัว แล้วเทียบผล ผลของข้อนี้อยู่ในตอนที่ 34 หลังเราฝึกแบบปกติเสร็จ
+</p>
+
+<h2>ออกมาสี่แถว ใช้แถวเดียว</h2>
+<p class="bl-where">Section 6.5 · Figure 6.11 · p.187-189</p>
+<p>
+  ถึงจะเปลี่ยนหัวและแช่แข็งบางชั้น โมเดลก็ยังเรียกใช้แบบเดิม เล่มป้อน "Do you have time" ซึ่งแตกเป็น 4 token เข้าไป
+</p>
+
+<CodeBlock lang="python" title="ป้อนข้อความสั้นเข้าโมเดลที่เปลี่ยนหัวแล้ว" code={fwdCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่มทุกหลัก)" code={fwdOut} />
+
+<p>
+  ขนาดผลลัพธ์คือ [1, 4, 2] ถ้าเป็นหัวเดิมจะได้ [1, 4, 50257] แถวยังมี 4 แถวเท่าจำนวน token แต่ละแถวเหลือ 2 ค่าตามหัวใหม่ เราอยากได้คำตอบเดียวต่อข้อความ จึงไม่ต้องใช้ทั้งสี่แถว เล่มเลือกแถวสุดท้ายด้วย <code>outputs[:, -1, :]</code> ได้ [-3.5983, 3.9902]
+</p>
+<p>
+  สองค่านี้ยังไม่มีความหมาย เพราะหัวใหม่เพิ่งสุ่มค่าเริ่มต้นมา ยังไม่ได้ฝึก วิธีแปลงเป็น ham หรือ spam อยู่ในตอนหน้า
+</p>
+
+<h2>ทำไมต้องแถวสุดท้าย</h2>
+<p class="bl-where">Section 6.5 · Figure 6.12 · Exercise 6.3 · p.189-190</p>
+<p>
+  คำตอบอยู่ที่ causal mask ของตอนที่ 10 ใน attention แต่ละ token มองได้แค่ตัวเองกับ token ก่อนหน้า มองคำที่ตามมาไม่ได้ ในตัวอย่าง "Do you have time" ที่ไม่ได้เติม 50256 token แรก "Do" จึงเห็นแค่ตัวเอง ส่วน token สุดท้าย "time" เป็นตัวเดียวที่เห็นครบทั้งข้อความ เล่มจึงใช้แถวของ token สุดท้ายเป็นตัวแทนทั้งข้อความ
+</p>
+
+<ZoomableDiagram caption="การมองของ token ใต้ causal mask (ปรับจากรูป 6.12)">
+  <svg viewBox="40 0 700 351" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="ตาราง 4 x 4 แถวคือ token ที่กำลังมอง คอลัมน์คือ token ที่ถูกมอง Do เห็นแค่ Do, you เห็น Do กับ you, have เห็นสามคำแรก, time เห็นครบสี่คำ ช่องด้านขวาบนของแนวทแยงถูกปิดด้วย mask" font-family="Sarabun, sans-serif">
+    {WORDS.map((w, c) => (
+      <text x={200 + c * 80 + 36} y="40" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{w}</text>
+    ))}
+    {WORDS.map((w, r) => (
+      <g>
+        <text x="186" y={82 + r * 56} text-anchor="end" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{w}</text>
+        {WORDS.map((_, c) => (
+          <rect x={200 + c * 80} y={56 + r * 56} width="72" height="44" rx="6" style={c <= r ? (r === 3 ? 'fill:var(--rd-surface-2);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)') : 'fill:none;stroke:var(--rd-line)'} stroke-width={r === 3 && c <= r ? 2.5 : 1.2} stroke-dasharray={c <= r ? undefined : '4 4'} />
+        ))}
+        {WORDS.map((_, c) => (
+          c <= r ? <text x={200 + c * 80 + 36} y={84 + r * 56} text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">เห็น</text> : null
+        ))}
+      </g>
+    ))}
+    <text x="536" y="252" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">time เห็นครบ</text>
+    <text x="200" y="300" font-size="14" style="fill:var(--rd-muted)">ช่องเส้นประถูกปิดด้วย causal mask</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ผมลองพิสูจน์ด้วยการรันจริง ป้อน "Do you have time" แล้วป้อนอีกครั้งโดยเปลี่ยนแค่ token ที่สี่เป็น ID อื่น ถ้า token แรกมองไม่เห็นคำหลัง ผลของแถวแรกต้องไม่เปลี่ยน ส่วนแถวสุดท้ายต้องเปลี่ยน
+</p>
+
+<CodeBlock lang="python" title="ผมเช็กเพิ่ม: เปลี่ยนแค่ token สุดท้าย" code={causalCode} />
+<CodeBlock lang="text" title="ลองรันจริง" code={`True\nFalse`} />
+
+<p>
+  ผลออกมาตามนั้น แถวแรกเหมือนเดิมทุกค่า แถวสุดท้ายเปลี่ยน ข้อมูลของคำท้ายไหลไปถึงแค่แถวสุดท้าย
+</p>
+<p>
+  ในข้อมูลฝึกจริงต่างออกไปนิด ข้อความส่วนใหญ่ถูกเติม 50256 จนครบ 120 token ตำแหน่งสุดท้ายของเกือบทุกแถวจึงเป็น 50256 ที่เติม ไม่ใช่คำสุดท้ายของข้อความ ตำแหน่งนั้นยังมองเห็นทุกคำจริงที่อยู่ก่อนหน้า บวกตัวเติมอีกหลายสิบตัว
+</p>
+<p>
+  ตัวเติมเป็น 50256 ซ้ำกันทุกแถว จึงไม่ได้บอกอะไรเกี่ยวกับข้อความ ส่วนที่ต่างกันระหว่างแถวมีแค่คำจริง ผมไม่ได้วัดว่าตัวเติมทำให้ข้อมูลของคำจริงจางลงแค่ไหน แต่ผลในตอนหน้า (ทายชุดทดสอบถูก 95.67%) บอกว่าการฝึกจัดการเรื่องนี้ได้
+</p>
+<p>
+  เล่มตั้ง Exercise 6.3 ไว้ตรงนี้ ให้ลองใช้แถวแรกแทนแถวสุดท้าย แล้วดูว่าผลต่างกันแค่ไหน ข้อนี้ผมฝึกจริงจนจบ ผลอยู่ในตอนที่ 34
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ถ้าจะแยกข่าวเป็นสามหมวด (เทคโนโลยี กีฬา การเมือง) ด้วยวิธีของบทนี้ หัวใหม่ควรเป็นแบบไหน',
+      choices: [
+        'nn.Linear(768, 50257) ตัวเดิม',
+        'nn.Linear(768, 3)',
+        'nn.Linear(768, 2) แล้วฝึกสองรอบ',
+        'nn.Linear(3, 768)',
+      ],
+      answer: 1,
+      why: 'หัวรับ 768 ค่าจากชั้นก่อนหน้าเหมือนเดิม และส่งออกช่องละหนึ่งประเภท สามหมวดจึงเป็นสามช่อง',
+    },
+    {
+      q: 'หลังแช่แข็งทุกชั้นแล้วใส่หัวใหม่ (ยังไม่ปลดบล็อกสุดท้าย) ฝึกได้กี่พารามิเตอร์',
+      choices: ['7,090,946', '124,441,346', '38,597,376', '1,538'],
+      answer: 3,
+      why: 'หัวใหม่สร้างหลังการแช่แข็ง requires_grad จึงเป็น True เอง มี 768 x 2 + 2 = 1,538 ตัว ส่วน 7,090,946 คือหลังปลดบล็อกสุดท้ายกับ LayerNorm ตัวท้ายแล้ว',
+    },
+    {
+      q: 'ทำไมเล่มใช้ผลของ token สุดท้ายเป็นตัวแทนทั้งข้อความ',
+      choices: [
+        'causal mask ให้มันเห็นทั้งข้อความ',
+        'token สุดท้ายเป็นคำสำคัญที่สุดของข้อความเสมอ',
+        'แถวอื่นถูกลบทิ้งตอนเปลี่ยนหัว',
+      ],
+      answer: 0,
+      why: 'แต่ละ token มองได้แค่ตัวเองกับคำก่อนหน้า แถวสุดท้ายจึงรวมข้อมูลของทั้งข้อความ ในบทนี้แถวสุดท้ายมักเป็น 50256 ที่เติมเข้าไปด้วยซ้ำ และผลยังมีครบสี่แถว แค่เราเลือกใช้แถวเดียว',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

@@ -1,0 +1,349 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 30 ของ Build a Large Language Model (From Scratch) · บทที่ 6 หัวข้อเปิดบท Section 6.1-6.2 (p.169-175)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0)
+// รันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU ตัวเลขทุกตัวตรงกับเล่ม
+// ไม่ได้รัน Listing 6.1 (ดาวน์โหลด) เพราะไฟล์ SMSSpamCollection อยู่ในเครื่องแล้ว อ่านด้วย pd.read_csv(sep="\t") ตรง ๆ
+// ข้อความที่ GPT-2 ตอบคำถามสแปม (เล่มวางไว้ที่ Section 6.4 p.183) ยกมาเปิดตอน ผลตรงกับเล่มทุกคำ
+// ของผมเอง: จำนวน ham/spam ในชุดฝึกและชุดทดสอบ และเลข 86.6% ของโมเดลที่ตอบ ham ทุกข้อความ
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-6.md
+
+const askCode = `text_2 = (
+    "Is the following text 'spam'? Answer with 'yes' or 'no':"
+    " 'You are a winner you have been specially"
+    " selected to receive $1000 cash or a $2000 award.'"
+)
+token_ids = generate_text_simple(
+    model=model,
+    idx=text_to_token_ids(text_2, tokenizer),
+    max_new_tokens=23,                       # ให้เขียนต่ออีก 23 token
+    context_size=BASE_CONFIG["context_length"]
+)
+print(token_ids_to_text(token_ids, tokenizer))`;
+
+const askOut = `Is the following text 'spam'? Answer with 'yes' or 'no': 'You are a winner
+you have been specially selected to receive $1000 cash or a $2000 award.'
+
+The following text 'spam'? Answer with 'yes' or 'no': 'You are a winner`;
+
+const loadCode = `import pandas as pd
+
+# เล่มดาวน์โหลด zip จาก UCI แตกไฟล์ แล้วเปลี่ยนชื่อเป็น SMSSpamCollection.tsv (Listing 6.1)
+df = pd.read_csv(
+    data_file_path, sep="\\t",         # คั่นคอลัมน์ด้วย tab
+    header=None,                      # ไฟล์ไม่มีแถวหัวตาราง
+    names=["Label", "Text"]           # จึงตั้งชื่อคอลัมน์เอง
+)
+print(len(df))                        # มีกี่แถว
+print(df["Label"].value_counts())     # แต่ละป้ายมีกี่แถว`;
+
+const loadOut = `5572
+Label
+ham     4825
+spam     747
+Name: count, dtype: int64`;
+
+const balanceCode = `def create_balanced_dataset(df):
+    num_spam = df[df["Label"] == "spam"].shape[0]       # นับ spam ได้ 747
+    ham_subset = df[df["Label"] == "ham"].sample(        # สุ่ม ham มาเท่ากัน
+        num_spam, random_state=123                       # random_state คือ seed สุ่มได้ชุดเดิมทุกครั้ง
+    )
+    balanced_df = pd.concat([                            # ต่อสองกองเข้าด้วยกัน
+        ham_subset, df[df["Label"] == "spam"]
+    ])
+    return balanced_df
+
+balanced_df = create_balanced_dataset(df)
+balanced_df["Label"] = balanced_df["Label"].map({"ham": 0, "spam": 1})   # ham เป็น 0 spam เป็น 1`;
+
+const splitCode = `def random_split(df, train_frac, validation_frac):
+    df = df.sample(frac=1, random_state=123).reset_index(drop=True)   # สลับทั้งตาราง แล้วเรียงเลขแถวใหม่
+    train_end = int(len(df) * train_frac)                    # int(1045.8) = 1045
+    validation_end = train_end + int(len(df) * validation_frac)   # 1045 + 149
+    train_df = df[:train_end]
+    validation_df = df[train_end:validation_end]
+    test_df = df[validation_end:]                            # ที่เหลือ 300 ข้อความ
+    return train_df, validation_df, test_df
+
+train_df, validation_df, test_df = random_split(balanced_df, 0.7, 0.1)
+train_df.to_csv("train.csv", index=None)                 # index=None: ไม่เขียนเลขแถวลงไฟล์
+validation_df.to_csv("validation.csv", index=None)
+test_df.to_csv("test.csv", index=None)
+
+# สองบรรทัดนี้ผมพิมพ์เพิ่ม ไม่มีในเล่ม
+print("split sizes", len(train_df), len(validation_df), len(test_df))
+print("train label counts", train_df["Label"].value_counts().to_dict(),
+      "test", test_df["Label"].value_counts().to_dict())`;
+
+const splitOut = `split sizes 1045 149 300
+train label counts {0: 528, 1: 517} test {1: 151, 0: 149}`;
+
+// แผนสามช่วงสิบขั้น (ปรับจากรูป 6.4) ตอนที่สอนแต่ละช่วงอยู่ใต้คอลัมน์
+const STAGES = [
+  { title: 'ช่วงที่ 1 เตรียมข้อมูล', eps: 'ตอนที่ 30-31', steps: ['1 ดาวน์โหลดข้อมูล', '2 จัดข้อมูล', '3 สร้าง data loader'] },
+  { title: 'ช่วงที่ 2 เตรียมโมเดล', eps: 'ตอนที่ 32-33', steps: ['4 สร้างโมเดล', '5 โหลด weight', '6 ดัดแปลงโมเดล', '7 ฟังก์ชันวัดผล'] },
+  { title: 'ช่วงที่ 3 fine-tune และใช้', eps: 'ตอนที่ 33-34', steps: ['8 fine-tune', '9 วัดผล', '10 ใช้กับข้อความใหม่'] },
+];
+
+// สเกลของภาพข้อมูล: แถวบน 5,572 ข้อความ = 600 หน่วย
+const K = 600 / 5572;
+const HAM = 4825 * K;
+const SPAM = 747 * K;
+// แถวล่างขยายสเกล: 1,494 ข้อความ = 600 หน่วย
+const K2 = 600 / 1494;
+const TR = 1045 * K2;
+const VA = 149 * K2;
+const TE = 300 * K2;
+
+// ศัพท์ใหม่ของตอนนี้ คำที่ตอนก่อนแกะแล้ว (fine-tuning, classification fine-tuning, instruction fine-tuning, spam,
+// label, validation set, random seed, token ID ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  ham: {
+    term: 'Ham',
+    say: 'แฮม',
+    meaning: 'ข้อความปกติที่ไม่ใช่สแปม เป็นป้ายที่ข้อมูลชุดนี้ใช้คู่กับ spam',
+    root: 'คำเล่นที่คนทำตัวกรองสแปมใช้กัน spam เป็นชื่อเนื้อหมูกระป๋องยี่ห้อหนึ่ง คู่ตรงข้ามจึงเป็น <i>ham</i> คือแฮม เนื้อหมูของแท้',
+  },
+  dataframe: {
+    term: 'pandas / DataFrame',
+    say: 'แพนดัส / ดาต้าเฟรม',
+    meaning: 'pandas เป็นไลบรารี Python สำหรับข้อมูลแบบตาราง DataFrame คือตารางหนึ่งตารางในนั้น มีชื่อคอลัมน์ นับ กรอง สุ่ม และเซฟเป็นไฟล์ได้ด้วยคำสั่งสั้น ๆ',
+    root: 'ชื่อ pandas มาจาก <i>panel data</i> ศัพท์ทางเศรษฐมิติที่หมายถึงข้อมูลแบบตาราง',
+  },
+  imbalance: {
+    term: 'Class imbalance',
+    say: 'คลาส อิมบาลานซ์',
+    meaning: 'ข้อมูลที่บางประเภทมีมากกว่าประเภทอื่นมาก เช่น ham 4,825 กับ spam 747 โมเดลที่ฝึกกับข้อมูลแบบนี้มักเอียงไปทางกลุ่มที่มีมาก',
+    root: '<i>class</i> คือประเภทหรือกลุ่ม <i>imbalance</i> คือไม่สมดุล',
+  },
+  undersample: {
+    term: 'Undersampling',
+    say: 'อันเดอร์แซมพลิง',
+    meaning: 'การแก้ข้อมูลไม่สมดุลด้วยการสุ่มหยิบกลุ่มที่มีมากมาแค่บางส่วน ให้จำนวนเท่ากลุ่มที่มีน้อย ข้อมูลที่เหลือไม่ได้ใช้',
+    root: '<i>under</i> คือต่ำกว่าหรือน้อยลง <i>sample</i> คือสุ่มหยิบตัวอย่าง',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่ 27 เราโหลด weight ของ GPT-2 เข้าโมเดลของเราเอง มันเขียนภาษาอังกฤษต่อได้คล่องแล้ว ผมลองถามมันตรง ๆ ว่าข้อความชิงโชคข้างล่างเป็นสแปมไหม ให้ตอบ yes หรือ no
+</p>
+
+<CodeBlock lang="python" title="ถาม GPT-2 ว่าเป็นสแปมไหม (โค้ดโหลดโมเดลอยู่ตอนที่ 32)" code={askCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่มทุกคำ p.183)" code={askOut} />
+
+<p>
+  มันไม่ตอบ มันพิมพ์คำถามซ้ำแล้วหยุดกลางประโยค เพราะสิ่งเดียวที่มันฝึกมาคือเขียนข้อความต่อ ไม่เคยมีใครสอนว่าเจอคำถามแล้วต้องตอบ บทที่ 6 จะสอนโมเดลตัวนี้ให้ตอบคำถามเดียวให้แม่น คือข้อความนี้เป็นสแปมหรือเปล่า
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) ไฟล์ข้อมูลอยู่ในเครื่องแล้วผมจึงไม่ได้รันโค้ดดาวน์โหลดของเล่ม ตรงไหนผมนับหรือคิดเพิ่มจะมีคำว่า "ผม" นำหน้า ภาพผมวาดเอง</p>
+
+<h2>fine-tune สองแบบ</h2>
+<p class="bl-where">หัวข้อเปิดบท · Section 6.1 · p.169-171</p>
+<p>
+  ถ้าอยากให้โมเดลตอบได้ ตอนที่ 2 เคยแนะนำไว้สองทาง ทางแรกคือ instruction fine-tuning ฝึกด้วยคำสั่งหลายแบบคู่กับคำตอบ จนโมเดลอ่านคำสั่งเป็นภาษาคนแล้วทำตามได้ จะถามว่าเป็นสแปมไหม หรือสั่งแปลประโยคเป็นภาษาเยอรมัน ก็ใช้โมเดลตัวเดียวกัน
+</p>
+<p>
+  ทางที่สองคือ classification fine-tuning ฝึกด้วยข้อความคู่กับประเภทของมัน ใช้ตอนไม่ต้องพิมพ์คำสั่ง ส่งข้อความเข้าไปเฉย ๆ แล้วได้ประเภทออกมา โมเดลสแปมของบทนี้ตอบได้แค่ spam หรือ not spam แปลว่าส่งคำสั่งแปลภาษาเข้าไปก็ยังได้หนึ่งในสองคำนี้ เพราะมันรู้จักแค่ประเภทที่เห็นตอนฝึก
+</p>
+
+<ZoomableDiagram caption="instruction fine-tuning กับ classification fine-tuning (ปรับจากรูป 6.2-6.3)">
+  <svg viewBox="0 0 700 341" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="แถวบน instruction fine-tuning ส่งคำสั่ง Is the following text spam? Answer yes or no พร้อมข้อความ You are a winner เข้า LLM ได้คำตอบ Yes แถวล่าง classification fine-tuning ส่งแค่ข้อความ You are a winner เข้า LLM ได้ประเภทหนึ่งในสองคือ spam หรือ not spam ซึ่งได้ spam" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="c61-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="20" y="30" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">instruction fine-tuning</text>
+    <rect x="20" y="44" width="330" height="96" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="34" y="70" font-size="14" font-weight="700" style="fill:var(--rd-strong)">Is the following text 'spam'?</text>
+    <text x="34" y="92" font-size="14" font-weight="700" style="fill:var(--rd-strong)">Answer with 'yes' or 'no'.</text>
+    <text x="34" y="122" font-size="14" style="fill:var(--rd-ink)">"You are a winner ..."</text>
+    <line x1="352" y1="92" x2="410" y2="92" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c61-arr)" />
+    <rect x="414" y="68" width="90" height="48" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="459" y="98" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">LLM</text>
+    <line x1="506" y1="92" x2="560" y2="92" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c61-arr)" />
+    <text x="570" y="98" font-size="16" font-weight="700" style="fill:var(--rd-ink)">Yes.</text>
+
+    <text x="20" y="190" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">classification fine-tuning</text>
+    <rect x="20" y="204" width="330" height="60" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="34" y="240" font-size="14" style="fill:var(--rd-ink)">"You are a winner ..." (ไม่มีคำสั่ง)</text>
+    <line x1="352" y1="234" x2="410" y2="234" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c61-arr)" />
+    <rect x="414" y="210" width="90" height="48" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="459" y="240" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">LLM</text>
+    <line x1="506" y1="234" x2="560" y2="214" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c61-arr)" />
+    <rect x="564" y="190" width="116" height="34" rx="7" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="2" />
+    <text x="622" y="212" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">spam</text>
+    <rect x="564" y="236" width="116" height="34" rx="7" style="fill:var(--rd-surface);stroke:var(--rd-line)" stroke-width="1.5" stroke-dasharray="5 4" />
+    <text x="622" y="258" text-anchor="middle" font-size="15" style="fill:var(--rd-muted)">not spam</text>
+    <text x="622" y="292" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ตอบได้แค่สองคำนี้</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  งานแยกประเภทเป็นงานพื้นฐานของ machine learning มานาน ทุกงานมีรายการประเภทที่ตกลงกันไว้ก่อนฝึก เล่มยกตัวอย่างการดูภาพสแกนแล้วบอกว่าก้อนเนื้อเป็นเนื้อร้ายหรือไม่ ผมนึกอีกตัวอย่างคือแยกรีวิวสินค้าเป็นหนึ่งถึงห้าดาว
+</p>
+<p>
+  ข้อแลกของสองแบบ (p.171) คือ แบบแยกประเภททำได้งานเดียว แต่ใช้ข้อมูลกับแรงเครื่องน้อยกว่า บทนี้ฝึกด้วยข้อความแค่ 1,045 ข้อความ เหมาะกับงานที่ประเภทตายตัว อย่างคัดสแปม หรือ sentiment analysis (ดูว่าข้อความรู้สึกบวกหรือลบ แบบที่เจอในตอนที่ 1)
+</p>
+<p>
+  เล่มเสริมว่าโมเดลที่ถนัดเรื่องเดียวสร้างง่ายกว่าโมเดลที่ต้องเก่งทุกงาน บทนี้ทำแบบแยกประเภท ส่วนแบบทำตามคำสั่งรอไว้บทที่ 7
+</p>
+
+<h2>สามช่วง สิบขั้น</h2>
+<p class="bl-where">Section 6.2 · Figure 6.4 · p.172</p>
+<p>
+  งานทั้งบทมีสิบขั้น แบ่งเป็นสามช่วงตามภาพ ใต้แต่ละช่วงบอกว่าอยู่ตอนไหน
+</p>
+
+<ZoomableDiagram caption="สิบขั้นของบทที่ 6 แบ่งเป็นสามช่วง (ปรับจากรูป 6.4)">
+  <svg viewBox="0 0 720 315" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label={STAGES.map((s) => `${s.title} มีขั้น ${s.steps.join(' ')} อยู่ใน${s.eps}`).join(' · ')} font-family="Sarabun, sans-serif">
+    {STAGES.map((s, c) => (
+      <g>
+        <rect x={10 + c * 240} y="14" width="220" height="228" rx="10" style={c === 0 ? 'fill:var(--rd-surface);stroke:var(--rd-accent)' : 'fill:var(--rd-surface);stroke:var(--rd-line-strong)'} stroke-width={c === 0 ? 2 : 1.5} />
+        <text x={120 + c * 240} y="42" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{s.title}</text>
+        {s.steps.map((t, i) => (
+          <g>
+            <rect x={24 + c * 240} y={58 + i * 44} width="192" height="34" rx="7" style="fill:var(--rd-surface-2);stroke:var(--rd-line)" stroke-width="1.2" />
+            <text x={36 + c * 240} y={80 + i * 44} font-size="15" style="fill:var(--rd-ink)">{t}</text>
+          </g>
+        ))}
+        <text x={120 + c * 240} y="266" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">{s.eps}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<h2>SMS 5,572 ข้อความ</h2>
+<p class="bl-where">Section 6.2 · Listing 6.1 · Figure 6.5 · p.172-174</p>
+<p>
+  ข้อมูลของบทนี้คือ SMS Spam Collection ชุดข้อความ SMS ภาษาอังกฤษที่ติดป้ายไว้แล้วว่าเป็นสแปมหรือไม่ อยู่ในคลังข้อมูลของมหาวิทยาลัย UC Irvine (UCI) Listing 6.1 ของเล่มดาวน์โหลดไฟล์ zip แตกไฟล์ แล้วตั้งนามสกุลเป็น <code>.tsv</code> (tab-separated values ไฟล์ข้อความที่คั่นคอลัมน์ด้วยปุ่ม tab) ไฟล์นี้อยู่ในเครื่องผมแล้ว ผมจึงอ่านเข้ามาตรง ๆ
+</p>
+<p>
+  เล่มบอกว่า SMS ส่งทางโทรศัพท์ ไม่ใช่อีเมล แต่ขั้นตอนทั้งหมดใช้กับอีเมลได้เหมือนกัน ลิงก์ชุดข้อมูลอีเมลสแปมอยู่ในภาคผนวก B ของเล่ม ซึ่งเป็นรายการอ้างอิงและอ่านเพิ่ม
+</p>
+<p>
+  ผมอ่านไฟล์ด้วย <ReadsTerm t={TERMS.dataframe} text="pandas" /> ได้ตาราง (DataFrame) สองคอลัมน์ คือ Label กับ Text แถวละหนึ่งข้อความ
+</p>
+
+<CodeBlock lang="python" title="อ่านไฟล์แล้วนับป้าย" code={loadCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={loadOut} />
+
+<p>
+  ป้ายมีสองค่า คือ spam กับ <ReadsTerm t={TERMS.ham} text="ham" /> ที่แปลว่าข้อความปกติ ham มี 4,825 ข้อความ spam มีแค่ 747 ห่างกันราว 6.5 เท่า ข้อมูลที่กลุ่มหนึ่งมีมากกว่าอีกกลุ่มมากแบบนี้เรียกว่า <ReadsTerm t={TERMS.imbalance} text="class imbalance" />
+</p>
+<p>
+  ผมลองคิดดูว่าสัดส่วนนี้หลอกตาแค่ไหน โมเดลที่ไม่ได้เรียนอะไรเลยแล้วตอบ ham ทุกข้อความ จะถูก 4,825 จาก 5,572 คือ 86.6% ฟังดูเก่ง แต่ไม่เคยจับสแปมได้สักข้อความ ข้อมูลแบบนี้จึงพาโมเดลให้ตอบ ham ไว้ก่อน เพราะตอบแบบนั้นก็ถูกเกือบ 9 ใน 10 แล้ว
+</p>
+
+<h2>ตัด ham ให้เหลือเท่า spam</h2>
+<p class="bl-where">Section 6.2 · Listing 6.2 · p.174</p>
+<p>
+  เล่มเลือกทางง่าย คือ <ReadsTerm t={TERMS.undersample} text="undersampling" /> สุ่ม ham มา 747 ข้อความให้เท่ากับ spam แล้วต่อสองกองเข้าด้วยกัน ได้ 1,494 ข้อความ ham อีก 4,078 ข้อความไม่ได้ใช้
+  เหตุผลของเล่มคือง่าย และชุดข้อมูลเล็กทำให้ fine-tune เร็ว ข้อเสียที่ผมเห็นคือทิ้งตัวอย่าง ham ที่โมเดลอาจได้เรียนไปเกือบหมด วิธีรับมือข้อมูลไม่สมดุลยังมีอีกหลายแบบ เล่มไม่ลงรายละเอียด ให้ไปอ่านต่อจากรายการในภาคผนวก B
+</p>
+<p>
+  ขั้นต่อมาเปลี่ยนป้ายจากคำเป็นตัวเลข ham เป็น 0 spam เป็น 1 คล้ายตอนแปลงคำเป็น token ID ในบทที่ 2 ต่างกันที่ token ID ของ GPT-2 มีมากกว่า 50,000 ตัว ส่วนป้ายตรงนี้มีแค่สองตัว
+</p>
+
+<CodeBlock lang="python" title="Listing 6.2 สุ่ม ham ให้เท่า spam แล้วแปลงป้ายเป็น 0 / 1" code={balanceCode} />
+
+<h2>แบ่งสามกอง 70 / 10 / 20</h2>
+<p class="bl-where">Section 6.2 · Listing 6.3 · p.175</p>
+<p>
+  1,494 ข้อความถูกสลับลำดับก่อน (seed 123) แล้วตัดเป็นชุดฝึก 70% ชุดตรวจ 10% และชุดทดสอบ 20% เล่มบอกว่าเป็นสัดส่วนที่ใช้กันทั่วไปใน machine learning ชุดฝึกไว้ฝึก ชุดตรวจไว้ดูผลระหว่างฝึก และใช้เทียบเวลาลองตั้งค่าต่าง ๆ เช่น learning rate หรือจำนวน epoch ชุดทดสอบเก็บไว้วัดผลตอนจบ ไม่ใช้ตัดสินอะไรระหว่างทาง
+  โค้ดไม่ได้คิด 20% ตรง ๆ ชุดทดสอบได้ส่วนที่เหลือหลังตัดสองชุดแรก
+</p>
+<p>
+  ลองคิดตามเลขจริง 1,494 x 0.7 = 1,045.8 แต่ <code>int()</code> ตัดทศนิยมทิ้ง ชุดฝึกจึงได้ 1,045 ชุดตรวจได้ int(149.4) = 149 ชุดทดสอบได้ที่เหลือ 300 พอดี จากนั้นเซฟแต่ละชุดเป็นไฟล์ CSV (comma-separated values คั่นคอลัมน์ด้วยจุลภาค) ไว้ใช้ในตอนหน้า
+</p>
+
+<CodeBlock lang="python" title="Listing 6.3 สลับแล้วแบ่งสามกอง" code={splitCode} />
+<CodeBlock lang="text" title="ลองรันจริง ผมพิมพ์ขนาดและนับป้ายเพิ่ม" code={splitOut} />
+
+<p>
+  ผมนับป้ายในแต่ละกองเพิ่ม ชุดฝึกมี ham 528 spam 517 ชุดทดสอบมี ham 149 spam 151 การสลับก่อนตัดทำให้ทุกกองยังเกือบครึ่งต่อครึ่ง
+</p>
+
+<ZoomableDiagram caption="จาก 5,572 ข้อความ เหลือ 1,494 แล้วแบ่งสามกอง (วาดเอง)">
+  <svg viewBox="0 0 700 409" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="แถวบน ข้อมูลเต็ม 5,572 ข้อความ ham 4,825 spam 747 แถวกลาง หลัง undersampling เหลือ ham 747 spam 747 รวม 1,494 ham ที่ไม่ได้ใช้ 4,078 แถวล่าง ขยายสเกล แบ่ง 1,494 เป็นชุดฝึก 1,045 ชุดตรวจ 149 ชุดทดสอบ 300" font-family="Sarabun, sans-serif">
+    <text x="50" y="44" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ข้อมูลเต็ม 5,572 ข้อความ</text>
+    <rect x="50" y="56" width={HAM} height="40" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <rect x={50 + HAM} y="56" width={SPAM} height="40" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x={50 + HAM / 2} y="81" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ham 4,825</text>
+    <text x={50 + HAM + SPAM} y="118" text-anchor="end" font-size="15" style="fill:var(--rd-ink)">spam 747</text>
+
+    <text x="50" y="164" font-size="15" font-weight="700" style="fill:var(--rd-strong)">หลัง undersampling 1,494 ข้อความ</text>
+    <rect x="50" y="176" width={SPAM} height="40" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <rect x={50 + SPAM} y="176" width={SPAM} height="40" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <rect x={50 + 2 * SPAM} y="176" width={600 - 2 * SPAM} height="40" style="fill:none;stroke:var(--rd-line)" stroke-width="1.2" stroke-dasharray="6 5" />
+    <text x={50 + 2 * SPAM + (600 - 2 * SPAM) / 2} y="201" text-anchor="middle" font-size="15" style="fill:var(--rd-muted)">ham ที่ไม่ได้ใช้ 4,078</text>
+    <text x={50 + SPAM / 2} y="238" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ham 747</text>
+    <text x={50 + SPAM * 1.5} y="238" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">spam 747</text>
+
+    <text x="50" y="284" font-size="15" font-weight="700" style="fill:var(--rd-strong)">แบ่ง 1,494 ข้อความ (ขยายสเกล)</text>
+    <rect x="50" y="296" width={TR} height="40" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <rect x={50 + TR} y="296" width={VA} height="40" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <rect x={50 + TR + VA} y="296" width={TE} height="40" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x={50 + TR / 2} y="321" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ชุดฝึก 1,045 (70%)</text>
+    <text x={50 + TR + VA + TE / 2} y="321" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ชุดทดสอบ 300</text>
+    <text x={50 + TR + VA / 2} y="358" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ชุดตรวจ 149</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ตอนหน้าเปลี่ยนไฟล์ CSV สามไฟล์นี้เป็น batch ที่ป้อนเข้าโมเดลได้ ซึ่งมีปัญหาใหม่รออยู่ เพราะข้อความแต่ละข้อความยาวไม่เท่ากัน
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ส่ง "Translate into German: Good morning" เข้าโมเดลที่ผ่าน classification fine-tuning แยกสแปมมาแล้ว จะได้อะไร',
+      choices: ['คำแปลภาษาเยอรมัน', 'ข้อความถามกลับว่าให้ทำอะไร', 'spam หรือ not spam อย่างใดอย่างหนึ่ง'],
+      answer: 2,
+      why: 'โมเดลแยกประเภทตอบได้แค่ประเภทที่เห็นตอนฝึก คำสั่งแปลภาษาก็เป็นแค่ข้อความหนึ่งที่มันต้องจัดว่าเป็นสแปมหรือไม่ งานหลายแบบตามคำสั่งเป็นเรื่องของ instruction fine-tuning',
+    },
+    {
+      q: 'เหตุผลของเล่มที่สุ่ม ham มาแค่ 747 ข้อความคืออะไร',
+      choices: [
+        'ข้อความ ham ส่วนใหญ่ซ้ำกัน',
+        'ง่าย และได้ชุดข้อมูลเล็กที่ fine-tune เร็ว',
+        'GPT-2 รับข้อมูลได้ไม่เกิน 1,500 ข้อความ',
+      ],
+      answer: 1,
+      why: 'เล่มบอกว่าเลือกเพราะง่ายและอยากได้ข้อมูลเล็กให้ฝึกเร็ว ผลพลอยได้คือสองประเภทเท่ากัน ส่วนวิธีอื่นของการรับมือข้อมูลไม่สมดุล เล่มชี้ไปที่รายการอ่านเพิ่มในภาคผนวก B',
+    },
+    {
+      q: 'ถ้าไม่ปรับสมดุลเลย โมเดลที่ตอบ ham กับทุกข้อความจะถูกกี่เปอร์เซ็นต์ของ 5,572 ข้อความ',
+      choices: ['13.4%', '50%', '86.6%'],
+      answer: 2,
+      why: 'ham มี 4,825 จาก 5,572 ข้อความ คือ 86.6% ตัวเลขดูดีทั้งที่จับสแปมไม่ได้เลย ส่วน 13.4% คือสัดส่วนของ spam',
+    },
+    {
+      q: 'random_split(balanced_df, 0.7, 0.1) กับ 1,494 ข้อความ ได้ชุดฝึกกี่ข้อความ',
+      choices: ['1,045', '1,046', '1,050'],
+      answer: 0,
+      why: '1,494 x 0.7 = 1,045.8 แล้ว int() ตัดทศนิยมทิ้ง ไม่ได้ปัดขึ้น จึงได้ 1,045',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

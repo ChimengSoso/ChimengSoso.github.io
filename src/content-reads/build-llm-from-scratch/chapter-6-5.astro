@@ -1,0 +1,303 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+
+// ตอนที่ 34 ของ Build a Large Language Model (From Scratch) · บทที่ 6 Section 6.8, Exercise 6.1-6.3 กับสรุปท้ายบท (p.200-203)
+// เฉลย Exercise จากภาคผนวก C (p.306-307)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0)
+// รันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU (Intel Core i7-1355U, 6 thread)
+// classify_review กับสองข้อความของเล่มตรงกับเล่ม สองข้อความหลังเป็นของผม
+// Exercise 6.3 ฝึกจริงจนจบ 5 epoch (48.58 นาที) ได้ชุดทดสอบ 75.67% เฉลยได้ 75.00%
+// Exercise 6.1 และ 6.2 ไม่ได้รัน (จับเวลาต่อก้าวแล้ว นานเกินสำหรับ CPU นี้) ตัวเลข 78.33% กับ 96.67% เป็นของเฉลย
+// ไฟล์ review_classifier.pth ของผมใหญ่ 548 MB = 124,441,346 x 4 ไบต์ + mask ของ attention 12 ชั้น x 1024 x 1024 x 4 ไบต์
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-6.md
+
+const classifyCode = `def classify_review(text, model, tokenizer, device, max_length=None,
+                    pad_token_id=50256):
+    model.eval()
+    input_ids = tokenizer.encode(text)                          # ข้อความเป็น token ID
+    supported_context_length = model.pos_emb.weight.shape[0]    # 1,024 ของ GPT-2
+    input_ids = input_ids[:min(max_length, supported_context_length)]   # ยาวเกินก็ตัด
+    input_ids += [pad_token_id] * (max_length - len(input_ids))         # สั้นก็เติม 50256
+    input_tensor = torch.tensor(input_ids, device=device).unsqueeze(0)  # เพิ่มมิติ batch
+    with torch.no_grad():
+        logits = model(input_tensor)[:, -1, :]                  # แถวของ token สุดท้าย
+    predicted_label = torch.argmax(logits, dim=-1).item()
+    return "spam" if predicted_label == 1 else "not spam"
+
+texts = [
+    # สองข้อความของเล่ม
+    "You are a winner you have been specially selected to receive $1000 cash or a $2000 award.",
+    "Hey, just wanted to check if we're still on for dinner tonight? Let me know!",
+    # สองข้อความของผม
+    "Congratulations! Reply YES now to claim your free holiday voucher, limited offer.",
+    "Can you send me the meeting notes before lunch?",
+]
+for t in texts:   # ผมวนพิมพ์ทีละข้อความ ตัดให้เหลือ 50 ตัวอักษรแรกพอให้รู้ว่าข้อความไหน
+    print(repr(t[:50]), "->", classify_review(t, model, tokenizer, device,
+                                              max_length=train_dataset.max_length))  # 120`;
+
+const classifyOut = `'You are a winner you have been specially selected ' -> spam
+"Hey, just wanted to check if we're still on for di" -> not spam
+'Congratulations! Reply YES now to claim your free ' -> spam
+'Can you send me the meeting notes before lunch?' -> not spam`;
+
+const saveCode = `torch.save(model.state_dict(), "review_classifier.pth")
+
+model_state_dict = torch.load("review_classifier.pth", map_location=device)
+model.load_state_dict(model_state_dict)`;
+
+const ex63Code = `# ทุกที่ที่เลือกแถวสุดท้าย เปลี่ยนเป็นแถวแรก
+logits = model(input_batch)[:, 0, :]     # เดิม [:, -1, :]`;
+
+const ex63Out = `Ep 1 (Step 000000): Train loss 1.234, Val loss 1.352
+Training accuracy: 60.00% | Validation accuracy: 50.00%
+Training accuracy: 70.00% | Validation accuracy: 60.00%
+Training accuracy: 72.50% | Validation accuracy: 57.50%
+Training accuracy: 75.00% | Validation accuracy: 60.00%
+Ep 5 (Step 000600): Train loss 0.408, Val loss 0.617
+Training accuracy: 80.00% | Validation accuracy: 65.00%
+Training completed in 48.58 minutes.
+Training accuracy: 78.17%
+Validation accuracy: 77.85%
+Test accuracy: 75.67%`;
+
+const ex62Code = `# ลบสองบรรทัดที่แช่แข็งทิ้ง ทุก weight จึงฝึกได้
+# for param in model.parameters():
+#     param.requires_grad = False`;
+
+const ex61Code = `train_dataset = SpamDataset(..., max_length=1024, ...)
+val_dataset = SpamDataset(..., max_length=1024, ...)
+test_dataset = SpamDataset(..., max_length=1024, ...)`;
+
+// ขั้นของ classify_review (วาดเอง)
+const FLOW = [
+  'ข้อความใหม่',
+  'แปลงเป็น token ID',
+  'ตัดให้ไม่เกิน 120',
+  'เติม 50256 จนครบ 120',
+  'โมเดล: แถวสุดท้าย',
+  'argmax: spam / not spam',
+];
+
+// ความแม่นของชุดทดสอบ ours = รันจริงบนเครื่องผม
+const BARS = [
+  { name: 'แบบหลักของบท', sub: 'token สุดท้าย ฝึก 3 ชั้นบน', v: 95.67, ours: true, note: '95.67 (ตรงกับเล่ม)' },
+  { name: 'Exercise 6.2', sub: 'ฝึกทั้งโมเดล', v: 96.67, ours: false, note: '96.67 เลขของเล่ม' },
+  { name: 'Exercise 6.1', sub: 'เติมจนยาว 1,024', v: 78.33, ours: false, note: '78.33 เลขของเล่ม' },
+  { name: 'Exercise 6.3', sub: 'ใช้ token แรก', v: 75.67, ours: true, note: '75.67 (เล่ม 75.00)' },
+];
+const bx = (v: number) => 230 + v * 3.8;
+
+---
+<p>
+  โมเดลของตอนที่แล้วทายชุดทดสอบถูก 95.67% แต่ชุดทดสอบยังเป็นข้อความจากไฟล์เดียวกัน ตอนนี้ลองส่งข้อความที่พิมพ์ขึ้นเองให้มันแยก เซฟโมเดลเก็บไว้ แล้วไล่ดูผลของ Exercise สามข้อที่เล่มตั้งไว้ตลอดบท
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม รันบนเครื่องเดียวกับตอนที่ 30 ข้อความทดสอบสองข้อความหลังเป็นของผม Exercise 6.3 ผมฝึกจริง ส่วน Exercise 6.1 และ 6.2 ยังไม่ได้รัน ตัวเลขของสองข้อนี้เป็นของเฉลยในเล่ม จะบอกกำกับไว้ทุกครั้ง</p>
+
+<h2>classify_review: ทำซ้ำขั้นเตรียมข้อมูล</h2>
+<p class="bl-where">Section 6.8 · Figure 6.18 · Listing 6.12 · p.200-202</p>
+<p>
+  ข้อความใหม่ต้องผ่านขั้นเดียวกับข้อมูลฝึก ไม่อย่างนั้นโมเดลจะเห็นของที่หน้าตาต่างจากตอนฝึก <code>classify_review</code> จึงทำตามแบบของ <code>SpamDataset</code> คือแปลงเป็น token ID ตัดถ้ายาวเกิน (ไม่เกิน 120 และไม่เกิน 1,024 ที่โมเดลรับได้) เติม 50256 จนยาวเท่าตอนฝึก แล้วเอาแถวสุดท้ายไป argmax แบบตอนที่แล้ว
+</p>
+<p>
+  ข้อความยาว 200 token จึงเหลือแค่ 120 token แรก ถ้าส่วนที่บอกว่าเป็นสแปมอยู่ท้ายข้อความ โมเดลจะไม่เห็นมันเลย ในข้อมูลชุดนี้ ข้อความที่ยาวที่สุดของชุดฝึกยาว 120 token พอดี ข้อความในชุดฝึกจึงไม่ถูกตัดสักข้อความ
+</p>
+
+<ZoomableDiagram caption="classify_review ทำซ้ำขั้นเตรียมข้อมูล แล้วอ่านคำตอบจากแถวสุดท้าย (วาดเอง)">
+  <svg viewBox="0 0 700 170" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label={FLOW.join(' ไป ')} font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="c65-arr" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    {FLOW.map((t, i) => {
+      const col = i % 3;
+      const row = Math.floor(i / 3);
+      const x = 20 + col * 230;
+      const w = 210;
+      const y = 20 + row * 64;
+      return (
+        <g>
+          <rect x={x} y={y} width={w} height="40" rx="8" style={i === 5 ? 'fill:var(--rd-surface-2);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width={i === 5 ? 2.5 : 1.5} />
+          <text x={x + w / 2} y={y + 26} text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{i + 1}. {t}</text>
+        </g>
+      );
+    })}
+    <line x1="231" y1="40" x2="249" y2="40" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c65-arr)" />
+    <line x1="461" y1="40" x2="479" y2="40" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c65-arr)" />
+    <path d="M585 61 V72 H125 V83" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c65-arr)" />
+    <line x1="231" y1="104" x2="249" y2="104" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c65-arr)" />
+    <line x1="461" y1="104" x2="479" y2="104" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c65-arr)" />
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มลองสองข้อความ คือข้อความชิงโชคกับข้อความชวนกินข้าวเย็น ผมเติมอีกสองข้อความที่ไม่มีในชุดข้อมูล ข้อความหนึ่งชวนตอบรับบัตรกำนัลเที่ยวฟรี (holiday voucher) อีกข้อความขอโน้ตประชุมก่อนพักเที่ยง ข้อความเต็มอยู่ในโค้ด
+</p>
+
+<CodeBlock lang="python" title="Listing 6.12 classify_review กับสี่ข้อความ (ลูปพิมพ์ผมเพิ่ม)" code={classifyCode} />
+
+<CodeBlock lang="text" title="ลองรันจริง (สองบรรทัดแรกตรงกับเล่ม สองบรรทัดหลังเป็นข้อความของผม)" code={classifyOut} />
+
+<p>
+  ทายถูกทั้งสี่ข้อความ ผมลองแค่สองข้อความเพิ่ม จึงบอกได้แค่ว่ามันใช้กับข้อความที่ไม่เคยเห็นได้จริง ความแม่นโดยรวมยังต้องดูจาก 95.67% ของชุดทดสอบ
+</p>
+
+<h2>เซฟไว้ใช้ต่อ</h2>
+<p class="bl-where">Section 6.8 · p.202</p>
+<p>
+  ฝึกครั้งหนึ่งกินเวลา เล่มจึงเซฟ <code>state_dict</code> ไว้ด้วย <code>torch.save</code> ครั้งหน้าก็โหลดกลับเข้าโมเดลที่สร้างโครงไว้แล้ว ไม่ต้องฝึกใหม่ ส่วน <code>map_location=device</code> ให้โหลดขึ้น CPU หรือ GPU ตามเครื่องที่ใช้ตอนนั้น
+</p>
+
+<CodeBlock lang="python" title="เซฟแล้วโหลดกลับ" code={saveCode} />
+
+<p>
+  ไฟล์ของผมใหญ่ 548 MB (weight 124,441,346 ตัว ตัวละ 4 ไบต์ ราว 498 MB บวก causal mask ของ 12 บล็อกที่ PyTorch เก็บลงไฟล์ด้วย แบบที่ตอนที่ 27 เจอ)
+</p>
+
+<p>
+  ต่อไปเป็น Exercise สามข้อ ผมเรียงจากข้อที่ฝึกจริงได้ (6.3) ไปถึงข้อที่ CPU นี้รันไม่ไหว (6.1) จึงกลับลำดับจากเล่ม
+</p>
+
+<h2>Exercise 6.3: ใช้ token แรกแทน token สุดท้าย</h2>
+<p class="bl-where">Section 6.5 · Exercise 6.3 · p.190 (เฉลยภาคผนวก C p.307)</p>
+<p>
+  โจทย์ถามว่าถ้าใช้แถวของ token แรกแทนแถวสุดท้าย ผลจะต่างแค่ไหน เฉลยบอกให้เปลี่ยน <code>[:, -1, :]</code> เป็น <code>[:, 0, :]</code> ทุกที่ในโค้ด ข้อมูล หัว ชั้นที่ฝึก optimizer และ seed เหมือนเดิมทุกอย่าง ข้อนี้ผมฝึกจริงครบ 5 epoch ใช้ 48.6 นาที
+</p>
+
+<CodeBlock lang="python" title="Exercise 6.3: บรรทัดที่เปลี่ยน" code={ex63Code} />
+<CodeBlock lang="text" title="ลองรันจริง (ย่อ log เหลือบรรทัดแรก บรรทัดสุดท้าย และความแม่นทุก epoch)" code={ex63Out} />
+
+<p>
+  ชุดทดสอบได้ 75.67% ตกจาก 95.67% ราว 20 จุด เฉลยได้ 75.00% ต่างจากของผมนิดเดียว ซึ่งเป็นเรื่องปกติของการฝึกที่ไวต่อเศษทศนิยม (ตอนที่ 25) ทิศทางและขนาดของการตกตรงกัน
+</p>
+<p>
+  เฉลยให้เหตุผลว่า token แรกมีข้อมูลน้อยกว่า token สุดท้าย ซึ่งตรงกับที่เราเช็กในตอนที่ 32 แถวแรกมองเห็นแค่ token แรกของข้อความ เช่น "You" หรือ "Hey" ส่วนที่เหลือของข้อความไม่ไหลมาถึงเลย
+</p>
+<p>
+  แต่แถวแรกก็ยังได้ราว 76% สูงกว่า 50% ของการเดามั่ว ผมไม่ได้ตรวจว่าโมเดลอาศัยอะไร จึงไม่ขอเดา
+</p>
+
+<h2>Exercise 6.2: ฝึกทั้งโมเดล</h2>
+<p class="bl-where">Section 6.5 · Exercise 6.2 · p.186 (เฉลยภาคผนวก C p.306)</p>
+<p>
+  โจทย์ให้ฝึกทุกชั้น แทนการฝึกแค่บล็อกสุดท้าย เฉลยบอกว่าแค่ลบสองบรรทัดที่แช่แข็งทิ้ง ทั้ง 124,441,346 ตัวก็ฝึกได้หมด
+</p>
+
+<CodeBlock lang="python" title="Exercise 6.2: ลบการแช่แข็ง" code={ex62Code} />
+
+<p>
+  ตามเฉลย ชุดทดสอบได้ 96.67% ดีขึ้นจาก 95.67% หนึ่งจุด (เลขของเล่ม ผมยังไม่ได้รัน) ผมจับเวลาบนเครื่องนี้แล้ว ก้าวละ 7.04 วินาที เทียบกับ 2.69 วินาทีของแบบหลัก ช้ากว่าราว 2.6 เท่า ฝึก 5 epoch จะกินราว 76 นาทีเฉพาะส่วนฝึก หรือราว 100 นาทีถ้ารวมการวัดผล ทั้งสองเลขผมคาดจากการจับเวลาไม่กี่ก้าวบนเครื่องนี้ ไม่ได้ฝึกจริงครบ
+</p>
+<p>
+  ฝึกทั้งตัวได้เพิ่มหนึ่งจุด แต่ต้องคิด gradient ให้ weight ทุกตัว ทั้งที่ฝึกแค่ 5.7% ของโมเดลก็ได้ 95.67% แล้ว นี่คือข้อดีด้านแรงเครื่องที่เล่มพูดถึงตอนเลือกแช่แข็ง (p.185)
+</p>
+
+<h2>Exercise 6.1: เติมจนยาว 1,024</h2>
+<p class="bl-where">Section 6.3 · Exercise 6.1 · p.179 (เฉลยภาคผนวก C p.306)</p>
+<p>
+  โจทย์ให้เติมทุกข้อความจนยาวเท่าที่โมเดลรับได้ แล้วดูผล เฉลยส่ง <code>max_length=1024</code> ให้ทั้งสามชุด
+</p>
+
+<CodeBlock lang="python" title="Exercise 6.1: ยืดทุกแถวเป็น 1,024 token" code={ex61Code} />
+
+<p>
+  ตามเฉลย ชุดทดสอบตกเหลือ 78.33% (เลขของเล่ม ผมยังไม่ได้รัน) ข้อนี้หนักที่สุด ก้าวหนึ่งบนเครื่องผมใช้ 30.33 วินาที ช้ากว่าแบบหลักราว 11 เท่า เพราะแต่ละแถวยาวขึ้นจาก 120 เป็น 1,024 token ราว 8.5 เท่า และ attention ต้องคิดคะแนนทุกคู่ของ token (ตาราง 1,024 x 1,024 แทน 120 x 120) ส่วนนี้จึงโตเร็วกว่าความยาว ถ้าฝึก 5 epoch น่าจะกินราว 5 ชั่วโมงครึ่ง (คิดจากเวลาที่จับได้ไม่กี่ก้าว ไม่ได้ฝึกจริงจนจบ)
+</p>
+<p>
+  เฉลยบอกแค่ว่าการเติมที่มากขึ้นทำให้ผลแย่ลงมาก ไม่ได้อธิบายว่าทำไม ที่ผมเห็นจากตัวเลขคือข้อความในชุดฝึกยาวไม่เกิน 120 token ทุกแถวจึงเป็น 50256 อย่างน้อย 904 ช่องจาก 1,024 และแถวสุดท้ายที่เราอ่านคำตอบอยู่ห่างจากคำจริงหลายร้อยช่อง ผมยังไม่ได้ทดลองว่านี่คือสาเหตุ
+</p>
+
+<ZoomableDiagram caption="ความแม่นชุดทดสอบของสี่แบบ (วาดเอง)">
+  <svg viewBox="35 0 600 370" style="display:block;margin:0 auto;max-width:720px" role="img" aria-label={BARS.map((b) => `${b.name} ${b.sub} ${b.note}`).join(' · ') + ' เส้น 50% คือการเดามั่ว'} font-family="Sarabun, sans-serif">
+    <line x1={bx(50)} y1="16" x2={bx(50)} y2="268" style="stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="4 4" />
+    <text x={bx(50)} y="290" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">50% เดามั่ว</text>
+    <line x1={bx(0)} y1="16" x2={bx(0)} y2="268" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    {BARS.map((b, i) => (
+      <g>
+        <text x="216" y={44 + i * 62} text-anchor="end" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{b.name}</text>
+        <text x="216" y={64 + i * 62} text-anchor="end" font-size="14" style="fill:var(--rd-muted)">{b.sub}</text>
+        <rect x={bx(0)} y={26 + i * 62} width={bx(b.v) - bx(0)} height="38" rx="4" style={b.ours ? 'fill:var(--rd-accent);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width="1.5" stroke-dasharray={b.ours ? undefined : '6 4'} />
+        <text x={bx(b.v) - 8} y={51 + i * 62} text-anchor="end" font-size="14" font-weight="700" style={b.ours ? 'fill:var(--rd-accent-ink)' : 'fill:var(--rd-ink)'}>{b.note}</text>
+      </g>
+    ))}
+    <rect x="240" y="306" width="28" height="18" rx="3" style="fill:var(--rd-accent);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="276" y="320" font-size="14" style="fill:var(--rd-ink)">รันจริงบนเครื่องผม</text>
+    <rect x="450" y="306" width="28" height="18" rx="3" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="486" y="320" font-size="14" style="fill:var(--rd-ink)">เลขจากเฉลยของเล่ม</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>ปิดบทที่ 6</h2>
+<p class="bl-where">Summary · p.202-203</p>
+<p>
+  สรุปท้ายบทของเล่มพิมพ์ขนาดคลังคำว่า 50,256 ซึ่งขาดไปหนึ่ง เนื้อบททั้งบทใช้ 50,257 ส่วนที่เหลือของสรุปสอนไว้ครบในห้าตอนของบทนี้แล้ว
+</p>
+<p>
+  ตอนหน้าเป็นภาคผนวก E ที่ใช้ข้อมูลสแปมชุดเดียวกันนี้ fine-tune อีกแบบด้วย LoRA วิธีที่ไม่ขยับ weight เดิมเลย แต่ฝึกตารางตัวเลขเล็ก ๆ ที่ต่อเพิ่มเข้าไปแทน
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ส่งข้อความยาว 200 token เข้า classify_review โดยใช้ max_length=120 จะเกิดอะไร',
+      choices: [
+        'โปรแกรมหยุดเพราะข้อความยาวเกิน',
+        'ข้อความถูกเติมจนยาว 1,024',
+        'ข้อความเหลือ 120 token แรก',
+      ],
+      answer: 2,
+      why: 'โค้ดตัดที่ค่าน้อยกว่าระหว่าง max_length กับ 1,024 คือ 120 ข้อความยาวจึงถูกตัด ส่วนการเติม 50256 ใช้กับข้อความที่สั้นกว่า 120',
+    },
+    {
+      q: 'Exercise 6.2 ปลดให้ฝึกทั้งโมเดล เทียบกับแบบหลักของบทได้อะไรและเสียอะไร',
+      choices: [
+        'แม่นขึ้นราวหนึ่งจุด แต่ช้าลงราว 2.6 เท่า',
+        'แม่นขึ้นราว 20 จุด และเร็วขึ้นด้วย',
+        'แม่นลดลงเพราะ weight เดิมพัง',
+      ],
+      answer: 0,
+      why: 'ตามเฉลย ชุดทดสอบได้ 96.67% เทียบกับ 95.67% แต่ต้องคิด gradient ให้ weight ทุกตัว บนเครื่องผมก้าวละ 7.04 วินาที เทียบกับ 2.69 วินาที',
+    },
+    {
+      q: 'ทำไมการใช้แถวของ token แรกถึงแย่กว่าแถวสุดท้ายมาก',
+      choices: [
+        'token แรกเป็น 50256 เสมอ',
+        'แถวแรกเห็นแค่ token แรกของข้อความ',
+        'แถวแรกถูกแช่แข็งไว้',
+        'learning rate ต่ำเกินสำหรับแถวแรก',
+      ],
+      answer: 1,
+      why: 'token แรกมองได้แค่ตัวเอง คำอื่นของข้อความไม่ไหลมาถึง ส่วน 50256 อยู่ท้ายแถว และการแช่แข็งเป็นเรื่องของชั้น ไม่ใช่ของตำแหน่ง token',
+    },
+    {
+      q: 'Exercise 6.1 ทำให้ก้าวหนึ่งช้าลงราว 11 เท่าบนเครื่องผม เพราะอะไร',
+      choices: [
+        'ทุกแถวยาวขึ้นจาก 120 เป็น 1,024 token',
+        'จำนวนข้อความในชุดฝึกเพิ่มขึ้น',
+        'ต้องฝึกทุกชั้นของโมเดล',
+      ],
+      answer: 0,
+      why: 'ข้อความเท่าเดิม แต่แต่ละแถวยาวขึ้นราว 8.5 เท่า และ attention ต้องเทียบทุกคู่ของ token งานจึงโตเร็วกว่าความยาว ส่วนชั้นที่ฝึกยังเหมือนแบบหลัก',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

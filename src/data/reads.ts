@@ -2647,6 +2647,34 @@ addAppendix(buildLlmFromScratch, 'D', 5, [
 ]);
 written(buildLlmFromScratch, 'appendix-d-1/', { draft: true, dateISO: '2026-12-11', readingMinutes: 4, videos: [] });
 written(buildLlmFromScratch, 'appendix-d-2/', { draft: true, dateISO: '2026-12-11', readingMinutes: 6, videos: [] });
+// บทที่ 6 (p.169-203) แตกห้าตอน: หัวข้อเปิดบทกับ 6.1-6.2 fine-tune สองแบบและชุดข้อมูล, 6.3 data loader, 6.4-6.5 โหลด GPT-2 กับเปลี่ยนหัว, 6.6-6.7 ความแม่น loss และฝึกจริง, 6.8 ใช้งาน Exercise 6.1-6.3 และสรุปท้ายบท
+splitChapter(buildLlmFromScratch, 6, [
+  [
+    'fine-tune สองแบบ และ SMS 5,572 ข้อความ',
+    'GPT-2 ที่ตอบคำถามสแปมไม่ได้ instruction กับ classification fine-tuning ham 4,825 กับ spam 747 สุ่มให้เหลือข้างละ 747 แล้วแบ่ง 1,045 / 149 / 300',
+  ],
+  [
+    'เติม 50256 ให้ทุกข้อความยาว 120 token',
+    'ตัดให้สั้นหรือเติมให้ยาว SpamDataset ที่ชุดฝึกกำหนดความยาว แถวที่เป็นตัวเติมราวสามในสี่ batch 8 x 120 คู่กับป้าย 8 ตัว และ 130 / 19 / 38 batch',
+  ],
+  [
+    'เปลี่ยนหัวเป็นสองทาง แล้วอ่านคำตอบจาก token สุดท้าย',
+    'out_head 768 ไป 50,257 กลายเป็น 768 ไป 2 แช่แข็งโมเดลแล้วฝึกแค่ 7,090,946 ตัว ผลขนาด [1, 4, 2] และ causal mask ที่ทำให้ token สุดท้ายเห็นทั้งข้อความ',
+  ],
+  [
+    'ความแม่นจาก 50% เป็น 95.67%',
+    'softmax กับ argmax ของสองค่า ความแม่นก่อนฝึก 46.25% ทำไมฝึกด้วย cross entropy แทนความแม่น train_classifier_simple ฝึก 5 epoch 40.3 นาทีที่ตรงกับเล่มทุกบรรทัด',
+  ],
+  [
+    'ใช้แยกข้อความใหม่ และสามการทดลองของ Exercise',
+    'classify_review กับข้อความที่ไม่เคยเห็น ไฟล์ 548 MB token แรกแทน token สุดท้ายได้ 75.67% ฝึกทั้งโมเดล 96.67% กับเติมจนยาว 1,024 ได้ 78.33% (สองข้อหลังเป็นเลขของเล่ม)',
+  ],
+]);
+written(buildLlmFromScratch, 'chapter-6-1/', { draft: true, dateISO: '2026-12-12', readingMinutes: 4, videos: [] });
+written(buildLlmFromScratch, 'chapter-6-2/', { draft: true, dateISO: '2026-12-12', readingMinutes: 3, videos: [] });
+written(buildLlmFromScratch, 'chapter-6-3/', { draft: true, dateISO: '2026-12-12', readingMinutes: 4, videos: [] });
+written(buildLlmFromScratch, 'chapter-6-4/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
+written(buildLlmFromScratch, 'chapter-6-5/', { draft: true, dateISO: '2026-12-12', readingMinutes: 4, videos: [] });
 
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
