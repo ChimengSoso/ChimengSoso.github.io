@@ -2675,6 +2675,19 @@ written(buildLlmFromScratch, 'chapter-6-2/', { draft: true, dateISO: '2026-12-12
 written(buildLlmFromScratch, 'chapter-6-3/', { draft: true, dateISO: '2026-12-12', readingMinutes: 4, videos: [] });
 written(buildLlmFromScratch, 'chapter-6-4/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
 written(buildLlmFromScratch, 'chapter-6-5/', { draft: true, dateISO: '2026-12-12', readingMinutes: 4, videos: [] });
+// ภาคผนวก E (p.322-336) วางต่อจากบทที่ 6 แตกสองตอน: หัวข้อเปิดกับ E.1 และ LoRALayer/LinearWithLoRA ของ E.4, E.2-E.3 กับส่วนที่เหลือของ E.4 ที่ฝึกงานสแปมด้วย LoRA
+addAppendix(buildLlmFromScratch, 'E', 6, [
+  [
+    'LoRA: ฝึกตารางเล็กสองแผ่นแทนตารางใหญ่',
+    'W_query 768 x 768 มี 589,824 ตัว A 768 x 16 คูณ B 16 x 768 ใช้แค่ 24,576 ทำไมเรียก low rank x(W + A·B) = xW + xA·B ที่ทำให้แยกไฟล์ได้ และ B ที่เริ่มเป็นศูนย์ ลองกับ Linear(6, 4) ได้ผลเท่าเดิมเป๊ะ',
+  ],
+  [
+    'ฝึกงานสแปมด้วย 2,666,528 ตัว',
+    'สลับ Linear 73 ตัว ฝึกได้น้อยลง 46.7 เท่า ความแม่นก่อนฝึกเท่าเดิม ฝึกจริง 69.89 นาทีได้ 97.00% ที่ไม่ตรงกับเล่ม (เล่มเองเขียนทั้ง 98.00 และ 97.33) และไฟล์ 10.7 MB เทียบ 548 MB ของบทที่ 6',
+  ],
+]);
+written(buildLlmFromScratch, 'appendix-e-1/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
+written(buildLlmFromScratch, 'appendix-e-2/', { draft: true, dateISO: '2026-12-12', readingMinutes: 7, videos: [] });
 
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
