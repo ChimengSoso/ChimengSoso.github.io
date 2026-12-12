@@ -2444,6 +2444,40 @@ written(buildAiAgent, 'chapter-7-1/', { draft: true, dateISO: '2026-12-12', read
 written(buildAiAgent, 'chapter-7-2/', { draft: true, dateISO: '2026-12-12', readingMinutes: 7, videos: [] });
 written(buildAiAgent, 'chapter-7-3/', { draft: true, dateISO: '2026-12-12', readingMinutes: 6, videos: [] });
 written(buildAiAgent, 'chapter-7-4/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
+// บทที่ 8 (p.216-251) แตกหกตอน: เปิดบทกับ 8.1 tool ที่เตรียมไว้กับโค้ดและ CodeAct, 8.2.1-8.2.2 sandbox กับ E2B, 8.2.3-8.2.4 ต่อเข้า Agent กับ Fibonacci, 8.3 port tool เข้า sandbox, 8.4 workspace, 8.5 agent skills กับปิดบท
+// รันคู่กับ llama3.2:3b ผ่าน Ollama ในเครื่อง (12 ธ.ค. 2026) sandbox เป็น Docker ในเครื่องของผมแทน E2B (ไม่มีเน็ต) ทางที่ถูกเดินด้วยมือได้ครบ โมเดล 3B ไม่ได้คำตอบเองสักรอบ ผลของ gpt-5 เป็นของเล่ม
+splitChapter(buildAiAgent, 8, [
+  [
+    'ให้ agent มีคอมพิวเตอร์: tool ที่เตรียมไว้ไม่พอ',
+    'agent ที่ดูรายชื่อไฟล์ไม่ได้ สามข้อจำกัดของ tool ที่กำหนดไว้ก่อน control flow data flow tool composition สิบไฟล์ที่โมเดล 3B ตอบผิดทั้งสองแบบ และ CodeAct 74.4% กับ 52.4%',
+  ],
+  [
+    'sandbox: ที่ให้โค้ดของโมเดลพังได้โดยไม่ลามถึงเครื่อง',
+    'os.remove ที่ชี้ผิดที่ สามชั้นของ sandbox E2B ตามเล่ม state ข้ามรอบแบบ Jupyter และ sandbox Docker ของผมที่กันเน็ต ไฟล์ ลูปไม่รู้จบ และหน่วยความจำ 2 GB ได้จริง',
+  ],
+  [
+    'ต่อ sandbox เข้ากับ Agent: Fibonacci ตัวที่ 100',
+    'code_execution="e2b" สามจุดที่แก้ execute_python ที่คืน JSON recursion ที่ต้องเรียกตัวเองราว 1.1 × 10²¹ ครั้งจนโดนตัดที่ 60 วินาที และ SyntaxError ที่โมเดลอธิบายแต่ไม่รันซ้ำ',
+  ],
+  [
+    'ย้าย tool เข้าไปรันใน sandbox',
+    'โจทย์ Twitter/X ใน 31 หน้า Wikipedia ล้านหกแสนตัวอักษรกับ 217 ตัวอักษร sandbox_executable get_source_code tool ที่ไม่มี docstring และโมเดล 3B ที่เรียก tool ทีละวันแทนการเขียนลูป',
+  ],
+  [
+    'workspace: ไฟล์กับ command line ใน sandbox',
+    'grep บรรทัดเดียวแทน tool ใหม่ bash_tool กับ upload_file ไฟล์ Excel ของผมที่ Wharvton ได้ 766 และไฟล์เดียวกันที่มีสอง path',
+  ],
+  [
+    'Agent skills: บอกแค่ชื่อ อ่านคู่มือเมื่อต้องใช้',
+    'พนักงานใหม่กับคู่มือบริษัท SKILL.md สามระดับ token ที่วัดจริง 896 กับ 735 skill รวม PDF ที่โมเดลไม่เคยเปิดอ่าน tool สามชั้น และหลาย agent ในบทที่ 9',
+  ],
+]);
+written(buildAiAgent, 'chapter-8-1/', { draft: true, dateISO: '2026-12-12', readingMinutes: 8, videos: [] });
+written(buildAiAgent, 'chapter-8-2/', { draft: true, dateISO: '2026-12-12', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-8-3/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
+written(buildAiAgent, 'chapter-8-4/', { draft: true, dateISO: '2026-12-12', readingMinutes: 8, videos: [] });
+written(buildAiAgent, 'chapter-8-5/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
+written(buildAiAgent, 'chapter-8-6/', { draft: true, dateISO: '2026-12-12', readingMinutes: 8, videos: [] });
 
 const buildLlmFromScratch = chapterEpisodes('build-llm-from-scratch', BUILD_LLM_FROM_SCRATCH_CHAPTERS);
 // BLLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)

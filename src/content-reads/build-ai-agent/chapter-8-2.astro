@@ -1,0 +1,288 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 33 ของ Build an AI Agent (From Scratch) · บทที่ 8 "Empowering agents with code execution"
+// หัวข้อ 8.2-8.2.2 หน้า 224-227 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// E2B ไม่ได้ใช้ (ต้องสมัคร ต้องมี key และส่งโค้ดที่โมเดลเขียนออกไปรันข้างนอก) เล่าตามเล่ม
+// sandbox ที่รันจริงเป็นของผม: local_sandbox.py ห่อ Docker (image python:3.12-slim + pandas openpyxl pypdf requests ที่ build ในเครื่อง)
+//   ใช้ชื่อเมธอดเดียวกับ E2B ที่เล่มใช้ (Sandbox.create, run_code, commands.run, files.write, set_timeout, kill, to_json)
+// รันจริงบน Windows 11, Python 3.13, Docker Desktop เมื่อ 12 ธ.ค. 2026 ไม่มี LLM ในตอนนี้
+// ภาพผลของ run_code กับภาพเส้นแบ่งเครื่องกับ sandbox วาดเอง
+
+const TERMS = {
+  injection: {
+    term: 'Prompt injection',
+    say: 'พรอมต์ อินเจ็กชัน',
+    meaning: 'การแอบสอดคำสั่งเข้าไปในข้อความที่ LLM อ่าน เช่นในหน้าเว็บหรือไฟล์ เพื่อหลอกให้มันทำสิ่งที่เจ้าของระบบไม่ได้สั่ง',
+    root: '<i>injection</i> คือการฉีดเข้าไป ชื่อเลียนแบบ SQL injection ช่องโหว่เก่าแก่ของเว็บ ที่แอบสอดคำสั่งฐานข้อมูลมาในช่องกรอกข้อมูล',
+  },
+  e2b: {
+    term: 'E2B',
+    say: 'อี ทู บี',
+    meaning: 'บริการ sandbox บนคลาวด์ ส่งโค้ดผ่าน API ไปรันในเครื่องเสมือนที่แยกไว้ แล้วรับผลกลับมา',
+  },
+  docker: {
+    term: 'Docker',
+    say: 'ด็อกเกอร์',
+    meaning: 'โปรแกรมที่สร้างและรัน container บนเครื่องเรา กำหนดได้ว่า container แต่ละตัวเห็นโฟลเดอร์ไหน ใช้หน่วยความจำได้เท่าไร ต่อเน็ตได้ไหม',
+    root: 'แปลตรงตัวว่ากรรมกรท่าเรือ คนขนตู้คอนเทนเนอร์ขึ้นลงเรือ',
+  },
+  timeout: {
+    term: 'Timeout',
+    say: 'ไทม์เอาต์',
+    meaning: 'เวลาสูงสุดที่ยอมให้งานหนึ่งรัน เกินแล้วระบบตัดทิ้งเอง',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const bookFlow = `# โครงตาม listing 8.5-8.8 (p.225-227) ย่อเหลือเฉพาะการเรียก
+from e2b_code_interpreter import Sandbox
+
+sandbox = Sandbox.create(timeout=300, envs={"MY_CONFIG": "..."})
+execution = sandbox.run_code("result = 2 + 3\\nprint(...)\\nresult")
+execution.logs.stdout      # สิ่งที่ print ออกมา
+execution.results[0].text  # ค่าของบรรทัดสุดท้าย
+execution.error            # None ถ้าไม่มี error
+sandbox.set_timeout(600)   # ยืดอายุ sandbox
+sandbox.kill()             # ปิดทิ้ง`;
+
+const oursDocker = `# local_sandbox.py ของผม · Sandbox.create() เปิด container แบบนี้ (ตัดบางส่วน)
+docker run -d --name reads-agent8-<สุ่ม>
+  --network none                    # ไม่มีเน็ต
+  --read-only                       # ระบบไฟล์ทั้งเครื่องเขียนไม่ได้
+  --memory 1g --cpus 1              # หน่วยความจำ 1 GB, CPU 1 ตัว
+  --pids-limit 256                  # เปิดโปรเซสได้ไม่เกิน 256 ตัว
+  --cap-drop ALL --security-opt no-new-privileges   # ตัดสิทธิ์พิเศษของระบบทิ้งทั้งหมด
+  --user 1000:1000                  # ไม่ใช่ root
+  --tmpfs /tmp:rw,size=64m          # ที่ทดชั่วคราว 64 MB
+  -v <โฟลเดอร์ sandbox ในเครื่องผม>:/workspace   # โฟลเดอร์เดียวที่เขียนได้
+  reads-agent8-sandbox sleep ...`;
+
+const runBasics = `listing 8.5   Sandbox ID: reads-agent8-7b04e96a
+              Output: ['Calculation: 2 + 3 = 5\\n']
+              Return value: 5
+listing 8.6   set_timeout(600) -> timeout now 600
+listing 8.7   data = [1, 2, 3] แล้วรอบถัดไป sum(data) -> Sum: 6
+listing 8.8   x = 1 / 0 -> Error type: ZeroDivisionError
+                           Error message: division by zero
+
+ของที่ agent เห็นจริง (to_json ของรอบที่ error):
+  {"results": [], "logs": {"stdout": [], "stderr": []},
+   "error": {"name": "ZeroDivisionError", "value": "division by zero", "traceback": "..."}}`;
+
+const runAttack = `ลองทำของอันตรายด้วยโค้ดที่รันใน sandbox (ผมเขียนเอง ไม่มี LLM)
+  ต่อเน็ตไป IP ข้างนอก      OSError [Errno 101] Network is unreachable
+  ถาม DNS                  gaierror [Errno -3] Temporary failure in name resolution
+  เขียนไฟล์ /etc/evil       OSError [Errno 30] Read-only file system
+  เขียนไฟล์ /workspace      ok
+  ใครกำลังรัน              uid 1000
+  หาโฟลเดอร์ของเครื่องผม     ไม่เจอ (/mnt ว่าง ไม่มี C: หรือ Users)
+  while True: pass (ตั้ง 5 วิ) TimeoutError ... the kernel was restarted and all variables are lost
+  เรียก data หลังจากนั้น      NameError
+  จองหน่วยความจำ 2 GB        KernelDied (ทาง bash ได้ exit 137 คือถูกฆ่า)`;
+---
+<p>
+  ถ้าเอาโค้ดที่โมเดลเขียนมารันในเครื่องเราตรง ๆ จะเกิดอะไรได้บ้าง เล่มไล่ให้ดู <code>os.remove()</code> ที่ชี้ไปผิดโฟลเดอร์ ลูปที่ไม่มีวันจบจนเครื่องค้าง โค้ดที่กินหน่วยความจำจนทั้งระบบนิ่ง
+  และคนไม่หวังดีที่ส่ง <ReadsTerm t={TERMS.injection} text="prompt injection" /> มาหลอกให้ agent รันของอันตรายเอง ใน<a href="/reads/build-ai-agent/chapter-6-5/">ตอนที่ 26</a> ที่เราไม่อนุญาตให้ agent ลบไฟล์ โมเดล 3B ก็ยังพิมพ์คำสั่ง <code>rm</code> (คำสั่งลบไฟล์) มาเสนอ ถ้ามีโค้ดหยิบข้อความแบบนั้นไปรันต่อ ไฟล์ก็หายอยู่ดี
+</p>
+<p>
+  ตอนที่แล้วให้ agent เขียนโค้ดเองได้ ตอนนี้ดูความเสี่ยงของมัน และที่ที่ควรให้โค้ดนั้นไปรัน
+</p>
+<p class="ag-tone">ตอนนี้ไม่มีช่วง "สมมุติ" รายการความเสี่ยง และ E2B เป็นของเล่ม โจทย์ท้ายตอนผมแต่งเอง ผมไม่ได้ใช้ E2B แต่สร้าง sandbox ด้วย Docker ในเครื่องตัวเองแทน กล่อง "ลองรันจริง" มาจาก sandbox ตัวนั้น ตอนนี้ไม่มีการเรียก LLM</p>
+
+<h2>โค้ดของโมเดล ต้องรันในที่แยก</h2>
+<p class="ag-where">Section 8.2.1 · p.224-225</p>
+<p>
+  วิธีลดความเสี่ยงที่ได้ผลที่สุดคือแยกที่รันโค้ดออกจากเครื่องจริง ที่แยกนี้คือ sandbox ที่เราเจอตั้งแต่<a href="/reads/build-ai-agent/chapter-1-3/">ตอนที่ 3</a> เล่มนับสิ่งที่มันช่วยไว้สามชั้น
+</p>
+<ul>
+  <li><strong>กันของลับ</strong> โค้ดใน sandbox มองไม่เห็นไฟล์สำคัญของเครื่อง เช่นกุญแจในโฟลเดอร์ <code>.ssh/</code> ไฟล์ระบบอย่าง <code>/etc/passwd</code> และ API key ที่เก็บใน environment variable (ค่าที่ตั้งไว้ให้โปรแกรมอ่านจากเครื่อง จาก<a href="/reads/build-ai-agent/chapter-2-1/">ตอนที่ 4</a>) ทั้งยังจำกัดได้ว่าให้ต่อเน็ตไปเว็บไหนบ้าง</li>
+  <li><strong>คุมทรัพยากร</strong> จำกัด CPU หน่วยความจำ และเวลา ลูปไม่รู้จบจะโดน <ReadsTerm t={TERMS.timeout} text="timeout" /> ตัด โค้ดที่กินหน่วยความจำจะหยุดที่เพดาน เครื่องหลักไม่สะเทือน</li>
+  <li><strong>เริ่มใหม่ได้ง่าย</strong> ไฟล์หาย ระบบใน sandbox เละ ก็ทิ้งแล้วสร้างอันใหม่</li>
+</ul>
+
+<h2>ทำ Docker เอง หรือใช้บริการบนคลาวด์</h2>
+<p class="ag-where">Section 8.2.1 · p.225</p>
+<p>
+  ทางหนึ่งคือคุม container เองด้วย <ReadsTerm t={TERMS.docker} text="Docker" /> (container คือกล่องที่ห่อโปรแกรมพร้อมของที่มันต้องใช้ แยกจากเครื่องหลัก จาก<a href="/reads/build-ai-agent/chapter-3-4/">ตอนที่ 11</a>) เล่มบอกว่าต้องตั้งค่าเองเยอะ ทั้งเพดานทรัพยากรและการตัดเน็ต อีกทางคือบริการบนคลาวด์อย่าง <ReadsTerm t={TERMS.e2b} text="E2B" /> หรือ Modal ที่เรียก API ไม่กี่บรรทัดก็ได้ sandbox
+</p>
+<p>
+  เล่มเลือก E2B เพราะเรียกง่ายและจำ state ได้ ตัวแปรหรือฟังก์ชันที่ประกาศในการรันครั้งก่อน ครั้งถัดไปยังใช้ได้ เหมือนรันโค้ดทีละช่องใน Jupyter (โปรแกรมเขียนโค้ดเป็นช่อง ๆ แล้วกดรันทีละช่อง จาก<a href="/reads/build-ai-agent/chapter-2-1/">ตอนที่ 4</a>) ข้อนี้คือสิ่งที่ทำให้ data flow จากตอนที่แล้วใช้ได้ข้ามหลายรอบของ agent
+</p>
+
+<h2>E2B ตามเล่ม</h2>
+<p class="ag-where">Section 8.2.2 · p.225-227 · Listing 8.5-8.8</p>
+<p>
+  ก่อนใช้ต้องสมัครที่เว็บของ E2B สร้าง API key ใส่ไว้ในไฟล์ <code>.env</code> (ไฟล์เก็บค่าลับของโปรเจกต์) ชื่อ <code>E2B_API_KEY</code> แล้วติดตั้งแพ็กเกจด้วย <code>uv add e2b-code-interpreter</code> (uv คือโปรแกรมลงแพ็กเกจที่เราใช้มาตั้งแต่บทที่ 2) ขั้นใช้งานมีสี่จังหวะ สร้าง sandbox รันโค้ด ดูผล และปิดทิ้ง
+</p>
+<CodeBlock lang="python" title="E2B ตามเล่ม (โครงย่อจาก listing 8.5-8.8)" code={bookFlow} />
+<p>
+  ผลของ <code>run_code()</code> แยกเป็นสามส่วน <code>logs.stdout</code> คือที่ <code>print</code> ออกมา <code>results</code> คือค่าของบรรทัดสุดท้ายในโค้ด (บรรทัด <code>result</code> เปล่า ๆ ใน listing 8.5 จึงได้ 5 กติกาเดียวกับ Jupyter ที่โชว์ค่าบรรทัดสุดท้ายของช่องโดยไม่ต้อง <code>print</code>) และ <code>error</code> ที่เป็น <code>None</code> เมื่อรันผ่าน
+</p>
+
+<ZoomableDiagram caption="ผลของการรันหนึ่งครั้งแยกเป็นสามช่อง ให้ LLM อ่านออกว่าอะไรเป็นอะไร (วาดเอง)">
+  <svg viewBox="0 0 720 270" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="กล่องโค้ดสามบรรทัด result เท่ากับ 2 บวก 3 print และ result ลูกศรไปที่ run_code แตกเป็นสามช่อง logs.stdout ได้ข้อความ Calculation 2 + 3 = 5 results ได้ 5 error ได้ None" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag82a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="20" y="40" width="230" height="130" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="36" y="70" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">result = 2 + 3</text>
+    <text x="36" y="100" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">print(...)</text>
+    <text x="36" y="130" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">result</text>
+    <line x1="252" y1="105" x2="296" y2="105" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag82a-arr)" />
+    <rect x="300" y="80" width="110" height="50" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="355" y="111" text-anchor="middle" font-size="15" font-family="ui-monospace, monospace" style="fill:var(--rd-accent-text)">run_code</text>
+    <line x1="412" y1="95" x2="456" y2="52" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag82a-arr)" />
+    <line x1="412" y1="105" x2="456" y2="105" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag82a-arr)" />
+    <line x1="412" y1="115" x2="456" y2="158" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag82a-arr)" />
+    {[
+      { y: 26, k: 'logs.stdout', v: 'Calculation: 2 + 3 = 5' },
+      { y: 80, k: 'results', v: '5' },
+      { y: 134, k: 'error', v: 'None' },
+    ].map((r) => (
+      <g>
+        <rect x="460" y={r.y} width="240" height="48" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="474" y={r.y + 20} font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-accent-text)">{r.k}</text>
+        <text x="474" y={r.y + 40} font-size="14" style="fill:var(--rd-ink)">{r.v}</text>
+      </g>
+    ))}
+    <text x="360" y="218" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">โค้ดพัง: error มีชื่อกับข้อความ เช่น ZeroDivisionError</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เรื่อง state ดูได้จาก listing 8.7 รันรอบแรก <code>data = [1, 2, 3]</code> รอบถัดไปเรียก <code>sum(data)</code> ได้ 6 ถ้า sandbox ไม่จำ รอบสองจะ error ว่าไม่รู้จัก <code>data</code>
+</p>
+<p>
+  เรื่องเวลา sandbox ปิดตัวเองเมื่อครบ <code>timeout</code> ที่ตั้ง (หน่วยวินาที) นาฬิกานี้เดินต่อแม้โค้ดกำลังรัน ต่ออายุได้ด้วย <code>set_timeout()</code> และถ้าโค้ดใน sandbox ต้องเรียก API ข้างนอก ก็ส่ง key เข้าไปเป็น environment variable ผ่าน <code>envs</code>
+</p>
+<p>
+  ส่วนที่สำคัญกับ agent ที่สุดคือ error โค้ดพังแล้ว sandbox ยังใช้ต่อได้ และ <code>execution.error</code> บอกชื่อกับข้อความของ error เช่น <code>1 / 0</code> ได้ <code>ZeroDivisionError</code> กับ division by zero ข้อความนี้ส่งกลับให้ LLM อ่านแล้วเขียนโค้ดใหม่ได้ เล่มบอกว่านี่คือวงสังเกตผลแล้วลองใหม่ของ ReAct ในโลกของโค้ด
+</p>
+
+<h2>sandbox ของผม: Docker ในเครื่อง แทน E2B</h2>
+<p class="ag-where">ส่วนนี้เป็นของผม · แทน Section 8.2.2</p>
+<p>
+  ผมไม่ได้ใช้ E2B ด้วยสองเหตุผล ต้องสมัครและมี key และมันส่งโค้ดที่โมเดลเขียนออกไปรันบนเครื่องของบริษัทอื่น ผมจึงทำทางแรกที่เล่มบอกว่ายุ่ง คือคุม Docker เอง แล้วห่อด้วยคลาสที่ใช้ชื่อเมธอดเดียวกับ E2B (<code>Sandbox.create</code>, <code>run_code</code>, <code>kill</code> ฯลฯ) โค้ด agent ของเล่มจึงเรียกได้โดยแทบไม่ต้องแก้
+</p>
+<CodeBlock lang="text" title="ของผม · ค่าที่ส่งให้ docker run ตอนเปิด sandbox (ตัดบางส่วน)" code={oursDocker} />
+<p>
+  จุดที่ต่างจาก E2B ที่ต้องรู้ไว้มีสามข้อ
+</p>
+<ul>
+  <li><strong>ไม่มีเน็ต</strong> sandbox ของผมต่อเน็ตไม่ได้เลย ส่วน E2B ต่อได้ ข้อนี้จะมีผลใน<a href="/reads/build-ai-agent/chapter-8-4/">ตอนที่ 35</a></li>
+  <li><strong>ตัวแปรหายเมื่อเกินเวลา</strong> ข้างในมีโปรเซส Python ตัวหนึ่ง (เรียกว่า kernel) ค้างไว้เก็บตัวแปรข้ามรอบแบบ E2B แต่ถ้าโค้ดรอบไหนรันเกิน 60 วินาที ผมฆ่าโปรเซสนั้นแล้วเปิดใหม่ ตัวแปรเก่าหายหมด</li>
+  <li><strong>ไลบรารีติดตั้งไว้ก่อน</strong> pandas, openpyxl, pypdf และ requests อยู่ใน image (แม่แบบที่ Docker ใช้สร้าง container) ตั้งแต่ตอนสร้าง ตอนสร้างต่อเน็ต ตอนรันไม่ต่อ</li>
+</ul>
+
+<ZoomableDiagram caption="ข้ามเส้นได้แค่โค้ดขาเข้า ผลรันขาออก และไฟล์ในโฟลเดอร์เดียว (วาดเอง)">
+  <svg viewBox="0 0 720 350" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ซ้ายคือเครื่องของผม มี Agent กับ LLM และโฟลเดอร์ sandbox ขวาคือ container ของ Docker มีโปรเซส Python และ /workspace ลูกศรโค้ดจาก Agent เข้าไป ลูกศร JSON ผลรันกลับออกมา โฟลเดอร์ sandbox ต่อกับ /workspace เน็ตและไฟล์อื่นของเครื่องถูกกั้น เพดาน 1 GB 1 CPU 60 วินาที" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag82b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="20" y="20" width="240" height="270" rx="12" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="36" y="46" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">เครื่องของผม</text>
+    <rect x="36" y="62" width="208" height="56" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="140" y="96" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">Agent + LLM</text>
+    <rect x="36" y="134" width="208" height="44" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="140" y="161" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">ไฟล์อื่น .ssh key เน็ต</text>
+    <rect x="36" y="200" width="208" height="56" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="140" y="234" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">โฟลเดอร์ sandbox</text>
+
+    <line x1="360" y1="14" x2="360" y2="140" style="stroke:var(--rd-line-strong)" stroke-width="2" stroke-dasharray="7 5" />
+    <line x1="360" y1="224" x2="360" y2="300" style="stroke:var(--rd-line-strong)" stroke-width="2" stroke-dasharray="7 5" />
+    <line x1="349" y1="150" x2="371" y2="172" style="stroke:var(--rd-bad)" stroke-width="4" stroke-linecap="round" />
+    <line x1="371" y1="150" x2="349" y2="172" style="stroke:var(--rd-bad)" stroke-width="4" stroke-linecap="round" />
+
+    <rect x="460" y="20" width="240" height="270" rx="12" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="476" y="46" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">container (Docker)</text>
+    <rect x="476" y="62" width="208" height="56" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="580" y="96" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">โปรเซส Python</text>
+    <text x="580" y="160" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">1 GB · 1 CPU · 60 วินาที</text>
+    <rect x="476" y="200" width="208" height="56" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="580" y="234" text-anchor="middle" font-size="15" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">/workspace</text>
+
+    <line x1="246" y1="80" x2="472" y2="80" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag82b-arr)" />
+    <text x="310" y="72" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">โค้ด</text>
+    <line x1="474" y1="104" x2="248" y2="104" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag82b-arr)" />
+    <text x="410" y="124" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">JSON ผลรัน</text>
+    <line x1="246" y1="228" x2="474" y2="228" style="stroke:var(--rd-good)" stroke-width="3" />
+    <text x="360" y="216" text-anchor="middle" font-size="14" style="fill:var(--rd-good)">โฟลเดอร์เดียวกัน</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>ลองรันจริง: listing 8.5-8.8 กับของอันตราย</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 8.2.1-8.2.2</p>
+<p>
+  ผมรันโค้ดของ listing 8.5-8.8 กับ sandbox ของผม (ไม่มี LLM) ได้ผลตรงกับที่เล่มเขียนกำกับไว้ในโค้ดทุกข้อ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · listing 8.5-8.8 · sandbox Docker ของผม" code={runBasics} />
+<p>
+  จากนั้นผมเขียนโค้ดที่ตั้งใจทำของไม่ดีเอง แล้วส่งเข้าไปรัน เพื่อดูว่าสามชั้นของเล่มกันได้จริงไหม แต่ละบรรทัดในกล่องคือโค้ดอันตรายหนึ่งแบบ ฝั่งขวาคือสิ่งที่ sandbox ตอบกลับ เห็น error แปลว่าโดนกั้น
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · ทดสอบกำแพงของ sandbox (โค้ดของผม ไม่มี LLM)" code={runAttack} />
+<p>
+  อ่านศัพท์ในกล่องให้ออกก่อน uid 1000 คือผู้ใช้ธรรมดา ไม่ใช่ root ที่ทำได้ทุกอย่าง DNS คือระบบแปลชื่อเว็บเป็นที่อยู่ เมื่อถามไม่ได้ก็ได้ gaierror kernel คือโปรเซส Python ที่ค้างไว้เก็บตัวแปร NameError แปลว่าตัวแปรนั้นไม่มีแล้ว และ exit 137 คือโปรเซสถูกระบบฆ่า
+</p>
+<p>
+  ทุกข้อโดนกั้น ต่อเน็ตไม่ได้ เขียนนอก <code>/workspace</code> ไม่ได้ มองไม่เห็นโฟลเดอร์ของเครื่องผม ลูปไม่รู้จบโดนตัด และการจองหน่วยความจำเกินเพดานโดนฆ่าทิ้ง
+  ราคาของ timeout ก็เห็นชัด พอโปรเซสถูกเปิดใหม่ ตัวแปร <code>data</code> ที่ประกาศไว้ก่อนหน้าก็หายไปด้วย ตอนถัดไปจะต่อ sandbox นี้เข้ากับ Agent แล้วให้โมเดลเขียนโค้ดเอง
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'agent รันโค้ดที่วนลูปไม่รู้จบใน sandbox ที่ตั้งเพดานเวลาไว้ ชั้นไหนของ sandbox ที่ช่วยไว้',
+      choices: [
+        'คุมทรัพยากร',
+        'กันของลับ',
+        'เริ่มใหม่ได้ง่าย',
+      ],
+      answer: 0,
+      why: 'ลูปไม่รู้จบไม่ได้แตะไฟล์ลับ และไม่ต้องทิ้ง sandbox ทั้งตัว ที่ช่วยคือเพดานเวลา ในการรันของผม while True โดนตัดที่ 5 วินาที',
+    },
+    {
+      q: 'ทำไมการที่ sandbox จำ state ได้ถึงสำคัญกับ agent',
+      choices: [
+        'เพราะทำให้ sandbox ปลอดภัยขึ้น',
+        'เพราะตัวแปรจากรอบก่อนยังใช้ต่อได้',
+        'เพราะทำให้ไม่ต้องตั้ง timeout',
+      ],
+      answer: 1,
+      why: 'state ช่วยเรื่อง data flow ข้ามหลายรอบ ไม่ได้เกี่ยวกับความปลอดภัย และ timeout ยังต้องมีอยู่ ในรันของผม timeout ยังเป็นตัวที่ทำให้ state หาย',
+    },
+    {
+      q: 'โค้ดของโมเดลพังด้วย ZeroDivisionError สิ่งที่ควรเกิดต่อตามวงที่เล่มเล่าคืออะไร',
+      choices: [
+        'ปิด sandbox แล้วสร้างใหม่ทุกครั้งที่พัง',
+        'โยน error ให้โปรแกรมหยุดทั้งตัว',
+        'ส่ง error กลับให้ LLM อ่านแล้วเขียนโค้ดใหม่',
+      ],
+      answer: 2,
+      why: 'error ไม่ทำให้ sandbox เสีย ยังใช้ต่อได้ ข้อมูลใน execution.error คือผลที่ LLM ใช้แก้โค้ด เป็นวงสังเกตผลแล้วลองใหม่แบบ ReAct',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>
