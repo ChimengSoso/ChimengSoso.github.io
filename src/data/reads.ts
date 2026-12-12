@@ -2323,6 +2323,40 @@ written(buildAiAgent, 'chapter-5-2/', { draft: true, dateISO: '2026-12-10', read
 written(buildAiAgent, 'chapter-5-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
 written(buildAiAgent, 'chapter-5-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
 written(buildAiAgent, 'chapter-5-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
+// บทที่ 6 (p.149-200) แตกหกตอน: เปิดบทกับ 6.1 ความจำสามแบบและสามรูปแบบ, 6.2.1-6.2.3 แยกที่เก็บกับที่ส่ง นับ token และ sliding window, 6.2.4-6.2.6 compaction summarization และการเรียงเป็นชั้น, 6.3-6.3.4 Session กับ SessionManager, 6.3.5-6.3.8 หยุดรออนุมัติแล้วทำต่อ, 6.4 ความจำระยะยาว
+// รันคู่กับ llama3.2:3b และ nomic-embed-text ผ่าน Ollama ในเครื่อง (10 ธ.ค. 2026) บทสนทนาทดลองกับความจำสามรายการผมเขียนเอง คนอนุมัติเป็นสคริปต์
+splitChapter(buildAiAgent, 6, [
+  [
+    'ความจำของ agent: ล้นในงานเดียว คุยต่อไม่ติด และลืมข้าม session',
+    'deadline งานรีวิวโค้ดที่ agent ถามกลับว่างานไหน session กับความจำระยะสั้นและระยะยาว เว็บ server ที่ไม่จำอะไร และสามรูปแบบที่จับคู่กับ Reduce Write Retrieve',
+  ],
+  [
+    'บีบ context ระหว่างรัน: เก็บของจริงไว้ นับ token และ sliding window',
+    'ต้นฉบับใน ExecutionContext กับสิ่งที่ส่งให้ LLM callback ที่รอให้เกินขีดก่อน บทสนทนาทดลอง 9,305 token ผลอ่านไฟล์ชิ้นเดียว 1,415 และ window ที่เริ่มด้วยผลของ tool ที่ไม่มีคู่',
+  ],
+  [
+    'compaction และ summarization: บีบจาก 9,305 เหลือ 560 token',
+    'ผลค้นที่เหลือป้ายบรรทัดเดียว prompt caching ที่เสียเมื่อแก้กลางทาง สรุปของโมเดลเล็กที่แต่ง tool ขึ้นเอง และ ContextOptimizer ที่สรุปเฉพาะเมื่อ compaction ไม่พอ',
+  ],
+  [
+    'Session: ให้ agent คุยต่อข้ามหลาย run()',
+    'Alice ที่ถูกลืมเมื่อไม่มี session_id กล่องที่อยู่นานกว่า ExecutionContext แม่แบบ SessionManager กับตัวเก็บใน dict และ property ที่ทำให้โค้ดเก่าไม่ต้องแก้',
+  ],
+  [
+    'หยุดรออนุมัติแล้วกลับมาทำต่อ: human-in-the-loop แบบไม่ต้องนั่งรอ',
+    'PendingToolCall กับ ToolConfirmation tool ที่บอกเองว่าต้องถาม อนุมัติทีละตัว รอบที่สองที่ส่งแค่คำตอบ ไฟล์ที่ถูกลบหลังกดอนุมัติ และโมเดลที่เสนอ rm เมื่อโดนปฏิเสธ',
+  ],
+  [
+    'ความจำระยะยาว: จำบทเรียนข้าม session',
+    'ต่อแนวนอนกับแนวตั้ง ADD กับ SKIP แบบฟอร์ม TaskMemory ChromaDB ขั้นดึงความจำที่โมเดล 3B ทำพัง ความจำสามรายการที่ผมเขียนเอง กลอนที่ก็ยังค้นเจอ และบทเรียนเรื่อง PDF ที่ข้ามไป session ใหม่',
+  ],
+]);
+written(buildAiAgent, 'chapter-6-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
+written(buildAiAgent, 'chapter-6-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-6-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 7, videos: [] });
+written(buildAiAgent, 'chapter-6-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
+written(buildAiAgent, 'chapter-6-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-6-6/', { draft: true, dateISO: '2026-12-10', readingMinutes: 8, videos: [] });
 
 const buildLlmFromScratch = chapterEpisodes('build-llm-from-scratch', BUILD_LLM_FROM_SCRATCH_CHAPTERS);
 // BLLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)

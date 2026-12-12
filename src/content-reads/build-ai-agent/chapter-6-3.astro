@@ -1,0 +1,406 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 24 ของ Build an AI Agent (From Scratch) · บทที่ 6 "Adding memory to your agent"
+// หัวข้อ 6.2.4-6.2.6 หน้า 159-166 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// ฟังก์ชันที่รันเป็นของ repo ของเล่ม (apply_compaction, apply_summarization, ContextOptimizer) ไม่ได้แก้
+// รันจริงบน Windows 11, Python 3.13, Ollama กับ llama3.2:3b (context 4,096) เมื่อ 10 ธ.ค. 2026 ตัวนับ token ใช้ o200k_base
+//   บทสนทนาทดลอง 31 ชิ้นตัวเดียวกับตอนที่ 23 (ผมประกอบเอง) รอบที่รันกับ LLM ใช้ definition ของ tool ที่สั้นกว่า ตั้งต้นจึงเป็น 9,299 แทน 9,305
+//   โมเดลตัวเดียวทำทั้งตอบและสรุป (เล่มใช้ gpt-5-mini สรุป gpt-5 ตอบ)
+// ภาพ compaction กับภาพเทียบตัวเลขวาดเองจากผลรัน ภาพ prompt caching วาดเองจากตัวอย่างในหน้า 161-162 ภาพลำดับชั้นปรับจากรูป 6.4
+
+const TERMS = {
+  compaction: {
+    term: 'Compaction',
+    say: 'คอมแพ็กชัน',
+    meaning: 'การบีบ context ด้วยการแทนข้อมูลก้อนใหญ่ที่ใช้เสร็จแล้วด้วยป้ายสั้น ๆ ที่บอกว่าเคยมีอะไร และเรียกกลับมาได้ยังไง',
+    root: 'จาก <i>compact</i> ที่แปลว่าอัดให้แน่น เหมือนตลับแป้ง compact ที่อัดแป้งไว้ในตลับเล็ก',
+  },
+  summarization: {
+    term: 'Summarization',
+    say: 'ซัมมาไรเซชัน',
+    meaning: 'การให้ LLM อ่านช่วงหนึ่งของบทสนทนาแล้วเขียนสรุป ใช้สรุปแทนข้อความเดิม',
+  },
+  cacheMiss: {
+    term: 'Cache miss',
+    say: 'แคช มิส',
+    meaning: 'กรณีที่ของที่ต้องการไม่ตรงกับที่เก็บไว้ใน cache ระบบจึงต้องคำนวณใหม่ทั้งหมด ไม่ได้ส่วนลด',
+    root: '<i>miss</i> คือพลาดเป้า ตรงข้ามกับ <i>cache hit</i>',
+  },
+  deterministic: {
+    term: 'Deterministic',
+    say: 'ดีเทอร์มินิสติก',
+    meaning: 'ให้ผลแบบเดียวกันทุกครั้งเมื่อได้ input เดียวกัน ทายผลได้ล่วงหน้า',
+    root: 'จาก <i>determine</i> ที่แปลว่ากำหนดแน่นอน',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const listing65 = `TOOLCALL_COMPACTION_RULES = {           # tool ที่เขียนของออกไป: ย่ออาร์กิวเมนต์
+    "create_file": "[Content saved to file]",
+}
+TOOLRESULT_COMPACTION_RULES = {         # tool ที่อ่านของเข้ามา: ย่อผล
+    "read_file": "File content from {file_path}. Re-read if needed.",
+    "search_web": "Search results processed. Query: {query}. Re-search if needed.",
+}
+
+def apply_compaction(context, request) -> None:
+    tool_call_args = {}
+    compacted = []
+    for item in request.contents:
+        if isinstance(item, ToolCall):
+            tool_call_args[item.tool_call_id] = item.arguments   # จำไว้ใช้กับผลของมัน
+            # create_file: แทนช่อง content ด้วยป้าย ที่เหลือเก็บตามเดิม
+        elif isinstance(item, ToolResult) and item.name in TOOLRESULT_COMPACTION_RULES:
+            args = tool_call_args.get(item.tool_call_id, {})
+            text = TOOLRESULT_COMPACTION_RULES[item.name].format(
+                file_path=args.get("file_path", args.get("path", "unknown")),
+                query=args.get("query", "unknown"))
+            item = ToolResult(tool_call_id=item.tool_call_id, name=item.name,
+                              status=item.status, content=[text])
+        compacted.append(item)
+    request.contents = compacted`;
+
+const runCompact = `apply_compaction (listing 6.5) กับบทสนทนาทดลอง
+  ก่อน   31 ชิ้น   9305 token
+  หลัง   31 ชิ้น    560 token
+  ห้าชิ้นแรกหลังบีบ
+    ข้อความ user   Research how agents keep long conversations ...
+    tool call      search_web {'query': 'context window large language model'}
+    ผลของ tool     Search results processed. Query: context window large language model. Re-search if needed.
+    ข้อความ        Noted the results for 'context window large language model'.
+    tool call      read_file {'file_path': 'README.md'}
+
+ถามโมเดลว่า "which file did you read last?"
+  context เต็ม (Ollama รับ 3441 token)  '{"name":"read_last_file","parameters":{}}'
+  หลังบีบ   (Ollama รับ  563 token)     '{"name":"scratch_agents/memory/context_optimizer.py","parameters":{}}'
+
+callback ของ listing 6.1 ที่ห่อ apply_compaction
+  ขีด 30000   ได้ 9305 เท่าเดิม (ต่ำกว่าขีด ไม่บีบ)
+  ขีด  2000   ได้  560`;
+
+const listing66 = `async def apply_summarization(context, request, llm_client, keep_recent=5):
+    contents = request.contents
+    user_idx = ...                                   # ตำแหน่งข้อความแรกของ user
+    last = context.state.get("last_summary_idx", user_idx)
+    summary_start = last + 1                         # สรุปต่อจากที่เคยสรุปไว้
+    summary_end = len(contents) - keep_recent        # เว้น n ชิ้นท้ายไว้ตามเดิม
+    if summary_end <= summary_start:
+        return                                       # ไม่มีอะไรให้สรุป
+    preserved_start = contents[:last + 1]
+    preserved_end = contents[summary_end:]
+    history = format_history_for_summary(contents[summary_start:summary_end])
+    summary = await generate_summary(llm_client, history)
+    request.append_instructions(f"[Previous work summary]\\n{summary}")
+    request.contents = preserved_start + preserved_end
+    context.state["last_summary_idx"] = len(preserved_start) - 1`;
+
+const runSummary = `apply_summarization (listing 6.6) keep_recent=5 · llama3.2:3b สรุป
+  ก่อน   31 ชิ้น   9299 token
+  หลัง    6 ชิ้น   1947 token   (สรุปอยู่ใน instructions ราว 1,100 token)
+  context.state = {'last_summary_idx': 0}      ใช้เวลา 62.3 วินาที
+
+สรุปที่ได้ (ตัดให้สั้น)
+  **Key Findings:**   context window, NLTK, RAG, vector database, ...
+  **Tools Used:**     search_web, read_file, NLTK, LLM (litellm), Vector database, ...
+  **Current Status:** ... Implemented context optimization strategies using memory/context_optimizer.py
+  **Next Steps:**     ...
+  Please provide further instructions on how to proceed with the agent's work.`;
+
+const listing67 = `class ContextOptimizer:
+    def __init__(self, llm_client, token_threshold=50000,
+                 enable_compaction=True, enable_summarization=True, keep_recent=5): ...
+
+    async def __call__(self, context, request) -> Optional[LlmResponse]:
+        if count_tokens(request) < self.token_threshold:          # ขั้นที่ 1 วัด
+            return None
+        if self.enable_compaction:                                # ขั้นที่ 2 compaction
+            apply_compaction(context, request)
+            if count_tokens(request) < self.token_threshold:
+                return None
+        if self.enable_summarization:                             # ขั้นที่ 3 สรุป
+            await apply_summarization(context, request,
+                                      self.llm_client, self.keep_recent)
+        return None
+
+optimizer = ContextOptimizer(llm_client=LlmClient(model="gpt-5-mini"),   # ตัวสรุปใช้รุ่นถูก
+                             token_threshold=50000)
+agent = Agent(model=LlmClient(model="gpt-5"), tools=[search_web, read_file, create_file],
+              max_steps=30, before_llm_callbacks=[optimizer])`;
+
+const runHier = `ContextOptimizer (listing 6.7) กับบทสนทนาทดลอง ตั้งต้น 9299 token
+  ขีด 2000   compaction แล้วเหลือ 554 < 2000   หยุด   สรุป: ไม่ได้ใช้   0.0 วินาที
+  ขีด  400   compaction แล้วเหลือ 554 >= 400  สรุปต่อ  เหลือ 387 token 6 ชิ้น   29.8 วินาที`;
+
+const BARS = [
+  { label: 'ไม่บีบ', v: 9305 },
+  { label: 'window=20', v: 6691 },
+  { label: 'window=10', v: 2840 },
+  { label: 'window=5', v: 1563 },
+  { label: 'summarization', v: 1947 },
+  { label: 'compaction', v: 560 },
+  { label: 'compaction + สรุป', v: 387 },
+];
+const barW = (v: number) => Math.max(4, Math.round((v / 9305) * 400));
+---
+<p>
+  สมมุติ agent อ่านไฟล์คู่มือยาวสามพันบรรทัด หยิบค่าตั้งที่ต้องการไปแล้ว อีกยี่สิบขั้นต่อมาไฟล์ทั้งก้อนก็ยังนอนอยู่ใน context ถูกส่งให้ LLM ซ้ำทุกรอบ ทั้งที่ agent ใช้มันเสร็จไปนานแล้ว
+</p>
+<p>
+  sliding window จาก<a href="/reads/build-ai-agent/chapter-6-2/">ตอนที่แล้ว</a> ตัดตามจำนวนชิ้นโดยไม่ดูว่าชิ้นไหนเป็นอะไร ตอนนี้เป็นอีกสองวิธีที่ดูเนื้อ แล้วจบที่การเอาทุกวิธีมาเรียงเป็นชั้น
+</p>
+<p class="ag-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" และโจทย์ท้ายตอน ผมแต่งเองให้เห็นภาพ โค้ดที่ติดเลข listing เป็นของเล่ม ส่วนกล่องที่เขียนว่า "ลองรันจริง" ผมรันฟังก์ชันของ repo ของเล่มในเครื่องตัวเอง กับบทสนทนาทดลองชุดเดิมจากตอนที่ 23 และโมเดลเล็ก llama3.2:3b</p>
+
+<h2>Compaction: ทิ้งก้อนใหญ่ เหลือป้ายบอกทาง</h2>
+<p class="ag-where">Section 6.2.4 · p.159-161 · listing 6.5</p>
+<p>
+  คำตอบของเล่มสำหรับไฟล์คู่มือคือ <ReadsTerm t={TERMS.compaction} text="compaction" /> แทนของที่ใช้เสร็จแล้วด้วยป้ายสั้น ๆ ว่า "อ่านไฟล์นี้แล้ว อยากดูอีกก็อ่านใหม่ได้" ให้ agent ถือข้อมูลน้อยที่สุดที่งานต้องใช้ อยากได้เพิ่มเมื่อไรก็เรียก tool เอง
+</p>
+<p>
+  เล่มแยกของที่บีบได้เป็นสองฝั่ง ฝั่งแรกคือ tool ที่เขียนของออกไปข้างนอก เช่น <code>create_file</code> ที่บันทึกรายงานหมื่นตัวอักษรลงไฟล์ ตัวรายงานทั้งก้อนอยู่ในอาร์กิวเมนต์ของ tool call ไฟล์ถูกบันทึกแล้ว เราจึงลบเนื้อในอาร์กิวเมนต์ได้
+  ฝั่งที่สองคือ tool ที่อ่านของเข้ามา เช่น <code>read_file</code> กับ <code>search_web</code> ก้อนใหญ่อยู่ในผลของ tool ถ้า agent ใช้ข้อมูลแล้วก็เหลือแค่บอกว่าเคยอ่านหรือค้นอะไร
+</p>
+<p>
+  ในโค้ด เล่มเขียนกฎเป็นสอง dict แล้ววนรอบเดียว tool call มาก่อนผลของมันเสมอ ตอนเจอ tool call จึงจดอาร์กิวเมนต์ไว้ก่อน พอเจอผล ก็หยิบ path ของไฟล์หรือคำค้นจากที่จดมาเติมในป้าย
+</p>
+<CodeBlock lang="python" title="compaction (listing 6.5 ย่อส่วนของ create_file และกฎของ tavily_search)" code={listing65} />
+<CodeBlock lang="text" title="ลองรันจริง · apply_compaction ของเล่ม + llama3.2:3b ผ่าน Ollama" code={runCompact} />
+
+<ZoomableDiagram caption="ผลค้นห้าร้อย token กลายเป็นป้ายบรรทัดเดียว tool call และโน้ตยังอยู่ จำนวนชิ้นเท่าเดิม (วาดเองจากผลรัน)">
+  <svg viewBox="7.5 0 720 280" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ซ้ายคือก่อนบีบ tool call search_web ตามด้วยผลค้น 505 token เป็นกล่องสูง แล้วโน้ต ขวาคือหลังบีบ tool call เหมือนเดิม ผลค้นเหลือป้าย Search results processed Query ... Re-search if needed แล้วโน้ตเหมือนเดิม ทั้งก้อน 9,305 token เหลือ 560 token 31 ชิ้นเท่าเดิม" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag63a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="160" y="28" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ก่อนบีบ · 9,305 token</text>
+    <rect x="40" y="40" width="240" height="30" rx="6" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="160" y="60" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">tool call search_web</text>
+    <rect x="40" y="76" width="240" height="120" rx="6" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="160" y="130" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">ผลค้น Wikipedia 3 หน้า</text>
+    <text x="160" y="152" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">505 token</text>
+    <rect x="40" y="202" width="240" height="30" rx="6" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="160" y="222" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">โน้ตของ assistant</text>
+
+    <line x1="292" y1="136" x2="352" y2="136" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag63a-arr)" />
+    <text x="322" y="124" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">บีบ</text>
+
+    <text x="530" y="28" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">หลังบีบ · 560 token</text>
+    <rect x="365" y="40" width="330" height="30" rx="6" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="530" y="60" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">tool call search_web (เหมือนเดิม)</text>
+    <rect x="365" y="76" width="330" height="54" rx="6" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="530" y="98" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">Search results processed.</text>
+    <text x="530" y="120" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">Query: ... Re-search if needed.</text>
+    <rect x="365" y="136" width="330" height="30" rx="6" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="530" y="156" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">โน้ตของ assistant (เหมือนเดิม)</text>
+    <text x="530" y="200" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">31 ชิ้นเท่าเดิม</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  จาก 9,305 เหลือ 560 token โดยไม่มีชิ้นไหนหายไปเลย เหตุผลอยู่ที่ตอนที่แล้ว ก้อนใหญ่จริง ๆ คือผลของ tool ซึ่งเป็นสิ่งที่ compaction เล็งพอดี เล่มบอกว่าวิธีนี้เปลี่ยนข้อมูลเป็นแสน token ที่ติดมากับทุก prompt ให้กลายเป็นของที่เรียกใช้ได้เมื่อต้องการ
+</p>
+<p>
+  ป้ายยังเก็บว่าอ่านไฟล์ไหนหรือค้นคำว่าอะไร ผมจึงลองถามโมเดลว่าไฟล์สุดท้ายที่อ่านคือไฟล์ไหน (สองบรรทัดท้ายในกล่องรัน) หลังบีบ โมเดลตอบชื่อไฟล์ถูก (<code>context_optimizer.py</code> คือไฟล์ที่สี่และไฟล์สุดท้าย) แต่ใส่มาในรูปเหมือน tool call ส่วน context เต็มตอบเป็น tool call ชื่อ <code>read_last_file</code> ที่ไม่มีอยู่จริง
+</p>
+<p>
+  การตอบผิดรูปทั้งสองครั้งน่าจะเป็นนิสัยของโมเดล 3B ตัวนี้ (ผมถามแค่ครั้งเดียว) และสองคำตอบนี้เทียบกันตรง ๆ ไม่ได้ เพราะ context เต็มโดน Ollama ตัดเหลือ 3,441 token
+  ส่วนคำถามว่าโมเดลจะรู้ไหมว่า "Re-search if needed" แปลว่าให้เรียก tool เอง ป้ายเขียนเป็นภาษาคนให้โมเดลอ่านแล้วตัดสินใจเอง เล่มไม่ได้มีกลไกอื่นบังคับ และรันของผมไม่ได้ทดสอบข้อนี้
+</p>
+<p>
+  เล่มเตือนว่าการเรียก tool ซ้ำไม่ฟรี มีค่า API มีเวลาที่ต้องรอ และค้นเว็บซ้ำอาจได้ผลไม่เหมือนเดิม compaction คุ้มเมื่อก้อนที่ทิ้งใหญ่กว่าค่าเรียกซ้ำมาก
+</p>
+
+<h2>ทำไมไม่บีบตั้งแต่แรก: prompt caching</h2>
+<p class="ag-where">Section 6.2.4 Tradeoffs with prompt caching · p.161-162</p>
+<p>
+  ถ้า compaction ดีขนาดนี้ ทำไมไม่บีบทุกรอบ คำตอบอยู่ที่ prompt caching (ส่วนลดของ API ที่เราเจอใน<a href="/reads/build-ai-agent/chapter-2-1/">ตอนที่ 4</a>) ถ้าต้นของ prompt เหมือนกับ request ก่อนหน้า ผู้ให้บริการใช้ผลคำนวณเดิมซ้ำได้ เล่มบอกว่าลดค่าใช้จ่ายได้ถึง 90% (ส่วนลดคิดกับส่วนต้นที่ตรงกับของเดิม) และตอบเร็วขึ้น และบอกว่า OpenAI, Anthropic และ Google ทำให้เองโดยไม่ต้องตั้งค่า (p.161)
+</p>
+<p>
+  agent ส่ง request ใหม่ทุกขั้น และแต่ละขั้นต่อของเดิมเพิ่มทีละนิด ขั้นที่ 6 จึงมีขั้นที่ 5 ทั้งก้อนอยู่ข้างหน้า คำนวณใหม่แค่ส่วนท้ายที่เพิ่มมา แต่ compaction แก้ข้อความที่อยู่กลาง context ตั้งแต่จุดที่แก้ไปจนสุดท้ายจึงไม่ตรงกับของเดิม กลายเป็น <ReadsTerm t={TERMS.cacheMiss} text="cache miss" /> ทั้งหมด
+</p>
+
+<ZoomableDiagram caption="ต่อท้ายอย่างเดียว ส่วนต้นยังได้ cache ถ้าแก้ข้อความกลางทาง ทุกอย่างหลังจุดนั้นต้องคำนวณใหม่ (วาดเองจากตัวอย่างในหน้า 161-162)">
+  <svg viewBox="-8.5 0 720 280" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="แถวที่หนึ่ง ขั้นที่ 5 มี system user msg1 ถึง msg5 แถวที่สอง ขั้นที่ 6 เหมือนเดิมแล้วเพิ่ม msg6 ส่วนเดิมได้ cache คำนวณใหม่แค่ msg6 แถวที่สาม ขั้นที่ 6 ที่บีบ msg2 แล้ว ตั้งแต่ msg2 จนถึง msg6 ไม่ได้ cache" font-family="Sarabun, sans-serif">
+    {[
+      { y: 30, title: 'ขั้นที่ 5', cells: ['system', 'user', 'msg1', 'msg2', 'msg3', 'msg4', 'msg5'], miss: -1 },
+      { y: 100, title: 'ขั้นที่ 6', cells: ['system', 'user', 'msg1', 'msg2', 'msg3', 'msg4', 'msg5', 'msg6'], miss: 7 },
+      { y: 170, title: 'ขั้นที่ 6 บีบ', cells: ['system', 'user', 'msg1', 'msg2*', 'msg3', 'msg4', 'msg5', 'msg6'], miss: 3 },
+    ].map((row) => (
+      <g>
+        <text x="20" y={row.y + 24} font-size="14" font-weight="700" style="fill:var(--rd-strong)">{row.title}</text>
+        {row.cells.map((c, i) => (
+          <g>
+            <rect x={130 + i * 70} y={row.y} width="64" height="36" rx="6" style={row.miss >= 0 && i >= row.miss ? 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)' : (row.miss >= 0 ? 'fill:var(--rd-good-soft);stroke:var(--rd-good)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)')} stroke-width="1.5" />
+            <text x={162 + i * 70} y={row.y + 24} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{c}</text>
+          </g>
+        ))}
+      </g>
+    ))}
+    <rect x="130" y="216" width="16" height="16" rx="3" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="152" y="229" font-size="14" style="fill:var(--rd-ink)">ใช้ cache ได้</text>
+    <rect x="270" y="216" width="16" height="16" rx="3" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="292" y="229" font-size="14" style="fill:var(--rd-ink)">คำนวณใหม่</text>
+    <text x="400" y="229" font-size="14" style="fill:var(--rd-muted)">msg2* = ข้อความที่ถูกบีบ</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ทางออกของเล่มคือขีดจาก<a href="/reads/build-ai-agent/chapter-6-2/">ตอนที่แล้ว</a> ต่ำกว่าขีดก็ปล่อย context ไว้ตามเดิมเพื่อเก็บส่วนลด เกินขีดเมื่อไรค่อยบีบ เพราะตอนนั้นการล้นแพงกว่าการเสีย cache แล้ว ตัวอย่างในเล่มห่อ <code>apply_compaction</code> ด้วย <code>create_optimizer_callback</code> ที่ขีด 50,000 token
+  ในการรันของผม ขีด 30,000 ไม่ได้แตะบทสนทนาเลย (9,305 เท่าเดิม) ส่วนขีด 2,000 บีบเหลือ 560
+</p>
+
+<h2>Summarization: ให้ LLM ย่อช่วงกลาง</h2>
+<p class="ag-where">Section 6.2.5 · p.162-164 · listing 6.6</p>
+<p>
+  compaction เล็งแค่ tool บางตัว ถ้าสิ่งที่ยาวคือบทสนทนาเองหรือขั้นคิดของ agent มันก็ช่วยไม่ได้ เล่มจึงมีทางสุดท้าย คือ <ReadsTerm t={TERMS.summarization} text="summarization" /> ให้ LLM ย่อของเก่าให้
+</p>
+<p>
+  สิ่งที่ห้ามย่อคือโจทย์ของ user agent ต้องรู้ตลอดว่ากำลังแก้อะไร ที่ย่อคือช่วงกลางระหว่างโจทย์กับ n ชิ้นล่าสุด ว่าเรียก tool อะไรไปแล้ว เจออะไร และไปถึงไหน prompt สรุปขอให้ตอบเป็นสามหัวข้อ สิ่งที่พบ, tool ที่ใช้ และสถานะตอนนี้ ขอให้สั้น และเน้นสิ่งที่ช่วยให้ทำงานต่อได้
+  สรุปที่ได้ไปต่อท้าย instructions ไม่ได้อยู่ใน contents (เล่มไม่ได้บอกเหตุผล ผมเดาว่าเพื่อให้ contents เหลือแต่ของจริงที่เรียงตามลำดับเวลา)
+</p>
+<p>
+  ฟังก์ชันจดตำแหน่งสุดท้ายที่สรุปไว้ใน <code>context.state["last_summary_idx"]</code> ครั้งหน้าจะสรุปต่อจากตรงนั้น ไม่สรุปส่วนเดิมซ้ำ นี่คือเหตุผลที่กลยุทธ์ทุกตัวต้องรับ <code>context</code> มาด้วย
+</p>
+<CodeBlock lang="python" title="summarization (listing 6.6 ย่อส่วนหาข้อความ user)" code={listing66} />
+<CodeBlock lang="text" title="ลองรันจริง · apply_summarization ของเล่ม + llama3.2:3b (ตัดสรุปให้สั้น)" code={runSummary} />
+<p>
+  31 ชิ้นเหลือ 6 ชิ้น คือโจทย์กับห้าชิ้นท้าย ส่วนที่เหลือกลายเป็นสรุปราว 1,100 token ใน instructions ตัวเลข 1,947 จึงมากกว่าของ compaction (560) และต้องจ่ายค่าเรียก LLM อีกหนึ่งครั้ง ซึ่งบน CPU ของผมใช้ 62 วินาที
+</p>
+<p>
+  ดูบรรทัด Current Status ในสรุป โมเดล 3B เขียนว่า agent "Implemented context optimization strategies" ทั้งที่ agent แค่อ่านไฟล์ มันยังใส่ NLTK กับ litellm ลงในรายการ tool ที่ใช้ ทั้งที่สองตัวนี้เป็นแค่ชื่อที่โผล่ในผลค้นและในไฟล์ ท้ายสรุปยังขอคำสั่งเพิ่มเหมือนคุยกับคน
+  ถ้า agent เชื่อสรุปนี้ ขั้นถัดไปจะเริ่มจากข้อมูลที่ผิด และของเดิมที่ใช้ตรวจก็ไม่อยู่ใน request แล้ว
+</p>
+
+<h2>Compaction ก่อน สรุปทีหลัง</h2>
+<p class="ag-where">Section 6.2.5 Compaction vs. summarization · 6.2.6 · p.164-166 · รูป 6.4 · listing 6.7</p>
+<p>
+  ผลสองแบบข้างบนตรงกับที่เล่มเปรียบเทียบไว้ compaction เป็นแบบ <ReadsTerm t={TERMS.deterministic} text="deterministic" /> ดูชื่อ tool ก็รู้แน่ว่าอะไรจะถูกบีบ จึงถูกกว่า เร็วกว่า และทายได้ summarization ใช้ LLM ตัดสินว่าอะไรสำคัญ
+  อีกข้อคือเอากลับคืนได้ไหม ของที่ถูก compaction เรียก tool ใหม่ก็ได้คืน ส่วนสิ่งที่ถูกสรุปหายไปจาก request ถาวร
+</p>
+<p>
+  เล่มจึงเรียงเป็นชั้น วัด token ก่อน ต่ำกว่าขีดก็ผ่านไป (เก็บ cache ไว้) เกินขีดก็ compaction แล้ววัดใหม่ ยังเกินอยู่จึงสรุป เล่มบอกว่างานส่วนใหญ่ compaction อย่างเดียวก็พอ เพราะผลอ่านไฟล์กับผลค้นคือตัวที่ทำให้ context บวม
+</p>
+
+<ZoomableDiagram caption="วัด แล้วใช้วิธีที่ถูกที่สุดก่อน สรุปด้วย LLM เป็นทางสุดท้าย (ปรับจากรูป 6.4)">
+  <svg viewBox="0 0 720 310" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="วัด token ถ้าต่ำกว่าขีด ผ่าน เก็บ cache ถ้าเกิน ทำ compaction แล้ววัดใหม่ ถ้าต่ำกว่าขีด ผ่าน ถ้ายังเกิน สรุปด้วย LLM" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag63c-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="40" y="20" width="200" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="140" y="48" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">วัด token</text>
+    <line x1="242" y1="42" x2="436" y2="42" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag63c-arr)" />
+    <text x="340" y="34" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ต่ำกว่าขีด</text>
+    <rect x="440" y="20" width="240" height="44" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="560" y="48" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ผ่าน (เก็บ cache ไว้)</text>
+    <line x1="140" y1="66" x2="140" y2="106" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag63c-arr)" />
+    <text x="150" y="92" font-size="14" style="fill:var(--rd-ink)">เกิน</text>
+
+    <rect x="40" y="110" width="200" height="56" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="140" y="134" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">compaction</text>
+    <text x="140" y="156" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">แล้ววัดใหม่</text>
+    <line x1="242" y1="138" x2="436" y2="138" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag63c-arr)" />
+    <text x="340" y="130" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ต่ำกว่าขีด</text>
+    <rect x="440" y="116" width="240" height="44" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="560" y="144" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ผ่าน</text>
+    <line x1="140" y1="168" x2="140" y2="208" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag63c-arr)" />
+    <text x="150" y="194" font-size="14" style="fill:var(--rd-ink)">ยังเกิน</text>
+
+    <rect x="40" y="212" width="200" height="44" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="140" y="240" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">สรุปด้วย LLM</text>
+    <text x="260" y="240" font-size="14" style="fill:var(--rd-muted)">มีค่าเรียก LLM แต่ดีกว่างานพังเพราะล้น</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ในโค้ด เล่มรวบทั้งหมดเป็นคลาส <code>ContextOptimizer</code> ที่มีเมธอด <code>__call__</code> (เมธอดพิเศษที่ทำให้ออบเจกต์เรียกได้เหมือนฟังก์ชัน) จึงใส่ทั้งออบเจกต์เป็น <code>before_llm_callback</code> ได้เลย หลังแต่ละขั้นมันนับใหม่ ต่ำกว่าขีดเมื่อไรก็คืนทันที
+  เล่มให้ตัวสรุปใช้โมเดลที่ถูกกว่า (<code>gpt-5-mini</code>) ส่วนตัว agent ใช้ <code>gpt-5</code> ในเครื่องผมใช้ llama3.2:3b ทั้งสองหน้าที่
+</p>
+<CodeBlock lang="python" title="ContextOptimizer กับการใส่ให้ agent (listing 6.7 และหน้า 166 ย่อ)" code={listing67} />
+<p>
+  รอบที่รันกับโมเดล (ทั้งตอนสรุปข้างบนและตรงนี้) ผมใช้ definition ของ tool ที่สั้นกว่าเล็กน้อย ตัวตั้งต้นจึงเป็น 9,299 แทน 9,305 และ compaction เหลือ 554 แทน 560 ต่างกัน 6 token เท่ากันทุกตัวเลข
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · ContextOptimizer ของเล่ม + llama3.2:3b" code={runHier} />
+<p>
+  ขีด 2,000 หยุดหลัง compaction ไม่ต้องเรียก LLM เลย ขีด 400 ต่ำเกินกว่า compaction จะพอ จึงไปถึงขั้นสรุป ได้ 387 token
+</p>
+<p>ตัวเลขนี้เล็กกว่าตอนสรุปอย่างเดียว (1,947) มาก ด้วยสองเหตุ</p>
+<ul>
+  <li>ห้าชิ้นท้ายที่เก็บไว้มีผลค้นสองชิ้นที่ถูก compaction ไปก่อนแล้ว</li>
+  <li>สรุปรอบนี้ยาวไม่ถึง 387 token ขณะที่รอบก่อนยาวราว 1,100</li>
+</ul>
+<p>
+  ข้อหลังเป็นความแปรปรวนของ LLM ผมวัดแค่ครั้งเดียว ความยาวของสรุปจึงไม่ใช่สิ่งที่วางใจได้ ส่วน 29.8 กับ 62 วินาทีก็วัดครั้งเดียวเช่นกัน
+</p>
+
+<ZoomableDiagram caption="บทสนทนาเดียวกัน บีบด้วยแต่ละวิธี compaction เหลือน้อยที่สุดโดยไม่ทิ้งชิ้นไหน แท่งที่มีสรุปมาจากรอบที่ตั้งต้น 9,299 (วาดเองจากผลรัน นับด้วย o200k_base)">
+  <svg viewBox="-10.5 0 720 330" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="แท่งแนวนอนเจ็ดแท่ง ไม่บีบ 9,305 token window 20 6,691 window 10 2,840 window 5 1,563 summarization 1,947 compaction 560 compaction แล้วสรุป 387" font-family="Sarabun, sans-serif">
+    {BARS.map((b, i) => (
+      <g>
+        <text x="180" y={44 + i * 38} text-anchor="end" font-size="14" font-weight="700" style="fill:var(--rd-strong)">{b.label}</text>
+        <rect x="192" y={28 + i * 38} width={barW(b.v)} height="22" rx="3" style={b.label.startsWith('compaction') ? 'fill:var(--rd-accent)' : 'fill:var(--rd-surface-3);stroke:var(--rd-line-strong)'} stroke-width="1" />
+        <text x={200 + barW(b.v)} y={44 + i * 38} font-size="14" style="fill:var(--rd-ink)">{b.v.toLocaleString('en-US')}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ตอนหน้าเราไปรูปแบบที่ 2 ให้ agent คุยต่อข้ามหลาย <code>run()</code> ได้ ซึ่งต้องมีที่เก็บบทสนทนาที่อยู่นานกว่าการรันหนึ่งครั้ง
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'agent เรียก create_file บันทึกรายงานยาวลงไฟล์ compaction ย่อส่วนไหน',
+      choices: [
+        'ผลของ tool ที่บอกว่าบันทึกสำเร็จ',
+        'ช่อง content ในอาร์กิวเมนต์ของ tool call',
+        'ไม่ย่อ เพราะ create_file ไม่ได้อ่านอะไรเข้ามา',
+      ],
+      answer: 1,
+      why: 'tool ที่เขียนของออกไปมีก้อนใหญ่อยู่ในอาร์กิวเมนต์ (เนื้อรายงาน) ไฟล์ถูกบันทึกแล้วจึงแทนช่อง content ด้วยป้าย [Content saved to file] ส่วน tool ที่อ่านเข้ามาอย่าง read_file ก้อนใหญ่อยู่ในผล',
+    },
+    {
+      q: 'ทำไมเล่มไม่บีบ context ทุกรอบ ทั้งที่ compaction ถูกและเร็ว',
+      choices: [
+        'เพราะบีบแล้ว LLM ตอบผิดเสมอจนใช้ไม่ได้',
+        'เพราะ compaction ต้องเรียก LLM ทุกครั้ง',
+        'เพราะแก้กลาง context แล้วเสีย prompt caching',
+      ],
+      answer: 2,
+      why: 'prompt caching ใช้ผลเดิมซ้ำเมื่อต้นของ prompt เหมือนเดิม แก้ข้อความกลางทางทำให้ทุกอย่างหลังจุดนั้นต้องคำนวณใหม่ ต่ำกว่าขีดจึงปล่อยไว้ compaction ไม่เรียก LLM เลย',
+    },
+    {
+      q: 'ContextOptimizer ตั้งขีด 2,000 แล้ว compaction บีบเหลือ 554 จะเกิดอะไรต่อ',
+      choices: [
+        'คืน None ทันที ไม่เรียก LLM สรุป',
+        'สรุปต่อเพื่อให้เล็กที่สุด',
+        'ย้อนกลับไปใช้ sliding window',
+      ],
+      answer: 0,
+      why: 'หลังแต่ละขั้นมันนับ token ใหม่ 554 ต่ำกว่า 2,000 จึงคืนทันที ในการรันของผมใช้เวลา 0.0 วินาที และไม่มีสรุป ขั้นสรุปจะทำเฉพาะเมื่อ compaction แล้วยังเกินขีด',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

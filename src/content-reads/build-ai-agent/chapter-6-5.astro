@@ -1,0 +1,390 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 26 ของ Build an AI Agent (From Scratch) · บทที่ 6 "Adding memory to your agent"
+// หัวข้อ 6.3.5-6.3.8 หน้า 175-186 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// Agent, ToolConfirmation, @tool ที่รันเป็นของ repo ของเล่ม (scratch_agents) ไม่ได้แก้
+// รันจริงบน Windows 11, Python 3.13, Ollama กับ llama3.2:3b เมื่อ 10 ธ.ค. 2026
+//   คนที่อนุมัติเป็นคนจำลอง: สคริปต์ของผมสร้าง ToolConfirmation เอง (เล่มก็จำลองแบบนี้ใน listing 6.26)
+//   delete_file ของผมลบได้เฉพาะไฟล์ในโฟลเดอร์ sandbox ที่สร้างไว้ทดลอง (ผมเติม) path เต็มในผลรันตัดเหลือ .../sandbox/
+//   การรันรอบแรก (ไฟล์อยู่ในโฟลเดอร์ชั่วคราวของระบบ) โมเดลพิมพ์ tool call เป็นข้อความ จึงไม่หยุดรอ เก็บไว้เล่าด้วย
+// ภาพเส้นเวลาปรับจากรูป 6.7 ภาพสองชั้นวาดเอง (แนวคิดจากหน้า 178-179) ภาพอนุมัติรายตัววาดเอง
+
+const TERMS = {
+  pending: {
+    term: 'Pending',
+    say: 'เพนดิ้ง',
+    meaning: 'ค้างรอ ยังไม่ได้ทำ เช่น tool call ที่รอคนอนุมัติก่อนจึงจะรันได้',
+  },
+  serialize: {
+    term: 'Serialize',
+    say: 'ซีเรียลไลซ์',
+    meaning: 'แปลงออบเจกต์ในโปรแกรมให้เป็นข้อมูลธรรมดาอย่าง dict หรือ JSON ที่เก็บลงไฟล์หรือฐานข้อมูลได้ ขากลับเรียกว่า deserialize',
+    root: 'จาก <i>serial</i> ที่แปลว่าเรียงเป็นแถว คือเรียงออบเจกต์ออกมาเป็นสายข้อมูล',
+  },
+  whitelist: {
+    term: 'Whitelist',
+    say: 'ไวต์ลิสต์',
+    meaning: 'รายชื่อของที่อนุญาต อะไรไม่อยู่ในรายชื่อถือว่าไม่อนุญาตทั้งหมด',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const listing615 = `class PendingToolCall(BaseModel):          # tool call ที่รออนุมัติ
+    tool_call: ToolCall                       # tool call เดิมทั้งตัว
+    confirmation_message: str                 # ข้อความที่จะโชว์ให้คนอ่าน
+
+class ToolConfirmation(BaseModel):            # คำตอบของคน
+    tool_call_id: str
+    reason: str | None = None
+    approved: bool
+    modified_arguments: dict | None = None    # อนุมัติแต่ขอแก้อาร์กิวเมนต์
+
+class AgentResult(BaseModel):
+    output: str | BaseModel | None = None
+    context: ExecutionContext
+    status: Literal["complete", "pending_confirmation", "error"] = "complete"
+    pending_tool_calls: list[PendingToolCall] = Field(default_factory=list)
+
+# เก็บลง state: แปลงเป็น dict ก่อน
+context.state["pending_tool_calls"] = [p.model_dump() for p in pending_calls]
+# ขากลับ: แปลง dict กลับเป็นออบเจกต์
+pending_calls = [PendingToolCall.model_validate(d)
+                 for d in context.state.get("pending_tool_calls", [])]`;
+
+const listing619 = `class BaseTool(ABC):
+    # ... ช่องเดิม ...
+    requires_confirmation: bool = False
+    confirmation_message_template: str = (
+        "The agent wants to execute '{name}' with arguments: {arguments}. "
+        "Do you approve?")
+
+    def get_confirmation_message(self, arguments: dict[str, Any]) -> str:
+        return self.confirmation_message_template.format(
+            name=self.name, arguments=arguments)
+
+@tool(name="delete_file", description="Delete a file from the filesystem",
+      requires_confirmation=True,
+      confirmation_message="Delete '{arguments[filename]}'? This cannot be undone.")
+def delete_file(filename: str) -> str:
+    os.remove(filename)
+    return f"Deleted {filename}"`;
+
+const listing620 = `async def act(self, context, tool_calls):
+    tools_dict = {tool.name: tool for tool in self.tools}
+    pending_calls, results = [], []
+    for tool_call in tool_calls:
+        tool = tools_dict.get(tool_call.name)
+        if tool.requires_confirmation:
+            pending_calls.append(PendingToolCall(
+                tool_call=tool_call,
+                confirmation_message=tool.get_confirmation_message(tool_call.arguments)))
+            continue                       # ไม่รัน และยังไม่สร้าง ToolResult
+        # ... รัน tool ที่ไม่ต้องถามตามเดิม ...
+    if pending_calls:
+        context.state["pending_tool_calls"] = [p.model_dump() for p in pending_calls]
+    return results
+
+async def run(self, user_input=None, session_id=None,
+              tool_confirmations=None, context=None):
+    # ... โหลด session ตามตอนที่ 25 ...
+    if tool_confirmations:                 # รอบที่กลับมาต่อ: ฝากคำตอบไว้ใน state
+        context.state["tool_confirmations"] = [c.model_dump() for c in tool_confirmations]
+    while not context.final_result and context.current_step < self.max_steps:
+        await self.step(context)
+        if context.state.get("pending_tool_calls"):          # หลังทุกขั้น
+            pending = [PendingToolCall.model_validate(p)
+                       for p in context.state["pending_tool_calls"]]
+            return AgentResult(status="pending_confirmation", context=context,
+                               pending_tool_calls=pending)`;
+
+const listing623 = `async def _prepare_llm_request(self, context):
+    if "pending_tool_calls" in context.state and "tool_confirmations" in context.state:
+        results = await self._process_confirmations(context)
+        if results:
+            context.add_event(Event(execution_id=context.execution_id,
+                                    author=self.name, content=results))
+        del context.state["pending_tool_calls"]
+        del context.state["tool_confirmations"]
+    flat_contents = []                     # แล้วค่อยแปลง event เป็น contents
+    for event in context.events:
+        flat_contents.extend(event.content)
+    # ... สร้าง LlmRequest ตามเดิม ...
+
+async def _process_confirmations(self, context):
+    # pending_map และ confirmation_map: dict ที่ใช้ tool_call_id เป็นกุญแจ
+    for tool_call_id, pending in pending_map.items():
+        tool = tools_dict.get(pending.tool_call.name)
+        confirmation = confirmation_map.get(tool_call_id)
+        if confirmation and confirmation.approved:
+            arguments = {**pending.tool_call.arguments,
+                         **(confirmation.modified_arguments or {})}   # ของใหม่ทับของเดิม
+            try:
+                output = await tool(context, **arguments)
+                results.append(ToolResult(..., status="success", content=[output]))
+            except Exception as e:
+                results.append(ToolResult(..., status="error", content=[str(e)]))
+        else:
+            if confirmation:
+                reason = confirmation.reason or "Tool execution was rejected by user."
+            else:
+                reason = "Tool execution was not approved."
+            results.append(ToolResult(..., status="error", content=[reason]))
+    return results`;
+
+const runApprove = `delete_file (requires_confirmation=True) ลบได้เฉพาะไฟล์ในโฟลเดอร์ sandbox (ผมเติม)
+คำสั่ง: "Please delete the file at .../sandbox/temp.txt"   session_id="hitl_ok_0"
+
+run() ครั้งที่ 1
+  status=pending_confirmation   pending 1 ตัว   ไฟล์ยังอยู่
+  tool: delete_file {'filename': '.../sandbox/temp.txt'}
+  msg:  Delete '.../sandbox/temp.txt'? This cannot be undone.
+  session.state มีกุญแจเดียว: pending_tool_calls   event ใน session 2 ตัว
+
+(คนจำลอง) ToolConfirmation(tool_call_id=..., approved=True)
+run(session_id="hitl_ok_0", tool_confirmations=[...])
+  status=complete   ไฟล์หายแล้ว
+  event: user / tool_call / tool_result / ข้อความตอบ
+  "The file at the specified location has been deleted. ... If you need to recover
+   the file, you may want to consider using a file recovery tool ..."`;
+
+const runReject = `session_id="hitl_no"   หยุดรอแบบเดียวกัน (pending 1 ตัว ไฟล์ยังอยู่)
+
+(คนจำลอง) ToolConfirmation(tool_call_id=..., approved=False, reason="User said no")
+  status=complete   ไฟล์ยังอยู่
+  "I can help you with deleting the file. However, I don't have direct access to
+   your file system. I can provide you with the command to delete the file. ...
+   rm ".../sandbox/temp.txt" ..."
+
+รอบแรกสุด (ก่อนย้ายไฟล์มาไว้ใน sandbox) ครั้งที่ 1 ของคำสั่งลบ
+  status=complete   pending 0 ตัว   ไฟล์ยังอยู่
+  output: {"name":"delete_file","parameters":{"filename":".../temp.txt"}}`;
+---
+<p>
+  ใน<a href="/reads/build-ai-agent/chapter-5-5/">ตอนที่ 21</a> agent ถามคนก่อนลบไฟล์ด้วย <code>input()</code> ทั้งโปรแกรมหยุดรอจนกว่าจะมีคนพิมพ์ y หรือ n ลองในเครื่องได้ แต่ถ้า agent อยู่หลังเว็บ ไม่มีใครนั่งหน้า terminal ของ server
+</p>
+<p>
+  สมมุติ agent ของบริษัทได้รับคำสั่งให้ลบข้อมูลลูกค้าเก่า คนที่มีสิทธิ์อนุมัติกำลังประชุมอยู่ เขาจะเห็นแจ้งเตือนบนมือถืออีกสองชั่วโมง เราอยากให้ agent หยุดไว้ตรงนั้น จดว่าค้างอะไรอยู่ แล้วตอบกลับทันทีว่า "รออนุมัติ" พอคนกดปุ่มเมื่อไรค่อยทำต่อจากจุดเดิม ตอนนี้ทำเรื่องนี้ด้วย session จาก<a href="/reads/build-ai-agent/chapter-6-4/">ตอนที่แล้ว</a>
+</p>
+<p class="ag-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" และโจทย์ท้ายตอน ผมแต่งเองให้เห็นภาพ โค้ดที่ติดเลข listing เป็นของเล่ม ส่วนกล่องที่เขียนว่า "ลองรันจริง" ผมรันโค้ดของ repo ของเล่มในเครื่องตัวเองกับโมเดลเล็ก llama3.2:3b โดยมีสคริปต์ทำหน้าที่เป็นคนอนุมัติ</p>
+
+<h2>หยุด เก็บ แล้วกลับมาทำต่อ</h2>
+<p class="ag-where">Section 6.3 · 6.3.5 · p.167, 175-176 · listing 6.15-6.17</p>
+<p>
+  กับคนอนุมัติที่ติดประชุม แผนของเล่มคือให้ agent จดงานค้างลง session ตอบกลับทันที แล้วพอคำตอบมาถึงเมื่อไรก็โหลดกลับมาทำต่อ เล่มเรียกแบบนี้ว่า human-in-the-loop (ให้คนอยู่ในวงจร ตัดสินใจก่อน agent ทำต่อ) แบบ asynchronous ซึ่งในที่นี้แปลว่าคนตอบช้าได้ โดยโปรแกรมไม่ต้องนั่งรอ
+</p>
+<p>ต้องมีโครงข้อมูลสามตัว</p>
+<ul>
+  <li><code>PendingToolCall</code> คือ tool call ที่ <ReadsTerm t={TERMS.pending} text="pending" /> อยู่ เก็บ tool call เดิมทั้งตัวกับข้อความที่จะโชว์ให้คนอ่าน agent สร้างเอง</li>
+  <li><code>ToolConfirmation</code> คือคำตอบของคน ระบุ <code>tool_call_id</code> ว่าตอบเรื่องไหน อนุมัติหรือไม่ เหตุผล และ <code>modified_arguments</code> สำหรับคำตอบแบบ "อนุมัติให้ลบ แต่เปลี่ยนเป็นไฟล์อื่น"</li>
+  <li><code>AgentResult</code> ตัวเดิมที่ <code>run()</code> คืน เพิ่มช่อง <code>status</code> (<code>complete</code>, <code>pending_confirmation</code> หรือ <code>error</code>) กับรายการ tool call ที่รออยู่</li>
+</ul>
+<p>
+  ปัญหาเล็ก ๆ อยู่ที่ <code>session.state</code> ถ้าวันหนึ่งเก็บ session ลงฐานข้อมูลหรือแปลงเป็น JSON ออบเจกต์ของ Pydantic ใส่ไปตรง ๆ ไม่ได้ ต้อง <ReadsTerm t={TERMS.serialize} text="serialize" /> เป็น dict ก่อน Pydantic มีให้ครบ <code>model_dump()</code> แปลงออบเจกต์เป็น dict ส่วน <code>model_validate()</code> แปลงกลับ
+</p>
+<p>
+  ของที่ค้างจะอยู่ใน state ไปจนกว่าคำตอบจะมา เล่มไม่ได้ตั้งเวลาหมดอายุไว้ ถ้าใช้จริงต้องคิดเรื่องนี้เอง
+</p>
+<CodeBlock lang="python" title="โครงข้อมูลสามตัวกับการเก็บลง state (listing 6.15-6.17 และหน้า 176)" code={listing615} />
+
+<h2>ให้ tool บอกเองว่าต้องถามก่อน</h2>
+<p class="ag-where">Section 6.3.6 · p.177-178 · listing 6.18-6.19</p>
+<p>
+  agent จะรู้ได้ยังไงว่า tool ไหนต้องขออนุมัติ เล่มให้ tool ประกาศเอง <code>BaseTool</code> ได้สองช่องใหม่ <code>requires_confirmation</code> (จริงหรือเท็จ) กับแม่แบบข้อความถามที่มีช่อง <code>{"{name}"}</code> และ <code>{"{arguments}"}</code> ให้เติม ตัว decorator <code>@tool</code> ก็รับสองค่านี้เพิ่ม
+</p>
+<p>
+  เล่มเทียบสอง tool <code>delete_file</code> ตั้ง <code>requires_confirmation=True</code> ส่วน <code>get_weather</code> แค่อ่านข้อมูลจึงรันได้เลย ข้อความถามเขียน <code>{"{arguments[filename]}"}</code> ได้ คนจะเห็นชื่อไฟล์จริงก่อนตัดสินใจ ไม่ใช่แค่ "จะลบไฟล์"
+</p>
+<CodeBlock lang="python" title="tool ที่ต้องขออนุมัติ (listing 6.18 และ delete_file จาก listing 6.24 ย่อ)" code={listing619} />
+
+<h2>ทำไมไม่ใช้ callback</h2>
+<p class="ag-where">Section 6.3.7 Internal features vs. external extensions · p.178-179 · รูป 6.6</p>
+<p>
+  <a href="/reads/build-ai-agent/chapter-5-5/">ตอนที่ 21</a> เราขออนุมัติด้วย <code>before_tool_callback</code> แต่คราวนี้เล่มเลือกเขียนไว้ในตัว agent เหตุผลคือ callback เป็นจุดเสียบที่ผู้ใช้เลือกใส่เพิ่มเอง ส่วนการหยุดรออนุมัติแล้วกลับมาทำต่อ เล่มนับเป็นความสามารถหลักที่ framework (ในที่นี้คือตัว agent ที่เราเขียนกันมาเอง) ต้องมี
+  สองแบบนี้ไม่ได้แย่งกัน แบบ callback กับ <code>input()</code> ยังใช้ได้กับสคริปต์ที่รันในเครื่องและมีคนนั่งอยู่ แบบในตอนนี้ใช้เมื่อ agent อยู่หลังเว็บหรือคนตอบช้า
+</p>
+<p>
+  ตัวที่รับงานนี้คือ <code>_prepare_llm_request()</code> เมธอดภายในที่ประกอบ request ก่อนส่ง LLM มันเปลี่ยนคำตอบของคนเป็น <code>ToolResult</code> ก่อนจะเริ่มแปลง event เป็น contents ลำดับนี้สำคัญ ถ้าไปทำใน <code>before_llm_callback</code> ผลอนุมัติจะเข้ามาช้าไปหนึ่งจังหวะ เพราะ callback ได้ request ที่ประกอบเสร็จแล้ว event ที่เพิ่งเพิ่มจึงไม่อยู่ใน contents LLM จะเห็นผลอนุมัติในรอบถัดไปแทนรอบนี้
+</p>
+
+<ZoomableDiagram caption="งานที่ framework ทำเองเกิดก่อนประกอบ request ส่วน callback ได้ request ที่ประกอบเสร็จแล้ว (วาดเอง)">
+  <svg viewBox="90 0 540 300" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="กล่องบน _prepare_llm_request framework ทำเอง เปลี่ยนคำตอบอนุมัติเป็น ToolResult ก่อน แล้วค่อยประกอบ request จาก event ลูกศรลงไปกล่องล่าง callback ที่ผู้ใช้เสียบเพิ่ม ได้ request ที่ประกอบเสร็จแล้ว แก้ได้แต่ของที่อยู่ในนั้น" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag65a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="110" y="16" width="500" height="112" rx="12" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="360" y="44" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">_prepare_llm_request() · framework ทำเอง</text>
+    <text x="360" y="78" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">เปลี่ยนคำตอบอนุมัติเป็น ToolResult ก่อน</text>
+    <text x="360" y="104" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">แล้วค่อยประกอบ request จาก event</text>
+    <line x1="360" y1="130" x2="360" y2="156" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag65a-arr)" />
+    <rect x="110" y="160" width="500" height="92" rx="12" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="360" y="190" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">callback · ผู้ใช้เสียบเพิ่ม</text>
+    <text x="360" y="222" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ได้ request ที่ประกอบเสร็จแล้ว แก้ได้แต่ของที่อยู่ในนั้น</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>สองหลัก: ถามก่อนรัน และอนุมัติทีละตัว</h2>
+<p class="ag-where">Section 6.3.7 Design principles · p.179</p>
+<p>
+  หลักแรกคือถามก่อนรัน เพราะของอย่างข้อมูลลูกค้าที่ลบไปแล้วเอาคืนไม่ได้
+  หลักที่สองคืออนุมัติทีละตัวแบบ <ReadsTerm t={TERMS.whitelist} text="whitelist" /> ได้รันเฉพาะตัวที่อนุมัติ ดูตัวอย่างในรูปข้างล่าง
+</p>
+
+<ZoomableDiagram caption="สาม tool call รออยู่ อนุมัติหนึ่ง ปฏิเสธหนึ่ง อีกตัวไม่ได้ตอบก็ถือว่าปฏิเสธ (วาดเอง ตามกติกาใน listing 6.23)">
+  <svg viewBox="0 0 720 300" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ซ้ายมีสาม tool call ที่รออยู่ ลบไฟล์ a ลบไฟล์ b ส่งอีเมล กลางเป็นคำตอบของคน ไฟล์ a อนุมัติ ไฟล์ b ไม่อนุมัติ เหตุผลยังต้องใช้ อีเมลไม่ได้ตอบ ขวาเป็นผล ไฟล์ a รันจริง status success ไฟล์ b ไม่รัน status error เนื้อเป็นเหตุผลของคน อีเมลไม่รัน status error Tool execution was not approved" font-family="Sarabun, sans-serif">
+    <text x="105" y="30" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">รออยู่ใน state</text>
+    <text x="330" y="30" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">คำตอบของคน</text>
+    <text x="580" y="30" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">ToolResult ที่ได้</text>
+    {[
+      { y: 46, a: 'ลบ a.txt', b: 'approved=True', c1: 'รันจริง', c2: 'status=success', ok: true },
+      { y: 120, a: 'ลบ b.txt', b: 'approved=False', c1: 'ไม่รัน · เหตุผลของคน', c2: 'status=error', ok: false },
+      { y: 194, a: 'ส่งอีเมล', b: 'ไม่ได้ตอบ', c1: 'ไม่รัน · not approved', c2: 'status=error', ok: false },
+    ].map((r) => (
+      <g>
+        <rect x="20" y={r.y} width="170" height="56" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="105" y={r.y + 34} text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">{r.a}</text>
+        <rect x="240" y={r.y} width="180" height="56" rx="8" style={r.b === 'ไม่ได้ตอบ' ? 'fill:var(--rd-surface);stroke:var(--rd-line-strong)' : 'fill:var(--rd-surface-2);stroke:var(--rd-accent)'} stroke-width="1.5" stroke-dasharray={r.b === 'ไม่ได้ตอบ' ? '6 4' : 'none'} />
+        <text x="330" y={r.y + 34} text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{r.b}</text>
+        <rect x="470" y={r.y} width="230" height="56" rx="8" style={r.ok ? 'fill:var(--rd-good-soft);stroke:var(--rd-good)' : 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)'} stroke-width="1.5" />
+        <text x="585" y={r.y + 24} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">{r.c1}</text>
+        <text x="585" y={r.y + 44} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{r.c2}</text>
+        <line x1="192" y1={r.y + 28} x2="238" y2={r.y + 28} style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <line x1="422" y1={r.y + 28} x2="468" y2={r.y + 28} style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<h2>แก้ act() run() และ _prepare_llm_request()</h2>
+<p class="ag-where">Section 6.3.7 · p.179-184 · listing 6.20-6.23 · รูป 6.7</p>
+<p>
+  <code>act()</code> เดิมรันทุก tool call ที่ LLM ขอทันที ตอนนี้มันเช็ก <code>requires_confirmation</code> ก่อน ตัวที่ต้องถามถูกห่อเป็น <code>PendingToolCall</code> แล้วข้ามไป ไม่รัน และไม่สร้าง <code>ToolResult</code> จบรอบก็ serialize ลง <code>context.state["pending_tool_calls"]</code> ส่วนค่าที่ <code>act()</code> คืนยังเป็นรายการ <code>ToolResult</code> เหมือนเดิม คนที่เรียกจึงไม่ต้องแก้อะไร
+</p>
+<p>
+  ถ้าในขั้นเดียว LLM ขอ tool ที่ต้องรออนุมัติพร้อมกับ tool ที่ต้องใช้ผลของตัวนั้น เล่มบอกว่าแทบไม่เกิด เพราะ LLM มักแยกงานที่ต่อกันไว้คนละขั้น
+</p>
+<p>
+  <code>run()</code> แก้สามจุด รับ <code>tool_confirmations</code> เพิ่ม ถ้ามีก็ฝากไว้ใน state ให้ขั้นถัดไปจัดการ หลังทุก <code>step()</code> เช็กว่ามีของค้างใน state ไหม มีก็คืน <code>AgentResult</code> สถานะ <code>pending_confirmation</code> ทันที และ <code>user_input</code> ไม่บังคับแล้ว เพราะรอบที่กลับมาต่อมีแค่คำตอบอนุมัติ
+</p>
+<CodeBlock lang="python" title="act() กับ run() ที่หยุดได้ (listing 6.20-6.21 ย่อ)" code={listing620} />
+<p>
+  รอบที่กลับมาต่อ <code>_prepare_llm_request()</code> เห็นทั้งของค้างและคำตอบใน state จึงเรียก <code>_process_confirmations()</code> ตัวที่ได้อนุมัติจะรวมอาร์กิวเมนต์เดิมกับที่ขอแก้ด้วย <code>{"{**original, **modified}"}</code> (ของใหม่ทับของเดิมเฉพาะช่องที่ส่งมา) แล้วรันจริง
+  ตัวที่ไม่ได้อนุมัติก็ยังได้ <code>ToolResult</code> ที่บอกเหตุผล เพราะ LLM รอผลของทุก tool call ที่มันขอ ถ้าไม่บอก มันจะเสนอทางอื่นหรือถามผู้ใช้ต่อไม่ได้ จากนั้นผลทั้งหมดเข้าเป็น event และล้างสองกุญแจนั้นออกจาก state
+</p>
+<CodeBlock lang="python" title="จัดการคำตอบก่อนประกอบ request (listing 6.22-6.23 ย่อ)" code={listing623} />
+<p>
+  สังเกตว่าการปฏิเสธในบทนี้ได้ <code>status="error"</code> ต่างจากตอนที่ 21 ที่ข้อความปฏิเสธจาก callback ถูกบันทึกเป็น <code>success</code> ตอนนี้การปฏิเสธจึงหน้าตาเหมือน tool ที่รันแล้วพัง LLM อ่านแล้วรู้ว่างานนี้ไม่ได้ทำ ส่วนจะแยกว่าคนปฏิเสธหรือ tool พังเอง ต้องอ่านข้อความข้างใน
+</p>
+
+<ZoomableDiagram caption="รอบแรกหยุดแล้วคืนผลทันที รอบสองกลับมาพร้อมคำตอบ ระหว่างกลางจะห่างกันนานแค่ไหนก็ได้ (ปรับจากรูป 6.7)">
+  <svg viewBox="0 0 720 360" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ซ้าย run ครั้งที่ 1 รับคำสั่ง think ได้ tool call act เจอ tool ที่ต้องถาม เก็บลง state pending_tool_calls ไม่สร้าง ToolResult run เห็นของค้าง คืน status pending_confirmation กลางคือคนกดอนุมัติ อาจหลายชั่วโมงต่อมา ขวา run ครั้งที่ 2 ส่ง session_id เดิมกับ tool_confirmations ฝากไว้ใน state _prepare_llm_request เรียก _process_confirmations รัน tool หรือบันทึกการปฏิเสธ เพิ่มเป็น event ล้าง state LLM เห็นผลแล้วตอบ คืน status complete" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag65c-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="150" y="28" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">run() ครั้งที่ 1</text>
+    {['รับคำสั่งของผู้ใช้', 'think(): LLM ขอ tool call', 'act(): เจอ tool ที่ต้องถาม', 'เก็บลง state ไม่สร้าง ToolResult', 'คืน pending_confirmation'].map((t, i) => (
+      <g>
+        <rect x="20" y={42 + i * 58} width="260" height="40" rx="8" style={i === 4 ? 'fill:var(--rd-note-soft);stroke:var(--rd-note)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width="1.5" />
+        <text x="150" y={67 + i * 58} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{t}</text>
+        {i < 4 && <line x1="150" y1={84 + i * 58} x2="150" y2={98 + i * 58} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag65c-arr)" />}
+      </g>
+    ))}
+    <text x="360" y="150" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">คนกดอนุมัติ</text>
+    <text x="360" y="172" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">อาจหลายชั่วโมง</text>
+    <text x="360" y="194" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">หรือหลายวัน</text>
+    <line x1="282" y1="294" x2="360" y2="294" style="stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="5 4" />
+    <line x1="360" y1="294" x2="360" y2="206" style="stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="5 4" />
+    <line x1="360" y1="132" x2="360" y2="62" style="stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="5 4" />
+    <line x1="360" y1="62" x2="436" y2="62" style="stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ag65c-arr)" />
+
+    <text x="570" y="28" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">run() ครั้งที่ 2</text>
+    {['session_id เดิม + tool_confirmations', '_prepare_llm_request()', '_process_confirmations(): รันหรือปฏิเสธ', 'ผลเข้าเป็น event แล้วล้าง state', 'LLM เห็นผลแล้วตอบ · complete'].map((t, i) => (
+      <g>
+        <rect x="440" y={42 + i * 58} width="260" height="40" rx="8" style={i === 4 ? 'fill:var(--rd-good-soft);stroke:var(--rd-good)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width="1.5" />
+        <text x="570" y={67 + i * 58} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{t}</text>
+        {i < 4 && <line x1="570" y1={84 + i * 58} x2="570" y2={98 + i * 58} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag65c-arr)" />}
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<h2>ลองรันจริง: ลบไฟล์ที่ต้องรออนุมัติ</h2>
+<p class="ag-where">Section 6.3.8 · p.184-186 · listing 6.24-6.26</p>
+<p>
+  นี่คือเรื่องลบข้อมูลลูกค้าตอนต้นตอน ย่อเหลือไฟล์เดียว ตัวอย่างปิดของเล่มให้ agent มีสอง tool คือ <code>delete_file</code> ที่ต้องถามก่อน กับ <code>list_files</code> ที่ไม่ต้องถาม แล้วสั่งให้ลบไฟล์ <code>temp.txt</code> ผลในเล่มคือหยุดรอ แล้วพอส่งคำตอบอนุมัติกลับไปก็ลบเสร็จ
+  ผมรันตามนั้น ต่างกันตรงที่ <code>delete_file</code> ของผมยอมลบเฉพาะไฟล์ในโฟลเดอร์ทดลองที่ชื่อ sandbox (นอกโฟลเดอร์นั้นจะโยน error) ส่วนคนอนุมัติเป็นสคริปต์ที่สร้าง <code>ToolConfirmation</code> เอง แบบเดียวกับที่เล่มจำลองใน listing 6.26
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · อนุมัติ · Agent ของ repo + llama3.2:3b (path เต็มตัดเหลือ .../sandbox/)" code={runApprove} />
+<p>
+  ทุกอย่างตรงกับที่เล่มเล่า รอบแรกคืนสถานะรอ ไฟล์ยังอยู่ ใน session มี event สองตัว (คำสั่งกับ tool call ที่ยังไม่มีผล) และ state มีกุญแจเดียวคือ <code>pending_tool_calls</code> รอบสองส่งแค่ <code>session_id</code> กับคำตอบ ไม่ต้องพิมพ์คำสั่งซ้ำ ไฟล์ถูกลบ และ event ครบสี่ตัว
+  ข้อความตอบของโมเดลคล่องแต่กว้างไป ไม่บอกชื่อไฟล์ แถมแนะนำเครื่องมือกู้ไฟล์ทั้งที่ไม่มีใครถาม
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · ปฏิเสธ และรอบที่ไม่ได้หยุดรอ (path ตัดเหมือนกัน)" code={runReject} />
+<p>
+  ตอนปฏิเสธ tool ไม่ได้รัน ไฟล์ยังอยู่ ตรงตามหลักถามก่อนรัน แต่โมเดล 3B กลับเสนอคำสั่ง <code>rm</code> ให้ผู้ใช้ไปลบเอง เหมือนที่เราเจอในตอนที่ 21
+</p>
+<p>
+  <strong>ข้อควรระวัง: กลไกขออนุมัติทำงานเฉพาะเมื่อโมเดลเรียก tool จริง</strong> ในรอบแรกสุด (กล่องเดียวกัน บรรทัดท้าย) โมเดลไม่ได้เรียก tool แต่พิมพ์ tool call ออกมาเป็นข้อความธรรมดา ระบบจึงเห็นเป็นคำตอบสุดท้าย คืน <code>complete</code> โดยไม่หยุดรอ รอบนั้นไฟล์ไม่ถูกแตะ และการรันซ้ำครั้งที่สองก็หยุดรอได้ถูกต้อง
+  แต่ถ้ามีโค้ดส่วนอื่นเอาข้อความนั้นไปทำตาม ก็จะไม่ผ่านการขออนุมัติเลย กลไกนี้กันได้แค่ tool ไม่ได้กันสิ่งที่โมเดลพิมพ์ ในรันของผม <code>delete_file</code> จึงตรวจเองด้วยว่าลบได้เฉพาะในโฟลเดอร์ sandbox (ผมเติม) ของที่อันตรายควรมีด่านในตัว tool ด้วย ไม่ใช่พึ่ง framework อย่างเดียว
+</p>
+<p>
+  ตอนหน้าคือความจำที่ข้าม session
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'agent ขอเรียก delete_file กับ send_email ในขั้นเดียว คนส่ง ToolConfirmation กลับมาแค่ของ delete_file พร้อม approved=True send_email จะเป็นยังไง',
+      choices: [
+        'ไม่รัน ได้ ToolResult แบบ error ว่าไม่ได้รับอนุมัติ',
+        'ค้างไว้ใน state รอจนกว่าคนจะตอบ',
+        'รันด้วย เพราะอยู่ในขั้นเดียวกับตัวที่อนุมัติแล้ว',
+      ],
+      answer: 0,
+      why: 'อนุมัติแบบ whitelist ตัวที่ไม่อยู่ในรายการคำตอบถือว่าปฏิเสธ _process_confirmations จึงสร้าง ToolResult status error ข้อความ "Tool execution was not approved." ให้ LLM รู้ แล้วลบสองกุญแจนั้นออกจาก state',
+    },
+    {
+      q: 'ทำไมเล่มจัดการคำตอบอนุมัติใน _prepare_llm_request() แทน before_llm_callback',
+      choices: [
+        'เพราะ callback เขียนเป็น async ไม่ได้',
+        'เพราะผลอนุมัติต้องเป็น event ก่อนประกอบ request',
+        'เพราะ callback ใช้ได้เฉพาะกับ tool ไม่ใช่กับ LLM',
+      ],
+      answer: 1,
+      why: 'ลำดับคือสร้าง ToolResult จากคำตอบ เพิ่มเป็น event แล้วค่อยแปลง event เป็น contents ถ้าทำใน callback request ถูกประกอบไปแล้ว event ใหม่จะไม่เข้า contents ของรอบนี้ และเล่มนับเรื่องนี้เป็นงานหลักของ framework ไม่ใช่ส่วนเสริม',
+    },
+    {
+      q: 'คนตอบว่า "อนุมัติ แต่ให้ลบ backup.txt แทน" ToolConfirmation ควรมีอะไร',
+      choices: [
+        'approved=False และ reason="ลบ backup.txt แทน"',
+        'ส่ง ToolConfirmation สองตัว ตัวหนึ่งปฏิเสธ อีกตัวอนุมัติ',
+        'approved=True และ modified_arguments={"filename": "backup.txt"}',
+      ],
+      answer: 2,
+      why: 'modified_arguments ถูกรวมกับอาร์กิวเมนต์เดิมแบบ {**original, **modified} ช่อง filename ใหม่จึงทับของเดิม แล้ว tool รันด้วยค่าใหม่ ถ้าใส่ approved=False tool จะไม่รันเลย',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>
