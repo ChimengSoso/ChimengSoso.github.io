@@ -1,0 +1,398 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 3 ของบทที่ 9 · หัวข้อ 9.3-9.4 หน้า 297-303 ของเล่ม
+// รันจริงบน Windows 11, Python 3.13, FastAPI 0.166.0, Starlette 1.10.0, Pydantic 2.14.4, psycopg 3.3.10, PostgreSQL ใน Docker, uvicorn 0.56.0
+// (SCRATCH fin9/run-notes/run.md ข้อ 0.9-0.12 และส่วน 2, run-logs b1-b7, e2, e3, e4)
+// ของเรา: คอลัมน์ http_response ใน DDL, URL แบบเต็มในเทสต์ 9.21, SqlUtils.get_row_count_of_1, TestClient(client=("127.0.0.1", 50000)),
+// เทสต์ middleware 8 ตัว (tests/test_audit_middleware.py), decorator บน endpoint ค้นหา
+// listing 9.24-9.25 ไม่ได้รัน (เล่มยกเป็นทางที่ไม่เลือก)
+
+const ddl920 = `-- listing 9.20 (p.297-298)
+CREATE TABLE audit_log (
+    audit_log_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    user_id VARCHAR(25) DEFAULT NULL,
+    ip_address INET DEFAULT NULL,
+    user_agent VARCHAR(255) DEFAULT NULL,
+    http_request VARCHAR(10) DEFAULT NULL,
+    url VARCHAR(255) DEFAULT NULL,
+    message TEXT NOT NULL
+);`;
+
+const test921 = `# listing 9.21 (p.298-299 ย่อ)
+def test_insert_record(self):
+    log_record = AuditLogRecord(
+        ip_address="192.168.1.0/24",
+        user_agent="Mozilla/5.0",
+        http_request="GET",
+        http_response=200,
+        url="/api/v1/files",
+        message="Test audit log insert",
+    )
+    logger = AuditLog()
+    audit_record_id = logger.log_record(log_record)
+    retrieved_record = logger.get_log_record(audit_record_id)
+    excluded_fields = {"audit_log_id", "created_at"}
+    assert SqlUtils.get_row_count_of_1("audit_log") is True, "Expected 1 record"
+    assert retrieved_record.dict(exclude=excluded_fields) == log_record.dict(exclude=excluded_fields), ...`;
+
+const relUrl = `ลองรันจริง: listing 9.21 ตามเล่ม
+E   pydantic_core._pydantic_core.ValidationError: 1 validation error for AuditLogRecord
+E   url
+E     Input should be a valid URL, relative URL without a base [type=url_parsing, input_value='/api/v1/files', ...]
+
+1 failed
+
+แก้ url เป็น "http://127.0.0.1/api/v1/files" แล้วรันใหม่
+E   psycopg.errors.UndefinedColumn: column "http_response" of relation "audit_log" does not exist
+1 failed
+
+เติมคอลัมน์ http_response INT DEFAULT NULL ในตาราง
+1 passed`;
+
+const model922 = `# listing 9.22 (p.299 ย่อ)
+class AuditLogRecord(BaseModel):
+    ...
+    ip_address: Optional[IPvAnyNetwork] = Field(None, title="IP Address", ...)
+    ...
+    url: Optional[AnyUrl] = Field(None, title="URL", ..., max_length=255)
+    ...
+    @field_validator("url", mode="before")
+    @classmethod
+    def convert_url_to_str(cls, v: AnyUrl) -> str:
+        return str(v)`;
+
+const manual925 = `# listing 9.25 (p.301 ย่อ) ทางที่เล่มไม่เลือก
+async def read_files(request: Request) -> list[AchFilesResponse]:
+    AuditLog().log_record(
+        AuditLogRecord(
+            ip_address=request.client.host,
+            message="User retrieved ACH files -test"
+        )
+    )
+    return AchFileSql().get_files_response()`;
+
+const mw926 = `# listing 9.26 (p.301-302)
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    response = await call_next(request)
+    log_message = getattr(request.state, 'log_message', "Default audit log message")
+    log_record = AuditLogRecord(
+        ip_address=request.client.host,
+        user_agent=request.headers.get('user-agent', 'unknown'),
+        http_request=request.method,
+        http_response=response.status_code,
+        url=str(request.url),
+        message=log_message,
+    )
+    logger = AuditLog()
+    logger.log_record(log_record)
+    return response`;
+
+const deco927 = `# listing 9.27-9.28 (p.302-303)
+def log_message(message: str):
+    def decorator(func):
+        @wraps(func)
+        async def wrapper(*args, **kwargs):
+            request: Request = kwargs.get("request", None)
+            if request:
+                request.state.log_message = message
+            return await func(*args, **kwargs)
+        return wrapper
+    return decorator
+
+@log_message("Retrieving ACH files")
+async def read_files(request: Request) -> list[AchFilesResponse]:
+    return AchFileSql().get_files_response()`;
+
+const rowsRun = `ลองรันจริง: คำขอ 8 ครั้งจากสคริปต์ แล้วอ่านตาราง audit_log (IP 127.0.0.1 ทุกแถว, user_id ว่างทุกแถว)
+GET  200  /api/v1/files                                   Retrieving ACH files
+GET  200  /api/v1/files/transactions/search?criteria=...   Searching ACH transactions   (3 ครั้ง)
+GET  200  /api/v1/files/exceptions                        Default audit log message
+GET  422  /api/v1/files/not-a-uuid/exceptions             Default audit log message
+GET  200  /api/v1/audits                                  Audit Information
+GET  404  /api/v1/nope                                    Default audit log message
+อัปโหลดไฟล์ 9 ไฟล์ก่อนหน้านั้น:  POST 201 Default audit log message  9 แถว`;
+
+const testclientRun = `ลองรันจริง: เพิ่ม middleware ตามเล่ม แล้วรันเทสต์ชุดเดิมทั้งหมด
+10 failed
+E   pydantic_core._pydantic_core.ValidationError: 1 validation error for AuditLogRecord
+E   ip_address
+E     value is not a valid IPv4 or IPv6 network [type=ip_any_network, input_value='testclient', ...]
+
+TestClient(app, client=("127.0.0.1", 50000)) ในไฟล์เทสต์สามไฟล์
+49 passed`;
+
+const longRun = `ลองรันจริง: เทสต์ของผม 8 ตัวที่ยิงผ่าน middleware
+คำค้นยาว 300 ตัว:    500   (URL เกิน 255 ตัว จดลงตารางไม่ได้ ไม่มีแถวใหม่)
+คำค้น Sally Saver:   แถวใหม่มี criteria=Sally%20Saver ใน url
+OPTIONS (preflight): ไม่มีแถวใหม่`;
+
+const TERMS = {
+  cis: {
+    term: 'CIS (Center for Internet Security)',
+    say: 'ซีไอเอส',
+    meaning: 'องค์กรไม่แสวงกำไรในสหรัฐที่ทำรายการมาตรการความปลอดภัยพื้นฐาน (CIS Controls) ให้องค์กรทั่วไปใช้ไล่เช็ก การจัดการ audit log เป็นข้อหนึ่งในนั้น',
+  },
+  auditLog: {
+    term: 'Audit log',
+    say: 'ออดิต ล็อก',
+    meaning: 'บันทึกว่าใครทำอะไรกับระบบเมื่อไร จากที่ไหน เก็บไว้ตรวจย้อนหลัง ใช้ทั้งเรื่องความปลอดภัยและการดูว่าระบบถูกใช้แค่ไหน',
+    root: '<i>audit</i> มาจากละติน <i>audire</i> แปลว่าฟัง สมัยก่อนการตรวจบัญชีทำโดยอ่านออกเสียงให้ผู้ตรวจฟัง',
+  },
+  baseline: {
+    term: 'Baseline',
+    say: 'เบสไลน์',
+    meaning: 'หน้าตาปกติของระบบ เช่นมี error แบบไหนอยู่แล้วทุกวัน ไว้เทียบว่าวันนี้ผิดปกติจริงไหม',
+  },
+  cots: {
+    term: 'COTS (commercial off-the-shelf)',
+    say: 'คอตส์',
+    meaning: 'ซอฟต์แวร์สำเร็จรูปที่ซื้อมาใช้ได้เลย ไม่ต้องเขียนเอง',
+    root: '<i>off-the-shelf</i> คือหยิบจากชั้นวางของในร้าน',
+  },
+  inet: {
+    term: 'INET',
+    say: 'ไอเน็ต',
+    meaning: 'ชนิดข้อมูลของ PostgreSQL สำหรับที่อยู่ IP เก็บได้ทั้งที่อยู่เดียวและช่วงที่อยู่ และเทียบได้ว่าที่อยู่หนึ่งอยู่ในช่วงไหม',
+  },
+  userAgent: {
+    term: 'User agent',
+    say: 'ยูสเซอร์ เอเจนต์',
+    meaning: 'ข้อความที่เบราว์เซอร์หรือโปรแกรมส่งมาในทุกคำขอ บอกว่าเป็นโปรแกรมอะไร รุ่นไหน บนระบบอะไร',
+    root: '<i>agent</i> คือตัวแทน โปรแกรมที่ไปขอหน้าเว็บแทนผู้ใช้',
+  },
+  middleware: {
+    term: 'Middleware',
+    say: 'มิดเดิลแวร์',
+    meaning: 'โค้ดที่ดักทุกคำขอก่อนถึง endpoint และดักคำตอบก่อนส่งกลับ ใช้ทำงานที่ทุก endpoint ต้องมีเหมือนกัน เช่น CORS หรือจด log',
+    root: '<i>middle</i> (ตรงกลาง) + <i>-ware</i> จาก <i>software</i> คือชั้นซอฟต์แวร์ที่อยู่ตรงกลางทาง',
+  },
+  boilerplate: {
+    term: 'Boilerplate',
+    say: 'บอยเลอร์เพลต',
+    meaning: 'โค้ดซ้ำ ๆ ที่ต้องเขียนเหมือนกันทุกที่ ไม่ได้บอกอะไรใหม่',
+    root: 'เดิมคือแผ่นเหล็กทำหม้อต้มไอน้ำ ต่อมาหมายถึงแม่พิมพ์ข่าวสำเร็จรูปที่หนังสือพิมพ์ใช้ซ้ำได้ทันที',
+  },
+  requestState: {
+    term: 'request.state',
+    say: 'รีเควสต์ สเตต',
+    meaning: 'ที่ฝากของไว้กับคำขอหนึ่งครั้งใน FastAPI (มาจาก Starlette) ส่วนไหนของโค้ดที่ถือคำขอเดียวกันก็หยิบไปใช้ได้',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่ 42 นี้เริ่มจดว่าใครเรียก API อะไร ตั้งแต่ตารางในฐานข้อมูล เทสต์ จนถึง middleware ที่จดให้ทุกคำขอเอง
+</p>
+<p class="fs-tone">
+  ช่วงที่บอกว่า "ลองรันจริง" คือผลที่รันเองบน Windows 11 กับ Python 3.13, FastAPI 0.166, Pydantic 2.14 และ PostgreSQL ใน Docker เทสต์ที่ยิงผ่าน middleware แปดตัวเป็นของผม ภาพที่บอกว่าวาดเองเป็นของผม ที่เหลือเล่าตามเล่ม
+</p>
+
+<h2>เก็บก่อน แล้วต้องมีคนดู</h2>
+<p class="fs-where">Section 9.3 · p.297</p>
+<p>
+  log จะช่วยไล่ปัญหาได้ก็ต่อเมื่อเรารู้ว่าตอนปกติมันหน้าตาแบบไหน (<ReadsTerm t={TERMS.baseline} text="baseline" />) ผู้เขียนเจอบ่อยว่าทีมถูก error เก่าใน log พาไปผิดทาง error ที่มีอยู่ทุกวันมาหลายเดือนไม่ใช่ต้นเหตุของปัญหาเมื่อเช้า แต่ถ้าไม่เคยมีใครดู log ตอนปกติก็แยกไม่ออก ยิ่งตอน production (ระบบจริงที่ผู้ใช้ใช้อยู่) มีปัญหาและทุกคนรีบ ก็ยิ่งพลาดง่าย
+</p>
+<p>
+  เล่มอ้างว่า <ReadsTerm t={TERMS.cis} text="CIS" /> จัดให้การจัดการ <ReadsTerm t={TERMS.auditLog} text="audit log" /> เป็นมาตรการความปลอดภัยข้อสำคัญ บทนี้ทำแค่ก้าวแรกคือเก็บข้อมูลการใช้งาน เล่มย้ำว่าเก็บอย่างเดียวไม่พอ ถ้าไม่มีแผนเฝ้าดู ทบทวน และส่งสัญญาณเตือนเมื่อผิดปกติ log ก็ไร้ประโยชน์ พอมีแผนแล้วจะเห็นทั้งพฤติกรรมปกติของแอปและการใช้ผิดวิธี
+</p>
+<p>
+  งานด้าน log และการมองเห็นระบบมีเครื่องมือ <ReadsTerm t={TERMS.cots} text="COTS" /> ให้ซื้อใช้หลายตัว เช่น Splunk, Dynatrace, Datadog และ Sentry แต่เล่มเริ่มจากเขียนลงฐานข้อมูลของเราเอง แล้วค่อยขยายเมื่อจำเป็น
+</p>
+
+<h2>ตาราง audit_log</h2>
+<p class="fs-where">Section 9.3.1 · p.297-298 · Listing 9.20</p>
+<p>
+  จะเก็บอะไรขึ้นกับว่าแอปต้องการรู้อะไร รอบนี้เล่มจดคำขอ API ทุกครั้ง ตารางมีรหัสแถว เวลาที่สร้าง (ใส่เองด้วย NOW() ตอนเพิ่มแถว) รหัสผู้ใช้ ที่อยู่ IP <ReadsTerm t={TERMS.userAgent} text="user agent" /> เมธอด HTTP URL และข้อความ
+</p>
+<p>
+  ช่อง ip_address ใช้ชนิด <ReadsTerm t={TERMS.inet} text="INET" /> จะเก็บเป็นข้อความก็ได้ แต่ INET มีตัวดำเนินการเทียบ (operator) และฟังก์ชันของ PostgreSQL ให้ใช้ ตัวอย่างของเล่มคือ <code>WHERE ip_address &lt;&lt; '192.168.1.0/24'</code> ซึ่งหาทุกแถวที่มาจากช่วงที่อยู่นั้น (<code>&lt;&lt;</code> แปลว่าอยู่ในช่วง ส่วน 192.168.1.0/24 เป็นช่วงตัวอย่างในเล่ม หมายถึงที่อยู่ 256 ตัวที่ขึ้นต้นด้วย 192.168.1 ที่มาของ /24 อยู่ใน<a href="/reads/financial-software-genai/chapter-9-4/">ตอนที่ 43</a>) ใช้ตอนสงสัยว่ามีคนจากกลุ่มที่อยู่หนึ่งใช้แอปผิดวิธี
+</p>
+<CodeBlock lang="sql" title="listing 9.20 (p.297-298)" code={ddl920} />
+
+<h2>เทสต์ก่อน: เขียนแล้วอ่านกลับ</h2>
+<p class="fs-where">Section 9.3.2 · p.298-300 · Listings 9.21-9.23</p>
+<p>
+  ต้องเขียนเทสต์แบบ <a href="/reads/financial-software-genai/chapter-2-3/">BDD</a> ไหม เล่มว่าขึ้นกับคนใช้ log ถ้าฝ่ายธุรกิจจะดึงไปทำตัวชี้วัด ก็ควรมีฉากที่เขาอ่านออกและร่วมเขียน ถ้าใช้กันเองในทีมพัฒนา unit test ก็พอ รอบนี้เล่มใช้ unit test ธรรมดาแบบ <a href="/reads/financial-software-genai/chapter-2-2/">TDD</a>
+</p>
+<p>
+  เทสต์ (listing 9.21) สร้างแถวหนึ่งแถว เขียนลงตาราง อ่านกลับด้วยรหัสที่ได้ แล้วเทียบทุกช่อง ยกเว้นรหัสแถวกับเวลาสร้าง ซึ่งฐานข้อมูลเป็นคนใส่ ตัวช่วย <code>get_row_count_of_1</code> ที่เทสต์เรียก เล่มไม่ได้พิมพ์ ผมเขียนเอง
+  ส่วน user_id ปล่อยว่าง แอปมีหน้า login แล้วก็จริง แต่เล่มบอกแค่ว่าตอนนี้ยังไม่ติดตามผู้ใช้ ไม่ได้บอกว่าจะเติมเมื่อไร
+</p>
+<CodeBlock lang="python" title="listing 9.21 (p.298-299 ย่อ)" code={test921} />
+<CodeBlock lang="text" title="ลองรันจริง" code={relUrl} />
+<p>
+  รอบแรก <code>/api/v1/files</code> เป็นแค่ส่วนท้ายของที่อยู่ ไม่มีโปรโตคอลกับชื่อเครื่อง ตัวตรวจ URL ในโมเดล (AnyUrl ข้างล่าง) จึงไม่รับ เล่มไม่ได้แสดงผลรันของเทสต์นี้ ผมจึงบอกไม่ได้ว่าในเครื่องของผู้เขียนผ่านได้อย่างไร ผมใส่ URL แบบเต็ม ซึ่งตรงกับของจริงด้วย เพราะ middleware ที่จะเจอต่อไปส่ง URL เต็มมาเสมอ
+</p>
+<p>
+  รอบที่สองติดที่ตาราง listing 9.20 ไม่มีคอลัมน์ http_response แต่เทสต์ 9.21 ใส่ค่านี้ และ INSERT ใน listing 9.23 ก็เขียนลงไป ผมเติม <code>http_response INT DEFAULT NULL</code> ลงในตาราง (เลขสถานะ HTTP อย่าง 200, 404, 500 เป็นตัวเลข จึงใช้ INT) แล้วเทสต์ผ่าน
+</p>
+<p>
+  โมเดล AuditLogRecord (listing 9.22) ใช้ชนิดใหม่สองตัวจาก Pydantic ตัวแรก IPvAnyNetwork รับได้ทั้งที่อยู่เดียว (127.0.0.1) และช่วงที่อยู่ (192.168.1.0/24) ให้เข้ากับ INET ที่รับช่วงได้ เล่มเองก็บอกว่าใน audit log ไม่น่าจะเจอช่วง ผลของการเลือกชนิดนี้จะโผล่ใน<a href="/reads/financial-software-genai/chapter-9-4/">ตอนที่ 43</a> ตัวที่สอง AnyUrl ตรวจรูปแบบ URL ให้ ไม่ต้องเขียน regex เอง
+</p>
+<p>
+  ท้ายโมเดลมี field_validator ที่เล่มตั้งใจให้แปลง URL เป็นข้อความก่อนลงฐานข้อมูล เล่มให้เหตุผลว่าคนเรียกจะได้ไม่ต้องจำว่าต้องแปลง แต่ลองรันจริงกับ Pydantic 2.14 แล้ว ช่อง url ยังเป็นวัตถุ AnyUrl อยู่ เพราะ <code>mode="before"</code> ทำงานก่อนการตรวจ AnyUrl ข้อความที่ได้จึงถูกแปลงกลับเป็น AnyUrl อีกที ที่บันทึกลงฐานข้อมูลได้เป็นเพราะบรรทัด <code>log_record_dict["url"] = str(...)</code> ใน listing 9.23
+</p>
+<CodeBlock lang="python" title="listing 9.22 (p.299 ย่อ)" code={model922} />
+<p>
+  คลาสที่เขียนและอ่านแถว (listing 9.23) มีสองเมธอด log_record ใช้ INSERT ... RETURNING audit_log_id ให้ได้รหัสแถวกลับมาในคำสั่งเดียว และ get_log_record ใช้ SELECT ตามรหัส ชื่อคลาสคือ AuditLog เฉย ๆ ไม่มีคำว่า Sql ต่อท้ายแบบคลาสอื่นในเล่ม เพราะเล่มไม่อยากผูกมันไว้กับฐานข้อมูล
+</p>
+
+<h2>ให้ middleware จดทุกคำขอ</h2>
+<p class="fs-where">Section 9.3.3 และ 9.4 · p.300-302 · Listings 9.24-9.26</p>
+<p>
+  ทางตรงที่สุดคือเรียก log_record ในทุก endpoint (listing 9.24) ซึ่งได้แค่ข้อความ ช่องอื่นว่างหมด ถ้ารับ Request เข้ามาด้วย (listing 9.25) ก็หยิบ IP ได้ แต่ต้องเขียนก้อนนี้ซ้ำในทุก endpoint กลายเป็น <ReadsTerm t={TERMS.boilerplate} text="boilerplate" /> ที่เล่มไม่อยากให้นักพัฒนาต้องเติมเอง ผมว่าลืมใส่เมื่อไรก็มีคำขอหลุดไปไม่ถูกจดด้วย
+</p>
+<CodeBlock lang="python" title="listing 9.25 (p.301 ย่อ) ผมไม่ได้รัน" code={manual925} />
+<p>
+  เล่มจึงใช้ <ReadsTerm t={TERMS.middleware} text="middleware" /> (เคยเจอตอน CORS ใน<a href="/reads/financial-software-genai/chapter-3-3/">ตอนที่ 11</a>) ที่ทำหน้าที่เดียวคือจดคำขอ (listing 9.26) บรรทัด <code>@app.middleware("http")</code> บอก FastAPI ให้ฟังก์ชันนี้ดักทุกคำขอ HTTP <code>await call_next(request)</code> ส่งคำขอต่อไปให้ endpoint ทำงาน แล้วรอ (await) จนได้คำตอบ จากนั้นจึงสร้างแถวจากทั้งคำขอ (IP, user agent, เมธอด, URL) และคำตอบ (เลขสถานะ) แล้วเขียนลงตาราง
+  เล่มบอกว่าบน production จะตั้งให้ nginx จด log แบบนี้แทนก็ได้ แต่วิธีของ FastAPI เอาไปใช้กับงานอื่นที่ต้องทำกับทุกคำขอได้ด้วย
+</p>
+<CodeBlock lang="python" title="listing 9.26 (p.301-302)" code={mw926} />
+<p>
+  สองเรื่องที่เห็นตอนรันจริง เรื่องแรก แถวถูกเขียน<strong>หลัง</strong>คำตอบสร้างเสร็จแล้ว ผมเรียก API ดู audit log (/api/v1/audits ที่ทำใน<a href="/reads/financial-software-genai/chapter-9-4/">ตอนที่ 43</a>) ครั้งแรกกับตารางว่าง ได้รายการว่าง ทั้งที่ตารางมีแถวของคำขอนี้ทันทีหลังจากนั้น เรียกครั้งถัดไปจึงเห็น
+</p>
+<p>
+  เรื่องที่สองคือลำดับของ middleware ใน FastAPI ตัวที่เพิ่มทีหลังจะห่อตัวที่มีอยู่แล้วไว้อีกชั้น เหมือนเปลือกหัวหอม คำขอจึงผ่านชั้นนอกสุดก่อน กติกานี้เป็นของ FastAPI (มาจาก Starlette) เฟรมเวิร์กอื่นอาจเรียงต่างไป
+</p>
+<p>
+  ในโค้ดของผม log_requests ประกาศไว้ก่อนบรรทัดที่เพิ่ม CORSMiddleware (เล่มไม่ได้แสดงว่าวางตรงไหนของ main.py) CORS จึงอยู่นอกสุด คำขอ OPTIONS ที่เบราว์เซอร์ส่งมาถามก่อน (<a href="/reads/financial-software-genai/chapter-3-3/">preflight</a>) ถูก CORS ตอบไปเลยที่ชั้นนอก ไม่เคยเข้ามาถึงตัวจด ถ้าประกาศ log_requests หลัง CORS ตามกติกาเดียวกัน preflight ก็น่าจะถูกจดด้วย ทางนี้ผมไม่ได้ลอง
+</p>
+
+<ZoomableDiagram caption="คำขอผ่านสามชั้น แถวถูกเขียนตอนคำตอบกำลังออก (วาดเอง)">
+  <svg viewBox="0 0 760 430" role="img" aria-label="กล่องเบราว์เซอร์ทางซ้าย ทางขวามีกรอบซ้อนกันสามชั้น ชั้นนอกคือ CORSMiddleware ชั้นกลางคือ log_requests ชั้นในคือ endpoint ที่ทำงานจนได้คำตอบ ลูกศรคำขอวิ่งจากเบราว์เซอร์ไปถึง endpoint ลูกศรคำตอบวิ่งกลับ จาก log_requests มีลูกศรลงไปที่ตาราง audit_log ว่าเขียนแถวหลังได้คำตอบ และคำขอ OPTIONS จบที่ชั้น CORS" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <defs>
+      <marker id="f93-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+      <marker id="f93-arrow-n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-note)" />
+      </marker>
+    </defs>
+    <rect x="20" y="130" width="112" height="90" rx="10" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="76" y="180" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">เบราว์เซอร์</text>
+
+    <rect x="170" y="44" width="570" height="246" rx="14" style="fill:none;stroke:var(--rd-note)" stroke-width="2" stroke-dasharray="7 4" />
+    <text x="186" y="70" font-size="15" font-weight="700" style="fill:var(--rd-strong)">CORSMiddleware · นอกสุดในโค้ดของผม</text>
+
+    <rect x="214" y="90" width="506" height="182" rx="12" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="230" y="116" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">log_requests (listing 9.26)</text>
+
+    <rect x="470" y="130" width="230" height="122" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="486" y="158" font-size="15" font-weight="700" style="fill:var(--rd-strong)">endpoint</text>
+    <text x="486" y="184" font-size="14" style="fill:var(--rd-ink)">ทำงานจนได้คำตอบ</text>
+
+    <line x1="132" y1="160" x2="468" y2="160" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#f93-arrow)" />
+    <text x="236" y="152" font-size="14" style="fill:var(--rd-muted)">คำขอ GET</text>
+    <line x1="470" y1="214" x2="134" y2="214" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#f93-arrow)" />
+    <text x="236" y="240" font-size="14" style="fill:var(--rd-muted)">คำตอบ</text>
+
+    <path d="M76 130 L76 30 L330 30 L330 42" style="fill:none;stroke:var(--rd-note)" stroke-width="2" marker-end="url(#f93-arrow-n)" />
+    <text x="88" y="24" font-size="14" style="fill:var(--rd-ink)">OPTIONS (preflight) จบที่ชั้นนี้ ไม่ถูกจด</text>
+
+    <rect x="250" y="324" width="250" height="50" rx="10" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="2" />
+    <text x="375" y="355" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ตาราง audit_log</text>
+    <line x1="300" y1="272" x2="300" y2="322" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#f93-arrow)" />
+    <text x="312" y="302" font-size="14" style="fill:var(--rd-ink)">เขียนแถวหลังได้คำตอบ</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>ข้อความของแต่ละ endpoint</h2>
+<p class="fs-where">Section 9.4 · p.302-303 · Listings 9.27-9.28</p>
+<p>
+  middleware ไม่รู้ว่า endpoint ไหนทำอะไร ใส่ข้อความเองไม่ได้ เล่มยอมรับว่าข้อความอย่าง "ดูรายการไฟล์" ซ้ำกับ GET /api/v1/files ที่อยู่ในแถวแล้ว แต่ก็เลือกเก็บลงตาราง เพราะคนที่ไม่คุ้นกับระบบอ่านข้อความเข้าใจง่ายกว่า URL (อีกทางคือแปล URL เป็นข้อความตอนดึงออกไปดู)
+</p>
+<p>
+  ดูกรณีจริงก่อน เรียก GET /api/v1/files ก่อน endpoint ทำงาน <a href="/reads/financial-software-genai/chapter-2-3/">decorator</a> ชื่อ log_message ฝากข้อความ "Retrieving ACH files" ไว้ที่ <ReadsTerm t={TERMS.requestState} text="request.state" /> พอคำตอบออกมาถึง middleware ก็ใช้ getattr หยิบข้อความนั้นไปใส่แถว endpoint ไหนไม่มี decorator ก็ได้ "Default audit log message"
+</p>
+<p>
+  ตัว log_message (listing 9.27) ซ้อนกันสามชั้น <code>log_message("...")</code> รับข้อความแล้วคืน decorator, decorator รับ endpoint แล้วคืน wrapper ที่ห่อ endpoint ไว้ และ wrapper คือตัวที่ถูกเรียกจริงทุกครั้ง มันรับพารามิเตอร์ทุกตัวผ่าน <code>*args, **kwargs</code> (ตัวที่ส่งตามตำแหน่ง และตัวที่ส่งแบบมีชื่อ) หา request ใน kwargs ฝากข้อความ แล้วเรียก endpoint ตัวจริงต่อ
+</p>
+<p>
+  <code>@wraps</code> ทำให้ wrapper มีชื่อและพารามิเตอร์เหมือน endpoint เดิม ซึ่งสำคัญเพราะ FastAPI อ่านพารามิเตอร์ของ endpoint เพื่อรู้ว่าต้องส่งอะไรเข้าไป endpoint จึงต้องรับ <code>request: Request</code> ไว้เสมอ (listing 9.28) ถ้าลืม จะไม่มี error อะไรเลย decorator หา request ไม่เจอก็ข้ามไปเงียบ ๆ แถวได้ข้อความตั้งต้นแทน
+</p>
+<CodeBlock lang="python" title="listing 9.27-9.28 (p.302-303)" code={deco927} />
+<p>
+  ผมใส่ decorator ให้ endpoint รายการไฟล์ตามเล่ม และให้ endpoint ค้นหาเพิ่มเอง แล้วยิงคำขอแปดครั้งจากสคริปต์
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={rowsRun} />
+<p>
+  endpoint ที่ไม่มี decorator ได้ข้อความตั้งต้นหมด (ส่วน /audits ได้ "Audit Information" เพราะเล่มใส่ decorator ให้ใน<a href="/reads/financial-software-genai/chapter-9-4/">ตอนที่ 43</a>) รวมถึงคำขอที่พังก่อนถึง endpoint (422 จาก id ที่ไม่ใช่ UUID) และ URL ที่ไม่มีอยู่ (404) ส่วนการอัปโหลดเก้าครั้งถูกจดโดยไม่มีผู้ใช้ เพราะ user_id ว่างเสมอตามที่เล่มบอก
+  เล่มปิดหัวข้อว่านี่เพิ่งเริ่มต้นของการติดตามระบบ โครงการอย่าง <a href="/reads/financial-software-genai/chapter-4-1/">OpenTelemetry</a>, OpenTracing หรือ Prometheus (เครื่องมือ open source ที่เก็บร่องรอยการทำงานและตัวเลขวัดผลของระบบ) ช่วยเก็บได้อีกมาก
+</p>
+
+<h2>ตัวจดที่ทำให้คำขอพัง</h2>
+<p class="fs-where">ผลรันของผม ต่อจาก Section 9.4</p>
+<p>
+  พอเพิ่ม middleware ตามเล่ม เทสต์ที่เคยผ่านทั้งหมดก็ล้มไปสิบตัว
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={testclientRun} />
+<p>
+  TestClient (ตัวยิงคำขอปลอมของ FastAPI ที่เทสต์ใช้ จาก<a href="/reads/financial-software-genai/chapter-4-2/">ตอนที่ 15</a>) บอกที่อยู่ของผู้ส่งว่า <code>testclient</code> ซึ่งไม่ใช่ IP ดังนั้นตัวตรวจ IPvAnyNetwork จึงไม่รับ แถวสร้างไม่ได้ คำขอที่ควรผ่านก็พังไปด้วย ผมส่ง <code>client=("127.0.0.1", 50000)</code> ให้ TestClient (ที่อยู่กับพอร์ตที่ให้มันอ้างเป็นผู้ส่ง) แล้วผ่านครบ ตอนรันจริงด้วย uvicorn (โปรแกรม server ที่รันแอป FastAPI) ที่อยู่เป็น IP จริงอยู่แล้ว จึงไม่เจอปัญหานี้
+</p>
+<p>
+  ผมลองต่ออีกสามกรณี
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={longRun} />
+<p>
+  คำค้นยาว 300 ตัวทำให้ URL ยาวเกิน 255 ตัวที่ทั้งคอลัมน์และโมเดลตั้งไว้ การจดล้ม ผู้ใช้ได้ 500 ทั้งที่การค้นเองไม่มีปัญหา กรณีนี้กับ TestClient บอกเรื่องเดียวกัน ตัวจด log ที่ตรวจข้อมูลเข้มงวดทำให้คำขอที่ถูกต้องพังได้
+  ถ้าอยากให้ log ไม่ไปขวางงานหลัก ต้องดักความผิดพลาดของการจดแยกไว้ หรือตัด URL ให้สั้นก่อนเก็บ ส่วนงานที่จดไม่ได้แล้วต้องหยุดคำขอไปเลยหรือไม่ ขึ้นกับกฎของงานนั้น เล่มไม่ได้พูดถึง
+</p>
+<p>
+  คำค้น Sally Saver ไปอยู่ในคอลัมน์ url ครบถ้วน นี่คือเรื่องที่เล่มเตือนไว้ตอนเลือก GET ใน<a href="/reads/financial-software-genai/chapter-9-1/">ตอนที่ 40</a> ตอนนี้ log ของเราเองก็เก็บว่าผู้ใช้ค้นอะไร ถ้าวันหน้าค้นด้วยเลขบัญชีได้ เลขบัญชีจะมาอยู่ในตารางนี้ด้วย ส่วน OPTIONS ไม่มีแถวใหม่ตามลำดับชั้นที่เล่าไว้ข้างบน
+</p>
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'เรียก GET /api/v1/audits ครั้งแรกกับตาราง audit_log ที่ว่าง ได้อะไร',
+      choices: [
+        'รายการว่าง ไม่มีแถวไหนเลย',
+        'หนึ่งแถว คือแถวของคำขอที่เพิ่งเรียกนี้เอง',
+        '404 เพราะในตารางยังไม่มีข้อมูลเลย',
+      ],
+      answer: 0,
+      why: 'middleware เรียก call_next ให้ endpoint ตอบเสร็จก่อน แล้วจึงเขียนแถว คำตอบจึงอ่านตารางก่อนแถวนั้นจะมี',
+    },
+    {
+      q: 'endpoint /api/v1/files/exceptions ไม่มี @log_message แถวใน audit_log มีข้อความอะไร',
+      choices: [
+        'ข้อความว่าง เพราะคอลัมน์ message รับค่า NULL',
+        'Default audit log message',
+        'ไม่มีแถว เพราะ middleware จดเฉพาะ endpoint ที่มี decorator',
+      ],
+      answer: 1,
+      why: 'middleware จดทุกคำขอ ถ้า request.state ไม่มี log_message ก็ใช้ข้อความตั้งต้นจาก getattr',
+    },
+    {
+      q: 'ทำไมเทสต์เดิมสิบตัวล้มทันทีที่เพิ่ม middleware ตามเล่ม',
+      choices: [
+        'ตาราง audit_log ยังไม่ได้สร้างในฐานข้อมูลของเทสต์',
+        'decorator ทำให้ FastAPI มองไม่เห็นพารามิเตอร์ของ endpoint',
+        'TestClient ส่งที่อยู่ว่า testclient ซึ่ง IPvAnyNetwork ไม่รับ',
+      ],
+      answer: 2,
+      why: 'แถวสร้างไม่ได้เพราะ ip_address ไม่ใช่ IP คำขอจึงพังทั้งคำขอ แก้โดยให้ TestClient ใช้ 127.0.0.1',
+    },
+  ]}
+/>
+
+<style>
+  .fs-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .fs-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

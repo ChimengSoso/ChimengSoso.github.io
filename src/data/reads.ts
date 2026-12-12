@@ -1795,6 +1795,32 @@ written(financialSoftwareGenai, 'chapter-8-2/', { draft: true, dateISO: '2026-12
 written(financialSoftwareGenai, 'chapter-8-3/', { draft: true, dateISO: '2026-12-11', readingMinutes: 5, videos: [] });
 written(financialSoftwareGenai, 'chapter-8-4/', { draft: true, dateISO: '2026-12-11', readingMinutes: 4, videos: [] });
 written(financialSoftwareGenai, 'chapter-8-5/', { draft: true, dateISO: '2026-12-11', readingMinutes: 6, videos: [] });
+// บทที่ 9 แตกสี่ตอน: 9.1 = ต้นบทถึง 9.2.2 p.281-291 (Gantt, ฉาก Sally Saver, GET กับ log, regex สองตัว, ILIKE),
+// 9.2 = 9.2.3-9.2.4 p.291-296 (หน้าค้นหา, getRowId, ลิงก์ batch, Playwright กับปุ่มที่ไม่มี id),
+// 9.3 = 9.3-9.4 p.297-303 (ตาราง audit_log, เทสต์ AnyUrl, middleware, decorator, ตัวจดที่ทำให้คำขอพัง), 9.4 = 9.5-Summary p.303-310 (หน้า Audit Log, /32, modal, router)
+// รันจริงบน Windows 11, Python 3.13, FastAPI 0.166.0, Pydantic 2.14.4, PostgreSQL ใน Docker, Next.js 16.5.0, MUI X DataGrid 9.19, Playwright บน Edge
+splitChapter(financialSoftwareGenai, 9, [
+  [
+    'ค้นรายการ ACH: ฉากทดสอบและ API ค้นหา',
+    'ลูกค้าโทรมาถามว่าเงินไปไหน ฉาก BDD ของ Sally Saver ที่ได้ 100.00 แทน 1.00, GET ที่ทิ้งคำค้นไว้ใน log, regex สองตัวที่แยกยอดเงินกับชื่อ และ ILIKE ที่ค้น Sally เฉย ๆ ไม่เจอ',
+  ],
+  [
+    'หน้าค้นหา และเทสต์ Playwright',
+    'interface, component และหน้า, getRowId เมื่อผลไม่มีช่อง id, ลิงก์ batch ที่ได้ 404 และเทสต์ Playwright ที่รอปุ่ม #searchbtn ซึ่งไม่มี id จนหมดเวลา',
+  ],
+  [
+    'audit log และ middleware',
+    'ตาราง audit_log ที่ขาดคอลัมน์ที่โค้ดของเล่มเองใช้ เทสต์ที่ AnyUrl ไม่รับ URL ครึ่งเดียว middleware ที่จดทุกคำขอ และตัวจดที่ทำให้เทสต์สิบตัวล้มกับคำค้นยาวได้ 500',
+  ],
+  [
+    'หน้า Audit Log และ /32 ท้าย IP',
+    'ตาราง audit บน DataGrid, ชื่อช่องที่ตรงกับ API, CIDR และ /32 ที่เพิ่งโผล่ตอนออกจาก API, กล่องรายละเอียดของแถว และ router ของ audit',
+  ],
+]);
+written(financialSoftwareGenai, 'chapter-9-1/', { draft: true, dateISO: '2026-12-12', readingMinutes: 9, videos: [] });
+written(financialSoftwareGenai, 'chapter-9-2/', { draft: true, dateISO: '2026-12-12', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-9-3/', { draft: true, dateISO: '2026-12-12', readingMinutes: 7, videos: [] });
+written(financialSoftwareGenai, 'chapter-9-4/', { draft: true, dateISO: '2026-12-12', readingMinutes: 7, videos: [] });
 
 const promptEngineeringInPractice = chapterEpisodes('prompt-engineering-in-practice', PROMPT_ENGINEERING_IN_PRACTICE_CHAPTERS);
 // PE-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
