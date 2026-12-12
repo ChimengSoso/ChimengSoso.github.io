@@ -2294,6 +2294,35 @@ written(buildAiAgent, 'chapter-4-2/', { draft: true, dateISO: '2026-12-10', read
 written(buildAiAgent, 'chapter-4-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
 written(buildAiAgent, 'chapter-4-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
 written(buildAiAgent, 'chapter-4-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+// บทที่ 5 (p.115-148) แตกห้าตอน: เปิดบทกับ 5.1-5.2 ข้อมูลภายในสามแบบและสี่วิธีค้น, 5.3.1-5.3.4 embedding chunking vector search และ vector database, 5.3.5 แบบฝึกหัดย่อผลค้น, 5.4 ค้นตามโครงสร้างด้วย tool อ่านไฟล์, 5.5 callback ขออนุมัติและย่อผลค้น
+// รันคู่กับ llama3.2:3b และ nomic-embed-text ผ่าน Ollama ในเครื่อง (10 ธ.ค. 2026) ค้น Wikipedia แทน Tavily ผล GAIA เป็นของเล่ม
+splitChapter(buildAiAgent, 5, [
+  [
+    'RAG: ข้อมูลภายในสามแบบ กับสี่วิธีค้น',
+    'ไฟล์เดียว zip ของโปรเจกต์ และ wiki พันหน้า RAG ค้นก่อนแล้วค่อยตอบ keyword ที่ไม่รู้ว่า sofa คือ couch vector ที่จับความหมาย graph ที่เดินตามความสัมพันธ์ และโครงโฟลเดอร์ที่เป็นแผนที่',
+  ],
+  [
+    'embedding, chunking และ vector search ที่รันจริง',
+    'แมวกับลูกแมว 0.613 หน้าต่าง chunk ที่ซ้อนกัน 20 ตัว คำค้น AI ที่เจอ deep learning คำค้นเรื่องงูที่ได้ภาษา Python และ Chroma ที่กรองด้วย metadata',
+  ],
+  [
+    'แบบฝึกหัด: ย่อผลค้นโนเบลจากสองหมื่น token เหลือสามร้อย',
+    'ห้าขั้นจากผลค้นถึงสามชิ้น ประหยัด 98.4% กับ 99.2% ของเล่ม ชิ้นที่คะแนนสูงแต่ไม่มีคำตอบ และ top_k ที่ไม่เคยบอกว่าไม่เจอ',
+  ],
+  [
+    'ค้นตามโครงสร้าง: tool แตก zip ดูโฟลเดอร์ และอ่านไฟล์',
+    'เตรียมไฟล์แนบของ GAIA unzip_file list_files read_file และ read_media_file โจทย์ใบสมัครงานของเล่ม และโมเดล 3B ที่พลาดหกครั้งกับ zip ของผมจนต้องบอกทีละขั้น',
+  ],
+  [
+    'callback: ถามคนก่อนลบไฟล์ และย่อผลค้นเองอัตโนมัติ',
+    'จุดเสียบรอบ LLM และ tool สองกติกาของค่าที่คืน Early Exit คนตอบ y กับ n ที่ได้ผลเป็น success ทั้งคู่ และผลค้นสองแสนตัวอักษรที่เหลือ 1,503 ก่อนเข้า context',
+  ],
+]);
+written(buildAiAgent, 'chapter-5-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-5-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-5-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
+written(buildAiAgent, 'chapter-5-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-5-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
 
 const buildLlmFromScratch = chapterEpisodes('build-llm-from-scratch', BUILD_LLM_FROM_SCRATCH_CHAPTERS);
 // BLLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)

@@ -1,0 +1,266 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 19 ของ Build an AI Agent (From Scratch) · บทที่ 5 "Building knowledge bases with RAG"
+// หัวข้อ 5.3.5 แบบฝึกหัด หน้า 127-131 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// โค้ดที่ติดเลข listing เป็นของเล่ม ผล Tavily และตัวเลข 37,312 / 304 / 99.2% เป็นของเล่ม
+// รันจริงบน Windows 11, Python 3.13 เมื่อ 10 ธ.ค. 2026
+//   ผมไม่มี key ของ Tavily จึงใช้ search_web ของผมที่ค้น Wikipedia (จากตอนที่ 10) ดึงทั้งหน้ามาแทน include_raw_content
+//   embedding ใช้ nomic-embed-text ใน Ollama ตัวนับ token ใช้ o200k_base (โค้ดใน repo ลอง encoding_for_model ก่อน ไม่รู้จักชื่อโมเดลก็ใช้ชุดนี้ ไม่ได้ใส่ในตัวบท)
+// ภาพท่อห้าขั้นกับภาพคะแนนเทียบเนื้อหาวาดเองจากผลรัน
+
+const TERMS = {
+  tiktoken: {
+    term: 'tiktoken',
+    say: 'ทิกโทเคน',
+    meaning: 'ไลบรารีของ OpenAI ที่หั่นข้อความเป็น token แบบเดียวกับที่โมเดลของ OpenAI ใช้ จึงนับได้ว่าข้อความหนึ่งกิน token เท่าไร',
+  },
+  noise: {
+    term: 'Noise',
+    say: 'นอยส์',
+    meaning: 'ข้อมูลที่ไม่เกี่ยวกับคำถามแต่ถูกใส่เข้ามาใน context ทำให้โมเดลเสียสมาธิหรือหยิบผิดชิ้น',
+    root: 'แปลตรงตัวว่าเสียงรบกวน แบบเสียงซ่าที่กลบเสียงคนพูด',
+  },
+  batch: {
+    term: 'Batch',
+    say: 'แบตช์',
+    meaning: 'การส่งของไปทำทีละกลุ่มแทนทีละชิ้น เช่นส่งข้อความ 32 ชิ้นไปทำ embedding ในคำขอเดียว',
+    root: 'มาจากคำที่ใช้กับขนมปังที่อบพร้อมกันในเตาครั้งเดียว',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const listing57 = `response = tavily.search("2025 Nobel Prize winners",
+                         max_results=10,
+                         include_raw_content=True)     # ขอทั้งหน้า ไม่ใช่แค่ย่อหน้าสั้น
+search_results = []
+for result in response['results']:
+    if result.get('raw_content'):
+        search_results.append({'title': result['title'],
+                               'content': result['raw_content'],
+                               'url': result['url']})`;
+
+const listing58to11 = `# listing 5.8 นับ token ของผลค้นทั้งหมด
+enc = tiktoken.encoding_for_model("gpt-5")   # ตัวหั่น token
+full_text = "\\n\\n".join(f"Title: {r['title']}\\n{r['content']}" for r in search_results)
+total_tokens = len(enc.encode(full_text))
+
+# listing 5.9 หั่นทุกหน้าเป็นชิ้น 500 ตัวอักษร ซ้อน 50 แล้วทำ embedding ทั้งหมด
+all_chunks = []
+for result in search_results:
+    for chunk in fixed_length_chunking(f"Title: ...\\n{result['content']}", 500, 50):   # ... = ชื่อหน้า (ย่อ)
+        all_chunks.append({'text': chunk, 'title': result['title'], 'url': result['url']})
+chunk_embeddings = get_embeddings([c['text'] for c in all_chunks])
+
+# listing 5.10 ค้นสามชิ้นที่ใกล้ที่สุด
+results = vector_search(query, chunk_texts, chunk_embeddings, top_k=3)
+
+# listing 5.11 นับ token ของสามชิ้นนั้นแล้วคิดว่าประหยัดไปกี่เปอร์เซ็นต์
+selected_tokens = len(enc.encode("\\n\\n".join(r['chunk'] for r in results)))
+print(f"Savings rate: {(1 - selected_tokens/total_tokens)*100:.1f}%")`;
+
+const ourRun = `ค้น "2025 Nobel Prize winners" ได้ 10 หน้า เช่น
+  Ig Nobel Prize · 2025 Nobel Peace Prize · List of Nobel laureates in Physics
+  2025 Nobel Prize in Literature · Nobel Peace Prize · ...
+Total characters: 92776
+Total tokens: 20165                    (เล่ม: 136448 ตัวอักษร 37312 token)
+Total chunks: 211      embedding 211 ชิ้น ทีละ 32 ชิ้น ใช้เวลา 66.3 วินาที
+
+Query: 'Nobel Prize in Physics 2025 laureates'
+[1] Similarity: 0.789  (List of Nobel laureates in Physics) สถิติสาขาที่ได้รางวัล...
+[2] Similarity: 0.787  (List of Nobel laureates in Physics) พิธีมอบรางวัล 10 ธันวาคม...
+[3] Similarity: 0.775  (List of Nobel laureates in Physics) ย่อหน้าแรกของหน้า...
+Selected tokens: 329
+Savings rate: 98.4%                    (เล่ม: 304 token, 99.2%)
+
+Query: 'quantum computing'                (คำค้นของเล่ม)
+[1] Similarity: 0.551  (List of Ig Nobel Prize winners) ใช้แม่เหล็กทำให้กบลอย...
+[2] Similarity: 0.546  (List of Ig Nobel Prize winners) รางวัลล้อเลียนเรื่องระเบิดปรมาณู...
+[3] Similarity: 0.536  (List of Nobel laureates in Physics) ย่อหน้าแรกของหน้า...
+Selected tokens: 327
+Savings rate: 98.4%`;
+
+const tavilyEasy = `response = tavily.search("2025 Nobel Prize winners",
+                         search_depth="advanced",
+                         chunks_per_source=3)`;
+
+const STAGES = [
+  { n: '1', t: 'ค้น', ours: '10 หน้า', book: '10 ผล' },
+  { n: '2', t: 'นับ token', ours: '20,165', book: '37,312' },
+  { n: '3', t: 'หั่น + embed', ours: '211 ชิ้น', book: 'ไม่ได้บอก' },
+  { n: '4', t: 'ค้น 3 ชิ้น', ours: 'top 3', book: 'top 3' },
+  { n: '5', t: 'นับอีกครั้ง', ours: '329 · 98.4%', book: '304 · 99.2%' },
+];
+---
+<p>
+  สมมุติเราค้นเว็บด้วยคำว่า "2025 Nobel Prize" แล้วได้หน้าเว็บกลับมาสิบหน้า ยาวรวมกันหลายหมื่นตัวอักษร ทั้งฟิสิกส์ เคมี การแพทย์ สันติภาพ ปนกันหมด ถ้าเราสนใจแค่เรื่องเดียว จะยัดทั้งสิบหน้าเข้า context ทุกครั้งเลยหรือ
+</p>
+<p>
+  แบบฝึกหัดท้ายหัวข้อ 5.3 เอาของสามชิ้นจาก<a href="/reads/build-ai-agent/chapter-5-2/">ตอนที่แล้ว</a> embedding, chunking และ vector search มาต่อกันกับผลค้นเว็บจริง แล้ววัดว่าประหยัด token ได้เท่าไร ผมรันตามทุกขั้น และเจอเรื่องที่เล่มไม่ได้เล่าด้วย
+</p>
+<p class="ag-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" และโจทย์ท้ายตอน ผมแต่งเองให้เห็นภาพ โค้ดที่ติดเลข listing และตัวเลขของ Tavily เป็นของเล่ม ส่วนกล่องที่เขียนว่า "ลองรันจริง" ผมรันในเครื่องตัวเอง โดยใช้ tool ค้น Wikipedia ที่ผมเขียนแทน Tavily และ embedding model ในเครื่องแทนของ OpenAI</p>
+
+<h2>ห้าขั้นของแบบฝึกหัด</h2>
+<p class="ag-where">Section 5.3.5 · p.127-130 · listing 5.7-5.11</p>
+<p>
+  โจทย์ของเล่มคือ ในผลค้น 2025 Nobel Prize ที่ปนหลายสาขา หาเฉพาะส่วนที่เกี่ยวกับ quantum computing ให้เจอ ถึงหน้าเว็บจะไม่มีวลี quantum computing ตรง ๆ ก็ตาม
+</p>
+<p>
+  ขั้นแรกค้นด้วย Tavily ขอ 10 ผล และใส่ <code>include_raw_content=True</code> เพื่อขอเนื้อหาทั้งหน้า ไม่ใช่แค่ย่อหน้าสั้น ๆ แบบที่เราใช้ในบทที่ 3 แล้วเก็บชื่อหน้า เนื้อหา และ URL ของผลที่มีเนื้อหาเต็ม
+</p>
+<CodeBlock lang="python" title="เก็บผลค้นแบบทั้งหน้า (listing 5.7)" code={listing57} />
+<p>
+  ขั้นที่สองนับว่าถ้าส่งทั้งหมดให้ LLM จะกินกี่ token เล่มใช้ <ReadsTerm t={TERMS.tiktoken} text="tiktoken" /> ได้ 136,448 ตัวอักษร คิดเป็น 37,312 token
+  เล่มบอกว่าใส่ขนาดนี้ทุกครั้งไม่คุ้ม ค่าใช้จ่ายขึ้น และของที่ไม่เกี่ยวยังกลายเป็น <ReadsTerm t={TERMS.noise} text="noise" /> ที่ทำให้โมเดลตอบแย่ลง
+</p>
+<p>
+  ขั้นที่สามหั่นทุกหน้าเป็นชิ้นละ 500 ตัวอักษร ซ้อนกัน 50 ด้วย <code>fixed_length_chunking</code> แล้วส่งทุกชิ้นไปทำ embedding ขั้นที่สี่ค้นด้วยคำว่า quantum computing เอาสามชิ้นแรก ขั้นที่ห้านับ token ของสามชิ้นนั้นแล้วเทียบกับทั้งหมด
+  หั่นเป็นตัวอักษรเพราะง่าย ส่วนการวัดผลนับเป็น token เพราะ LLM คิดเงินและนับเพดาน context เป็น token ในโค้ด <code>enc</code> คือตัวหั่น token ของ tiktoken
+</p>
+<CodeBlock lang="python" title="ขั้นที่ 2 ถึง 5 (listing 5.8-5.11 ย่อ)" code={listing58to11} />
+<p>
+  ผลของเล่ม สามชิ้นที่ได้พูดเรื่องกลศาสตร์ควอนตัมที่เป็นรากของเทคโนโลยีดิจิทัล มูลค่าทางเศรษฐกิจของ quantum computing และงานทดลองควอนตัมของผู้ได้รางวัลฟิสิกส์ คะแนนอยู่ราว 0.57 ถึง 0.60 ทุกชิ้นเกิน 0.5
+  สามชิ้นรวมกันเหลือ 304 token จาก 37,312 ประหยัดไป 99.2%
+</p>
+
+<h2>ลองรันจริงกับ Wikipedia</h2>
+<p class="ag-where">ของผม เทียบกับ p.128-130</p>
+<p>
+  ผมไม่มี key ของ Tavily จึงใช้ <code>search_web</code> ที่ค้น Wikipedia ของผมจาก<a href="/reads/build-ai-agent/chapter-3-3/">ตอนที่ 10</a> ให้มันดึงข้อความทั้งหน้ามาแทน <code>include_raw_content</code> ส่วนตัวนับ token ผมใช้ <code>o200k_base</code> (ชุดกติกาหั่น token ที่โมเดลรุ่นใหม่ของ OpenAI ใช้)
+  ผมใช้คำค้นสองคำ คำแรกถามหาผู้ได้รางวัลฟิสิกส์ปี 2025 ตรง ๆ คำที่สองคือ quantum computing ตามเล่ม
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · Wikipedia + nomic-embed-text + o200k_base (ตัดให้สั้น เนื้อชิ้นเล่าเป็นไทย)" code={ourRun} />
+
+<ZoomableDiagram caption="ห้าขั้นเหมือนกัน ผลค้นต่างกัน แต่ประหยัดได้ราว 98-99% ทั้งคู่ (วาดเอง จากผลรันและตัวเลขของเล่ม)">
+  <svg viewBox="0 0 720 268" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ห้าขั้นเรียงซ้ายไปขวา ค้น นับ token หั่นและ embed ค้นสามชิ้น นับอีกครั้ง แถวของผม 10 หน้า 20,165 token 211 ชิ้น top 3 ได้ 329 token ประหยัด 98.4 เปอร์เซ็นต์ แถวของเล่ม 10 ผล 37,312 token ไม่ได้บอกจำนวนชิ้น top 3 ได้ 304 token ประหยัด 99.2 เปอร์เซ็นต์" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag53a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="14" y="148" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">ของผม</text>
+    <text x="14" y="208" font-size="15" font-weight="700" style="fill:var(--rd-muted)">เล่ม</text>
+    {STAGES.map((s, i) => (
+      <g>
+        <rect x={80 + i * 128} y="30" width="112" height="76" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+        <text x={136 + i * 128} y="60" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">ขั้น {s.n}</text>
+        <text x={136 + i * 128} y="86" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{s.t}</text>
+        {i < 4 && <line x1={194 + i * 128} y1="68" x2={206 + i * 128} y2="68" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag53a-arr)" />}
+        <rect x={80 + i * 128} y="124" width="112" height="38" rx="6" style={i === 4 ? 'fill:var(--rd-good-soft);stroke:var(--rd-good)' : 'fill:var(--rd-surface);stroke:var(--rd-line)'} stroke-width="1.2" />
+        <text x={136 + i * 128} y="149" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">{s.ours}</text>
+        <rect x={80 + i * 128} y="184" width="112" height="38" rx="6" style="fill:var(--rd-surface);stroke:var(--rd-line)" stroke-width="1.2" />
+        <text x={136 + i * 128} y="209" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{s.book}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ส่วนที่ตรงกับเล่มคือตัวเลขการประหยัด หน้าของ Wikipedia สิบหน้ายาวรวม 92,776 ตัวอักษร 20,165 token หั่นได้ 211 ชิ้น สามชิ้นที่เลือกเหลือ 329 token ประหยัดไป 98.4% ใกล้กับ 99.2% ของเล่ม
+  ที่ช้าคือการทำ embedding 211 ชิ้นบน CPU ของโน้ตบุ๊ก ส่งเป็น <ReadsTerm t={TERMS.batch} text="batch" /> ละ 32 ชิ้น ใช้เวลา 66 วินาที
+</p>
+
+<h2>ประหยัดได้จริง แต่ชิ้นที่ได้ตอบคำถามไหม</h2>
+<p class="ag-where">ของผม · ส่วนที่เล่มไม่ได้เล่า</p>
+<p>
+  พอเปิดดูเนื้อของสามชิ้นที่ได้ คำค้นแรกได้คะแนนสูงเกือบ 0.79 ทั้งสามชิ้น และมาจากหน้ารายชื่อผู้ได้รางวัลฟิสิกส์ทั้งหมด แต่เนื้อในเป็นสถิติว่าสาขาไหนได้รางวัลบ่อย วันมอบรางวัล และย่อหน้าแรกของหน้า ไม่มีชิ้นไหนบอกชื่อผู้ได้รางวัลปี 2025 เลย
+  สาเหตุอยู่ต้นทาง Wikipedia ไม่ได้ส่งหน้าของรางวัลฟิสิกส์ปี 2025 มาในสิบหน้านั้น สิ่งที่ไม่มีในผลค้น vector search ก็หามาให้ไม่ได้
+</p>
+<p>
+  คำค้น quantum computing ของเล่มยิ่งเห็นชัด ในสิบหน้าของผมไม่มีเรื่อง quantum computing เลย แต่ <code>top_k=3</code> ก็ยังคืนมาสามชิ้นอยู่ดี ได้เรื่อง Ig Nobel (รางวัลล้อเลียนงานวิจัยแปลก ๆ) ที่ใช้แม่เหล็กทำให้กบลอย มุกเรื่องระเบิดปรมาณู และย่อหน้าแรกของหน้าฟิสิกส์ คะแนนแค่ราว 0.54 ถึง 0.55
+</p>
+
+<ZoomableDiagram caption="สองคำค้นประหยัดเท่ากัน แต่ไม่มีคำตอบทั้งคู่ (วาดเอง จากผลรัน)">
+  <svg viewBox="0 0 720 320" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="สองแถว คำค้นผู้ได้รางวัลฟิสิกส์ 2025 คะแนน 0.789 0.787 0.775 ได้สถิติ วันมอบรางวัล ย่อหน้าแรก ไม่มีชื่อผู้ได้รางวัลปี 2025 คำค้น quantum computing คะแนน 0.551 0.546 0.536 ได้กบลอย ระเบิดปรมาณู ย่อหน้าแรก ไม่มีเรื่อง quantum computing เลย ทั้งสองแถวประหยัด 98.4 เปอร์เซ็นต์" font-family="Sarabun, sans-serif">
+    <text x="20" y="34" font-size="16" font-weight="700" style="fill:var(--rd-strong)">คำค้น: Physics 2025 laureates</text>
+    {[0.789, 0.787, 0.775].map((v, i) => (
+      <g>
+        <rect x="20" y={48 + i * 28} width={v * 300} height="20" rx="3" style="fill:var(--rd-accent)" />
+        <text x={28 + v * 300} y={63 + i * 28} font-size="14" font-weight="700" style="fill:var(--rd-strong)">{v.toFixed(3)}</text>
+      </g>
+    ))}
+    <rect x="340" y="44" width="360" height="86" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="520" y="78" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">สถิติ · วันมอบรางวัล · ย่อหน้าแรก</text>
+    <text x="520" y="106" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ไม่มีชื่อผู้ได้รางวัลปี 2025</text>
+    <text x="20" y="174" font-size="16" font-weight="700" style="fill:var(--rd-strong)">คำค้น: quantum computing</text>
+    {[0.551, 0.546, 0.536].map((v, i) => (
+      <g>
+        <rect x="20" y={188 + i * 28} width={v * 300} height="20" rx="3" style="fill:var(--rd-surface-3);stroke:var(--rd-line)" />
+        <text x={28 + v * 300} y={203 + i * 28} font-size="14" font-weight="700" style="fill:var(--rd-strong)">{v.toFixed(3)}</text>
+      </g>
+    ))}
+    <rect x="340" y="184" width="360" height="86" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="520" y="218" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">กบลอย · ระเบิดปรมาณู · ย่อหน้าแรก</text>
+    <text x="520" y="246" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ไม่มีเรื่อง quantum computing</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  บทเรียนจากการรันนี้มีสองข้อ ข้อแรก การประหยัด token เกิดขึ้นเสมอ เพราะเราเลือกแค่สามชิ้นอยู่แล้ว แต่สามชิ้นนั้นจะมีคำตอบหรือไม่ ขึ้นกับว่าผลค้นต้นทางมีคำตอบหรือเปล่า
+  ข้อสอง <code>vector_search</code> ไม่เคยบอกว่า "ไม่เจอ" มันคืนชิ้นที่ใกล้ที่สุดเท่าที่มี คะแนนสูงไม่ได้แปลว่ามีคำตอบ (0.79 ข้างบนก็ไม่มี) และคะแนนต่ำก็เป็นแค่เบาะแสว่าอาจไม่มี ใน<a href="/reads/build-ai-agent/chapter-5-2/">ตอนที่แล้ว</a>ชิ้นที่ผิดเรื่องงูยังได้ 0.538 และ nomic ให้คะแนนเรื่องไม่เกี่ยวไม่ต่ำกว่า 0.4 อยู่แล้ว ทางที่ปลอดภัยคือเปิดอ่านชิ้นที่ได้เสมอ
+</p>
+<p>
+  เทียบกับเล่ม เล่มได้หน้าที่พูดถึงควอนตัมจริงจาก Tavily จึงได้ชิ้นที่เกี่ยว ส่วนผมใช้ Wikipedia ที่ค้นได้แคบกว่า
+</p>
+
+<h2>Tavily ทำให้ในตัว แล้วเขียนเองทำไม</h2>
+<p class="ag-where">Section 5.3.5 · p.130-131</p>
+<p>
+  เล่มสรุปสองข้อจากแบบฝึกหัด vector search เจอเนื้อหาที่ความหมายเกี่ยวโดยไม่ต้องมีคำตรงกัน และการดึงมาเฉพาะส่วนประหยัด token ได้มาก
+  แล้วเล่มก็บอกว่าบริการค้นที่ทำมาให้ LLM อย่าง Tavily ทำแบบนี้ให้อยู่แล้ว ใส่ <code>search_depth="advanced"</code> กับ <code>chunks_per_source</code> ก็ได้ชิ้นที่หั่นและกรองแล้วกลับมาเลย
+</p>
+<CodeBlock lang="python" title="ให้ Tavily หั่นและกรองให้ (p.131)" code={tavilyEasy} />
+<p>
+  เล่มให้เหตุผลว่า พอรู้ว่าข้างในทำงานยังไง เราก็ปรับให้เข้ากับงานเองได้ และแก้ปัญหาได้ตอนที่ของสำเร็จรูปไม่พอ (p.131) กรณีของผมคือต้องใช้ Wikipedia แทน Tavily
+  เล่มบอกด้วยว่าจะเอาขั้นตอนนี้ไปใส่ใน agent ให้ย่อผลค้นเองอัตโนมัติ ซึ่งเราจะทำใน<a href="/reads/build-ai-agent/chapter-5-5/">ตอนที่ 21</a>
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'สมมุติผลค้นมี 50,000 token แล้วสามชิ้นที่เลือกมีรวม 500 token ประหยัดไปกี่เปอร์เซ็นต์',
+      choices: ['90%', '99%', '95%'],
+      answer: 1,
+      why: '(1 - 500/50,000) × 100 = (1 - 0.01) × 100 = 99% สูตรเดียวกับ listing 5.11',
+    },
+    {
+      q: 'ผมค้น quantum computing แล้วได้เรื่องกบลอยมาสามอันดับแรก ข้อไหนอธิบายถูก',
+      choices: [
+        'vector_search คืน top_k ชิ้นเสมอ แม้ไม่มีชิ้นไหนเกี่ยว',
+        'chunk_size 500 เล็กเกินไปจนเรื่อง quantum ถูกหั่นขาด',
+        'nomic-embed-text ไม่รู้จักคำว่า quantum จึงเดาสุ่ม',
+      ],
+      answer: 0,
+      why: 'ในสิบหน้าที่ Wikipedia ส่งมาไม่มีเรื่อง quantum computing เลย แต่ฟังก์ชันเรียงทุกชิ้นแล้วคืนสามอันดับแรกเสมอ คะแนนราว 0.55 ที่ต่ำกว่าคำค้นอื่นเป็นแค่เบาะแส ต้องเปิดอ่านชิ้นที่ได้จึงจะรู้',
+    },
+    {
+      q: 'ในการรันของผม ทำไมสามชิ้นของคำค้น Physics 2025 laureates ถึงไม่มีชื่อผู้ได้รางวัล ทั้งที่คะแนนสูงเกือบ 0.79',
+      choices: [
+        'เพราะคะแนน 0.79 ยังต่ำเกินไป ต้องเกิน 0.9',
+        'เพราะการนับ token ตัดชื่อผู้ได้รางวัลทิ้งไป',
+        'เพราะผลค้นต้นทางไม่มีหน้าของปี 2025 มาตั้งแต่แรก',
+      ],
+      answer: 2,
+      why: 'vector search เลือกได้เฉพาะจากชิ้นที่มีอยู่ หน้ารายชื่อฟิสิกส์ที่ได้มาพูดเรื่องรางวัลฟิสิกส์จริง คะแนนจึงสูง แต่ไม่มีข้อมูลปี 2025 อยู่ในนั้น คะแนนบอกว่าเรื่องใกล้กัน ไม่ได้บอกว่ามีคำตอบ',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>
