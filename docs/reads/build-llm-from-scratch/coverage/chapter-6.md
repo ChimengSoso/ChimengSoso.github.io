@@ -2,7 +2,7 @@
 
 Source: the book PDF, printed p.169-203 (PDF p.191-225), plus appendix C "Chapter 6" (p.306-307) for the exercise answers. Titles and page ranges only, no book text.
 Episodes (split by coverage): `chapter-6-1` = ตอนที่ 30 (opener, 6.1-6.2, p.169-175), `chapter-6-2` = ตอนที่ 31 (6.3, p.175-181), `chapter-6-3` = ตอนที่ 32 (6.4-6.5, p.181-190), `chapter-6-4` = ตอนที่ 33 (6.6-6.7, p.190-200), `chapter-6-5` = ตอนที่ 34 (6.8, Exercises 6.1-6.3, Summary, p.200-203 + appendix C p.306-307). Exercise results are grouped in 6-5 (after the real training, so they can be compared with 95.67%); each exercise is announced at its book position with a pointer.
-Runs (SCRATCH/bllm6/run-notes/run.md, also MAIN/.reads-src/build-llm-from-scratch/ch06-run.md): every listing run for real on CPU (Windows 11, Python 3.12, torch 2.15.0, i7-1355U). All printed numbers matched to every digit, including the whole 5-epoch log and 97.21 / 97.32 / 95.67; our run took 40.30 min (shared CPU) vs the book's 5.65 min. Exercise 6.3 run for real (75.67 vs appendix C 75.00). Not run: Listing 6.1 download (file already local); gpt_download.py (TensorFlow; replaced by gpt2-small-124M.pth as in ch5); Exercises 6.1 and 6.2 (measured step cost 30.33 s and 7.04 s vs 2.69 s; projected 5.5 h and ~100 min (from a few timed steps, said so in 6-5); GPU-QUEUE rows in SCRATCH/bllm6/gpu-rows.md), retold from appendix C and labelled as the book's numbers.
+Runs (SCRATCH/bllm6/run-notes/run.md, also MAIN/.reads-src/build-llm-from-scratch/ch06-run.md): every listing run for real on CPU (Windows 11, Python 3.12, torch 2.15.0, i7-1355U). All printed numbers matched to every digit, including the whole 5-epoch log and 97.21 / 97.32 / 95.67; our run took 40.30 min (shared CPU) vs the book's 5.65 min. Exercise 6.3 run for real (75.67 vs appendix C 75.00). Exercises 6.1 and 6.2 run for real on the GPU computer 2026-12-13 (RTX 4060 Ti, torch 2.8.0+cu128, one run each, 5 epochs; own typing of the ch4 GPTModel, the main variant there gave the same 97.21 / 97.32 / 95.67): 6.2 = 100.00 / 97.99 / 97.67 in 1.15 min (appendix C test 96.67), 6.1 = 83.85 / 82.55 / 84.33 in 5.47 min (appendix C test 78.33; the 6-point gap is not explained, said so in 6-5). CPU step cost 30.33 s and 7.04 s vs 2.69 s. Not run: Listing 6.1 download (file already local); gpt_download.py (TensorFlow; replaced by gpt2-small-124M.pth as in ch5).
 Book slips noted: Summary prints the vocabulary as 50,256 (body uses 50,257), mentioned in 6-5 closing. Figure 6.14's example values and label order look garbled in the PDF; we redrew it with our own run's numbers instead.
 Status: filled 2026-12-12 by the writer; updated 2026-12-12 by the panel fixer. 42 rows: 37 taught, 5 brief, 0 skipped. Reading time 4 / 3 / 4 / 5 / 4 min (Thai chars of the body incl. quiz, excluding SVG and code, / 1050).
 
@@ -22,7 +22,7 @@ Status: filled 2026-12-12 by the writer; updated 2026-12-12 by the panel fixer. 
 | 6.3 Pad with the ID 50256 of endoftext, checked with tiktoken (Figure 6.6) | p.176 | 6-2 · same h2 paragraph 3 + code + run + figure (ปรับจากรูป 6.6, the book's token IDs) | taught |
 | 6.3 Listing 6.4 SpamDataset (encode, longest, truncate, pad, getitem) | p.176-178 | 6-2 · h2 "SpamDataset" paragraph 1 + code | taught |
 | 6.3 max_length 120; SMS length; 1,024 limit; val/test padded/truncated to 120, truncation optional | p.178 | 6-2 · same h2 paragraphs 2-3 + code + run + our padding share (about 3/4) + figure (ลองรันจริง วาดเอง) | taught |
-| 6.3 Exercise 6.1 increasing the context length | p.179 | 6-2 · paragraph after the length figure (task, pointer) ; 6-5 · h2 "Exercise 6.1" (appendix C 78.33%, labelled the book's; our step timing) | taught |
+| 6.3 Exercise 6.1 increasing the context length | p.179 | 6-2 · paragraph after the length figure (task, pointer) ; 6-5 · h2 "Exercise 6.1" (our real GPU run 84.33% vs appendix C 78.33%; our CPU step timing) | taught |
 | 6.3 One batch: 8 messages x 120, class labels as targets (Figure 6.7) | p.179 | 6-2 · h2 "data loader" paragraph 1 + figure (our first batch's labels, ปรับจากรูป 6.7) | taught |
 | 6.3 Listing 6.5 data loaders; shapes [8, 120] / [8]; 130 / 19 / 38 batches | p.180-181 | 6-2 · same h2 paragraph 2 + code + run + batch arithmetic paragraph | taught |
 | 6.4 Model setup (Figure 6.8); BASE_CONFIG; Listing 6.6 loading GPT-2 | p.181-182 | 6-3 · h2 "โหลด GPT-2 ตัวเดิม" paragraph 1 + code (our .pth substitute, labelled) | taught |
@@ -33,7 +33,7 @@ Status: filled 2026-12-12 by the writer; updated 2026-12-12 by the panel fixer. 
 | 6.5 print(model) | p.185 | 6-3 · same h2 paragraph 1 (structure described; output not reprinted) | brief |
 | 6.5 Box: fine-tuning selected layers vs all layers | p.185 | 6-3 · h2 "แช่แข็งเกือบทั้งตัว" paragraphs 1-2 (our 7M-trainable number first, then the book's lower/upper-layer reason, attributed); compute side effect in 6-5 h2 "Exercise 6.2" | taught |
 | 6.5 Freeze; Listing 6.7 new head; unfreeze last block + final_norm (Figure 6.10) | p.186-187 | 6-3 · same h2 paragraph 2 (freeze glossed) + code + our parameter counts (163,037,184 -> 124,441,346; 1,538; 7,090,946 / 117,350,400; link to ตอนที่ 21) + figure (ปรับจากรูป 6.9-6.10) | taught |
-| 6.5 Exercise 6.2 fine-tuning the whole model | p.186 | 6-3 · paragraph after the model figure (task, pointer) ; 6-5 · h2 "Exercise 6.2" (appendix C 96.67%, labelled the book's; our step timing) | taught |
+| 6.5 Exercise 6.2 fine-tuning the whole model | p.186 | 6-3 · paragraph after the model figure (task, pointer) ; 6-5 · h2 "Exercise 6.2" (our real GPU run 97.67% vs appendix C 96.67%; our CPU step timing) | taught |
 | 6.5 "Do you have time": output [1, 4, 2]; last row (Figure 6.11) | p.187-189 | 6-3 · h2 "ออกมาสี่แถว ใช้แถวเดียว" + code + run | taught |
 | 6.5 Causal mask: only the last token sees all tokens (Figure 6.12) | p.189-190 | 6-3 · h2 "ทำไมต้องแถวสุดท้าย" paragraph 1 + figure (ปรับจากรูป 6.12, no attention values) + our causal check run + our note that the last position is usually padding | taught |
 | 6.5 Exercise 6.3 first vs last token | p.190 | 6-3 · last paragraph (task, pointer) ; 6-5 · h2 "Exercise 6.3" (our real run 75.67% vs appendix C 75.00%, appendix reason + causal mask) | taught |
@@ -49,7 +49,7 @@ Status: filled 2026-12-12 by the writer; updated 2026-12-12 by the panel fixer. 
 | 6.8 Use the model (Figure 6.18); Listing 6.12 classify_review; book's two examples | p.200-202 | 6-5 · h2 "classify_review" (min(max_length, 1,024)) + flow figure (วาดเอง) + code + run (book's two + our two) | taught |
 | 6.8 Save and load the model | p.202 | 6-5 · h2 "เซฟไว้ใช้ต่อ" + code + our file size 548 MB explained | taught |
 | Summary (seven points) | p.202-203 | 6-5 · h2 "ปิดบทที่ 6" (one paragraph; each point taught in its episode; 50,256 slip; bridge to appendix E) | brief (no recap, by rule) |
-| Appendix C answers 6.1-6.3 | p.306-307 | 6-5 · three Exercise h2 + comparison figure (solid = our run, dashed = the book's numbers) | taught |
+| Appendix C answers 6.1-6.3 | p.306-307 | 6-5 · three Exercise h2 + comparison figure (all four our runs, the book's numbers in brackets) | taught |
 
 ## Key points per section (our words) and where they land
 
@@ -61,4 +61,4 @@ Status: filled 2026-12-12 by the writer; updated 2026-12-12 by the panel fixer. 
 - 6.6: softmax/argmax over 2 values gives the label; accuracy = correct / all, ~50% before training; train on cross entropy of the last token because accuracy gives no gradient. -> 6-4 h2 1-3.
 - 6.7: same loop as pretraining, counting examples and measuring accuracy per epoch; 5 epochs reach 95.67% test with no train/val gap. -> 6-4 h2 4-7.
 - 6.8: classify_review repeats the dataset steps then argmax of the last row; save/load state_dict. -> 6-5 h2 1-2.
-- Exercises: first token 75.67% (ours, appendix 75.00%), whole model 96.67% (book), pad to 1,024 78.33% (book). -> 6-5 h2 3-5.
+- Exercises: first token 75.67% (ours, appendix 75.00%), whole model 97.67% (ours, appendix 96.67%), pad to 1,024 84.33% (ours, appendix 78.33%). -> 6-5 h2 3-5.
