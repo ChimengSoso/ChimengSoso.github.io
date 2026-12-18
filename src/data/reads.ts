@@ -1858,6 +1858,43 @@ written(financialSoftwareGenai, 'chapter-10-3/', { draft: true, dateISO: '2026-1
 written(financialSoftwareGenai, 'chapter-10-4/', { draft: true, dateISO: '2026-12-12', readingMinutes: 4, videos: [] });
 written(financialSoftwareGenai, 'chapter-10-5/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
 written(financialSoftwareGenai, 'chapter-10-6/', { draft: true, dateISO: '2026-12-12', readingMinutes: 7, videos: [] });
+// บทที่ 11 แตกหกตอน: 11.1 = ต้นบทถึง 11.3 p.355-361 (sprint สุดท้าย, batch ของขวัญ 1 ดอลลาร์, addenda 710-716, batch header 104 ตัว),
+// 11.2 = 11.3.1-11.4 p.361-367 (เก้าตาราง, ชื่อตาราง, ตัวคั่นในช่องกว้างคงที่, เทสต์ 712 ที่ล้มสองรอบ), 11.3 = 11.5 p.367-375 (regression test, batch_type,
+// CCD ที่ถูกปฏิเสธ, addenda ผิดลำดับ), 11.4 = 11.6-11.7.1 p.375-379 (batch IAT บนหน้าไฟล์, LPAD ของเลขบัญชี, OFAC กับรายชื่อปลอม),
+// 11.5 = 11.7.2 p.379-383 (fuzzystrmatch, Levenshtein, Daitch-Mokotoff, ตัวพิมพ์ใหญ่), 11.6 = 11.8-Summary p.383-392 (API, หน้า OFAC, สามเรื่องที่ยังใช้จริงไม่ได้)
+// รันจริงบน Windows 11, Python 3.13, FastAPI 0.166.0, Pydantic 2.14.4, psycopg 3.3.10, PostgreSQL 19 ใน Docker (fuzzystrmatch 1.2), Next.js 16.5.0, MUI X DataGrid
+splitChapter(financialSoftwareGenai, 11, [
+  [
+    'IAT: ของขวัญหนึ่งดอลลาร์ข้ามประเทศ',
+    'ธนาคารที่เคยรับแต่รายการในประเทศ batch IAT ทีละบรรทัด FF3 กับ USDUSD addenda บังคับเจ็ดบรรทัดเพราะกติกา 94 ตัว และ batch header ตามเล่มที่ยาว 104 ตัว',
+  ],
+  [
+    'ตารางของ IAT และตัวแกะบรรทัด 712',
+    'เก้าตารางที่ไม่แตะชั้นที่ยังไม่แกะ ชื่อตารางที่เล่มเองใช้ปนกัน ช่องกว้างคงที่ที่มีตัวคั่นซ้อน เทสต์ 712 ที่ล้มสองรอบ และ Literal ที่ไม่ได้ตรวจอะไร',
+  ],
+  [
+    'ต่อ IAT เข้ากับการโหลดไฟล์',
+    'regression test ของ PPD ก่อนแก้ตัวแกะ เทสต์ที่ refactor เป็น query เดียว batch_type ที่ปฏิเสธไฟล์ CCD 66 แถว และ addenda สลับคู่เดียวที่ได้ exception สามแถว',
+  ],
+  [
+    'IAT บน dashboard และรายชื่อ OFAC',
+    'batch ที่ไม่มีชื่อบริษัท LEFT JOIN สองตาราง header เลขบัญชีที่ LPAD โชว์สี่ตัวแรก SDN list กฎหมายที่ต่อรองไม่ได้ และรายชื่อปลอมที่เล่นมุกทุกชื่อ',
+  ],
+  [
+    'สแกนชื่อด้วย Levenshtein และเสียง',
+    'fuzzystrmatch CTE ที่เก็บชื่อแล้วเทียบทุกคู่ คะแนนจากจำนวนตัวที่ต้องแก้ รหัสเสียง Daitch-Mokotoff และ CASH STEELER ที่ได้ 18.2 แต่รอดเพราะเสียง',
+  ],
+  [
+    'API และหน้า OFAC',
+    'เทสต์ที่ต้องได้สามแถว endpoint ที่คืน list ว่างก่อน DataGrid ที่มีลิงก์และเครื่องหมายถูก หน้าจอมือถือ และสามเรื่องที่ทำให้ยังใช้จริงไม่ได้',
+  ],
+]);
+written(financialSoftwareGenai, 'chapter-11-1/', { draft: true, dateISO: '2026-12-18', readingMinutes: 4, videos: [] });
+written(financialSoftwareGenai, 'chapter-11-2/', { draft: true, dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-11-3/', { draft: true, dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-11-4/', { draft: true, dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-11-5/', { draft: true, dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-11-6/', { draft: true, dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
 
 const promptEngineeringInPractice = chapterEpisodes('prompt-engineering-in-practice', PROMPT_ENGINEERING_IN_PRACTICE_CHAPTERS);
 // PE-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)

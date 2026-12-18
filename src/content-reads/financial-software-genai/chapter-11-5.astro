@@ -1,0 +1,385 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 5 ของบทที่ 11 · หัวข้อ 11.7.2 หน้า 379-383 ของเล่ม
+// รันจริงบน Windows 11, PostgreSQL 19.0 ใน Docker (postgres:latest, fuzzystrmatch 1.2) (SCRATCH fin11/run-notes/run.md ข้อ 0.11, run-logs e1-e3, h1)
+// ของเรา: ไฟล์ ofac_elemental_resources.ach (เล่มไม่พิมพ์ บอกแค่ว่าได้ 3 แถว), ofac_variants.ach กับ iat-ofac.ach (ชื่อสะกดเพี้ยน ตัวใหญ่ ชื่อแฝง)
+// CTE computed_similarity_ppd (listing 11.29 เรียกใช้ แต่เล่มไม่พิมพ์) เป็นของเรา; แก้: จุลภาคหลัง AS sdn_name (11.27), ชื่อตาราง PPD ของเรา (ach_entry_ppd)
+
+const ext1124 = `-- listing 11.24 (p.380)
+CREATE EXTENSION IF NOT EXISTS "fuzzystrmatch";`;
+
+const ppd1125 = `-- listing 11.25 (p.380-381 ย่อ)
+WITH ach_ppd_collected_names AS (
+    SELECT DISTINCT aped.individual_name,
+           REPLACE(aped.individual_name, ' ', '') AS cleaned_individual_name,
+           art1.ach_files_id,
+           art5.ach_records_type_5_id
+      FROM ach_files
+     INNER JOIN ach_records_type_1 AS art1 USING (ach_files_id)
+     ... (type 5, type 6, ตาราง entry ของ PPD)
+     GROUP BY art1.ach_files_id, art5.ach_records_type_5_id,
+              individual_name, cleaned_individual_name
+),
+-- listing 11.26 (p.381) ach_iat_collected_names แบบเดียวกัน
+-- แต่ต่อไปถึง type 7 และเอาชื่อจาก aia10d.receiving_name AS individual_name`;
+
+const sdn1127 = `-- listing 11.27 (p.382)
+sdn_names AS (
+    SELECT CONCAT_WS(' ', first_name, middle_name, last_name) AS sdn_name
+           REPLACE(CONCAT(first_name, middle_name, last_name), ' ', '')
+                                                         AS cleaned_sdn_name,
+           alias,
+           REPLACE(alias, ' ', '') as cleaned_sdn_alias
+      FROM sdn_list
+)`;
+
+const sdnRun = `ลองรันจริง: query ทั้งชุดตามที่พิมพ์
+SyntaxError: syntax error at or near "REPLACE"
+
+เติมจุลภาคหลัง AS sdn_name
+UndefinedTable: relation "ach_ppd_entry_details" does not exist
+
+ใช้ชื่อตาราง PPD ของผม (ach_entry_ppd)
+3 rows`;
+
+const sim1128 = `-- listing 11.28 (p.382-383 ย่อ)
+computed_similarity_iat AS (
+    SELECT ach_files_id,
+           ach_records_type_5_id AS ach_batch_id,
+           sdn.sdn_name, aicn.individual_name, alias,
+           (1 - (LEVENSHTEIN(cleaned_individual_name, sdn.cleaned_sdn_name)::FLOAT
+                 / GREATEST(LENGTH(cleaned_individual_name),
+                            LENGTH(sdn.cleaned_sdn_name)))) * 100 AS similarity_score,
+           CASE WHEN DAITCH_MOKOTOFF(cleaned_individual_name)
+                  && DAITCH_MOKOTOFF(sdn.cleaned_sdn_name)
+                THEN TRUE ELSE FALSE END AS daitch_mokotoff_match_name,
+           CASE WHEN DAITCH_MOKOTOFF(cleaned_individual_name)
+                  && DAITCH_MOKOTOFF(sdn.cleaned_sdn_alias)
+                THEN TRUE ELSE FALSE END AS daitch_mokotoff_match_alias
+      FROM ach_iat_collected_names aicn
+     CROSS JOIN sdn_names sdn
+)`;
+
+const filter1130 = `-- listing 11.29-11.30 (p.383)
+computed_similarity AS (
+    SELECT * FROM computed_similarity_ppd
+    UNION ALL
+    SELECT * FROM computed_similarity_iat
+)
+SELECT ROW_NUMBER() OVER (ORDER BY ach_files_id, ach_batch_id) AS id, *
+  FROM computed_similarity
+ WHERE similarity_score >= 80
+    OR daitch_mokotoff_match_name = TRUE
+    OR daitch_mokotoff_match_alias = TRUE
+ ORDER BY similarity_score DESC`;
+
+const book3 = `ลองรันจริง: ofac_elemental_resources.ach (ไฟล์ของผม ห้าชื่อ: Cash Steeler, Rocky Gravel,
+Penny Pinchar, Sandy Stone, Lou Poll)
+ชื่อในไฟล์        ชื่อในรายชื่อ      คะแนน  เสียงชื่อ  เสียงชื่อแฝง
+Cash Steeler     Cash Steeler     100.0   ตรง       ไม่ตรง
+Penny Pinchar    Penny Pincher     91.7   ตรง       ไม่ตรง
+Lou Poll         Lou Pole          85.7   ตรง       ไม่ตรง`;
+
+const upperRun = `ลองรันจริง: ครอบ UPPER ทั้งสองข้างของ LEVENSHTEIN (นอกนั้นตามเล่ม)
+                 ตามเล่ม   ครอบ UPPER
+CASH STEELER       18.18      100.00
+KASH STEALER        9.09       81.82
+Heister (ชื่อแฝง)    27.27       36.36
+แถวอื่นคะแนนเท่าเดิม`;
+
+const dmRun = `ลองรันจริง: ค่าที่ฟังก์ชันคืนมา
+LEVENSHTEIN('CASHSTEELER', 'CashSteeler')   9
+DAITCH_MOKOTOFF('CashSteeler')              {543890,443890}
+DAITCH_MOKOTOFF('CASHSTEELER')              {543890,443890}
+DAITCH_MOKOTOFF('KASHSTEALER')              {543890}
+DAITCH_MOKOTOFF('PennyPinsher')             {767649}
+DAITCH_MOKOTOFF('PennyPincher')             {767659,767649}
+DAITCH_MOKOTOFF('')                         (ค่าว่าง ไม่ error)`;
+
+const TERMS = {
+  fuzzy: {
+    term: 'Fuzzy matching',
+    say: 'ฟัซซี แมตชิง',
+    meaning: 'การจับคู่ข้อความที่ไม่ต้องตรงกันทุกตัว ยอมให้สะกดผิด ตกหล่น หรือเขียนต่างกันได้บ้าง แล้วบอกว่าใกล้กันแค่ไหน',
+    root: '<i>fuzzy</i> แปลว่าเบลอ ขอบไม่คม',
+  },
+  extension: {
+    term: 'Extension (PostgreSQL)',
+    say: 'เอ็กซ์เทนชัน',
+    meaning: 'ชุดฟังก์ชันหรือชนิดข้อมูลเสริมที่ติดตั้งเพิ่มในฐานข้อมูลด้วย CREATE EXTENSION อย่าง uuid-ossp ที่ให้ uuid_generate_v4() ก็เป็น extension',
+  },
+  levenshtein: {
+    term: 'Levenshtein distance',
+    say: 'เลเวนชไตน์ ดิสแทนซ์',
+    meaning: 'จำนวนครั้งน้อยที่สุดของการเพิ่ม ลบ หรือเปลี่ยนตัวอักษรทีละตัว เพื่อแปลงข้อความหนึ่งเป็นอีกข้อความ ยิ่งน้อยยิ่งใกล้',
+    root: 'ตั้งตามนักคณิตศาสตร์ชาวรัสเซีย Vladimir Levenshtein (อ่านว่า วลาดีมีร์ เลเวนชไตน์) ที่เสนอไว้ปี 1965',
+  },
+  dm: {
+    term: 'Daitch-Mokotoff Soundex',
+    say: 'ไดทช์ โมโคทอฟ ซาวน์เด็กซ์',
+    meaning: 'วิธีแปลงชื่อเป็นรหัสตัวเลขตามเสียงอ่าน ชื่อที่อ่านออกเสียงคล้ายกันจะได้รหัสเดียวกัน ชื่อหนึ่งอาจได้หลายรหัสถ้าอ่านได้หลายแบบ',
+    root: 'คิดโดยนักสืบลำดับวงศ์ตระกูลสองคน Randy Daitch กับ Gary Mokotoff (แกรี โมโคทอฟ) เมื่อปี 1985 ให้เหมาะกับนามสกุลจากยุโรปตะวันออก ต่อยอดจาก Soundex ที่ใช้กับสำมะโนประชากรสหรัฐฯ',
+  },
+  cross: {
+    term: 'CROSS JOIN',
+    say: 'ครอส จอยน์',
+    meaning: 'การต่อตารางแบบจับทุกแถวของฝั่งหนึ่งคู่กับทุกแถวของอีกฝั่ง 4 ชื่อคูณ 5 รายชื่อได้ 20 คู่ ไม่มีเงื่อนไข ON',
+  },
+  falsePositive: {
+    term: 'False positive',
+    say: 'ฟอลส์ โพซิทิฟ',
+    meaning: 'ผลที่ระบบบอกว่าเจอ แต่จริง ๆ ไม่ใช่ เช่นลูกค้าธรรมดาที่ชื่อออกเสียงคล้ายคนในรายชื่อ',
+    root: 'แปลตรงตัวว่า บวกปลอม คำตรงข้ามคือ false negative ที่ของจริงหลุดไป',
+  },
+} satisfies Record<string, ReadTerm>;
+
+// ผลจริง 12 แถวของหน้า OFAC (ไฟล์ทดลองหกไฟล์)
+const scores: { cust: string; sdn: string; s: number; by: 'name' | 'alias' }[] = [
+  { cust: 'Cash Steeler', sdn: 'Cash Steeler', s: 100, by: 'name' },
+  { cust: 'Mallory Practise', sdn: 'Mallory Practice', s: 93.3, by: 'name' },
+  { cust: 'Penny Pinchar', sdn: 'Penny Pincher', s: 91.7, by: 'name' },
+  { cust: 'Ben Factor', sdn: 'Ben E Factor', s: 90.0, by: 'name' },
+  { cust: 'Lou Poll', sdn: 'Lou Pole', s: 85.7, by: 'name' },
+  { cust: 'Mallory Pract', sdn: 'Mallory Practice', s: 80.0, by: 'name' },
+  { cust: 'Heister', sdn: 'Cash Steeler', s: 27.3, by: 'alias' },
+  { cust: 'CASH STEELER', sdn: 'Cash Steeler', s: 18.2, by: 'name' },
+  { cust: 'KASH STEALER', sdn: 'Cash Steeler', s: 9.1, by: 'name' },
+];
+const barX = 330;
+const barW = 300;
+
+// รูป Levenshtein
+const a = 'PennyPinchar'.split('');
+const b = 'PennyPincher'.split('');
+---
+<p>
+  สมมุติในไฟล์ที่เข้ามามีชื่อคนรับว่า Penny Pinchar ส่วนในรายชื่อคว่ำบาตรเขียนว่า Penny Pincher ต่างกันตัวเดียว ถ้าค้นแบบที่ทำมาตลอดด้วย ILIKE กับ % ชื่อนี้หลุดไป เพราะตัวอักษรไม่ตรงกัน ทั้งที่อาจเป็นแค่การสะกดผิด หรือคนตั้งใจแก้ชื่อนิดเดียวให้รอดการตรวจ
+  ตอนนี้เขียน query ที่จับชื่อแบบนี้ได้ และดูว่ามันจับได้แค่ไหนจากผลรันจริง
+</p>
+<p class="fs-tone">
+  ช่วงที่ขึ้นต้นว่า "สมมุติ" เป็นตัวอย่างของผม ช่วงที่บอกว่า "ลองรันจริง" คือผลที่รันเองบน PostgreSQL 19 ใน Docker ไฟล์ทดลองที่มีชื่อเพี้ยนทุกไฟล์เป็นของผม ส่วนรายชื่อปลอมห้าคนเป็นของเล่ม ภาพที่บอกว่าวาดเองเป็นของผม ที่เหลือเล่าตามเล่ม
+</p>
+
+<h2>เครื่องมือสำหรับชื่อที่ไม่ตรงเป๊ะ</h2>
+<p class="fs-where">Section 11.7.2 · p.379-380 · Listing 11.24</p>
+<p>
+  การสแกนในบทนี้เทียบทุกไฟล์ที่โหลดไว้ใหม่ทุกครั้งที่มีคนกดเมนู OFAC Scanning เล่มเตือนว่าแบบนี้จะใช้ไม่ไหวเมื่อรายชื่อยาวขึ้น ไฟล์มากขึ้น หรือวิธีเทียบซับซ้อนขึ้น ทางแก้ที่เล่มเสนอ (สแกนตอนโหลดไฟล์แล้วเก็บผลไว้) อยู่ท้ายบทใน<a href="/reads/financial-software-genai/chapter-11-6/">ตอนที่ 55</a> ตอนนี้ดู query ก่อน
+</p>
+<p>
+  ที่ผ่านมาเราค้นด้วย ILIKE กับ % ซึ่งเจอแค่ชื่อที่มีตัวอักษรตรงกันบางช่วง รอบนี้เล่มขยับไปใช้ <ReadsTerm t={TERMS.fuzzy} text="fuzzy matching" /> ผ่าน <ReadsTerm t={TERMS.extension} text="extension" /> ชื่อ fuzzystrmatch ของ PostgreSQL ติดตั้งด้วยบรรทัดเดียว ในนั้นมีวิธีเทียบตามเสียงอย่าง Soundex กับ Metaphone (สองตัวนี้บทนี้ไม่ได้ใช้) และวิธีนับระยะห่างของข้อความอย่าง Levenshtein
+</p>
+<CodeBlock lang="sql" title="listing 11.24 (p.380)" code={ext1124} />
+<p>
+  ถึงจะทำตอนรับ IAT การตรวจนี้ใช้ได้กับทุกรายการของธนาคาร ปกติธนาคารตรวจแบบนี้ (และตรวจอื่น ๆ อีกหลายอย่าง) ตอนลูกค้าเปิดบัญชี แล้วสแกนฐานข้อมูลซ้ำเป็นระยะ ส่วนฐานข้อมูลของผมเป็น PostgreSQL 19 มี fuzzystrmatch รุ่น 1.2 ฟังก์ชัน DAITCH_MOKOTOFF ที่จะใช้ข้างล่างต้องการ PostgreSQL 16 ขึ้นไป
+</p>
+
+<h2>เก็บชื่อจากไฟล์ เก็บชื่อจากรายชื่อ</h2>
+<p class="fs-where">Section 11.7.2 · p.380-382 · Listings 11.25-11.27</p>
+<p>
+  query ทั้งชุดเป็น <a href="/reads/financial-software-genai/chapter-8-4/">CTE</a> หลายก้อนต่อกัน (แต่ละก้อนเขียนว่า ชื่อ AS (SELECT ...) ก้อนหลังอ่านผลของก้อนก่อนได้เหมือนตาราง) ก้อนแรกเก็บชื่อจาก entry ของ PPD (listing 11.25) ใช้ SELECT DISTINCT เพราะชื่อเดียวกันใน batch เดียวกันตรวจครั้งเดียวพอ แต่ละชื่อพกเลขไฟล์กับเลข batch ไว้ จะได้ย้อนกลับไปหาได้ว่าเจอที่ไหน
+</p>
+<p>
+  ชื่อถูกล้างด้วย REPLACE ที่ลบแค่ช่องว่าง ถ้าอยากลบเครื่องหมายอื่นด้วย ให้ใช้ REGEXP_REPLACE กับรูปแบบ <code>[^a-zA-Z0-9]</code> แทน
+</p>
+<p>
+  ก้อนที่สองทำแบบเดียวกันกับ IAT (listing 11.26) ต่างที่ชื่อคนรับอยู่ใน addenda 710 ไม่ได้อยู่ใน entry และต้องเปลี่ยนชื่อคอลัมน์ receiving_name เป็น individual_name สองก้อนจะได้คอลัมน์ตรงกัน
+</p>
+<CodeBlock lang="sql" title="listing 11.25-11.26 (p.380-381 ย่อ)" code={ppd1125} />
+<p>
+  ก้อนที่สามเก็บชื่อจากรายชื่อคว่ำบาตร (listing 11.27) ชื่อที่ไว้โชว์ต่อด้วย CONCAT_WS ซึ่งใส่ช่องว่างคั่นและข้ามค่า NULL ได้ ถ้าใช้ CONCAT กับตัวคั่นธรรมดา คนที่ไม่มีชื่อกลางอย่าง Cash Steeler (ชื่อกลางเป็น NULL) จะได้ช่องว่างสองตัวระหว่าง Cash กับ Steeler ส่วนชื่อที่ไว้เทียบต่อด้วย CONCAT แล้วลบช่องว่าง ชื่อแฝงก็ลบช่องว่างแบบเดียวกัน
+</p>
+<CodeBlock lang="sql" title="listing 11.27 (p.382)" code={sdn1127} />
+<p>
+  listing นี้ขาดจุลภาคหลัง <code>AS sdn_name</code> PostgreSQL จึงแจ้ง syntax error ทั้งชุด แก้แล้วยังเจอชื่อตาราง PPD ที่ไม่ตรงกับของผม (เรื่องชื่อตารางใน<a href="/reads/financial-software-genai/chapter-11-2/">ตอนที่ 51</a>)
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={sdnRun} />
+
+<h2>วัดว่าชื่อสองชื่อใกล้กันแค่ไหน</h2>
+<p class="fs-where">Section 11.7.2 · p.382-383 · Listing 11.28</p>
+<p>
+  วิธีแรกคือ <ReadsTerm t={TERMS.levenshtein} text="Levenshtein distance" /> นับว่าต้องแก้กี่ตัวอักษร ทั้งเพิ่ม ลบ และเปลี่ยน ถึงจะได้อีกชื่อ PennyPinchar กับ PennyPincher (ลบช่องว่างแล้ว) ต่างกันที่ a กับ e ตัวเดียว ระยะห่างจึงเป็น 1
+  ตัวเลข 1 อย่างเดียวคนอ่านไม่รู้ว่ามากหรือน้อย เพราะแก้ 1 ตัวในชื่อยาว 12 ตัว กับแก้ 1 ตัวในชื่อยาว 4 ตัวต่างกันมาก เล่มจึงหารด้วยความยาวของชื่อที่ยาวกว่า ลบออกจาก 1 แล้วคูณ 100 ได้คะแนน 0 ถึง 100 ที่ 100 คือเหมือนกันทุกตัว คู่นี้ได้ (1 − 1/12) × 100 = 91.7
+</p>
+
+<ZoomableDiagram caption="ต่างกันหนึ่งตัวในสิบสองตัว ได้คะแนน 91.7 (วาดเอง ตัวเลขจากผลรันของผม)">
+  <svg viewBox="-19 0 760 290" role="img" aria-label="สองแถวตัวอักษร PennyPinchar กับ PennyPincher เรียงตรงกัน ตัวที่ 11 a กับ e ต่างกัน ไฮไลต์สีแดง ด้านล่างเป็นสูตร ระยะห่าง 1 ความยาวที่ยาวกว่า 12 คะแนน (1 ลบ 1 ส่วน 12) คูณ 100 เท่ากับ 91.7" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <text x="20" y="66" font-size="14" style="fill:var(--rd-muted)">ในไฟล์</text>
+    <text x="20" y="124" font-size="14" style="fill:var(--rd-muted)">ในรายชื่อ</text>
+    {a.map((ch, i) => (
+      <>
+        <rect x={110 + i * 50} y="40" width="44" height="40" rx="5" style={ch !== b[i] ? 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line)'} stroke-width="1.2" />
+        <text x={132 + i * 50} y="67" text-anchor="middle" font-size="18" font-family="monospace" style="fill:var(--rd-strong)">{ch}</text>
+        <rect x={110 + i * 50} y="98" width="44" height="40" rx="5" style={ch !== b[i] ? 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line)'} stroke-width="1.2" />
+        <text x={132 + i * 50} y="125" text-anchor="middle" font-size="18" font-family="monospace" style="fill:var(--rd-strong)">{b[i]}</text>
+      </>
+    ))}
+    <text x="632" y="164" text-anchor="middle" font-size="14" style="fill:var(--rd-bad)">เปลี่ยน 1 ตัว</text>
+    <text x="380" y="206" text-anchor="middle" font-size="16" style="fill:var(--rd-ink)">ระยะห่าง 1 · ชื่อที่ยาวกว่ายาว 12 ตัว</text>
+    <text x="380" y="240" text-anchor="middle" font-size="17" font-weight="700" style="fill:var(--rd-accent-text)">(1 − 1/12) × 100 = 91.7</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  วิธีที่สองฟังเสียงแทนการดูตัวสะกด <ReadsTerm t={TERMS.dm} text="Daitch-Mokotoff" /> แปลงชื่อเป็นรหัสตัวเลขตามเสียงอ่าน ชื่อหนึ่งอาจได้หลายรหัส เพราะตัวอักษรบางตัวอ่านได้หลายแบบ เครื่องหมาย <code>&amp;&amp;</code> ถามว่าสองชุดรหัสมีตัวไหนซ้ำกันไหม ถ้ามีก็ถือว่าออกเสียงคล้ายกัน
+  ลองรันจริง PennyPincher ได้ {'{767659,767649}'} ส่วน PennyPinsher ได้ {'{767649}'} มี 767649 ซ้ำกัน จึงนับว่าเสียงตรง (ชื่อแรกได้สองรหัส เพราะ ch อ่านได้มากกว่าหนึ่งแบบ)
+  query เทียบชื่อในไฟล์กับชื่อจริงครั้งหนึ่ง และกับชื่อแฝงอีกครั้ง ได้ธงสองตัว ส่วนคะแนน Levenshtein คิดกับชื่อจริงอย่างเดียว
+</p>
+<p>
+  ในสูตรคะแนน GREATEST หยิบความยาวที่มากกว่าของสองชื่อ <code>::FLOAT</code> แปลงผลเป็นทศนิยมก่อนหาร (เลขจำนวนเต็มหารกันใน PostgreSQL ได้จำนวนเต็ม 1/12 จะกลายเป็น 0) และ <a href="/reads/financial-software-genai/chapter-8-4/">CASE WHEN</a> เปลี่ยนผลของ <code>&amp;&amp;</code> เป็น TRUE หรือ FALSE
+<CodeBlock lang="sql" title="listing 11.28 (p.382-383 ย่อ)" code={sim1128} />
+<p>
+  ทุกชื่อจากไฟล์ต้องเทียบกับทุกชื่อในรายชื่อ เล่มจึงต่อสองก้อนด้วย <ReadsTerm t={TERMS.cross} text="CROSS JOIN" /> เล่มพิมพ์แค่ก้อนของ IAT ส่วนก้อน computed_similarity_ppd ที่ listing 11.29 เรียกใช้ไม่ได้พิมพ์ไว้ ของผมเขียนรูปเดียวกัน
+</p>
+
+<h3>รวมผล แล้วกรอง</h3>
+<p class="fs-where">Section 11.7.2 · p.383 · Listings 11.29-11.30</p>
+<p>
+  ผลของ PPD กับ IAT ต่อกันด้วย <a href="/reads/financial-software-genai/chapter-5-5/">UNION ALL</a> (listing 11.29) แล้วกรอง (listing 11.30) เก็บแถวที่คะแนนตั้งแต่ 80 ขึ้นไป หรือเสียงชื่อตรง หรือเสียงชื่อแฝงตรง เรียงคะแนนจากมากไปน้อย <code>ROW_NUMBER() OVER (ORDER BY ...)</code> นับเลข 1, 2, 3 ให้แต่ละแถวตามลำดับที่ ORDER BY ในวงเล็บกำหนด ไว้เป็น id
+  เล่มยอมรับว่าเขียนให้เร็วกว่านี้ได้หลายทาง แต่แบ่งเป็นขั้นแบบนี้อ่านง่ายกว่า เก็บชื่อ เทียบ รวม แล้วกรอง
+</p>
+<CodeBlock lang="sql" title="listing 11.29-11.30 (p.383)" code={filter1130} />
+
+<ZoomableDiagram caption="query สแกนเป็น CTE ต่อกันเป็นขั้น เก็บชื่อ เทียบทุกคู่ รวม แล้วกรอง (วาดเอง)">
+  <svg viewBox="0 0 760 356" role="img" aria-label="แผนผัง ซ้ายสามกล่อง ach_ppd_collected_names ชื่อจาก entry ของ PPD, ach_iat_collected_names ชื่อจาก addenda 710, sdn_names ชื่อและชื่อแฝงจาก sdn_list ลูกศรไปกล่องกลางสองกล่อง computed_similarity_ppd และ computed_similarity_iat ที่ CROSS JOIN กับ sdn_names แล้วรวมเป็น computed_similarity ด้วย UNION ALL แล้วกรองคะแนนตั้งแต่ 80 หรือเสียงตรง ได้ผลพร้อม ROW_NUMBER" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <defs>
+      <marker id="f115-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" /></marker>
+    </defs>
+    <rect x="20" y="30" width="220" height="56" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+    <text x="130" y="54" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-strong)">ppd_collected_names</text>
+    <text x="130" y="76" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ชื่อจาก entry ของ PPD</text>
+    <rect x="20" y="130" width="220" height="56" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+    <text x="130" y="154" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-strong)">sdn_names</text>
+    <text x="130" y="176" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ชื่อ + ชื่อแฝง</text>
+    <rect x="20" y="230" width="220" height="56" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+    <text x="130" y="254" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-strong)">iat_collected_names</text>
+    <text x="130" y="276" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ชื่อจาก addenda 710</text>
+    <rect x="290" y="60" width="200" height="56" rx="6" style="fill:var(--rd-surface-3);stroke:var(--rd-accent)" stroke-width="1.2" />
+    <text x="390" y="84" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-strong)">similarity_ppd</text>
+    <text x="390" y="106" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">CROSS JOIN · คะแนน · เสียง</text>
+    <rect x="290" y="200" width="200" height="56" rx="6" style="fill:var(--rd-surface-3);stroke:var(--rd-accent)" stroke-width="1.2" />
+    <text x="390" y="224" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-strong)">similarity_iat</text>
+    <text x="390" y="246" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">CROSS JOIN · คะแนน · เสียง</text>
+    <rect x="540" y="130" width="200" height="56" rx="6" style="fill:var(--rd-surface-3);stroke:var(--rd-accent)" stroke-width="1.2" />
+    <text x="640" y="154" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-strong)">UNION ALL</text>
+    <text x="640" y="176" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">รวมสองก้อน</text>
+    <rect x="540" y="236" width="200" height="66" rx="6" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.2" />
+    <text x="640" y="262" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">คะแนน ≥ 80 หรือเสียงตรง</text>
+    <text x="640" y="286" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">+ ROW_NUMBER เป็น id</text>
+    <line x1="242" y1="58" x2="288" y2="82" style="stroke:var(--rd-accent)" stroke-width="1.5" marker-end="url(#f115-arr)" />
+    <line x1="242" y1="150" x2="288" y2="104" style="stroke:var(--rd-accent)" stroke-width="1.5" marker-end="url(#f115-arr)" />
+    <line x1="242" y1="166" x2="288" y2="212" style="stroke:var(--rd-accent)" stroke-width="1.5" marker-end="url(#f115-arr)" />
+    <line x1="242" y1="258" x2="288" y2="232" style="stroke:var(--rd-accent)" stroke-width="1.5" marker-end="url(#f115-arr)" />
+    <line x1="492" y1="88" x2="580" y2="128" style="stroke:var(--rd-accent)" stroke-width="1.5" marker-end="url(#f115-arr)" />
+    <line x1="492" y1="228" x2="580" y2="188" style="stroke:var(--rd-accent)" stroke-width="1.5" marker-end="url(#f115-arr)" />
+    <line x1="640" y1="188" x2="640" y2="234" style="stroke:var(--rd-accent)" stroke-width="1.5" marker-end="url(#f115-arr)" />
+  </svg>
+</ZoomableDiagram>
+
+<h2>ผลจริง: คะแนนกับเสียงจับคนละแบบ</h2>
+<p class="fs-where">Section 11.7.2, 11.8.1 · p.383-384</p>
+<p>
+  เล่มบอกว่าไฟล์ ofac_elemental_resources.ach ได้ 3 แถว แต่ไม่ได้พิมพ์ไฟล์ไว้ ผมสร้างไฟล์ PPD ห้าชื่อของตัวเอง สองชื่อเป็นคนธรรมดา อีกสามชื่อใกล้คนในรายชื่อ ได้ 3 แถวพอดี
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={book3} />
+<p>
+  Lou Poll กับ Lou Pole ระยะห่าง 1 ในเจ็ดตัว ได้ 85.7 Rocky Gravel กับ Sandy Stone ไม่ใกล้ใครเลยจึงไม่โผล่ จากนั้นผมลองชื่อที่หลบยากกว่านั้นอีกหลายแบบ ทั้งสะกดเพี้ยน ตัดชื่อกลาง ตัดท้ายชื่อ ใช้ชื่อแฝง และพิมพ์ตัวใหญ่ทั้งหมด
+</p>
+
+<ZoomableDiagram caption="คะแนน Levenshtein เก้าชื่อจาก query ตามเล่ม ซึ่งแยกตัวพิมพ์ใหญ่เล็ก เส้นประ = เกณฑ์ 80 (วาดเอง ตัวเลขจากผลรันของผม)">
+  <svg viewBox="0 0 760 498" role="img" aria-label="กราฟแท่งแนวนอนเก้าแถว Cash Steeler กับ Cash Steeler 100, Mallory Practise กับ Mallory Practice 93.3, Penny Pinchar กับ Penny Pincher 91.7, Ben Factor กับ Ben E Factor 90.0, Lou Poll กับ Lou Pole 85.7, Mallory Pract กับ Mallory Practice 80.0 ทั้งหกแถวเสียงชื่อตรงด้วย, Heister กับ Cash Steeler 27.3 เสียงชื่อแฝงตรง, CASH STEELER กับ Cash Steeler 18.2 เสียงชื่อตรง, KASH STEALER กับ Cash Steeler 9.1 เสียงชื่อตรง เส้นประแนวตั้งที่ 80" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <text x="20" y="26" font-size="14" font-weight="700" style="fill:var(--rd-muted)">ชื่อในไฟล์ → ชื่อในรายชื่อ</text>
+    <text x={barX} y="26" font-size="14" font-weight="700" style="fill:var(--rd-muted)">คะแนน</text>
+    <text x="740" y="26" text-anchor="end" font-size="14" font-weight="700" style="fill:var(--rd-muted)">เสียงตรง</text>
+    {scores.map((r, i) => (
+      <>
+        <text x="20" y={60 + i * 42} font-size="14" font-family="monospace" style="fill:var(--rd-strong)">{r.cust}</text>
+        <text x="20" y={77 + i * 42} font-size="14" style="fill:var(--rd-muted)">→ {r.sdn}</text>
+        <rect x={barX} y={50 + i * 42} width={(r.s / 100) * barW} height="22" rx="3" style={r.s >= 80 ? 'fill:var(--rd-accent)' : 'fill:var(--rd-bad)'} />
+        <text x={barX + (r.s / 100) * barW + 6} y={66 + i * 42} font-size="14" font-weight="700" style="fill:var(--rd-ink)">{r.s.toFixed(1)}</text>
+        <text x="740" y={66 + i * 42} text-anchor="end" font-size="14" style={r.by === 'alias' ? 'fill:var(--rd-note)' : 'fill:var(--rd-good)'}>{r.by === 'alias' ? 'ชื่อแฝง' : 'ชื่อ'}</text>
+      </>
+    ))}
+    <line x1={barX + 0.8 * barW} y1="40" x2={barX + 0.8 * barW} y2="430" style="stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="5 4" />
+    <text x={barX + 0.8 * barW} y="448" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">80</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  แถวบนหกแถวเป็นอย่างที่คาด สะกดเพี้ยนตัวเดียวหรือตัดชื่อกลางยังได้เกิน 80 และ Mallory Pract (ตัดท้ายสามตัว) ได้ 80.0 พอดีเกณฑ์ ที่น่าสนใจคือสามแถวล่าง
+</p>
+<p>
+  CASH STEELER ตัวใหญ่ทั้งหมด เป็นคนเดียวกับ Cash Steeler ในรายชื่อชัด ๆ แต่ได้แค่ 18.2 เพราะ LEVENSHTEIN แยกตัวใหญ่กับตัวเล็ก ตัวอักษร 11 ตัวต่างกันถึง 9 ตัว (ตรงแค่ C กับ S ที่เป็นตัวใหญ่อยู่แล้ว) KASH STEALER ที่ทั้งพิมพ์ใหญ่และสะกดเพี้ยนได้ 9.1 ทั้งสองแถวรอดมาได้เพราะ Daitch-Mokotoff ไม่สนตัวพิมพ์ และรหัสเสียงซ้ำกัน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={dmRun} />
+<p>
+  ส่วน Heister คือชื่อแฝงของ Cash Steeler ตรงตัวทุกตัวอักษร แต่ได้คะแนน 27.3 เพราะคะแนนเทียบกับชื่อจริงอย่างเดียว แถวนี้เข้ามาได้ด้วยธงเสียงของชื่อแฝง
+  ถ้ากรองด้วยคะแนนอย่างเดียว สามแถวนี้หายหมด เงื่อนไข OR ของ listing 11.30 จึงสำคัญกว่าที่เห็น และในชุดของผม ทุกแถวที่คะแนนถึง 80 ก็มีเสียงตรงอยู่แล้ว ถ้าอยากให้คะแนนช่วยจริง ควรทำชื่อเป็นตัวพิมพ์เดียวกันก่อนเทียบ เช่นครอบด้วย UPPER ซึ่งเล่มไม่ได้ทำ ผมลองครอบ UPPER ทั้งสองข้างของ LEVENSHTEIN แล้วรันบน PostgreSQL
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={upperRun} />
+<p>
+  CASH STEELER ขึ้นเป็น 100 และ KASH STEALER เป็น 81.8 ผ่านเกณฑ์ทั้งคู่ ส่วนกราฟข้างบนและ query ที่เหลือของตอนนี้ยังคงตามเล่ม (ไม่มี UPPER) เพื่อให้ผลตรงกับที่เล่มสอน
+</p>
+<p>
+  ชื่อแฝงของ Ben E Factor เป็นข้อความว่าง ไม่ใช่ NULL DAITCH_MOKOTOFF ของข้อความว่างคืนค่าว่าง ไม่ error และไม่ตรงกับใคร
+</p>
+
+<h3>ของจริงต้องมีมากกว่าชื่อ</h3>
+<p>
+  เล่มเตือนว่าการจับด้วยเสียงอย่างเดียวจะได้ <ReadsTerm t={TERMS.falsePositive} text="false positive" /> เยอะ ลูกค้าธรรมดาที่ชื่อออกเสียงคล้ายคนในรายชื่อจะโผล่ด้วย ระบบจริงต้องใช้ข้อมูลอื่นประกอบ อย่างชื่อแฝง ที่อยู่ หรือข้อมูลอื่นที่ช่วยแยกคน
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ชื่อในไฟล์ Lou Poll เทียบกับ Lou Pole ในรายชื่อ ได้คะแนน Levenshtein เท่าไร',
+      choices: [
+        '50.0 เพราะต่างกันครึ่งหนึ่งของคำหลัง',
+        '85.7 เพราะต่างกัน 1 ตัวจากชื่อยาว 7 ตัว',
+        '100 เพราะออกเสียงเหมือนกัน',
+      ],
+      answer: 1,
+      why: 'ลบช่องว่างแล้วเป็น LouPoll กับ LouPole ต่างกันหนึ่งตัว (1 − 1/7) × 100 = 85.7 ส่วนเสียงเป็นอีกธงหนึ่ง ไม่ได้เข้าไปในคะแนน',
+    },
+    {
+      q: 'ทำไม CASH STEELER ได้คะแนนแค่ 18.2 ทั้งที่เป็นชื่อเดียวกับ Cash Steeler',
+      choices: [
+        'เพราะ LEVENSHTEIN แยกตัวพิมพ์ใหญ่กับเล็ก ตัวอักษรจึงต่างกันเกือบทั้งหมด',
+        'เพราะ REPLACE ลบตัวพิมพ์ใหญ่ทิ้ง',
+        'เพราะชื่อในรายชื่อมีชื่อกลาง ส่วนในไฟล์ไม่มี',
+      ],
+      answer: 0,
+      why: 'CASHSTEELER กับ CashSteeler ตรงกันแค่ C กับ S ระยะห่าง 9 จาก 11 แถวนี้ยังโผล่ในผลเพราะ Daitch-Mokotoff ไม่สนตัวพิมพ์',
+    },
+    {
+      q: 'ถ้าลบเงื่อนไขเสียงออก เหลือแค่ similarity_score >= 80 แถวไหนจากผลของผมจะหายไป',
+      choices: [
+        'Mallory Pract เพราะได้ 80.0 พอดี',
+        'Penny Pinchar เพราะสะกดผิด',
+        'Heister, CASH STEELER และ KASH STEALER',
+      ],
+      answer: 2,
+      why: 'สามแถวนี้ได้ 27.3, 18.2 และ 9.1 รอดมาเพราะธงเสียงเท่านั้น ส่วน Mallory Pract ได้ 80.0 ซึ่งผ่านเงื่อนไข >= 80',
+    },
+  ]}
+/>
+
+<style>
+  .fs-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .fs-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

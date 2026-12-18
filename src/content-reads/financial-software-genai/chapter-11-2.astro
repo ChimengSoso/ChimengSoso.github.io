@@ -1,0 +1,367 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 2 ของบทที่ 11 · หัวข้อ 11.3.1-11.4 หน้า 361-367 ของเล่ม
+// รันจริงบน Windows 11, Python 3.13, pytest 9.2.0, Pydantic 2.14.4, psycopg 3.3.10, PostgreSQL ใน Docker (compose project fin11)
+// (SCRATCH fin11/run-notes/run.md ข้อ 0.2-0.4, 0.7, run-logs a1-a3)
+// ของเรา: ตาราง entry และ addenda 710, 711, 713-716 (เล่มพิมพ์แค่ batch header กับ 712), setup_iat_addenda_test (เล่มเรียกแต่ไม่พิมพ์)
+// listing 11.9 กับ 11.5 รันตามเล่มไม่ผ่าน (record_type_code หายจาก INSERT, Literal["7"] ใน expected) ฉบับที่ใช้คือฉบับแก้
+
+const ddl113 = `-- listing 11.3 (p.361-362 ย่อ)
+CREATE TABLE ach_iat_batch_headers
+(
+    ach_records_type_5_id          UUID UNIQUE NOT NULL
+        REFERENCES ach_records_type_5 (ach_records_type_5_id)
+            ON DELETE CASCADE ON UPDATE CASCADE,
+    record_type_code               VARCHAR(1)  NOT NULL,
+    service_class_code             VARCHAR(3)  NOT NULL,
+    iat_indicator                  VARCHAR(16) NOT NULL,
+    foreign_exchange_indicator     VARCHAR(2)  NOT NULL,
+    ...
+    effective_entry_date           VARCHAR(6)  NOT NULL,
+    originating_dfi_identification VARCHAR(8)  NOT NULL,
+    batch_number                   NUMERIC(7)  NOT NULL
+);`;
+
+const ddl114 = `-- listing 11.4 (p.363)
+CREATE TABLE ach_iat_addenda_712_records
+(
+    ach_records_type_7_id        UUID UNIQUE NOT NULL
+        REFERENCES ach_records_type_7 (ach_records_type_7_id)
+            ON DELETE CASCADE ON UPDATE CASCADE,
+    record_type_code             VARCHAR(1) NOT NULL,
+    addenda_type_code            NUMERIC(2) NOT NULL DEFAULT 12,
+    originator_city              VARCHAR(35),
+    originator_state             VARCHAR(35),
+    originator_country           VARCHAR(35),
+    originator_postal_code       VARCHAR(35),
+    entry_detail_sequence_number NUMERIC(7) NOT NULL
+);`;
+
+const test115 = `# listing 11.5 (p.364 ย่อ)
+def test_parse_iat_addenda_712_records(self):
+    sample_addenda_record = "712BILBAO*BIZKAIA\\ ... ES*48001\\ ... 0000001"
+    expected_result = {
+        "record_type_code": Literal["7"],
+        "addenda_type_code": 12,
+        "originator_city": "BILBAO",
+        "originator_state": "BIZKAIA",
+        "originator_country": "ES",
+        "originator_postal_code": "48001",
+        "entry_detail_sequence_number": 1,
+    }
+    _, ach_records_type_7_id = SqlUtils.setup_iat_addenda_test(sample_addenda_record)
+    parser = AchFileProcessor()
+    parser._parse_iat_addenda_712(ach_records_type_7_id, sample_addenda_record)
+    retrieved_record = AchIat712AddendaSql().get_record(ach_records_type_7_id) \\
+        .model_dump(exclude={"ach_records_type_7_id"})   # model_dump แปลงออบเจกต์ Pydantic เป็น dict
+    assert SqlUtils.get_row_count_of_1(self.TABLE_NAME)
+    assert retrieved_record == expected_result`;
+
+const parse117 = `# listing 11.7 (p.365-366 ย่อ) ใน AchRecordProcessor
+regex = r"([^*]+)\\*([^\\\\]+)\\\\"
+match = re.match(regex, line[3:38])          # ช่องเมืองกับรัฐ 35 ตัว
+if not match:
+    raise ValueError("Error parsing originator city and state")
+originator_city, originator_state = match.groups()
+match = re.match(regex, line[38:73])         # ช่องประเทศกับรหัสไปรษณีย์ 35 ตัว
+...
+return AchIat712AddendaSchema(
+    ach_records_type_7_id=ach_records_type_7_id,
+    record_type_code=line[0],
+    addenda_type_code=line[1:3],
+    originator_city=originator_city.strip(),
+    ...
+    entry_detail_sequence_number=line[87:94],
+)`;
+
+const schema118 = `# listing 11.8 (p.366)
+class AchIat712AddendaSchema(BaseModel):
+    ach_records_type_7_id: UUID
+    record_type_code: str = Literal["7"]
+    addenda_type_code: int = Literal[12]
+    originator_city: str = Field(..., max_length=35)
+    ...
+    entry_detail_sequence_number: int = Field(..., ge=0)`;
+
+const sql119 = `-- listing 11.9 (p.366-367 ย่อ) INSERT ของ AchIat712AddendaSql
+INSERT INTO ach_iat_addenda_712_records (
+    ach_records_type_7_id, addenda_type_code,
+    originator_city, originator_state,
+    originator_country, originator_postal_code,
+    entry_detail_sequence_number )
+VALUES ( %(ach_records_type_7_id)s, %(addenda_type_code)s, ... )`;
+
+const run1 = `ลองรันจริง: listing 11.5 กับ 11.9 ตามที่พิมพ์
+psycopg.errors.NotNullViolation: null value in column "record_type_code"
+  of relation "ach_iat_addenda_712_records" violates not-null constraint
+1 failed`;
+
+const run2 = `ลองรันจริง: เติม record_type_code ใน INSERT แล้วรันใหม่
+{'record_type_code': '7'} != {'record_type_code': typing.Literal['7']}
+1 failed
+
+แก้ expected เป็น "record_type_code": "7"
+1 passed in 0.60s`;
+
+const TERMS = {
+  delimiter: {
+    term: 'Delimiter / Terminator',
+    say: 'ดีลิมิเตอร์ / เทอร์มิเนเตอร์',
+    meaning: 'delimiter คือตัวอักษรที่คั่นระหว่างค่า เช่นจุลภาคในไฟล์ CSV ส่วน terminator คือตัวที่บอกว่าค่าสุดท้ายจบตรงนี้ ใน addenda ของ IAT ใช้ * คั่น และ \\ ปิดท้าย',
+    root: '<i>delimit</i> แปลว่าขีดเส้นแบ่งเขต <i>terminate</i> แปลว่าทำให้จบ',
+  },
+  literal: {
+    term: 'Literal (typing)',
+    say: 'ลิตเติลรัล',
+    meaning: 'ชนิดข้อมูลของ Python ที่บอกว่าค่าต้องเป็นค่านี้เท่านั้น เช่น Literal["7"] ใช้เขียนหลังเครื่องหมาย : ตอนประกาศชนิด ตัวมันเองเป็นวัตถุของ typing ไม่ใช่ข้อความ "7"',
+    root: '<i>literal</i> แปลว่าตามตัวอักษร คือค่าตรงตัว ไม่ใช่ชนิดกว้าง ๆ อย่าง str',
+  },
+} satisfies Record<string, ReadTerm>;
+
+// รูปตาราง: ตารางเดิม (ยังไม่แกะ) ซ้าย ตารางใหม่ (แกะแล้ว) ขวา
+const pairs = [
+  { left: 'ach_records_type_5', right: ['ach_iat_batch_headers'], y: 60 },
+  { left: 'ach_records_type_6', right: ['ach_iat_entry_details'], y: 130 },
+  { left: 'ach_records_type_7', right: ['ach_iat_addenda_710_records', 'ach_iat_addenda_711_records', 'ach_iat_addenda_712_records', '... 713, 714, 715', 'ach_iat_addenda_716_records'], y: 200 },
+];
+---
+<p>
+  ไฟล์ของขวัญจากตอนที่แล้วมีสิบสองบรรทัด ตัวแกะของบทที่ 5 เก็บทุกบรรทัดลงตารางแบบยังไม่แกะได้อยู่แล้ว แต่ช่องอย่างเมืองของคนส่งหรือชื่อธนาคารต้นทางยังไม่มีที่ลง ตอนนี้สร้างตารางให้ช่องพวกนั้น แล้วเขียนตัวแกะบรรทัด 712 เป็นตัวแรก โดยเริ่มจากเทสต์
+</p>
+<p class="fs-tone">
+  ช่วงที่บอกว่า "ลองรันจริง" คือผลที่รันเองบน Windows 11 กับ Python 3.13 และ PostgreSQL ใน Docker ตารางของ entry กับ addenda อีกหกชนิดเป็นของผม ภาพที่บอกว่าวาดเองเป็นของผม ที่เหลือเล่าตามเล่ม
+</p>
+
+<h2>เก้าตาราง ที่ไม่แตะตารางเดิม</h2>
+<p class="fs-where">Section 11.3.1 · p.361-362 · Listing 11.3</p>
+<p>
+  จำโครงจาก<a href="/reads/financial-software-genai/chapter-5-5/">ตอนที่ 23</a> ได้ไหม ทุกบรรทัดของไฟล์ลงตาราง ach_records_type_N ตามชนิด record แบบยังไม่แกะก่อน คือเก็บทั้งบรรทัดเป็นข้อความก้อนเดียว แล้วค่อยแกะลงตารางรายละเอียดอีกชั้นที่แยกเป็นคอลัมน์ เช่น เมือง ประเทศ ชื่อธนาคาร
+  เล่มแยกสองชั้นไว้เผื่อวันหน้าจะแกะไฟล์แบบ asynchronous (อ่านว่า "เอ-ซิง-โครนัส") คือรับไฟล์ลงชั้นแรกแล้วตอบผู้อัปโหลดทันที ส่วนการแกะทำต่อเบื้องหลัง
+  IAT ไม่มีชนิด record ใหม่ ยังเป็น 1, 5, 6, 7, 8, 9 เหมือนเดิม ชั้นที่ยังไม่แกะจึงไม่ต้องแก้อะไรเลย
+</p>
+<p>
+  ที่ต้องเพิ่มคือชั้นที่แกะแล้ว อย่างน้อยเก้าตาราง batch header ของ IAT หนึ่ง entry ของ IAT หนึ่ง และ addenda บังคับอีกเจ็ด ตาราง batch header (listing 11.3) ยังชี้กลับไปที่ ach_records_type_5 ด้วย foreign key ตัวเดียวกับ batch header ของ PPD
+  ช่องเกือบทั้งหมดเป็น VARCHAR เล่มบอกว่ารอบแรกขอเรียบง่ายก่อน วันหน้าช่องอย่าง service_class_code ควรเป็น NUMERIC และ effective_entry_date ควรเป็น DATE ให้ฐานข้อมูลช่วยกันค่าผิดรูป
+</p>
+<CodeBlock lang="sql" title="listing 11.3 (p.361-362 ย่อ)" code={ddl113} />
+<p>
+  เล่มพิมพ์ตารางไว้สองตัว (batch header กับ 712) อีกเจ็ดตัวบอกว่าทำแบบเดียวกัน ของผมเขียนเองครบเก้าตัวจากช่องของแต่ละบรรทัด listing 11.3 กับ 11.4 รันผ่านตามที่พิมพ์
+</p>
+
+<ZoomableDiagram caption="ชั้นที่ยังไม่แกะใช้ตารางเดิม ชั้นที่แกะแล้วได้ตารางใหม่ของ IAT ที่ชี้กลับมาด้วย foreign key (วาดเอง)">
+  <svg viewBox="0 0 760 460" role="img" aria-label="ซ้ายเป็นตารางเดิมที่เก็บบรรทัดแบบยังไม่แกะ ach_records_type_5, ach_records_type_6, ach_records_type_7 ขวาเป็นตารางใหม่ที่แกะแล้ว ach_iat_batch_headers ชี้กลับไป type_5, ach_iat_entry_details ชี้กลับไป type_6, ตาราง addenda 710 ถึง 716 ทั้งเจ็ดชี้กลับไป type_7" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <defs>
+      <marker id="f112-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" /></marker>
+    </defs>
+    <text x="40" y="34" font-size="15" font-weight="700" style="fill:var(--rd-muted)">ยังไม่แกะ (ตารางเดิม)</text>
+    <text x="420" y="34" font-size="15" font-weight="700" style="fill:var(--rd-muted)">แกะแล้ว (ตารางใหม่ของ IAT)</text>
+    {pairs.map((p) => (
+      <>
+        <rect x="30" y={p.y} width="230" height="40" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+        <text x="145" y={p.y + 26} text-anchor="middle" font-size="15" font-family="monospace" style="fill:var(--rd-strong)">{p.left}</text>
+        {p.right.map((r, j) => (
+          <>
+            <rect x="410" y={p.y + j * 44} width="320" height="36" rx="6" style={r.startsWith('...') ? 'fill:none;stroke:var(--rd-line);stroke-dasharray:5 4' : 'fill:var(--rd-surface-3);stroke:var(--rd-accent)'} stroke-width="1.2" />
+            <text x="570" y={p.y + j * 44 + 24} text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">{r}</text>
+            {!r.startsWith('...') && <line x1="408" y1={p.y + j * 44 + 18} x2="264" y2={p.y + 20} style="stroke:var(--rd-accent)" stroke-width="1.5" marker-end="url(#f112-arr)" />}
+          </>
+        ))}
+      </>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<h2>ตั้งชื่อตารางให้เหมือนกันทุกตัว</h2>
+<p class="fs-where">Section 11.3.1 · p.362-363</p>
+<p>
+  addenda ที่เก็บเมือง รัฐ ประเทศ และรหัสไปรษณีย์ของคนส่งมี record type 7 (เพราะเป็น addenda) กับ addenda type 12 (เพราะ Nacha กำหนดไว้แบบนั้น) จะตั้งชื่อตารางว่าอะไรดี ach_iat_originator_address_info บอกความหมาย ach_iat_addenda_712_records ตรงกับสามตัวแรกของบรรทัดในไฟล์ เปิดไฟล์เห็น 712 ก็นึกชื่อตารางออก ไม่ต้องจำว่าเป็นที่อยู่ของใคร ตอนแรกเล่มเลือกแบบหลัง
+</p>
+<p>
+  ชื่อนี้ก็มีคนติได้ เล่มยกมาสามข้อ
+</p>
+<ul>
+  <li>คำว่า addenda ซ้ำกับเลข 7 เพราะ record ชนิด 7 เป็น addenda เสมอ</li>
+  <li>เลข 7 กับ 12 เป็นสองช่อง แต่เขียนติดกันโดยไม่มีขีดล่างคั่น</li>
+  <li>คำว่า records เคยใช้กับตารางที่เก็บบรรทัดแบบยังไม่แกะ</li>
+</ul>
+<p>
+  เล่มจึงวาง <a href="/reads/financial-software-genai/chapter-10-5/">naming convention</a> ไว้ ตารางที่แกะแล้วลงท้าย _details ตารางที่ยังไม่แกะลงท้าย _records และขึ้นต้นด้วยชนิดของไฟล์ ach_ppd หรือ ach_iat ได้ชื่ออย่าง ach_iat_entry_details และ ach_iat_addenda_10_details
+</p>
+<p>
+  ในเล่มเองสองแบบยังปนกันอยู่ listing ของตารางกับเทสต์ใช้ ach_iat_addenda_712_records แต่ query ตอนหลังของบทเรียก ach_iat_addenda_10_details ผมสร้างตามแบบแรก พอรัน query ของ dashboard ที่พิมพ์ไว้ก็เจอ <code>relation "ach_iat_addenda_10_details" does not exist</code> ต้องทำ <a href="/reads/financial-software-genai/chapter-5-5/">view</a> (ตารางเสมือนที่ตั้งชื่อให้คำสั่ง SELECT แบบในตอนที่ 23) ชื่อนั้นครอบตาราง 710 ไว้ query ที่อ้างชื่อใหม่ก็อ่านข้อมูลจากตารางเดิมได้
+</p>
+
+<h2>ช่องที่มีตัวคั่นอยู่ข้างใน</h2>
+<p class="fs-where">Section 11.3.1 · p.363 · Listing 11.4</p>
+<p>
+  ดูบรรทัด 712 ของไฟล์ของขวัญ <code>712BILBAO*BIZKAIA\</code> ช่องเมืองกับรัฐกว้าง 35 ตัว แต่ข้างในมีสองค่า BILBAO กับ BIZKAIA คั่นด้วย * และปิดท้ายด้วย \ ช่องถัดไปก็เป็นแบบเดียวกัน <code>ES*48001\</code> คือประเทศกับรหัสไปรษณีย์
+  record ที่เคยแกะมาทุกตัวเป็นความกว้างคงที่ล้วน รู้ว่าตำแหน่ง 15 ตัวนี้คือชื่อก็ตัดได้เลย addenda บางตัวของ IAT ซ้อน <ReadsTerm t={TERMS.delimiter} text="ตัวคั่น" /> ไว้ในช่องที่กว้างคงที่อีกชั้น เล่มเองยังออกปากว่าแปลกดี
+</p>
+<p>
+  ผลคือบรรทัดมีหกช่อง (record type, addenda type, ช่องเมืองกับรัฐ, ช่องประเทศกับรหัสไปรษณีย์, ช่องสำรอง และเลขลำดับ entry) แต่ตารางมีเจ็ดคอลัมน์ไม่นับ UUID ช่องสำรอง (reserved) คือที่ว่างที่มาตรฐานกันไว้ใช้วันหน้า ตอนนี้เป็นช่องว่างล้วน จึงไม่ต้องเก็บ ส่วนสองช่องที่มีตัวคั่นแตกเป็นสี่คอลัมน์ นับได้ 6 ลบช่องสำรอง 1 บวกอีก 2 จากการแตกช่อง เป็น 7
+</p>
+<p>
+  เล่มให้ทุกคอลัมน์กว้าง 35 เท่าช่องเดิม จะได้ไม่ต้องมานั่งคิดว่าเมืองยาวได้เท่าไร รัฐยาวได้เท่าไร
+</p>
+<CodeBlock lang="sql" title="listing 11.4 (p.363)" code={ddl114} />
+
+<h2>เทสต์ก่อน แล้วค่อยเขียนตัวแกะ</h2>
+<p class="fs-where">Section 11.4 · p.363-365 · Listing 11.5</p>
+<p>
+  เทสต์ของ listing 11.5 ใช้บรรทัด 712 จากไฟล์ที่สร้างเป็นตัวอย่าง เขียนผลที่ควรได้เป็น dict ไว้ก่อน แล้วเรียก setup_iat_addenda_test ใส่แถวของไฟล์ batch entry และ record ชนิด 7 ลงฐานข้อมูลให้ foreign key ครบ จากนั้นแกะ แล้วอ่านแถวกลับมาโดยตัด UUID ทิ้ง (ฐานข้อมูลเป็นคนตั้ง จึงเขียนไว้ล่วงหน้าไม่ได้) เพื่อเทียบกับ dict ที่เขียนไว้ ก่อนเทสต์ทุกตัว fixture จะล้างฐานข้อมูลด้วย truncate_all
+</p>
+<p>
+  เล่มเตือนเรื่องหนึ่งที่ควรจำ ถ้ามั่นใจว่าโค้ดถูก เราจะอยากก๊อปปี้ผลที่โค้ดคืนมาใส่เป็นค่าที่คาดไว้ อย่าทำ ให้แกะบรรทัดด้วยวิธีอื่น ด้วยมือหรือเครื่องมืออื่นก็ได้ ค่าที่คาดไว้จะได้ตรวจโค้ดได้จริง ไม่ใช่แค่ยืนยันว่าโค้ดคืนค่าเดิมซ้ำ
+</p>
+<CodeBlock lang="python" title="listing 11.5 (p.364 ย่อ)" code={test115} />
+
+<h3>ตัวแกะสามชั้น</h3>
+<p class="fs-where">Section 11.4 · p.365-367 · Listings 11.6-11.9</p>
+<p>
+  เทสต์ล้มจนกว่าจะมีของครบสามชั้น แต่ละชั้นทำงานเดียว
+</p>
+<ul>
+  <li><strong>ตัวคุมลำดับ</strong> (_parse_iat_addenda_712 ในตัวประมวลผลไฟล์ listing 11.6) รับบรรทัด ส่งให้ตัวแกะ แล้วส่งผลลงตาราง และตั้ง expected_record_types บอกว่าบรรทัดถัดไปควรเป็นชนิดไหน แบบที่ทำใน<a href="/reads/financial-software-genai/chapter-5-3/">ตอนที่ 21</a></li>
+  <li><strong>ตัวแกะ</strong> (AchRecordProcessor) ตัดบรรทัดเป็นช่อง ไม่แตะฐานข้อมูล</li>
+  <li><strong>ตัวคุยกับตาราง</strong> (AchIat712AddendaSql) เขียนและอ่านแถวในตาราง 712</li>
+</ul>
+<p>
+  เล่มบอกว่าการแยกตัวแกะออกมามีข้อดีสองอย่าง ตัวประมวลผลไฟล์เหลือแต่ลำดับงาน อ่านแล้วเห็นว่าบรรทัดหนึ่งเดินไปไหนต่อ และวันหนึ่งจะเทสต์ตัวแกะเดี่ยว ๆ ได้โดยไม่ต้องเตรียมฐานข้อมูล แต่ตอนนี้เล่มยังไม่ทำเทสต์แยกให้ตัวแกะ เพราะการตัดช่องไม่ซับซ้อนและเทสต์รวมครอบอยู่แล้ว
+</p>
+<p>
+  ตัวแกะ (listing 11.7) ใช้ <a href="/reads/financial-software-genai/chapter-1-3/">regular expression</a> ตัวเดียวกับทั้งสองช่อง แบ่งเป็นสองท่อน
+</p>
+<ul>
+  <li><code>([^*]+)\*</code> เก็บทุกตัวก่อน * แล้วข้าม * ไป เช่น <code>BILBAO*</code> ได้ BILBAO</li>
+  <li><code>([^\\]+)\\</code> เก็บทุกตัวก่อน \ แล้วข้าม \ ไป เช่น <code>BIZKAIA\</code> ได้ BIZKAIA</li>
+</ul>
+<p>
+  ถ้าช่องไม่เข้ารูปนี้ ตัวแกะโยน ValueError (ใน listing ข้างล่าง \ เขียนซ้อนเป็นสองตัว เพราะ \ ในสตริงของ Python ต้องเขียนแบบนั้น)
+</p>
+<CodeBlock lang="python" title="listing 11.7 (p.365-366 ย่อ)" code={parse117} />
+
+<ZoomableDiagram caption="บรรทัด 712 หนึ่งบรรทัด ตัดตามตำแหน่งก่อน แล้วแยกด้วยตัวคั่น ได้เจ็ดคอลัมน์ (วาดเอง)">
+  <svg viewBox="0 0 760 384" role="img" aria-label="แถบบนคือบรรทัด 712 แบ่งเป็นช่อง 712 ตำแหน่ง 0 ถึง 3, BILBAO*BIZKAIA\ ตำแหน่ง 3 ถึง 38, ES*48001\ ตำแหน่ง 38 ถึง 73, ช่องสำรอง ตำแหน่ง 73 ถึง 87, 0000001 ตำแหน่ง 87 ถึง 94 สองช่องกลางผ่าน regex แตกเป็น city BILBAO, state BIZKAIA, country ES, postal 48001 ส่วน 712 แตกเป็น record_type_code 7 และ addenda_type_code 12 และ 0000001 เป็น entry_detail_sequence_number 1 ช่องสำรองไม่เก็บ" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <defs>
+      <marker id="f112b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" /></marker>
+    </defs>
+    <rect x="20" y="40" width="80" height="40" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+    <rect x="100" y="40" width="210" height="40" style="fill:var(--rd-surface-3);stroke:var(--rd-accent)" stroke-width="1.2" />
+    <rect x="310" y="40" width="210" height="40" style="fill:var(--rd-surface-3);stroke:var(--rd-accent)" stroke-width="1.2" />
+    <rect x="520" y="40" width="120" height="40" style="fill:none;stroke:var(--rd-line);stroke-dasharray:5 4" stroke-width="1.2" />
+    <rect x="640" y="40" width="100" height="40" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+    <text x="60" y="66" text-anchor="middle" font-size="15" font-family="monospace" style="fill:var(--rd-strong)">712</text>
+    <text x="205" y="66" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-strong)">BILBAO*BIZKAIA\</text>
+    <text x="415" y="66" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-strong)">ES*48001\</text>
+    <text x="580" y="66" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ช่องสำรอง</text>
+    <text x="690" y="66" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-strong)">0000001</text>
+    <text x="60" y="30" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-muted)">[0:3]</text>
+    <text x="205" y="30" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-muted)">[3:38]</text>
+    <text x="415" y="30" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-muted)">[38:73]</text>
+    <text x="690" y="30" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-muted)">[87:94]</text>
+    <text x="310" y="124" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">regex แยกที่ * และ \</text>
+    <line x1="205" y1="84" x2="160" y2="176" style="stroke:var(--rd-accent)" stroke-width="1.5" marker-end="url(#f112b-arr)" />
+    <line x1="205" y1="84" x2="290" y2="176" style="stroke:var(--rd-accent)" stroke-width="1.5" marker-end="url(#f112b-arr)" />
+    <line x1="415" y1="84" x2="420" y2="176" style="stroke:var(--rd-accent)" stroke-width="1.5" marker-end="url(#f112b-arr)" />
+    <line x1="415" y1="84" x2="550" y2="176" style="stroke:var(--rd-accent)" stroke-width="1.5" marker-end="url(#f112b-arr)" />
+    <rect x="100" y="180" width="120" height="58" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.2" />
+    <rect x="230" y="180" width="120" height="58" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.2" />
+    <rect x="360" y="180" width="120" height="58" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.2" />
+    <rect x="490" y="180" width="120" height="58" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.2" />
+    <text x="160" y="203" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">city</text>
+    <text x="160" y="226" text-anchor="middle" font-size="15" font-family="monospace" style="fill:var(--rd-strong)">BILBAO</text>
+    <text x="290" y="203" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">state</text>
+    <text x="290" y="226" text-anchor="middle" font-size="15" font-family="monospace" style="fill:var(--rd-strong)">BIZKAIA</text>
+    <text x="420" y="203" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">country</text>
+    <text x="420" y="226" text-anchor="middle" font-size="15" font-family="monospace" style="fill:var(--rd-strong)">ES</text>
+    <text x="550" y="203" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">postal_code</text>
+    <text x="550" y="226" text-anchor="middle" font-size="15" font-family="monospace" style="fill:var(--rd-strong)">48001</text>
+    <text x="20" y="290" font-size="14" style="fill:var(--rd-ink)">712 ให้ record_type_code "7" กับ addenda_type_code "12" (Pydantic แปลงเป็นเลข 12)</text>
+    <text x="20" y="316" font-size="14" style="fill:var(--rd-ink)">0000001 ให้ entry_detail_sequence_number 1 · ช่องสำรองไม่เก็บ · รวมเจ็ดคอลัมน์</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  schema (listing 11.8) มีจุดน่าสังเกต <code>record_type_code: str = Literal["7"]</code> ดูเหมือนบังคับให้เป็น "7" แต่ <ReadsTerm t={TERMS.literal} text="Literal" /> ที่อยู่หลังเครื่องหมาย = คือค่าตั้งต้น ไม่ใช่ชนิด Pydantic จึงไม่ตรวจอะไรเลย ที่ทำงานได้เพราะตัวแกะส่งค่าจริงเข้ามาทุกครั้ง
+</p>
+<p>
+  ส่วน addenda_type_code ที่ตัดมาเป็นข้อความ "12" Pydantic แปลงเป็นเลข 12 ให้ตามชนิด int ผมคง schema ไว้ตามเล่ม
+</p>
+<CodeBlock lang="python" title="listing 11.8 (p.366)" code={schema118} />
+<CodeBlock lang="sql" title="listing 11.9 (p.366-367 ย่อ)" code={sql119} />
+
+<h3>เทสต์ที่ล้มสองรอบ</h3>
+<p>
+  เล่มบอกว่าเติม import ให้ครบแล้วเทสต์จะผ่าน ของผมไม่ผ่านตั้งแต่รอบแรก INSERT ของ listing 11.9 ไม่มีคอลัมน์ record_type_code ทั้งที่ตารางของ listing 11.4 กำหนดว่า NOT NULL และไม่มีค่าตั้งต้น
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={run1} />
+<p>
+  รอบที่สองล้มที่ค่าที่คาดไว้ dict ในเทสต์ใส่ <code>Literal["7"]</code> ซึ่งเป็นวัตถุของ typing ส่วนฐานข้อมูลคืนข้อความ "7" สองค่านี้ไม่มีวันเท่ากัน แก้เป็น "7" แล้วผ่าน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={run2} />
+<p>
+  ระหว่างรันยังเจออีกเรื่อง truncate_all ล้างทุกตาราง รวมรายชื่อคว่ำบาตรของ OFAC ห้าคนที่ใส่ไว้ตอนสร้างฐานข้อมูล (เป็นชื่อปลอมของเล่ม จะได้ใช้ใน<a href="/reads/financial-software-genai/chapter-11-4/">ตอนที่ 53</a>) ก่อนเทสต์มี 5 แถว หลังเทสต์เหลือ 0 เล่มบอกไว้ในหัวข้อ 11.7.1 ว่าต้องยกเว้นตารางพวกนั้น ผมเพิ่มชื่อตารางลงรายการยกเว้นตั้งแต่ตรงนี้
+</p>
+
+<h3>ทำแบบเดียวกันกับทุกบรรทัด</h3>
+<p class="fs-where">Unit testing IAT challenge · p.367</p>
+<p>
+  เล่มปิดหัวข้อด้วยการบ้าน ทำแบบเดียวกันกับ batch header, entry และ addenda ที่เหลือ ถ้ายังรู้สึกว่าเยอะ ให้เริ่มจากเทสต์ของ AchRecordProcessor อย่างเดียว ซึ่งไม่ต้องแตะฐานข้อมูลเลย พอการตัดช่องถูกแล้วค่อยขยับไปเทสต์ที่เขียนฐานข้อมูล
+  ของผมเขียนตัวแกะกับตารางครบทุกบรรทัด แต่ไม่ได้ทำเทสต์เดี่ยวทีละบรรทัดแบบ 712 ตรวจรวมผ่านการโหลดทั้งไฟล์ในตอนถัดไปแทน
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ทำไมการรับ IAT ไม่ต้องแก้ตาราง ach_records_type_N ที่เก็บบรรทัดแบบยังไม่แกะ',
+      choices: [
+        'เพราะ IAT ไม่ได้เพิ่มชนิด record ใหม่ ยังเป็น 1, 5, 6, 7, 8, 9',
+        'เพราะบรรทัดของ IAT ไม่ถูกเก็บแบบยังไม่แกะ',
+        'เพราะตารางพวกนั้นเก็บเป็น JSON อยู่แล้ว',
+      ],
+      answer: 0,
+      why: 'ชั้นที่ยังไม่แกะแยกตามชนิด record ซึ่ง IAT ใช้ชุดเดิม ที่ต้องเพิ่มคือชั้นที่แกะแล้ว เก้าตาราง',
+    },
+    {
+      q: 'ช่องเมืองกับรัฐของบรรทัด 712 เขียนว่า BILBAO*BIZKAIA\\ ตัว \\ ทำหน้าที่อะไร',
+      choices: [
+        'คั่นระหว่างเมืองกับรัฐ',
+        'บอกว่าค่าสุดท้ายในช่องจบตรงนี้',
+        'บอกว่าช่องถัดไปเป็นภาษาสเปน',
+      ],
+      answer: 1,
+      why: 'ตัวคั่นระหว่างค่าคือ * ส่วน \\ เป็นตัวปิดท้ายค่าสุดท้าย ที่เหลือหลัง \\ คือช่องว่างเติมให้ครบ 35 ตัว',
+    },
+    {
+      q: 'ใน listing 11.8 record_type_code: str = Literal["7"] มีผลอย่างไรกับค่าที่ส่งเข้ามา',
+      choices: [
+        'Pydantic ปฏิเสธค่าที่ไม่ใช่ "7"',
+        'Pydantic แปลงทุกค่าเป็น "7"',
+        'ไม่ตรวจอะไร Literal ตรงนั้นเป็นแค่ค่าตั้งต้น',
+      ],
+      answer: 2,
+      why: 'ชนิดที่ประกาศคือ str ส่วนที่อยู่หลัง = คือค่าตั้งต้น ใช้เมื่อไม่มีค่าส่งมา ค่าที่ตัวแกะส่งจึงผ่านทุกครั้ง',
+    },
+  ]}
+/>
+
+<style>
+  .fs-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .fs-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

@@ -1,0 +1,330 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 4 ของบทที่ 11 · หัวข้อ 11.6-11.7.1 หน้า 375-379 ของเล่ม
+// รันจริงบน Windows 11, Python 3.13, FastAPI 0.166.0, psycopg 3.3.10, PostgreSQL 19 ใน Docker, Next.js 16.5.0, MUI X DataGrid
+// ภาพหน้าจอจาก Edge แบบ headless (SCRATCH fin11/run-notes/run.md ข้อ 0.4, 0.7, 0.9, 0.10, run-logs a1, d1-d3, shots ch11-file-mixed, ch11-batch-iat)
+// ของเรา: ไฟล์ mixed-ppd-iat.ach (ชื่อ Rocky Gravel, Sandy Stone), company_id ในคำตอบ, ส่วนที่เล่มไม่พิมพ์ของ query ใน 11.21
+// แก้: batch_number::int ทั้งสองฝั่งและ ORDER BY เลข batch ของ batch control (11.19), view ach_iat_addenda_10_details, RIGHT(account, 4) แทน LPAD
+
+const q1119 = `-- listing 11.19 (p.376 ย่อ)
+SELECT COALESCE(abh.company_name, '') AS company_name,
+       COALESCE(abh.company_identification,
+                aibh.originating_dfi_identification) AS company_id,
+       art5.ach_records_type_5_id AS id,
+       COALESCE(abh.batch_number, aibh.batch_number) AS batch_number,
+       abcd.total_debit_entry_dollar_amount AS debit_total,
+       abcd.total_credit_entry_dollar_amount AS credit_total,
+       abcd.entry_addenda_count
+  FROM ach_files AS af
+  ...
+  LEFT JOIN ach_batch_headers AS abh USING (ach_records_type_5_id)
+  LEFT JOIN ach_iat_batch_headers AS aibh USING (ach_records_type_5_id)
+ WHERE af.ach_files_id = %s
+ ORDER BY COALESCE(abh.originating_dfi_identification,
+                   aibh.originating_dfi_identification);`;
+
+const run1119 = `ลองรันจริง: listing 11.19 กับไฟล์ mixed-ppd-iat.ach
+ตามที่พิมพ์       DatatypeMismatch: COALESCE types character varying and numeric cannot be matched
+แก้ batch_number  UndefinedColumn: column abh.originating_dfi_identification does not exist
+แก้ ORDER BY      ได้สองแถว (ผมย่อ id)
+  {"company_name": "Mixed Payments", "company_id": "7778889990", "batch_number": 1,
+   "credit_total": "442.00", "entry_addenda_count": "2"}
+  {"company_name": "", "company_id": "06100001", "batch_number": 2,
+   "credit_total": "426.00", "entry_addenda_count": "16"}`;
+
+const q1120 = `# listing 11.20 (p.376-377 ย่อ)
+@staticmethod
+def get_entries(ach_file_id: UUID, ach_batch_id: UUID) -> list[AchBatchEntriesResponse]:
+    if AchFileSql._is_iat_batch(ach_file_id, ach_batch_id):
+        return AchFileSql._get_iat_entries(ach_file_id, ach_batch_id)
+    else:
+        return AchFileSql._get_ppd_entries(ach_file_id, ach_batch_id)`;
+
+const q1121 = `-- listing 11.21 (p.377 ย่อ)
+WITH addenda_records_for_entry AS (
+    SELECT art6.ach_records_type_6_id, COUNT(art7.*) AS addenda_count
+      FROM ach_files AS af
+      ...
+      LEFT JOIN ach_records_type_7 AS art7 USING (ach_records_type_6_id)
+     WHERE af.ach_files_id = %s AND art5.ach_records_type_5_id = %s
+     GROUP BY (art6.ach_records_type_6_id)
+)
+SELECT art6.ach_records_type_6_id AS id, aied.transaction_code, ...,
+       aia10d.receiving_name AS individual_name,
+       aied.amount,
+       CONCAT('*************',
+              RIGHT(LPAD(aied.foreign_receivers_account_number, 4, '0'), 4)
+       ) AS account_number_last_4,
+       arfe.addenda_count
+  ...
+ INNER JOIN ach_iat_entry_details AS aied USING (ach_records_type_6_id)
+ INNER JOIN addenda_records_for_entry AS arfe USING (ach_records_type_6_id)
+ INNER JOIN ach_iat_addenda_10_details AS aia10d USING (ach_records_type_7_id)`;
+
+const maskRun = `ลองรันจริง: เลขบัญชี ES9121000418450200051332 ผ่าน query
+RIGHT(LPAD(account, 4, '0'), 4)    *************ES91
+RIGHT(account, 4)                  *************1332`;
+
+const ddl1122 = `-- listing 11.22 (p.378-379 ย่อ)
+CREATE TABLE sdn_list
+(
+    sdn_id      UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    first_name  VARCHAR(255) NOT NULL,
+    middle_name VARCHAR(255) DEFAULT NULL,
+    last_name   VARCHAR(255) NOT NULL,
+    alias       VARCHAR(255) DEFAULT NULL,
+    ... created_at, updated_at
+);
+CREATE TABLE sanctioned_countries
+(
+    sanctioned_country_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    country_name VARCHAR(255) NOT NULL,
+    country_code VARCHAR(2)   NOT NULL,
+    ...
+);`;
+
+const seed1123 = `-- listing 11.23 (p.379 ย่อ) สองแถวจากสิบแถว
+INSERT INTO sdn_list(first_name, middle_name, last_name, alias)
+VALUES ('Cash', DEFAULT, 'Steeler', 'Heister');
+...
+INSERT INTO sanctioned_countries(country_name, country_code)
+VALUES ('Bribeland', 'BL');
+...`;
+
+const TERMS = {
+  sdn: {
+    term: 'SDN list (Specially Designated Nationals)',
+    say: 'เอส ดี เอ็น ลิสต์',
+    meaning: 'รายชื่อที่ OFAC ประกาศ มีทั้งบุคคล บริษัท และทรัพย์สินอย่างเรือหรือเครื่องบิน ทรัพย์สินของคนในรายชื่อถูกอายัด และคนในสหรัฐฯ ห้ามทำธุรกรรมด้วย',
+    root: '<i>specially designated</i> แปลว่าถูกระบุชื่อไว้เป็นพิเศษ <i>nationals</i> คือคนหรือนิติบุคคลของประเทศหนึ่ง',
+  },
+  patriot: {
+    term: 'USA PATRIOT Act',
+    say: 'แพทริออต แอ็กต์',
+    meaning: 'กฎหมายสหรัฐฯ ที่ออกหลังเหตุการณ์ 11 กันยายน 2001 ส่วนหนึ่งบังคับให้สถาบันการเงินเข้มเรื่องการฟอกเงินและเงินสนับสนุนการก่อการร้าย',
+    root: 'ชื่อเป็นตัวย่อยาวของชื่อเต็ม อ่านแล้วได้คำว่า patriot ที่แปลว่าผู้รักชาติ',
+  },
+  kyc: {
+    term: 'KYC (Know Your Customer)',
+    say: 'เค วาย ซี',
+    meaning: 'ขั้นตอนที่ธนาคารต้องรู้จริงว่าลูกค้าเป็นใคร ตรวจตัวตนและความเสี่ยงตอนเปิดบัญชีและระหว่างใช้งาน แบบที่เราต้องยื่นบัตรประชาชนตอนเปิดบัญชี',
+    root: 'แปลตรงตัวว่า รู้จักลูกค้าของคุณ',
+  },
+} satisfies Record<string, ReadTerm>;
+
+// ภาพหน้าไฟล์: ตัดช่วง x 200-1280, y 64-540 จาก ch11-file-mixed.png (1280x845)
+const fm = { sx: 200, sy: 64, sw: 1080, sh: 476, x: 20, y: 20, w: 720 };
+const fk = fm.w / fm.sw;
+const fh = fm.sh * fk;
+const fpx = (x: number) => fm.x + (x - fm.sx) * fk;
+const fpy = (y: number) => fm.y + (y - fm.sy) * fk;
+
+// ภาพหน้า batch: ตัดช่วง x 224-1256, y 80-720 จาก ch11-batch-iat.png (1280x749)
+const bi = { sx: 224, sy: 80, sw: 1032, sh: 640, x: 20, y: 20, w: 720 };
+const bk = bi.w / bi.sw;
+const bh = bi.sh * bk;
+const bpx = (x: number) => bi.x + (x - bi.sx) * bk;
+const bpy = (y: number) => bi.y + (y - bi.sy) * bk;
+---
+<p>
+  ไฟล์ที่ทั้ง batch PPD และ batch IAT อยู่ด้วยกันแกะผ่านแล้ว ผมอัปโหลดไฟล์แบบนั้นแล้วเปิดหน้าไฟล์บน dashboard ของบทที่ 6 ทั้งสอง batch ขึ้นจริง แต่ batch หนึ่งไม่มีชื่อบริษัท ทั้งในกราฟและในรายการ ตอนนี้ดูว่า IAT กระทบหน้าจอเดิมตรงไหน แล้วเริ่มเรื่องที่ไม่มีใครต่อรองได้ คือกฎหมายเรื่องรายชื่อคว่ำบาตร
+</p>
+<p class="fs-tone">
+  ช่วงที่บอกว่า "ลองรันจริง" คือผลที่รันเองบน Windows 11 กับ Python 3.13, PostgreSQL ใน Docker และ Next.js 16 ไฟล์ที่ผสม PPD กับ IAT เป็นของผม ภาพที่บอกว่าภาพจากเครื่องผมเป็นของผม ที่เหลือเล่าตามเล่ม
+</p>
+
+<h2>batch ของ IAT บนหน้าไฟล์</h2>
+<p class="fs-where">Section 11.6-11.6.1 · p.375-376 · Listing 11.19</p>
+<p>
+  ระหว่างนี้เล่มเสียบ IAT เข้ากล่องเดิมบนหน้าจอให้แก้น้อยที่สุด ส่วนแบบถาวรจะรวมกล่องหรือแยกกล่อง เล่มยกให้ฝ่ายธุรกิจกับคนใช้งานตัดสิน
+</p>
+<p>
+  ที่ต้องคิดเพราะ batch IAT อยู่ในไฟล์เดียวกับ batch PPD ได้ แต่ช่องที่น่าดูของ IAT (คนส่ง ประเทศ ธนาคารสองฝั่ง) ต่างออกไปและอยู่คนละตาราง กล่องเดิมแก้น้อยแต่โชว์ช่องพวกนี้ไม่ได้ กล่องใหม่โชว์ได้ครบแต่ต้องทำหน้าจอเพิ่ม (ข้อดีข้อเสียสองข้อนี้ผมสรุปเอง)
+</p>
+<p>
+  endpoint <code>/{'{file_id}'}/batches</code> เรียก get_batches เล่มใช้ข้อเท็จจริงข้อหนึ่ง batch หนึ่งมี batch header อยู่ในตารางเดียวเท่านั้น จะเป็นตารางของ PPD หรือของ IAT ก็ได้ จึง LEFT JOIN ทั้งสองตาราง ฝั่งที่ไม่มีจะได้ NULL แล้วใช้ <a href="/reads/financial-software-genai/chapter-8-3/">COALESCE</a> หยิบค่าฝั่งที่มี เช่น batch ของ IAT ฝั่งตาราง PPD ได้ NULL แล้ว COALESCE(เลข batch ฝั่ง PPD, เลข batch ฝั่ง IAT) จึงได้เลขของฝั่ง IAT
+  วิธีนี้ใช้ได้ตราบที่ช่องพวกนั้นไม่เป็น NULL เอง ตอนนี้ทุกช่องเป็น NOT NULL แต่เล่มเตือนว่าจะคงแบบนั้นตลอดไปหรือเปล่าเป็นอีกเรื่อง
+</p>
+<CodeBlock lang="sql" title="listing 11.19 (p.376 ย่อ)" code={q1119} />
+<p>
+  batch IAT ไม่มีชื่อบริษัทใน header จึงได้ข้อความว่าง ส่วน company_id ใช้เลขธนาคารต้นทาง (<a href="/reads/financial-software-genai/chapter-11-1/">ODFI</a>) แทน ผมรัน query นี้กับไฟล์ผสม ได้ error สองรอบก่อนจะผ่าน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={run1119} />
+<p>
+  รอบแรก batch_number ของตาราง PPD ของผมเป็น VARCHAR ของ IAT เป็น NUMERIC ตาม listing 11.3 COALESCE ไม่ยอมรวมสองชนิดนี้ (เรื่องเดียวกับที่เจอใน<a href="/reads/financial-software-genai/chapter-10-4/">ตอนที่ 47</a>) รอบสอง ORDER BY อ้างคอลัมน์ originating_dfi_identification ของตาราง PPD ซึ่งตารางของผมไม่มี ผมแปลง batch_number เป็นเลขทั้งสองฝั่ง และเรียงด้วยเลข batch แทน
+</p>
+<p>
+  ผลคือ batch ที่สองมี company_id เป็น 06100001 ซึ่งเป็นรหัสธนาคารต้นทางที่ผมใส่ในไฟล์ ไม่ใช่เลขบริษัท และ entry_addenda_count เป็น 16 (2 entry กับ addenda 14 บรรทัด) ส่วน batch PPD เป็น 2
+</p>
+
+<ZoomableDiagram caption="ไฟล์ผสมสอง batch batch ของ IAT ไม่มีชื่อบริษัท จึงขึ้นเป็น no name ในกราฟและในรายการ (ภาพจากเครื่องผม ข้อมูลปลอม)">
+  <svg viewBox="0 0 760 420" role="img" aria-label="ภาพหน้า ACH Batches ของไฟล์ mixed-ppd-iat.ach กราฟจุดสองจุด สีเขียว Mixed Payments ที่ 2 records 442 ดอลลาร์ สีม่วง (no name) ที่ 16 records 426 ดอลลาร์ ใต้กราฟมีสองแถว Mixed Payments และ (no company name) ป้าย 1 ชี้ (no name) ในคำอธิบายกราฟ ป้าย 2 ชี้แถว (no company name)" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <svg x={fm.x} y={fm.y} width={fm.w} height={fh} viewBox={`${fm.sx} ${fm.sy} ${fm.sw} ${fm.sh}`}>
+      <image href="/reads/financial-software-genai/ch11-file-mixed.png" x="0" y="0" width="1280" height="845" />
+    </svg>
+    <rect x={fm.x} y={fm.y} width={fm.w} height={fh} style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1" />
+    <rect x={fpx(612)} y={fpy(126)} width={110 * fk} height={28 * fk} rx="5" style="fill:none;stroke:var(--rd-bad)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <rect x={fpx(228)} y={fpy(492)} width={1024 * fk} height={42 * fk} rx="5" style="fill:none;stroke:var(--rd-bad)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <circle cx={fpx(612) - 16} cy={fpy(126) + 9} r="12" style="fill:var(--rd-bad)" />
+    <text x={fpx(612) - 16} y={fpy(126) + 14} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">1</text>
+    <circle cx={fpx(1240)} cy={fpy(492)} r="12" style="fill:var(--rd-bad)" />
+    <text x={fpx(1240)} y={fpy(492) + 5} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">2</text>
+    <text x="20" y={fm.y + fh + 30} font-size="15" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-bad)">1 และ 2</tspan> ชี้ batch ของ IAT ที่ไม่มีชื่อบริษัท (ชื่อว่าง ในกราฟเป็น no name)</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  หน้าไฟล์จัดกลุ่มตามชื่อบริษัท batch IAT ทุก batch ที่ไม่มีชื่อจะไปรวมกันใต้ "(no company name)" ถ้าไฟล์มีหลาย batch IAT จากคนละที่ ก็แยกกันไม่ออกจากหน้านี้ นี่คือตัวอย่างของเรื่องที่ต้องคุยกับคนใช้งาน
+</p>
+
+<h2>entry ของ batch IAT</h2>
+<p class="fs-where">Section 11.6.2 · p.376-377 · Listings 11.20-11.21</p>
+<p>
+  get_batches เติม JOIN ลงใน query เดิมได้เพราะ query สั้น แต่ query ของ entry ใหญ่อยู่แล้ว ใส่ทั้งสองแบบลงไปจะอ่านยาก เล่มจึงย้าย query เดิมไปไว้ใน _get_ppd_entries แล้วเขียน _get_iat_entries ใหม่ get_entries แค่ถาม _is_iat_batch ก่อนว่าเป็น batch แบบไหน
+</p>
+<CodeBlock lang="python" title="listing 11.20 (p.376-377 ย่อ)" code={q1120} />
+<p>
+  query ของ IAT (listing 11.21) เอาชื่อคนรับมาจาก addenda 710 ตั้งชื่อให้เป็น individual_name คำตอบจะได้หน้าตาเดียวกับของ PPD ส่วนจำนวน addenda ของ IAT มีอยู่ใน entry แล้ว (0007) แต่เล่มยังนับจากตาราง record ชนิด 7 เหมือน PPD ด้วยเหตุผลสองข้อ query สองตัวจะได้คล้ายกัน และ 0007 เป็นแค่เลขที่ไฟล์อ้าง ส่วนยอดที่นับได้คือบรรทัดที่มาจริง วันหน้าจะได้เทียบสองค่านี้ ถ้าไม่ตรงแปลว่าไฟล์ขาดหรือเกิน addenda
+</p>
+<p>
+  การนับใช้ <a href="/reads/financial-software-genai/chapter-8-4/">CTE</a> (WITH ... AS ตั้งชื่อผลของ SELECT ก้อนหนึ่งไว้ใช้ต่อในคำสั่งเดียวกัน) กับ GROUP BY ที่จับแถว addenda ของ entry เดียวกันเป็นกลุ่มแล้วนับ
+  เล่มพิมพ์ query ไว้ไม่ครบ ส่วนที่ขาดผมเติมเอง และชื่อ ach_iat_addenda_10_details ต้องใช้ view ที่เล่าไว้ในตอนที่แล้ว
+</p>
+<CodeBlock lang="sql" title="listing 11.21 (p.377 ย่อ)" code={q1121} />
+<p>
+  ช่องเลขบัญชีมีกับดัก query ตั้งใจโชว์สี่ตัวท้ายด้วย <code>RIGHT(LPAD(account, 4, '0'), 4)</code> แต่ <a href="/reads/financial-software-genai/chapter-10-4/">LPAD</a> ของ PostgreSQL (ที่เคยใช้เติมศูนย์ข้างหน้าในตอนที่ 47) ทำมากกว่าเติม ถ้าข้อความยาวกว่าที่ขอ มันตัดทิ้งให้เหลือสี่ตัวแรก เลขบัญชี IBAN ยาว 24 ตัวจึงเหลือ ES91 (ข้อความ listing ตรงนี้ในเล่มพิมพ์เลือน ผมอ่านได้เป็นแบบนี้)
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={maskRun} />
+<p>
+  สี่ตัวที่โชว์กลายเป็นรหัสประเทศกับเลขตรวจสอบ ซึ่งเหมือนกันแทบทุกบัญชีของสเปน ผมแก้เป็น RIGHT(account, 4) ได้สี่ตัวท้ายจริง
+</p>
+
+<ZoomableDiagram caption="entry ของ batch IAT ชื่อมาจาก 710 เลขบัญชีโชว์สี่ตัวท้าย addenda 7 (ภาพจากเครื่องผม ข้อมูลปลอม)">
+  <svg viewBox="0 0 760 540" role="img" aria-label="ภาพหน้า ACH Batch ของ batch IAT ซ้ายบนกราฟวงกลม Code 22 ขวาบน Batch Statistics Credit Total 0.00 Debit Total 426.00 ล่างเป็นตาราง Batch Entries สองแถว Rocky Gravel 302.00 และ Sandy Stone 124.00 เลขบัญชี *************1332 addenda 7 ป้าย 1 ชี้คอลัมน์ Account ป้าย 2 ชี้คอลัมน์ Addenda ป้าย 3 ชี้ Debit Total" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <svg x={bi.x} y={bi.y} width={bi.w} height={bh} viewBox={`${bi.sx} ${bi.sy} ${bi.sw} ${bi.sh}`}>
+      <image href="/reads/financial-software-genai/ch11-batch-iat.png" x="0" y="0" width="1280" height="749" />
+    </svg>
+    <rect x={bi.x} y={bi.y} width={bi.w} height={bh} style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1" />
+    <rect x={bpx(882)} y={bpy(548)} width={150 * bk} height={92 * bk} rx="5" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <rect x={bpx(1040)} y={bpy(548)} width={80 * bk} height={92 * bk} rx="5" style="fill:none;stroke:var(--rd-good)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <rect x={bpx(776)} y={bpy(208)} width={160 * bk} height={52 * bk} rx="5" style="fill:none;stroke:var(--rd-bad)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <circle cx={bpx(882)} cy={bpy(548)} r="12" style="fill:var(--rd-accent)" />
+    <text x={bpx(882)} y={bpy(548) + 5} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">1</text>
+    <circle cx={bpx(1120)} cy={bpy(548)} r="12" style="fill:var(--rd-good)" />
+    <text x={bpx(1120)} y={bpy(548) + 5} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">2</text>
+    <circle cx={bpx(936)} cy={bpy(208)} r="12" style="fill:var(--rd-bad)" />
+    <text x={bpx(936)} y={bpy(208) + 5} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">3</text>
+    <text x="20" y={bi.y + bh + 28} font-size="15" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-accent-text)">1</tspan> สี่ตัวท้ายหลังแก้ (ตามเล่มจะเป็น ES91)  <tspan font-weight="700" style="fill:var(--rd-good)">2</tspan> นับจากตาราง record ชนิด 7</text>
+    <text x="20" y={bi.y + bh + 54} font-size="15" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-bad)">3</tspan> ยอดเครดิตไปขึ้นที่ Debit Total เรื่องเก่าจากบทที่ 8 ไม่ใช่ของ IAT</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  กล่องสถิติของหน้านี้ขึ้นยอดเครดิต $426.00 ใต้ Debit Total นี่เป็นเรื่องที่เจอตั้งแต่บทที่ 8 (<a href="/reads/financial-software-genai/chapter-8-5/">ตอนที่ 39</a>) batch PPD ก็เป็นแบบเดียวกัน ไม่ได้เกิดจาก IAT
+  เล่มปิดหัวข้อว่า จะรวม IAT เข้ากล่องเดิมหรือทำกล่องใหม่ ให้ฝ่ายธุรกิจกับคนใช้งานเลือก แต่เรื่องที่ต่อรองไม่ได้คือการทำตามกฎหมาย
+</p>
+
+<h2>OFAC และรายชื่อ SDN</h2>
+<p class="fs-where">Section 11.7 · p.378</p>
+<p>
+  ธนาคารต้องสนใจเพราะโดนปรับได้ <a href="/reads/financial-software-genai/chapter-11-1/">OFAC</a> ประกาศ <ReadsTerm t={TERMS.sdn} text="SDN list" /> รายชื่อบุคคล บริษัท และทรัพย์สินอย่างเรือหรือเครื่องบิน ที่ทรัพย์สินถูกอายัด (สั่งห้ามโอน ขาย หรือนำไปใช้) และห้ามทำธุรกรรมด้วย ธนาคารที่ปล่อยเงินผ่านไปถึงคนพวกนี้โดนปรับ นอกจากรายชื่อคนยังมีรายชื่ออื่นอีก รวมถึงทั้งประเทศที่ห้ามทำธุรกิจด้วย
+</p>
+<p>
+  กฎอย่าง <ReadsTerm t={TERMS.patriot} text="PATRIOT Act" /> กับ <ReadsTerm t={TERMS.kyc} text="KYC" /> ยังให้ธนาคารต้องรับผิดถ้าไม่รายงานรายการที่อาจเป็นการฟอกเงินหรือเงินสนับสนุนการก่อการร้าย ของจริงธนาคารใช้บริการเฉพาะทางที่ทำเรื่องนี้ เล่มสร้างการสแกนแบบพื้นฐานบน dashboard ของเราเองให้เห็นว่างานข้างในเป็นอย่างไร (และชวนว่าใครสนใจ ML/AI ใช้ตรงนี้เป็นที่ลองทำระบบตรวจจับจริงจังได้)
+</p>
+
+<h2>รายชื่อปลอมสำหรับทดลอง</h2>
+<p class="fs-where">Section 11.7.1 · p.378-379 · Listings 11.22-11.23</p>
+<p>
+  OFAC มีรายชื่อให้ดาวน์โหลดเป็นไฟล์ XML (sanctionslist.ofac.treas.gov) และมีหน้าค้นหาออนไลน์ (sanctionssearch.ofac.treas.gov) เล่มแนะให้เปิดดูเพื่อรู้ว่ามีข้อมูลอะไรบ้าง แต่ไม่เอารายชื่อจริงมาใช้ในโปรเจกต์ เพื่อเลี่ยงปัญหาที่อาจตามมา จึงสร้างคนและประเทศขึ้นเองแทน ของผมก็ใช้แค่รายชื่อปลอมชุดนี้ ไม่ได้ดาวน์โหลดรายชื่อจริง
+</p>
+<p>
+  ตารางมีสองตัว (listing 11.22) sdn_list เก็บชื่อ ชื่อกลาง นามสกุล และชื่อแฝง (alias) sanctioned_countries เก็บชื่อประเทศกับรหัสสองตัว ที่ต้องมีประเทศด้วย เพราะจากรายการค่าปรับ เล่มเห็นว่าหลายครั้งบริษัทเดือดร้อนแค่เพราะทำธุรกิจกับคนหรือบริษัทในประเทศอื่น
+</p>
+<CodeBlock lang="sql" title="listing 11.22 (p.378-379 ย่อ)" code={ddl1122} />
+<p>
+  ข้อมูลตั้งต้น (listing 11.23) ใส่ตอนสร้างฐานข้อมูล มีห้าคน (ชื่อแฝงในวงเล็บ) ตอนหน้าจะใช้ชื่อพวกนี้ทุกตัว
+</p>
+<ul>
+  <li>Cash Steeler (Heister)</li>
+  <li>Penny Pincher (Embezzler)</li>
+  <li>Ben E Factor (ชื่อแฝงเป็นข้อความว่าง)</li>
+  <li>Lou Pole (Evader)</li>
+  <li>Mallory Practice (Biller)</li>
+</ul>
+<p>
+  และห้าประเทศ Bribeland, Scamistan, Embezzlvania, Swindleland และ Greedonia
+  เล่มเตือนให้เพิ่มสองตารางนี้ในรายการยกเว้นของ truncate_all ไม่อย่างนั้นเทสต์จะล้างข้อมูลตั้งต้นทิ้ง เหมือนที่เจอใน<a href="/reads/financial-software-genai/chapter-11-2/">ตอนที่ 51</a>
+</p>
+<CodeBlock lang="sql" title="listing 11.23 (p.379 ย่อ)" code={seed1123} />
+<p>
+  ตารางประเทศสร้างไว้และมีข้อมูล แต่ query สแกนในบทนี้อ่านแค่รายชื่อคน ไม่มีส่วนไหนเทียบประเทศของคนส่งหรือคนรับกับตารางนี้
+</p>
+
+<details class="expander">
+  <summary>มุกในชื่อปลอม</summary>
+  <div class="expander-body">
+    <p>
+      ชื่อปลอมทุกชื่อเป็นมุกภาษาอังกฤษ อ่านออกเสียงแล้วคล้ายคำที่เกี่ยวกับการโกง Cash Steeler คล้าย <i>cash stealer</i> คนขโมยเงินสด Penny Pincher เป็นสำนวนจริงแปลว่าคนขี้เหนียว Ben E Factor คล้าย <i>benefactor</i> ผู้อุปถัมภ์ Lou Pole คล้าย <i>loophole</i> ช่องโหว่ของกฎหมาย Mallory Practice คล้าย <i>malpractice</i> การทำผิดหน้าที่
+    </p>
+    <p>
+      ชื่อแฝงตรงตัวกว่า Heister คือโจรปล้น Embezzler คือคนยักยอก Evader คือคนหลบเลี่ยง (เช่นเลี่ยงภาษี) ประเทศก็แบบเดียวกัน Bribeland จาก <i>bribe</i> สินบน Scamistan จาก <i>scam</i> การหลอกลวง Embezzlvania จาก <i>embezzle</i> ยักยอก Swindleland จาก <i>swindle</i> ต้มตุ๋น และ Greedonia จาก <i>greed</i> ความโลภ
+    </p>
+  </div>
+</details>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'get_batches หาเลข batch ของทั้ง batch PPD และ IAT ด้วยวิธีไหน',
+      choices: [
+        'UNION ALL ผลของสอง query',
+        'LEFT JOIN ตาราง header ทั้งสอง แล้ว COALESCE หยิบค่าฝั่งที่ไม่เป็น NULL',
+        'INNER JOIN ตาราง header ทั้งสอง',
+      ],
+      answer: 1,
+      why: 'batch หนึ่งมี header อยู่ในตารางเดียว อีกฝั่งของ LEFT JOIN เป็น NULL COALESCE จึงได้ค่าจริงเสมอ ถ้าใช้ INNER JOIN ทั้งสองจะไม่ได้แถวไหนเลย',
+    },
+    {
+      q: 'เลขบัญชี ES9121000418450200051332 ผ่าน RIGHT(LPAD(account, 4, \'0\'), 4) ได้อะไร',
+      choices: [
+        'ES91 เพราะ LPAD ตัดข้อความที่ยาวเกินเหลือสี่ตัวแรก',
+        '1332 สี่ตัวท้ายตามที่ตั้งใจ',
+        'error เพราะเลขบัญชีมีตัวอักษร',
+      ],
+      answer: 0,
+      why: 'LPAD เติมศูนย์เมื่อข้อความสั้นกว่า 4 แต่ถ้ายาวกว่าก็ตัดเหลือ 4 ตัวแรก ผมรันได้ *************ES91 ต้องใช้ RIGHT(account, 4) ตรง ๆ',
+    },
+    {
+      q: 'ทำไม batch IAT บนหน้าไฟล์ขึ้นว่า (no company name)',
+      choices: [
+        'เพราะไฟล์ผสมเก็บชื่อบริษัทไว้แค่ batch แรก',
+        'เพราะตัวแกะยังไม่ได้แกะ batch header ของ IAT',
+        'เพราะ batch header ของ IAT ไม่มีช่องชื่อบริษัท query จึงคืนข้อความว่าง',
+      ],
+      answer: 2,
+      why: 'listing 11.19 ใช้ COALESCE(abh.company_name, \'\') ฝั่ง IAT ไม่มีชื่อจึงเป็นข้อความว่าง และ company_id ใช้เลข ODFI แทน',
+    },
+  ]}
+/>
+
+<style>
+  .fs-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .fs-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>
