@@ -1,0 +1,386 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 41 ของ Build a Large Language Model (From Scratch) · บทที่ 7 Section 7.6-7.7 (ส่วนเก็บคำตอบ) กับ Exercise 7.3 (p.229-238)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0)
+// ตอนนี้ไม่มีผลฝึกของผม: fine-tune ตัว 355M ต้องใช้ weight ที่ไม่มีในเครื่อง ตัวเลขทุกตัวเป็นของเล่ม (บอกหน้า)
+//   หรือของ notebook ch07.ipynb ใน repo ของผู้เขียน (รันบน Apple GPU "mps") กับไฟล์ instruction-data-with-response.json ใน repo
+// เส้น loss ในภาพวาดจาก log ทุกบรรทัดของ notebook ใน repo (ปรับจากรูป 7.17)
+// รันจริงรอบเสริม 2026-12-18 (ตัว 124M, CPU 4 thread): loss ก่อนฝึกจาก 5 batch และจับเวลา 5 ก้าวฝึก ไม่ได้ fine-tune จนจบ
+//   ผลอยู่ใน SCRATCH/bllm7/run-notes/evening_untouched_output.txt และ evening_timing_output.txt ตอนจับเวลามีงานอื่นอีกสามงานใช้ CPU อยู่ด้วย
+
+const lossCode = `from chapter05 import calc_loss_loader, train_model_simple   # ของเดิมจากบทที่ 5
+
+model.to(device)
+torch.manual_seed(123)
+with torch.no_grad():
+    train_loss = calc_loss_loader(train_loader, model, device, num_batches=5)
+    val_loss = calc_loss_loader(val_loader, model, device, num_batches=5)
+print("Training loss:", train_loss)
+print("Validation loss:", val_loss)`;
+
+const lossBook = `Training loss: 3.825908660888672
+Validation loss: 3.7619335651397705`;
+
+const lossRepo = `Training loss: 3.8259105682373047
+Validation loss: 3.7619349479675295`;
+
+const ourLossOut = `Training loss: 4.203  Validation loss: 4.051`;
+
+const trainCode = `import time
+
+start_time = time.time()
+torch.manual_seed(123)
+optimizer = torch.optim.AdamW(model.parameters(), lr=0.00005, weight_decay=0.1)
+num_epochs = 2
+
+train_losses, val_losses, tokens_seen = train_model_simple(
+    model, train_loader, val_loader, optimizer, device,
+    num_epochs=num_epochs, eval_freq=5, eval_iter=5,       # วัดทุก 5 ก้าว จาก 5 batch
+    start_context=format_input(val_data[0]),               # ทุกจบ epoch ให้ลองตอบคู่แรกของชุดตรวจ
+    tokenizer=tokenizer
+)
+
+end_time = time.time()
+execution_time_minutes = (end_time - start_time) / 60
+print(f"Training completed in {execution_time_minutes:.2f} minutes.")`;
+
+const logBook = `Ep 1 (Step 000000): Train loss 2.637, Val loss 2.626
+Ep 1 (Step 000005): Train loss 1.174, Val loss 1.103
+Ep 1 (Step 000010): Train loss 0.872, Val loss 0.944
+Ep 1 (Step 000015): Train loss 0.857, Val loss 0.906
+...
+Ep 1 (Step 000115): Train loss 0.520, Val loss 0.665
+... ### Response: The meal is prepared every day by the chef.<|endoftext|>...
+Ep 2 (Step 000120): Train loss 0.438, Val loss 0.670
+...
+Ep 2 (Step 000230): Train loss 0.300, Val loss 0.657
+... ### Response: The meal is cooked every day by the chef.<|endoftext|>...
+Training completed in 0.87 minutes.`;
+
+const first3Code = `torch.manual_seed(123)
+for entry in test_data[:3]:                       # สามคู่แรกของชุดทดสอบ
+    input_text = format_input(entry)
+    token_ids = generate(
+        model=model,
+        idx=text_to_token_ids(input_text, tokenizer).to(device),
+        max_new_tokens=256,
+        context_size=BASE_CONFIG["context_length"],
+        eos_id=50256
+    )
+    generated_text = token_ids_to_text(token_ids, tokenizer)
+    response_text = (
+        generated_text[len(input_text):]
+        .replace("### Response:", "")            # ตัดป้ายที่โมเดลเขียนเองออกด้วย
+        .strip()
+    )
+    print(input_text)
+    print(f"\\nCorrect response:\\n>> {entry['output']}")
+    print(f"\\nModel response:\\n>> {response_text.strip()}")`;
+
+const first3Out = `### Instruction: Rewrite the sentence using a simile.
+### Input: The car is very fast.
+Correct response: >> The car is as fast as lightning.
+Model response:   >> The car is as fast as a bullet.
+
+### Instruction: What type of cloud is typically associated with thunderstorms?
+Correct response: >> The type of cloud typically associated with thunderstorms is cumulonimbus.
+Model response:   >> The type of cloud associated with thunderstorms is a cumulus cloud.
+
+### Instruction: Name the author of 'Pride and Prejudice'.
+Correct response: >> Jane Austen.
+Model response:   >> The author of 'Pride and Prejudice' is Jane Austen.`;
+
+const allCode = `from tqdm import tqdm                             # แถบบอกความคืบหน้า
+
+for i, entry in tqdm(enumerate(test_data), total=len(test_data)):
+    input_text = format_input(entry)
+    token_ids = generate(
+        model=model,
+        idx=text_to_token_ids(input_text, tokenizer).to(device),
+        max_new_tokens=256,
+        context_size=BASE_CONFIG["context_length"],
+        eos_id=50256
+    )
+    generated_text = token_ids_to_text(token_ids, tokenizer)
+    response_text = generated_text[len(input_text):].replace("### Response:", "").strip()
+    test_data[i]["model_response"] = response_text      # เพิ่มช่องใหม่ในแต่ละคู่
+
+with open("instruction-data-with-response.json", "w") as file:
+    json.dump(test_data, file, indent=4)               # indent=4 ให้คนอ่านไฟล์ง่าย
+
+import re
+file_name = f"{re.sub(r'[ ()]', '', CHOOSE_MODEL) }-sft.pth"   # ตัดช่องว่างกับวงเล็บ ได้ gpt2-medium355M-sft.pth
+torch.save(model.state_dict(), file_name)`;
+
+const repoEntries = `{'instruction': 'Rewrite the sentence using a simile.',
+ 'input': 'The car is very fast.',
+ 'output': 'The car is as fast as lightning.',
+ 'model_response': 'The car is as fast as a bullet.'}
+
+# คู่ที่ 4 ของไฟล์เดียวกัน
+'What is the periodic symbol for chlorine?'
+ output:         'The periodic symbol for chlorine is Cl.'
+ model_response: 'The periodic symbol for chlorine is C.'`;
+
+// log ทุกบรรทัดของ notebook ใน repo (ch07.ipynb) ก้าวละ 5 จาก 0 ถึง 230: [train, val]
+const LOG: [number, number][] = [
+  [2.637, 2.626], [1.174, 1.103], [0.872, 0.944], [0.857, 0.906], [0.776, 0.881], [0.754, 0.859],
+  [0.8, 0.836], [0.714, 0.809], [0.672, 0.806], [0.633, 0.789], [0.663, 0.783], [0.76, 0.763],
+  [0.719, 0.743], [0.653, 0.735], [0.535, 0.732], [0.567, 0.736], [0.602, 0.731], [0.513, 0.715],
+  [0.571, 0.696], [0.504, 0.687], [0.507, 0.682], [0.568, 0.674], [0.562, 0.669], [0.519, 0.665],
+  [0.437, 0.67], [0.454, 0.686], [0.447, 0.681], [0.406, 0.677], [0.407, 0.676], [0.373, 0.677],
+  [0.381, 0.674], [0.419, 0.676], [0.414, 0.686], [0.38, 0.688], [0.327, 0.679], [0.338, 0.668],
+  [0.39, 0.657], [0.417, 0.659], [0.34, 0.65], [0.326, 0.635], [0.31, 0.632], [0.353, 0.628],
+  [0.367, 0.628], [0.393, 0.635], [0.3, 0.648], [0.346, 0.663], [0.299, 0.657],
+];
+const X0 = 90;
+const XW = 560 / 232;
+const Y0 = 260;
+const YH = 200 / 2.8;
+const px = (step: number) => X0 + step * XW;
+const py = (loss: number) => Y0 - loss * YH;
+const trainPts = LOG.map(([t], i) => `${px(i * 5).toFixed(1)},${py(t).toFixed(1)}`).join(' ');
+const valPts = LOG.map(([, v], i) => `${px(i * 5).toFixed(1)},${py(v).toFixed(1)}`).join(' ');
+
+// ตารางเวลาฝึกสอง epoch ของเล่ม (p.231) และของ notebook ใน repo
+const TIMES = [
+  { label: '355M · CPU (M3 MacBook Air)', min: 15.78, src: 'เล่ม' },
+  { label: '355M · GPU (NVIDIA L4)', min: 1.83, src: 'เล่ม' },
+  { label: '355M · GPU (NVIDIA A100)', min: 0.86, src: 'เล่ม' },
+  { label: '355M · GPU ของ Mac (mps)', min: 3.35, src: 'notebook ใน repo' },
+  { label: '124M · CPU (M3 MacBook Air)', min: 5.74, src: 'เล่ม' },
+  { label: '124M · GPU (NVIDIA L4)', min: 0.69, src: 'เล่ม' },
+  { label: '124M · GPU (NVIDIA A100)', min: 0.39, src: 'เล่ม' },
+];
+const TW = 300 / 15.78;
+
+const TERMS = {
+  sft: {
+    term: 'SFT (supervised fine-tuning)',
+    say: 'เอสเอฟที',
+    meaning: 'fine-tune ด้วยตัวอย่างที่มีคำตอบที่ถูกแนบมา แบบที่บทนี้ทำ ชื่อไฟล์ที่ลงท้าย -sft จึงบอกว่าเป็นโมเดลที่ผ่านขั้นนี้แล้ว',
+    root: '<i>supervised</i> คือมีคนคุม มีเฉลยให้ดู',
+  },
+  tqdm: {
+    term: 'tqdm',
+    say: 'ทีคิวดีเอ็ม',
+    meaning: 'ไลบรารี Python ที่ห่อลูปแล้ววาดแถบความคืบหน้า บอกว่าทำไปกี่ข้อ เหลือเท่าไร และใช้เวลาข้อละกี่วินาที',
+    root: 'ย่อจากคำภาษาอาหรับ <i>taqaddum</i> แปลว่าความคืบหน้า',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ก่อนฝึก loss ของ GPT-2 355M กับชุดฝึกอยู่ที่ 3.826 หลังฝึกสอง epoch เหลือ 0.300 ใช้เวลา 0.87 นาทีบน GPU NVIDIA A100 ส่วนตารางในเล่มบอกว่าถ้าฝึกบน CPU ของ MacBook Air ชิป M3 จะใช้ 15.78 นาที ตอนนี้ดูว่าเกิดอะไรขึ้นระหว่างสองเลขนี้ แล้วเก็บคำตอบของโมเดลที่ฝึกแล้วไว้วัดผล
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ตอนนี้ผมไม่ได้ฝึกเอง เพราะเครื่องผมไม่มี weight ของตัว 355M เลขของการฝึกทุกตัวจึงมาจากเล่ม (บอกหน้า) หรือจาก notebook กับไฟล์คำตอบใน repo ของผู้เขียน (บอกว่า "notebook ใน repo") ยกเว้น loss ก่อนฝึกกับการจับเวลาของตัว 124M ที่ผมรันเอง (บอกว่า "ลองรันจริง") ตรงไหนผมสังเกตหรือคิดเพิ่มจะมีคำว่า "ผม" นำหน้า ภาพผมวาดเอง</p>
+
+<h2>loss ก่อนฝึก</h2>
+<p class="bl-where">Section 7.6 · Figure 7.16 · p.229-230</p>
+<p>
+  การฝึกรอบนี้ไม่ต้องเขียนอะไรใหม่ เป้ายังเป็น token ถัดไปเหมือนตอน pretrain เล่มจึงหยิบ <code>calc_loss_loader</code> (ตอนที่ 24) กับ <code>train_model_simple</code> (ตอนที่ 25) ของบทที่ 5 มาใช้ตรง ๆ งานหนักจบไปแล้วตั้งแต่ตอนเตรียมข้อมูล ก่อนฝึก เล่มวัด loss จาก 5 batch แรกของชุดฝึกและชุดตรวจไว้เป็นจุดเริ่ม
+</p>
+
+<CodeBlock lang="python" title="loss ก่อนฝึก" code={lossCode} />
+<CodeBlock lang="text" title="ผลของเล่ม (GPU A100, p.230)" code={lossBook} />
+<CodeBlock lang="text" title="ผลของ notebook ใน repo (GPU ของ Mac, mps)" code={lossRepo} />
+
+<p>
+  สองชุดต่างกันตั้งแต่ทศนิยมตำแหน่งที่ห้าหรือหก ตามที่เล่มเตือนว่า mps อาจให้ตัวเลขต่างไปเล็กน้อย ตัวเลขเดียวกันในเนื้อหาจึงปัดเป็น 3.826 กับ 3.762
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง ตัว 124M ก่อนฝึก (Python 3.12, torch 2.15.0 CPU)" code={ourLossOut} />
+
+<p>
+  ตัว 124M ของผมได้ 4.203 / 4.051 สูงกว่า 3.826 / 3.762 ของเล่ม แต่เป็นคนละโมเดล จึงเทียบกันตรง ๆ ไม่ได้
+</p>
+
+<h2>ฝึกบนอะไร ใช้เวลาเท่าไร</h2>
+<p class="bl-where">Section 7.6 · กล่อง Dealing with hardware limitations · p.230-231</p>
+<p>
+  ตัว 355M ฝึกหนักกว่าตัว 124M มาก เล่มบอกทางออกไว้สองทาง เครื่องไม่ไหวก็เปลี่ยน <code>CHOOSE_MODEL</code> กลับเป็นตัว 124M หรือไปใช้ GPU บนคลาวด์ ซึ่ง repo ของเล่มมีหน้ารวมตัวเลือกไว้ โค้ดไม่ต้องแก้สักบรรทัดเมื่อย้ายไป GPU ผลในเล่มทั้งบทฝึกบน A100
+</p>
+
+<ZoomableDiagram caption="เวลาฝึกสอง epoch ตามตารางของเล่ม และของ notebook ใน repo (ปรับจากตารางใน p.231)">
+  <svg viewBox="-8 0 720 380" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label={TIMES.map((t) => `${t.label} ${t.min} นาที (${t.src})`).join(' · ')} font-family="Sarabun, sans-serif">
+    {TIMES.map((t, i) => (
+      <g>
+        <text x="250" y={42 + i * 40} text-anchor="end" font-size="14" style="fill:var(--rd-ink)">{t.label}</text>
+        <rect x="262" y={26 + i * 40} width={Math.max(t.min * TW, 3)} height="24" rx="4" style={t.src === 'เล่ม' ? 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)' : 'fill:var(--rd-note-soft);stroke:var(--rd-note)'} stroke-width="1.3" />
+        <text x={270 + Math.max(t.min * TW, 3)} y={43 + i * 40} font-size="14" style="fill:var(--rd-strong)">{t.min.toFixed(2)} นาที</text>
+      </g>
+    ))}
+    <rect x="262" y="310" width="22" height="16" rx="3" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.3" />
+    <text x="292" y="323" font-size="14" style="fill:var(--rd-ink)">notebook ใน repo · ที่เหลือจากตารางของเล่ม</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ผมลองจับเวลาฝึกตัว 124M บน CPU โน้ตบุ๊กของผม (4 thread, batch 8) 5 ก้าว เฉลี่ยก้าวละ 5.75 วินาที ถ้าคูณเป็น 232 ก้าวจะใช้ราว 22.2 นาที (เฉพาะก้าวฝึก ไม่รวมเวลาวัด loss ระหว่างทาง) ช้ากว่า 5.74 นาทีของ M3 ในตาราง แต่ตอนจับเวลามีงานอื่นอีกสามงานแย่ง CPU อยู่ด้วย เครื่องว่าง ๆ น่าจะเร็วกว่านี้ ส่วนตัว 355M ผมกะคร่าว ๆ ด้วยสัดส่วน parameter (355 ต่อ 124) ได้ราว 64 นาที เป็นการเดา ไม่ได้ฝึกจริง
+</p>
+
+<p>
+  ตารางเขียนว่าตัว 355M บน A100 ใช้ 0.86 นาที แต่ผลรันที่เล่มพิมพ์ในหน้าถัดไปบอก 0.87 นาที ผมเดาว่าเป็นการรันคนละรอบ
+</p>
+
+<h2>ฝึกสอง epoch</h2>
+<p class="bl-where">Section 7.6 · Listing 7.8 · p.231-232</p>
+<p>
+  ตัวปรับ weight ตั้งแบบเดียวกับการ fine-tune ในตอนที่ 33 ของบทที่ 6 คือ AdamW learning rate 0.00005 weight decay 0.1 (ตอน pretrain ในบทที่ 5 ใช้ learning rate 0.0004) ฝึกแค่ 2 epoch วัด loss ทุก 5 ก้าวจาก 5 batch และใช้คำสั่งเปลี่ยนประโยคเป็น passive (คู่แรกของชุดตรวจ) เป็นข้อความทดสอบที่ให้โมเดลลองตอบทุกครั้งที่จบ epoch
+</p>
+
+<CodeBlock lang="python" title="Listing 7.8 fine-tune ด้วยคำสั่ง" code={trainCode} />
+<CodeBlock lang="text" title="ผลของเล่ม (GPU A100, p.231-232) ตัดบางบรรทัด" code={logBook} />
+
+<p>
+  ชุดฝึกมี 116 batch ฝึกสอง epoch จึงมี 232 ก้าว (ก้าวที่ 0 ถึง 231) วัดทุก 5 ก้าว บรรทัดสุดท้ายของ log จึงเป็นก้าวที่ 230 บรรทัดแรกได้ 2.637 ต่ำกว่า 3.826 ไปแล้ว เล่มไม่ได้อธิบาย ผมอ่านจากโค้ดของตอนที่ 25 ว่า <code>train_model_simple</code> วัดครั้งแรกหลัง <code>optimizer.step()</code> ก้าวแรก คือหลังขยับ weight ไปแล้วหนึ่งก้าว
+</p>
+<p>
+  คำตอบท้าย epoch คือส่วนที่น่าดูที่สุด จบ epoch แรก โมเดลตอบ The meal is prepared every day by the chef. เป็น passive แล้ว แต่เปลี่ยนคำกริยาจาก cook เป็น prepare จบ epoch ที่สองตอบ The meal is cooked every day by the chef. ตรงกับที่สั่ง ทั้งสองครั้งมันเขียน &lt;|endoftext|&gt; ปิดคำตอบเอง ซึ่งก็คือ 50256 ตัวแรกที่เก็บไว้ในเป้าตอนที่ 39
+</p>
+<p>
+  หลัง &lt;|endoftext|&gt; ยังมีข้อความต่ออีก เพราะ <code>generate_and_print_sample</code> ตัวที่พิมพ์ตัวอย่างท้าย epoch ไม่ได้ตั้ง <code>eos_id</code> ไว้ จึงไม่หยุดตรงนั้น ข้อความที่ต่อมาเป็นคำสั่งใหม่ที่โมเดลแต่งขึ้นเองตามแบบฟอร์ม
+</p>
+<p>
+  notebook ใน repo ได้เกือบตรงกัน ใช้ 3.35 นาทีบน mps loss สุดท้าย 0.299 กับ 0.657 (เล่ม 0.300 กับ 0.657) และคำตอบท้าย epoch ที่สองเขียน everyday ติดกัน ต่างจาก every day ของเล่มแค่ช่องว่าง ความหมายเท่าเดิม (ผมเดาว่ามาจากตัวเลขของ mps ที่ต่างไปเล็กน้อย)
+</p>
+
+<h2>เส้น loss ลงเร็วแล้วค่อยราบ</h2>
+<p class="bl-where">Section 7.6 · Figure 7.17 · p.232-233</p>
+<p>
+  เล่มวาดเส้น loss ด้วย <code>plot_losses</code> ตัวเดิมของบทที่ 5 ผมวาดใหม่จาก log ทุกบรรทัดของ notebook ใน repo ช่วง 10-15 ก้าวแรก loss ลงฮวบ จาก 2.6 เหลือต่ำกว่า 1 เล่มอ่านว่าโมเดลจับรูปแบบหลักของข้อมูลได้เร็ว จากนั้นค่อย ๆ ลงช้าลง เส้นชุดตรวจราบอยู่ราว 0.63 ถึง 0.69 ตลอด epoch ที่สอง
+</p>
+
+<ZoomableDiagram caption="loss ระหว่างฝึกสอง epoch ของ GPT-2 355M (log ของ notebook ใน repo ปรับจากรูป 7.17)">
+  <svg viewBox="0 0 720 360" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="กราฟเส้น แกนนอนคือก้าวที่ 0 ถึง 232 แบ่ง epoch ที่ก้าว 116 แกนตั้งคือ loss 0 ถึง 2.5 เส้นทึบคือชุดฝึก เริ่ม 2.637 ลงต่ำกว่า 1 ในราว 10 ก้าว แล้วค่อย ๆ ลงถึง 0.299 เส้นประคือชุดตรวจ เริ่ม 2.626 ลงถึงราว 0.73 ตอนก้าว 80 แล้วราบอยู่ราว 0.63 ถึง 0.69 จบที่ 0.657" font-family="Sarabun, sans-serif">
+    {[0, 0.5, 1, 1.5, 2, 2.5].map((v) => (
+      <g>
+        <line x1={X0} y1={py(v)} x2={X0 + 560} y2={py(v)} style="stroke:var(--rd-line)" stroke-width="1" />
+        <text x={X0 - 10} y={py(v) + 5} text-anchor="end" font-size="14" style="fill:var(--rd-muted)">{v.toFixed(1)}</text>
+      </g>
+    ))}
+    <line x1={px(116)} y1={py(2.7)} x2={px(116)} y2={Y0} style="stroke:var(--rd-line-strong)" stroke-width="1.2" stroke-dasharray="4 4" />
+    <text x={px(58)} y={py(2.7) + 4} text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">epoch 1</text>
+    <text x={px(174)} y={py(2.7) + 4} text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">epoch 2</text>
+    <polyline points={trainPts} style="fill:none;stroke:var(--rd-accent)" stroke-width="2.2" />
+    <polyline points={valPts} style="fill:none;stroke:var(--rd-ink)" stroke-width="2" stroke-dasharray="6 4" />
+    {[0, 116, 232].map((s) => (
+      <text x={px(s)} y={Y0 + 22} text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{s}</text>
+    ))}
+    <text x={X0 + 280} y={Y0 + 44} text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ก้าวที่</text>
+    <text x={X0 - 10} y={py(2.7) + 4} text-anchor="end" font-size="14" style="fill:var(--rd-muted)">loss</text>
+    <line x1="470" y1="135" x2="500" y2="135" style="stroke:var(--rd-accent)" stroke-width="2.2" />
+    <text x="508" y="140" font-size="14" style="fill:var(--rd-ink)">ชุดฝึก (จบ 0.299)</text>
+    <line x1="470" y1="171" x2="500" y2="171" style="stroke:var(--rd-ink)" stroke-width="2" stroke-dasharray="6 4" />
+    <text x="508" y="176" font-size="14" style="fill:var(--rd-ink)">ชุดตรวจ (จบ 0.657)</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มดูที่ loss ทั้งสองชุดที่ยังลดลงตลอดสอง epoch แล้วบอกว่าฝึกสอง epoch ก็พอ ฝึกต่อ epoch ที่สามหรือมากกว่านั้นไม่จำเป็น และอาจทำให้ overfitting มากขึ้น (p.232)
+</p>
+<p>
+  ผมสังเกตเพิ่มว่าช่วงท้าย loss ชุดฝึก (ราว 0.3) ห่างจากชุดตรวจ (ราว 0.65) อยู่แล้วราวสองเท่า ช่องห่างนี้เป็นสัญญาณแรกของ overfitting แต่เส้นชุดตรวจยังราบ ไม่ได้เด้งขึ้นแบบรอบฝึกของผมในตอนที่ 25 ผมจึงอ่านว่าสอง epoch เป็นจุดหยุดที่พอดี ก่อนที่ช่องจะกว้างจนชุดตรวจแย่ลง
+</p>
+
+<h2>Exercise 7.3: ข้อมูล Alpaca 52,002 คู่</h2>
+<p class="bl-where">Exercise 7.3 · p.233 · เฉลยภาคผนวก C p.309-310</p>
+<p>
+  โจทย์คือลอง fine-tune ด้วยชุดข้อมูลของ Alpaca จาก Stanford ซึ่งเป็นชุดคำสั่งชุดแรก ๆ ที่เปิดให้ใช้และนิยมที่สุดชุดหนึ่ง มี 52,002 คู่ ราว 50 เท่าของชุดในบท และแต่ละคู่ยาวกว่า เฉลยแก้แค่ URL ของไฟล์ แต่แนะนำให้ฝึกบน GPU ถ้าหน่วยความจำไม่พอ ให้ลด <code>batch_size</code> จาก 8 เป็น 4, 2 หรือ 1 หรือลด <code>allowed_max_length</code> จาก 1,024 เป็น 512 หรือ 256 ผมไม่ได้ลอง เพราะไฟล์ไม่มีในเครื่องและต้องใช้ GPU
+</p>
+
+<h2>อ่านคำตอบสามข้อแรกเทียบเฉลย</h2>
+<p class="bl-where">Section 7.7 · Figure 7.18 · p.233-236</p>
+<p>
+  loss บอกว่าโมเดลเรียนได้ แต่สิ่งที่สำคัญจริงคือคำตอบดีแค่ไหน เล่มให้โมเดลที่ฝึกแล้วตอบสามคู่แรกของชุดทดสอบ ซึ่งโมเดลไม่เคยเห็นตอนฝึก แล้ววางคำตอบข้างเฉลย คราวนี้ตั้ง <code>max_new_tokens=256</code> และใช้ <code>.replace()</code> ตัดป้าย <code>### Response:</code> ที่โมเดลเขียนเองทิ้งด้วย
+</p>
+
+<CodeBlock lang="python" title="ตอบสามคู่แรกของชุดทดสอบ" code={first3Code} />
+<CodeBlock lang="text" title="ผลของเล่ม (p.235-236) ตรงกับ notebook ใน repo ผมย่อหัวข้อความให้สั้นลง" code={first3Out} />
+
+<p>
+  ข้อแรกสั่งให้เขียนใหม่ด้วยการเปรียบเทียบ (simile) เฉลยเทียบกับสายฟ้า โมเดลเทียบกับกระสุน ถูกตามคำสั่ง ข้อสามตอบ Jane Austen ถูก แต่พูดยาวกว่าเฉลย ข้อสองผิด เมฆที่มากับพายุฝนฟ้าคะนองคือ cumulonimbus แต่โมเดลตอบ cumulus เล่มบอกว่าใกล้เคียง เพราะเมฆ cumulus เติบโตเป็น cumulonimbus ได้
+</p>
+
+<h2>เก็บคำตอบทั้ง 110 ข้อ</h2>
+<p class="bl-where">Section 7.7 · Listing 7.9 · p.237-238</p>
+<p>
+  อ่านทีละข้อแบบนี้ได้กับไม่กี่ข้อ ขั้นต่อไปจึงให้โมเดลตอบทั้ง 110 คู่ของชุดทดสอบ เขียนคำตอบลงช่องใหม่ชื่อ <code>model_response</code> ของแต่ละคู่ แล้วเซฟเป็นไฟล์ JSON จะได้เปิดมาวัดผลทีหลังได้โดยไม่ต้องรันโมเดลใหม่ ลูปนี้ห่อด้วย <ReadsTerm t={TERMS.tqdm} text="tqdm" /> ให้เห็นความคืบหน้า เล่มบอกว่าใช้ราว 1 นาทีบน A100 และ 6 นาทีบน M3 MacBook Air (notebook ใน repo ใช้ 1 นาที 8 วินาทีบน mps)
+</p>
+<p>
+  สุดท้ายเซฟ weight ของโมเดลเป็น <code>gpt2-medium355M-sft.pth</code> ชื่อได้มาจาก <code>CHOOSE_MODEL</code> ที่ตัดช่องว่างกับวงเล็บทิ้งด้วย <code>re.sub</code> (regex ของตอนที่ 5) ต่อท้ายด้วย <ReadsTerm t={TERMS.sft} text="sft" /> โหลดกลับด้วย <code>model.load_state_dict(torch.load(...))</code> แบบตอนที่ 27
+</p>
+
+<CodeBlock lang="python" title="Listing 7.9 ตอบทั้งชุดทดสอบ เซฟคำตอบ แล้วเซฟโมเดล" code={allCode} />
+
+<p>
+  repo ของผู้เขียนมีไฟล์ <code>instruction-data-with-response.json</code> ที่ได้จากขั้นนี้ ผมเปิดดู มีครบ 110 คู่ คู่แรกหน้าตาตรงกับที่เล่มพิมพ์ใน p.238 ผมไล่ดูต่อแล้วเจอคู่ที่ 4 ที่ผิดชัด ๆ ถามสัญลักษณ์ธาตุของคลอรีน เฉลยคือ Cl โมเดลตอบ C
+</p>
+
+<CodeBlock lang="text" title="จากไฟล์คำตอบใน repo ของผู้เขียน" code={repoEntries} />
+
+<p>
+  ตอนนี้มีคำตอบ 110 ข้อ บางข้อถูก บางข้อผิด บางข้อถูกครึ่งเดียวแบบเมฆ cumulus ตอนหน้าเป็นขั้นย่อยที่ 9 ขั้นสุดท้ายของแผนบทนี้ คือให้คะแนนทั้ง 110 ข้อแบบไม่ต้องนั่งอ่านเอง
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ทำไมบทนี้ใช้ train_model_simple ของบทที่ 5 ได้โดยไม่แก้',
+      choices: [
+        'เพราะเป้ายังเป็น token ถัดไปเหมือนตอน pretrain แค่ข้อมูลเปลี่ยน',
+        'เพราะบทนี้ฝึกแค่หัวของโมเดล',
+        'เพราะ train_model_simple ตัดตัวเติมทิ้งให้เอง',
+      ],
+      answer: 0,
+      why: 'instruction fine-tuning ทาย token ถัดไปทุกตำแหน่งเหมือน pretrain ส่วนตัวเติมถูกจัดการด้วย -100 ใน collate function ไม่ใช่ใน train_model_simple',
+    },
+    {
+      q: 'ชุดฝึก 116 batch ฝึก 2 epoch วัดทุก 5 ก้าว บรรทัดสุดท้ายของ log เป็นก้าวที่เท่าไร',
+      choices: ['232', '230', '235'],
+      answer: 1,
+      why: 'มี 232 ก้าว นับจาก 0 ถึง 231 ก้าวสุดท้ายที่หาร 5 ลงตัวคือ 230',
+    },
+    {
+      q: 'คำตอบ "cumulus cloud" ของข้อเมฆ ควรจัดเป็นแบบไหน',
+      choices: [
+        'ถูก เพราะมีคำว่า cloud',
+        'ผิดทั้งหมด ไม่เกี่ยวกับคำถาม',
+        'ผิด แต่ใกล้เคียง เพราะเมฆ cumulus เติบโตเป็น cumulonimbus ได้',
+      ],
+      answer: 2,
+      why: 'เฉลยคือ cumulonimbus โมเดลตอบผิดชนิด แต่เป็นเมฆตระกูลใกล้กัน คำตอบแบบนี้จึงต้องการคะแนนแบบให้บางส่วน ซึ่งเป็นโจทย์ของตอนหน้า',
+    },
+    {
+      q: 'เล่มเซฟคำตอบทั้ง 110 ข้อลงไฟล์ JSON ไว้ทำไม',
+      choices: [
+        'ใช้เป็นข้อมูลฝึกรอบต่อไป',
+        'เปิดมาวัดผลทีหลังได้โดยไม่ต้องรันโมเดลใหม่',
+        'เพื่อส่งให้ Hugging Face',
+      ],
+      answer: 1,
+      why: 'ไฟล์เก็บคำสั่ง เฉลย และคำตอบของโมเดลคู่กัน ขั้นให้คะแนนในตอนหน้าเปิดไฟล์นี้ได้เลย แม้จะเปิด Python รอบใหม่',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

@@ -2788,6 +2788,44 @@ addAppendix(buildLlmFromScratch, 'E', 6, [
 ]);
 written(buildLlmFromScratch, 'appendix-e-1/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [{ local: 'reads-video/build-llm-from-scratch/appendix-e-1.mp4', unchecked: true }] });
 written(buildLlmFromScratch, 'appendix-e-2/', { draft: true, dateISO: '2026-12-12', readingMinutes: 7, videos: [{ local: 'reads-video/build-llm-from-scratch/appendix-e-2.mp4', unchecked: true }] });
+// บทที่ 7 (p.204-250) บทสุดท้ายของเล่ม แตกเจ็ดตอน chapter-7-7 เป็นตอนปิด (ตอนสุดท้ายของเล่ม): หัวข้อเปิดบทกับ 7.1-7.2 ข้อมูลและแบบฟอร์ม Exercise 7.1, 7.3 ช่วงแรก collate function, 7.3 ช่วงหลัง -100 กับ Exercise 7.2, 7.4-7.5 data loader กับ GPT-2 355M, 7.6-7.7 ฝึกและเก็บคำตอบ Exercise 7.3, 7.7-7.8 ให้ Llama 3 ให้คะแนน, Exercise 7.4 กับ 7.9 ปิดเล่มและสรุปท้ายบท
+splitChapter(buildLlmFromScratch, 7, [
+  [
+    'คำสั่งกับคำตอบ 1,100 คู่ และแบบฟอร์ม Alpaca',
+    'GPT-2 355M ที่ทวนคำสั่งแทนการทำตาม ต่างจาก fine-tune แยกสแปมตรงไหน เก้าขั้นของบท ข้อมูล JSON 1,100 คู่ แบบ Alpaca กับ Phi-3 (56.4 กับ 38.9 token ต่อคู่) และแบ่ง 935 / 110 / 55',
+  ],
+  [
+    'collate function: เติมเท่าที่ batch ต้องการ',
+    'คู่ยาวสุด 91 token แต่ batch แรกต้องการแค่ 61 InstructionDataset ที่แปลงเป็นตัวเลขไว้ก่อน เติม 50256 ทีละ batch และเป้าที่เลื่อนไปหนึ่งช่องพร้อม 50256 ตัวที่บอกว่าจบ',
+  ],
+  [
+    '-100: ช่องที่ loss ไม่นับ',
+    'เก็บ 50256 ตัวแรก ที่เหลือเป็น -100 ทำไม loss กลับเป็น 1.1269 ตัดด้วย allowed_max_length และปิดส่วนคำสั่ง (Exercise 7.2) ที่เหลือ token ให้คิด 33.9% แต่คะแนนแย่ลงราว 4',
+  ],
+  [
+    'data loader 116 batch และ GPT-2 ตัวกลาง 355M',
+    'batch 8 x 61, 8 x 76, 8 x 73 ตรงกับเล่ม ย้ายข้อมูลไป device ใน collate function ใช้ partial กรอกค่า สี่ขนาดของ GPT-2 และคำตอบก่อน fine-tune ที่ทวนคำสั่งเดิม',
+  ],
+  [
+    'ฝึกสอง epoch แล้วเก็บคำตอบ 110 ข้อ',
+    'loss 3.826 ลงเหลือ 0.300 ใน 232 ก้าว ตารางเวลาฝึกตั้งแต่ 0.39 ถึง 15.78 นาที ประโยค passive ที่ถูกหลัง epoch สอง ข้อมูล Alpaca 52,002 คู่ (Exercise 7.3) และเมฆ cumulus ที่ผิดแบบใกล้เคียง',
+  ],
+  [
+    'ให้ Llama 3 เป็นกรรมการ: เฉลี่ย 50.32',
+    'ทำไมนับตรงเฉลยไม่พอ สามแบบของการวัดผล Ollama กับ query_model กรรมการให้ 85 / 40 / 95 เฉลี่ยทั้ง 110 ข้อได้ 50.32 (notebook ใน repo 49.45) เทียบ Llama 3 8B ที่ได้ 58.51 และ 82.6',
+  ],
+  [
+    'ปิดเล่ม: LoRA กับงานทำตามคำสั่ง และทางทั้งเล่ม',
+    'Exercise 7.4 เร็วขึ้นราว 28% คะแนนราว 50 เก้าขั้นของเล่มกับตอนที่สร้างแต่ละขั้น preference fine-tuning กับ DPO แหล่งตามข่าววงการ และคำปิดของผู้เขียน',
+  ],
+]);
+written(buildLlmFromScratch, 'chapter-7-1/', { draft: true, dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
+written(buildLlmFromScratch, 'chapter-7-2/', { draft: true, dateISO: '2026-12-18', readingMinutes: 3, videos: [] });
+written(buildLlmFromScratch, 'chapter-7-3/', { draft: true, dateISO: '2026-12-18', readingMinutes: 4, videos: [] });
+written(buildLlmFromScratch, 'chapter-7-4/', { draft: true, dateISO: '2026-12-18', readingMinutes: 3, videos: [] });
+written(buildLlmFromScratch, 'chapter-7-5/', { draft: true, dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
+written(buildLlmFromScratch, 'chapter-7-6/', { draft: true, dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
+written(buildLlmFromScratch, 'chapter-7-7/', { draft: true, dateISO: '2026-12-18', readingMinutes: 3, videos: [] });
 
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,

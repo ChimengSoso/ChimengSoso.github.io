@@ -1,0 +1,320 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 39 ของ Build a Large Language Model (From Scratch) · บทที่ 7 Section 7.3 ช่วงหลัง กับ Exercise 7.2 (p.218-223)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0) โค้ด Exercise 7.2 มาจากเฉลยภาคผนวก C p.308-309
+// รันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU (SCRATCH/bllm7/run-notes/run.md) Listing 7.5 และ 1.1269 / 0.7936 / 1.1269 ตรงกับเล่ม
+// ของผมเอง: allowed_max_length=3 กับ batch ของเล่น, IndexError ของเป้าเลข 5, จำนวน token ที่ loss นับเมื่อปิดคำสั่ง
+//   (คู่ที่ 999: 54 -> 20, คู่ที่ 50: 57 -> 15, ชุดฝึก 52,760 -> 17,876) ไม่ได้ฝึกโมเดลของ Exercise 7.2
+// ผลฝึกของ Exercise 7.2 (แย่ลงราว 4 คะแนน) ยกจากเฉลย p.309
+
+const collateCode = `def custom_collate_fn(batch, pad_token_id=50256, ignore_index=-100,
+                      allowed_max_length=None, device="cpu"):
+    batch_max_length = max(len(item) + 1 for item in batch)
+    inputs_lst, targets_lst = [], []
+    for item in batch:
+        new_item = item.copy()
+        new_item += [pad_token_id]
+        padded = new_item + [pad_token_id] * (batch_max_length - len(new_item))
+        inputs = torch.tensor(padded[:-1])
+        targets = torch.tensor(padded[1:])
+
+        mask = targets == pad_token_id               # ช่องไหนเป็น 50256 บ้าง
+        indices = torch.nonzero(mask).squeeze()      # ตำแหน่งของช่องเหล่านั้น
+        if indices.numel() > 1:                      # ถ้ามีมากกว่าหนึ่งช่อง
+            targets[indices[1:]] = ignore_index      # เก็บตัวแรกไว้ ที่เหลือเป็น -100
+
+        if allowed_max_length is not None:           # ตัดให้ยาวไม่เกินที่กำหนด (ถ้าตั้งไว้)
+            inputs = inputs[:allowed_max_length]
+            targets = targets[:allowed_max_length]
+
+        inputs_lst.append(inputs)
+        targets_lst.append(targets)
+    inputs_tensor = torch.stack(inputs_lst).to(device)
+    targets_tensor = torch.stack(targets_lst).to(device)
+    return inputs_tensor, targets_tensor
+
+inputs, targets = custom_collate_fn(batch)
+print(inputs)
+print(targets)`;
+
+const collateOut = `tensor([[    0,     1,     2,     3,     4],
+        [    5,     6, 50256, 50256, 50256],
+        [    7,     8,     9, 50256, 50256]])
+tensor([[    1,     2,     3,     4, 50256],
+        [    6, 50256,  -100,  -100,  -100],
+        [    8,     9, 50256,  -100,  -100]])`;
+
+const ceCode = `logits_1 = torch.tensor(
+    [[-1.0, 1.0],      # ทายตำแหน่งที่ 1 (คลังคำของเล่นมีแค่ 2 คำ)
+     [-0.5, 1.5]]      # ทายตำแหน่งที่ 2
+)
+targets_1 = torch.tensor([0, 1])
+loss_1 = torch.nn.functional.cross_entropy(logits_1, targets_1)
+print(loss_1)
+
+logits_2 = torch.tensor(
+    [[-1.0, 1.0],
+     [-0.5, 1.5],
+     [-0.5, 1.5]]      # เพิ่มตำแหน่งที่ 3
+)
+targets_2 = torch.tensor([0, 1, 1])
+loss_2 = torch.nn.functional.cross_entropy(logits_2, targets_2)
+print(loss_2)
+
+targets_3 = torch.tensor([0, 1, -100])    # เป้าตำแหน่งที่ 3 เป็น -100
+loss_3 = torch.nn.functional.cross_entropy(logits_2, targets_3)
+print(loss_3)
+print("loss_1 == loss_3:", loss_1 == loss_3)`;
+
+const ceOut = `tensor(1.1269)
+tensor(0.7936)
+tensor(1.1269)
+loss_1 == loss_3: tensor(True)`;
+
+const errOut = `# ผมลองเปลี่ยน -100 เป็น 5 (คลังคำของเล่นมีแค่ 0 กับ 1)
+IndexError: Target 5 is out of bounds.`;
+
+const cutOut = `# ผมลอง custom_collate_fn(batch, allowed_max_length=3)
+tensor([[    0,     1,     2],
+        [    5,     6, 50256],
+        [    7,     8,     9]])
+tensor([[    1,     2,     3],
+        [    6, 50256,  -100],
+        [    8,     9, 50256]])`;
+
+const ex72Code = `class InstructionDataset(Dataset):
+    def __init__(self, data, tokenizer):
+        self.data = data
+        self.instruction_lengths = []                     # ใหม่: เก็บความยาวส่วนคำสั่งของแต่ละคู่
+        self.encoded_texts = []
+        for entry in data:
+            instruction_plus_input = format_input(entry)
+            response_text = f"\\n\\n### Response:\\n{entry['output']}"
+            full_text = instruction_plus_input + response_text
+            self.encoded_texts.append(tokenizer.encode(full_text))
+            instruction_length = len(tokenizer.encode(instruction_plus_input))
+            self.instruction_lengths.append(instruction_length)
+
+    def __getitem__(self, index):
+        return self.instruction_lengths[index], self.encoded_texts[index]   # คืนเป็นคู่
+
+# ใน custom_collate_fn วนแบบ "for instruction_length, item in batch:"
+# แล้วเพิ่มหนึ่งบรรทัดหลังเปลี่ยนตัวเติมเป็น -100:
+        targets[:instruction_length-1] = -100             # ปิดทุกช่องของส่วนคำสั่ง`;
+
+const ex72Out = `entry 999: tokens counted by loss: without masking 54, with masking 20
+  counted with masking: "\\n\\n### Response:\\nAn antonym of 'complicated' is 'simple'.<|endoftext|>"
+entry 50:  tokens counted by loss: without masking 57, with masking 15
+  counted with masking: "\\n\\n### Response:\\nThe correct spelling is 'Occasion.'<|endoftext|>"
+train set (935 entries, ignoring padding): without masking 52760, with masking 17876 (33.9%)`;
+
+// ตารางเป้าแถวสองและการตัดเหลือ 3 ช่อง (ผลรันจริง) N = -100, E = 50256
+const TGT = [
+  [1, 2, 3, 4, 'E'],
+  [6, 'E', 'N', 'N', 'N'],
+  [8, 9, 'E', 'N', 'N'],
+];
+const CW = 62;
+
+// สัดส่วน token ที่ loss นับ เมื่อปิดส่วนคำสั่ง (ผลรันจริง)
+const MASKED = [
+  { label: 'คู่ที่ 999', all: 54, kept: 20, note: '54 เหลือ 20' },
+  { label: 'คู่ที่ 50', all: 57, kept: 15, note: '57 เหลือ 15' },
+  { label: 'ชุดฝึก 935 คู่', all: 52760, kept: 17876, note: '52,760 เหลือ 17,876 (33.9%)' },
+];
+const BW = 440;
+
+const TERMS = {
+  ignoreIndex: {
+    term: 'ignore_index',
+    say: 'อิกนอร์ อินเด็กซ์',
+    meaning: 'ค่าเป้าที่ cross_entropy ของ PyTorch ข้ามไป ไม่เอามาคิด loss และไม่นับตอนหาค่าเฉลี่ย ค่าตั้งต้นคือ -100',
+    root: '<i>ignore</i> คือเมินเฉย <i>index</i> คือเลขลำดับ (ในที่นี้คือเลข token ที่เป็นเป้า)',
+  },
+  masking: {
+    term: 'Instruction masking',
+    say: 'อินสตรักชัน มาสกิง',
+    meaning: 'การเปลี่ยนเป้าในส่วนคำสั่งเป็น -100 ให้ loss คิดแค่ส่วนคำตอบ โมเดลยังอ่านคำสั่งเป็น input ตามปกติ แค่ไม่ถูกให้คะแนนว่าทายคำสั่งถูกไหม',
+    root: '<i>mask</i> คือหน้ากากหรือแผ่นปิด เหมือนเทปกาวที่แปะทับส่วนที่ไม่อยากให้สีโดน',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  แถวที่สองของเป้าเมื่อตอนก่อนคือ [6, 50256, 50256, 50256, 50256] ห้าช่องนี้มีความหมายแค่สองช่องแรก คือหลัง 5 มา 6 และหลัง 6 ข้อความจบ อีกสามช่องเป็นตัวเติมที่เราใส่เองให้แถวยาวเท่าเพื่อน ถ้าปล่อยไว้ โมเดลจะเสียแรงเรียนว่าหลังตัวเติมต้องตามด้วยตัวเติม ซึ่งไม่มีประโยชน์อะไร
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม Exercise 7.2 ใช้โค้ดจากเฉลยภาคผนวก C ผลรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) ส่วนที่ตรงกับเล่มบอกไว้ใต้ผลรัน ตรงไหนผมลองเพิ่มจะมีคำว่า "ผม" นำหน้า ผลฝึกของ Exercise 7.2 เป็นของเล่ม ภาพผมวาดเองจากผลที่รันได้</p>
+
+<h2>เปลี่ยน 50256 ส่วนเกินเป็น -100</h2>
+<p class="bl-where">Section 7.3 · Figure 7.11-7.12 · Listing 7.5 · p.218-221</p>
+<p>
+  <code>custom_collate_fn</code> ตัวจริงเพิ่มขั้น 2.5 เข้าไป หลังได้เป้าแล้ว มันหาทุกช่องที่เป็น 50256 เก็บช่องแรกไว้ แล้วเปลี่ยนช่องที่เหลือเป็น -100 ช่องแรกต้องเก็บไว้เพราะเป็นตัวที่สอนโมเดลว่าคำตอบจบตรงนี้ ตามที่เห็นในตอนที่ 38
+</p>
+<p>
+  ฟังก์ชันนี้ยังมีพารามิเตอร์ใหม่อีกตัว คือ <code>allowed_max_length</code> ไว้ตัดแถวที่ยาวเกินกำหนด เล่มบอกว่ามีไว้เผื่อคนที่เอาไปใช้กับข้อมูลของตัวเองที่ยาวเกิน 1,024 token ซึ่งเป็นความยาวสูงสุดที่ GPT-2 รับได้
+</p>
+
+<CodeBlock lang="python" title="Listing 7.5 custom_collate_fn" code={collateCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม p.220-221)" code={collateOut} />
+
+<h2>ทำไมต้อง -100</h2>
+<p class="bl-where">Section 7.3 · p.221-222</p>
+<p>
+  เล่มอธิบายด้วยตัวอย่างเล็ก ๆ คลังคำของเล่นมีแค่สองคำ (เลข 0 กับ 1) โมเดลทายสองตำแหน่ง loss เฉลี่ยได้ 1.1269 เพิ่มตำแหน่งที่สามที่ทายแบบเดียวกับตำแหน่งที่สอง loss เปลี่ยนเป็น 0.7936 แต่ถ้าเปลี่ยนเป้าตำแหน่งที่สามเป็น -100 loss กลับไปเป็น 1.1269 เท่าตอนมีสองตำแหน่งพอดี
+</p>
+
+<CodeBlock lang="python" title="cross entropy กับเป้า -100" code={ceCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม p.221-222)" code={ceOut} />
+
+<p>
+  ที่เป็นแบบนี้เพราะ <code>cross_entropy</code> ของ PyTorch มีพารามิเตอร์ <ReadsTerm t={TERMS.ignoreIndex} text="ignore_index" /> ค่าตั้งต้นคือ -100 เป้าช่องไหนเท่ากับค่านี้ ฟังก์ชันจะข้ามไปทั้งตอนคิด loss และตอนหารหาค่าเฉลี่ย ตำแหน่งที่สามจึงหายไปจากการคำนวณเหมือนไม่เคยมี ค่าตั้งต้นเป็นเลขติดลบแบบนี้ ก็เพราะไม่มีทางซ้ำกับ token ID จริงที่เริ่มจาก 0
+</p>
+<p>
+  เล่มชวนลองใส่เลขอื่นที่ไม่ใช่ 0 หรือ 1 แล้วบอกว่าจะ error ผมลองใส่ 5 ได้ error นี้ เพราะคลังคำของเล่นมีแค่สองคำ เลข 5 ชี้ไปที่คำที่ไม่มีอยู่
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง" code={errOut} />
+
+<h2>allowed_max_length: ตัดทั้ง input และเป้า</h2>
+<p class="bl-where">Section 7.3 · Listing 7.5 · p.218 · ผมลองเพิ่ม</p>
+<p>
+  เล่มไม่ได้ลองตัดให้ดู ผมลองตั้ง <code>allowed_max_length=3</code> กับ batch เดิม ทุกแถวเหลือสามช่องทั้ง input และเป้า แถวแรกเสีย 50256 ตัวที่บอกว่าจบไปด้วย เพราะมันอยู่ช่องที่ห้า
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง" code={cutOut} />
+
+<ZoomableDiagram caption="เป้าหลังขั้น 2.5 และจุดตัดที่ allowed_max_length=3 (ลองรันจริง ปรับจากรูป 7.12)">
+  <svg viewBox="-14 0 720 320" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ตารางเป้าสามแถว แถวแรก 1 2 3 4 E แถวสอง 6 E แล้ว -100 สามช่อง แถวสาม 8 9 E แล้ว -100 สองช่อง E คือ 50256 ตัวแรกที่เก็บไว้ ช่อง -100 คือช่องที่ loss ข้าม เส้นประหลังคอลัมน์ที่สามคือจุดตัดของ allowed_max_length=3 แถวแรกเสีย E ไปเพราะอยู่ช่องที่ห้า" font-family="Sarabun, sans-serif">
+    {TGT.map((row, r) => (
+      <g>
+        <text x="66" y={66 + r * 58} text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">แถว {r + 1}</text>
+        {row.map((v, c) => (
+          <g>
+            <rect x={110 + c * CW} y={40 + r * 58} width={CW - 6} height="42" rx="6" style={v === 'N' ? 'fill:var(--rd-surface);stroke:var(--rd-line);stroke-dasharray:4 3' : v === 'E' ? 'fill:var(--rd-good-soft);stroke:var(--rd-good)' : 'fill:var(--rd-surface-2);stroke:var(--rd-accent)'} stroke-width="1.5" />
+            <text x={110 + c * CW + (CW - 6) / 2} y={67 + r * 58} text-anchor="middle" font-size="15" style={v === 'N' ? 'fill:var(--rd-muted)' : 'fill:var(--rd-ink)'}>{v === 'N' ? '-100' : v}</text>
+          </g>
+        ))}
+      </g>
+    ))}
+    <line x1={110 + 3 * CW - 3} y1="26" x2={110 + 3 * CW - 3} y2="210" style="stroke:var(--rd-bad)" stroke-width="2" stroke-dasharray="6 4" />
+    <text x={110 + 3 * CW + 4} y="230" font-size="14" style="fill:var(--rd-bad)">ตัดตรงนี้เมื่อ allowed_max_length=3</text>
+    <rect x="460" y="40" width="22" height="22" rx="4" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="492" y="57" font-size="14" style="fill:var(--rd-ink)">E = 50256 ตัวแรก (เก็บไว้)</text>
+    <rect x="460" y="80" width="22" height="22" rx="4" style="fill:var(--rd-surface);stroke:var(--rd-line);stroke-dasharray:4 3" stroke-width="1.5" />
+    <text x="492" y="97" font-size="14" style="fill:var(--rd-ink)">-100 (loss ข้าม)</text>
+    <text x="460" y="150" font-size="14" style="fill:var(--rd-ink)">แถว 1 เสีย E ไปหลังตัด</text>
+    <text x="460" y="172" font-size="14" style="fill:var(--rd-ink)">เพราะ E อยู่ช่องที่ห้า</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  บนข้อมูลจริงของบทนี้ การตัดไม่เคยเกิด ตอนที่ 40 ตั้งค่าไว้ 1,024 ส่วนคู่ที่ยาวที่สุดในชุดข้อมูลยาวแค่ 91 token
+</p>
+
+<h2>ปิดส่วนคำสั่งด้วย -100 ด้วยดีไหม</h2>
+<p class="bl-where">Section 7.3 · Figure 7.13 · p.222-223</p>
+<p>
+  ใช้ -100 ปิดได้มากกว่าตัวเติม ลองดูคู่ที่ 999 ที่ถามคำตรงข้ามของ complicated เป้าที่ loss คิดมี 54 ช่อง แต่ส่วนคำตอบจริง ๆ คือป้าย <code>### Response:</code> กับประโยค An antonym of 'complicated' is 'simple'. รวม 50256 ตัวจบ ได้แค่ 20 ช่อง อีก 34 ช่องเป็นของประโยคแนะนำกับคำสั่งที่ผู้ใช้พิมพ์มาเอง ถ้าเปลี่ยน 34 ช่องนี้เป็น -100 ด้วย loss จะคิดแค่ส่วนที่โมเดลต้องตอบ วิธีนี้เรียกว่า <ReadsTerm t={TERMS.masking} text="instruction masking" />
+</p>
+<p>
+  เหตุผลของคนที่ใช้วิธีนี้ (เล่มสรุปไว้) คือโมเดลจะได้ทุ่มแรงไปที่การตอบให้ถูก แทนการท่องคำสั่ง ซึ่งอาจช่วยลด overfitting (จำข้อมูลฝึกได้แม่นแต่ทายของใหม่ไม่เก่ง ตอนที่ 6) แต่เล่มบอกว่าตอนที่เขียนนักวิจัยยังเห็นไม่ตรงกัน งานของ Shi และคณะ (2024) ชื่อ "Instruction Tuning With Loss Over Instructions" พบว่าไม่ปิดคำสั่งกลับได้ผลดีกว่า เล่มไม่ได้เล่าว่าเพราะอะไร แค่ชี้ไปอ่านต่อในภาคผนวก B บทนี้จึงไม่ปิด และยกวิธีนี้ไปเป็น Exercise 7.2
+</p>
+
+<ZoomableDiagram caption="ปิดส่วนคำสั่งแล้ว loss เหลือ token ให้คิดราวหนึ่งในสาม (ลองรันจริง)">
+  <svg viewBox="-35 0 720 316" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label={MASKED.map((m) => `${m.label}: token ที่ loss นับ ${m.note}`).join(' · ') + ' แถบเต็มคือไม่ปิดคำสั่ง แถบทึบคือปิดคำสั่ง'} font-family="Sarabun, sans-serif">
+    {MASKED.map((m, i) => (
+      <g>
+        <text x="30" y={62 + i * 70} font-size="15" font-weight="700" style="fill:var(--rd-strong)">{m.label}</text>
+        <rect x="180" y={44 + i * 70} width={BW} height="28" rx="4" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.3" />
+        <rect x="180" y={44 + i * 70} width={(BW * m.kept) / m.all} height="28" rx="4" style="fill:var(--rd-accent);stroke:var(--rd-accent)" stroke-width="1.3" />
+        <text x="180" y={92 + i * 70} font-size="14" style="fill:var(--rd-ink)">{m.note}</text>
+      </g>
+    ))}
+    <rect x="180" y="250" width="22" height="16" rx="3" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.3" />
+    <text x="210" y="263" font-size="14" style="fill:var(--rd-ink)">ไม่ปิดคำสั่ง</text>
+    <rect x="330" y="250" width="22" height="16" rx="3" style="fill:var(--rd-accent);stroke:var(--rd-accent)" stroke-width="1.3" />
+    <text x="360" y="263" font-size="14" style="fill:var(--rd-ink)">ปิดคำสั่ง (เหลือเฉพาะส่วนคำตอบ)</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>Exercise 7.2: ปิดคำสั่งแล้วฝึกดู</h2>
+<p class="bl-where">Exercise 7.2 · p.223 · เฉลยภาคผนวก C p.308-309</p>
+<p>
+  โจทย์คือฝึกตามบทให้จบก่อน แล้วลองปิดส่วนคำสั่งกับ input ด้วย -100 ดูว่าคะแนนดีขึ้นไหม เฉลยแก้สองจุด <code>InstructionDataset</code> เก็บความยาวของส่วนคำสั่ง (ข้อความจาก <code>format_input</code>) ของแต่ละคู่ไว้ด้วย ส่วน collate function รับความยาวนั้นมาแล้วเปลี่ยนเป้าช่องต้น ๆ เป็น -100
+</p>
+
+<CodeBlock lang="python" title="ส่วนที่เฉลยแก้ (ภาคผนวก C p.308-309)" code={ex72Code} />
+
+<p>
+  สังเกตว่าโค้ดปิด <code>instruction_length-1</code> ช่อง ไม่ใช่ <code>instruction_length</code> สมมุติส่วนคำสั่งยาว 4 token คือ a b c d แล้วตามด้วยคำตอบ x y เป้าคือข้อความที่เลื่อนไปหนึ่งช่อง ได้ b c d x y ... ตัว a ไม่เคยอยู่ในเป้า สามช่องแรกของเป้า (b c d) เป็นคำสั่ง ช่องที่สี่ (x) เป็นคำตอบตัวแรกที่ต้องเก็บไว้ จึงปิดแค่ 4 - 1 = 3 ช่อง ส่วนคำสั่งยาว L token ก็ปิด L-1 ช่องแบบเดียวกัน
+</p>
+<p>
+  ผมรันส่วนข้อมูลของเฉลยกับคู่ที่ 999 คู่ที่ 50 และทั้งชุดฝึก แล้วถอด token ที่เหลือกลับเป็นข้อความ ได้ส่วนคำตอบพอดีทุกคู่ notebook เฉลยใน repo ของผู้เขียนลองกับคู่อื่นก็ได้แบบเดียวกัน
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (ระดับข้อมูล ไม่ได้ฝึก)" code={ex72Out} />
+
+<p>
+  ทั้งชุดฝึก loss เหลือ token ให้คิด 17,876 จาก 52,760 คือ 33.9% ผลฝึกจริงเป็นของเฉลย ซึ่งบอกว่าโมเดลที่ปิดคำสั่งได้คะแนนแย่ลงราว 4 คะแนน เมื่อวัดด้วยวิธีให้ LLM ตัวใหญ่กว่าอ่านแล้วให้คะแนน (เล่าในตอนที่ 42) สอดคล้องกับงานของ Shi และคณะ ผมไม่ได้ฝึกเอง
+</p>
+<p>
+  ตอนหน้าเอา <code>InstructionDataset</code> กับ <code>custom_collate_fn</code> ไปต่อเข้ากับ DataLoader แล้วโหลดโมเดลที่จะ fine-tune
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'เป้า [8, 9, 50256, 50256, 50256] ผ่านขั้น 2.5 แล้วเป็นอะไร',
+      choices: ['[8, 9, -100, -100, -100]', '[8, 9, 50256, -100, -100]', '[8, 9, 50256, 50256, -100]'],
+      answer: 1,
+      why: 'custom_collate_fn เก็บ 50256 ตัวแรกไว้เพราะสอนโมเดลว่าคำตอบจบตรงนี้ แล้วเปลี่ยนตัวที่เหลือเป็น -100',
+    },
+    {
+      q: 'ทำไม loss_3 ถึงเท่ากับ loss_1 พอดี',
+      choices: [
+        'cross_entropy ข้ามเป้าที่เป็น -100 ทั้งตอนคิด loss และตอนหารเฉลี่ย',
+        'logits ตำแหน่งที่สามเป็นศูนย์',
+        '-100 ทำให้ loss ตำแหน่งนั้นติดลบไปหักล้างกัน',
+      ],
+      answer: 0,
+      why: 'ignore_index ของ cross_entropy มีค่าตั้งต้น -100 เป้าช่องนั้นจึงหายไปจากการคำนวณ เหลือสองตำแหน่งเท่ากับ loss_1',
+    },
+    {
+      q: 'ส่วนคำสั่งยาว 10 token เฉลยของ Exercise 7.2 เปลี่ยนเป้ากี่ช่องแรกเป็น -100',
+      choices: ['10 ช่อง', '11 ช่อง', '9 ช่อง'],
+      answer: 2,
+      why: 'เป้าเลื่อนไปหนึ่งช่อง token ตัวแรกของคำสั่งจึงไม่เคยเป็นเป้า อีก 9 ตัวอยู่ใน 9 ช่องแรกของเป้า ช่องที่สิบคือ token แรกของส่วนคำตอบที่ต้องเก็บไว้',
+    },
+    {
+      q: 'บทที่ 7 ปิดส่วนคำสั่งด้วย -100 หรือไม่',
+      choices: [
+        'ปิด เพราะช่วยลด overfitting เสมอ',
+        'ไม่ปิด เพราะนักวิจัยยังเห็นไม่ตรงกัน และงานของ Shi และคณะพบว่าไม่ปิดดีกว่า',
+        'ปิดเฉพาะคู่ที่มี input',
+      ],
+      answer: 1,
+      why: 'บทนี้ปิดแค่ตัวเติม ส่วนการปิดคำสั่งเป็น Exercise 7.2 ซึ่งเฉลยบอกว่าได้คะแนนแย่ลงราว 4 คะแนน',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

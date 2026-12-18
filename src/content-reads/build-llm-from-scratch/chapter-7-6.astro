@@ -1,0 +1,392 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 42 ของ Build a Large Language Model (From Scratch) · บทที่ 7 Section 7.7 (ส่วนวิธีวัดผล) และ 7.8 (p.236-247)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0)
+// ไม่ได้รัน Llama 3 8B (ไม่มีในเครื่อง และไม่โหลดเพิ่ม) คะแนนทุกตัวเป็นของเล่ม (50.32, 85/40/95, 58.51, 82.6)
+//   หรือของ notebook ch07.ipynb ใน repo ของผู้เขียน (49.45)
+
+const ollamaCmd = `ollama serve          # เทอร์มินัลที่หนึ่ง: เปิดตัวบริการไว้ (หรือเปิดแอป Ollama แทน)
+ollama run llama3     # เทอร์มินัลที่สอง: ครั้งแรกจะดาวน์โหลดโมเดล 4.7 GB แล้วเปิดให้คุย
+>>> What do llamas eat?
+...
+>>> /bye              # จบการคุย (ปล่อย ollama serve ไว้)`;
+
+const checkCode = `import psutil
+
+def check_if_running(process_name):
+    running = False
+    for proc in psutil.process_iter(["name"]):       # ไล่ดูทุกโปรเซสในเครื่อง
+        if process_name in proc.info["name"]:
+            running = True
+            break
+    return running
+
+ollama_running = check_if_running("ollama")
+if not ollama_running:
+    raise RuntimeError("Ollama not running. Launch ollama before proceeding.")
+print("Ollama running:", check_if_running("ollama"))`;
+
+const queryCode = `import json
+import urllib.request
+
+def query_model(prompt, model="llama3", url="http://localhost:11434/api/chat"):
+    data = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "options": {                  # ตั้งให้ได้ผลเดิมทุกครั้งเท่าที่ทำได้
+            "seed": 123,
+            "temperature": 0,
+            "num_ctx": 2048
+        }
+    }
+    payload = json.dumps(data).encode("utf-8")        # dict เป็นข้อความ JSON แล้วเป็น bytes
+    request = urllib.request.Request(url, data=payload, method="POST")
+    request.add_header("Content-Type", "application/json")
+
+    response_data = ""
+    with urllib.request.urlopen(request) as response:
+        while True:                                   # คำตอบทยอยมาทีละบรรทัด
+            line = response.readline().decode("utf-8")
+            if not line:
+                break
+            response_json = json.loads(line)
+            response_data += response_json["message"]["content"]   # ต่อเป็นคำตอบเดียว
+    return response_data
+
+result = query_model("What do Llamas eat?", "llama3")
+print(result)`;
+
+const judgeCode = `for entry in test_data[:3]:
+    prompt = (
+        f"Given the input \`{format_input(entry)}\` "
+        f"and correct output \`{entry['output']}\`, "
+        f"score the model response \`{entry['model_response']}\`"
+        f" on a scale from 0 to 100, where 100 is the best score. "
+    )
+    print(">>", query_model(prompt))`;
+
+const scoresCode = `def generate_model_scores(json_data, json_key, model="llama3"):
+    scores = []
+    for entry in tqdm(json_data, desc="Scoring entries"):
+        prompt = (
+            f"Given the input \`{format_input(entry)}\` "
+            f"and correct output \`{entry['output']}\`, "
+            f"score the model response \`{entry[json_key]}\`"
+            f" on a scale from 0 to 100, where 100 is the best score. "
+            f"Respond with the integer number only."          # บรรทัดที่เพิ่ม: ขอแค่ตัวเลข
+        )
+        score = query_model(prompt, model)
+        try:
+            scores.append(int(score))
+        except ValueError:                                     # ตอบมาไม่ใช่ตัวเลข ข้ามข้อนี้
+            print(f"Could not convert score: {score}")
+            continue
+    return scores
+
+scores = generate_model_scores(test_data, "model_response")
+print(f"Number of scores: {len(scores)} of {len(test_data)}")
+print(f"Average score: {sum(scores)/len(scores):.2f}\\n")`;
+
+const scoresBook = `Scoring entries: 100%|| 110/110 [01:10<00:00, 1.56it/s]
+Number of scores: 110 of 110
+Average score: 50.32`;
+
+const scoresRepo = `Scoring entries: 100%|████████████████| 110/110 [00:37<00:00, 2.90it/s]
+Number of scores: 110 of 110
+Average score: 49.45`;
+
+// คะแนนเฉลี่ยบนชุดทดสอบ 110 ข้อ ด้วยวิธีเดียวกัน
+const SCORES = [
+  { label: 'GPT-2 355M หลัง fine-tune ตามบท (notebook ใน repo)', v: 49.45, mine: true },
+  { label: 'GPT-2 355M หลัง fine-tune ตามบท (เล่ม p.246)', v: 50.32, mine: true },
+  { label: 'Llama 3 8B ตัว base ไม่ fine-tune (เล่ม p.247)', v: 58.51, mine: false },
+  { label: 'Llama 3 8B ตัว instruct (เล่ม p.247)', v: 82.6, mine: false },
+];
+const SW = 300 / 100;
+
+const TERMS = {
+  benchmark: {
+    term: 'Benchmark',
+    say: 'เบนช์มาร์ก',
+    meaning: 'ชุดโจทย์มาตรฐานที่ทุกคนใช้วัดผลแบบเดียวกัน คะแนนของโมเดลต่าง ๆ จึงเอามาเทียบกันได้',
+    root: 'เดิมคือรอยที่ช่างสำรวจทำไว้บนหินหรือกำแพงเป็นจุดอ้างอิงระดับความสูง (<i>bench</i> คือแท่นที่วางเครื่องวัด <i>mark</i> คือรอย)',
+  },
+  mmlu: {
+    term: 'MMLU',
+    say: 'เอ็มเอ็มแอลยู',
+    meaning: 'benchmark ข้อสอบปรนัยหลายวิชา ตั้งแต่คณิตศาสตร์ ประวัติศาสตร์ ถึงกฎหมาย ใช้วัดความรู้ทั่วไปของโมเดล',
+    root: 'ย่อมาจาก <i>Measuring Massive Multitask Language Understanding</i>',
+  },
+  judge: {
+    term: 'LLM-as-a-judge',
+    say: 'แอลแอลเอ็ม แอส อะ จัดจ์',
+    meaning: 'ใช้ LLM อีกตัวเป็นกรรมการอ่านคำตอบแล้วให้คะแนน แทนคน เล่มเรียกแนวทางนี้ว่า automated conversational benchmark ส่วนชื่อ LLM-as-a-judge เป็นชื่อที่วงการใช้เรียกกันทั่วไป',
+    root: '<i>judge</i> คือกรรมการตัดสิน',
+  },
+  ollama: {
+    term: 'Ollama',
+    say: 'โอลลามา',
+    meaning: 'โปรแกรมสำหรับรัน LLM บนเครื่องของเราเอง ข้างในใช้ไลบรารี llama.cpp ที่เขียนด้วยภาษา C/C++ ให้รันเร็ว ใช้ได้แค่ให้โมเดลตอบคำถาม (เรียกว่า inference) ฝึกหรือ fine-tune ไม่ได้',
+  },
+  rest: {
+    term: 'REST API',
+    say: 'เรสต์ เอพีไอ',
+    meaning: 'ช่องทางให้โปรแกรมอื่นส่งคำขอผ่าน HTTP มาที่ URL หนึ่ง แล้วได้ผลกลับเป็นข้อความ (มักเป็น JSON) Ollama เปิดช่องนี้ไว้ที่ localhost พอร์ต 11434',
+    root: 'ย่อมาจาก <i>Representational State Transfer</i> แนวทางออกแบบบริการบนเว็บ ส่วน API คือ <i>Application Programming Interface</i> ช่องทางที่โปรแกรมคุยกัน',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ข้อเมฆเมื่อตอนก่อน เฉลยคือ cumulonimbus โมเดลตอบ cumulus ถ้าวัดแบบบทที่ 6 คือนับว่าตอบตรงเฉลยกี่ข้อ ข้อนี้ได้ศูนย์ ข้อกระสุนกับสายฟ้าก็ได้ศูนย์ ทั้งที่ถูก ข้อ Jane Austen ก็ได้ศูนย์ เพราะพูดยาวกว่าเฉลย คำตอบของโมเดลที่ทำตามคำสั่งเขียนได้หลายแบบ ต้องมีคนหรืออะไรสักอย่างอ่านแล้วตัดสินว่าดีแค่ไหน
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม กรรมการในเล่มคือ Llama 3 8B ซึ่งไม่มีในเครื่องผม คะแนนทุกตัวในตอนนี้จึงเป็นของเล่ม (บอกหน้า) หรือของ notebook ใน repo ของผู้เขียน ตรงไหนผมสังเกตเพิ่มจะมีคำว่า "ผม" นำหน้า ภาพผมวาดเอง</p>
+
+<h2>วัดคำตอบแบบไหนดี</h2>
+<p class="bl-where">Section 7.7 · p.236-237</p>
+<p>
+  เล่มเล่าว่าในงานจริง โมเดลที่ทำตามคำสั่งแบบ chatbot วัดกันหลายทาง
+</p>
+<ul>
+  <li><ReadsTerm t={TERMS.benchmark} text="benchmark" /> แบบตอบสั้นหรือปรนัย เช่น <ReadsTerm t={TERMS.mmlu} text="MMLU" /> วัดความรู้ทั่วไปของโมเดล</li>
+  <li>ให้คนเลือกว่าชอบคำตอบของโมเดลไหนมากกว่า เช่น LMSYS chatbot arena เว็บที่ให้คนถามคำถามเดียวกับสองโมเดลแล้วโหวตคำตอบที่ชอบ</li>
+  <li>ให้ LLM อีกตัวที่เก่งกว่าเป็นคนให้คะแนน เช่น AlpacaEval ที่ให้ GPT-4 (LLM ของ OpenAI บริษัทที่ทำ ChatGPT) เป็นกรรมการ</li>
+</ul>
+<p>
+  เล่มบอกว่าใช้ทั้งสามแบบประกอบกันได้ แต่บทนี้สนใจว่าโมเดลคุยรู้เรื่องแค่ไหน ซึ่งเล่มเรียกว่า conversational performance พูดง่าย ๆ คือคุยได้แบบคน ตอบตรงคำถามและไม่หลุดเรื่อง เรื่องนี้แบบที่สองกับสามวัดได้ตรงกว่าข้อสอบปรนัย
+</p>
+<p>
+  ให้คนอ่านเองให้ข้อมูลดี แต่ช้าและเหนื่อย เล่มยกตัวอย่างว่าถ้าต้องอ่านและให้คะแนนคำตอบทั้ง 1,100 ข้อ (เท่าจำนวนคู่ของทั้งชุดข้อมูล p.237) จะเป็นงานใหญ่มาก บทนี้จึงใช้แนวคิดแบบ AlpacaEval ให้ LLM อีกตัวเป็นกรรมการ (ชื่อที่ใช้กันทั่วไปคือ <ReadsTerm t={TERMS.judge} text="LLM-as-a-judge" />) แต่วัดบนชุดทดสอบ 110 ข้อของเราเอง ซึ่งตรงกับงานที่เราฝึกมากกว่าชุดโจทย์สาธารณะ
+</p>
+
+<ZoomableDiagram caption="ให้ LLM อีกตัวอ่านคำสั่ง เฉลย และคำตอบ แล้วให้คะแนน 0 ถึง 100 (วาดเอง)">
+  <svg viewBox="-11 0 720 300" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ซ้าย หนึ่งคู่ในไฟล์คำตอบ มีคำสั่ง เฉลย และคำตอบของโมเดลเรา สามส่วนถูกเรียงเป็นข้อความขอคะแนน ส่งให้ Llama 3 8B ผ่าน Ollama ได้คะแนน 0 ถึง 100 ทำครบ 110 ข้อแล้วเฉลี่ย เล่มได้ 50.32" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="c76-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="120" y="28" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">หนึ่งคู่ในไฟล์คำตอบ</text>
+    <rect x="20" y="40" width="200" height="40" rx="7" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.3" />
+    <text x="120" y="66" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">คำสั่ง (+ input)</text>
+    <rect x="20" y="90" width="200" height="40" rx="7" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.3" />
+    <text x="120" y="116" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">เฉลย (output)</text>
+    <rect x="20" y="140" width="200" height="40" rx="7" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.8" />
+    <text x="120" y="166" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">คำตอบของโมเดลเรา</text>
+    <line x1="224" y1="110" x2="276" y2="110" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c76-arr)" />
+    <rect x="280" y="70" width="150" height="80" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="355" y="104" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ข้อความขอคะแนน</text>
+    <text x="355" y="126" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">0 ถึง 100</text>
+    <line x1="434" y1="110" x2="476" y2="110" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c76-arr)" />
+    <rect x="480" y="70" width="110" height="80" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="535" y="104" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Llama 3 8B</text>
+    <text x="535" y="126" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ผ่าน Ollama</text>
+    <line x1="594" y1="110" x2="636" y2="110" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c76-arr)" />
+    <text x="668" y="116" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">40</text>
+    <text x="360" y="222" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ทำซ้ำครบ 110 ข้อแล้วเฉลี่ย: เล่มได้ 50.32 · ตัวอย่างในภาพคือข้อเมฆที่เล่มได้ 40</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>Ollama: รัน Llama 3 ในเครื่อง</h2>
+<p class="bl-where">Section 7.8 · Figure 7.19-7.20 · p.238-241</p>
+<p>
+  กรรมการของเล่มคือ Llama 3 ขนาด 8 พันล้าน parameter ของ Meta ตัวที่ผ่าน instruction fine-tuning มาแล้ว รันในเครื่องด้วย <ReadsTerm t={TERMS.ollama} text="Ollama" /> ถ้าอยากได้กรรมการที่เก่งกว่า เช่น GPT-4 ผ่าน API ของ OpenAI repo ของเล่มมี notebook เสริมไว้ให้
+</p>
+<p>
+  ขั้นตอนตามเล่ม (เทอร์มินัลคือหน้าต่างพิมพ์คำสั่ง)
+</p>
+<ol>
+  <li>ติดตั้ง Ollama จาก ollama.com (macOS กับ Windows เป็นแอป Linux ใช้คำสั่งติดตั้งในเว็บ)</li>
+  <li>เปิดตัวบริการด้วย <code>ollama serve</code> ในเทอร์มินัลหนึ่ง หรือเปิดแอปไว้เบื้องหลัง</li>
+  <li>สั่ง <code>ollama run llama3</code> ในอีกเทอร์มินัล ครั้งแรกจะดาวน์โหลดโมเดล 4.7 GB</li>
+  <li>พิมพ์คุยได้เลย เล่มลองถามว่าลามะกินอะไร</li>
+</ol>
+<p>
+  เล่มเตือนว่าคำตอบที่เราได้อาจไม่ตรงกับในเล่ม เพราะ Ollama ไม่ได้ให้ผลเดิมทุกครั้ง (ไม่ deterministic แบบที่เจอในตอนที่ 26)
+</p>
+
+<CodeBlock lang="bash" title="เปิด Ollama แล้วลองคุย (ตามเล่ม p.240-241)" code={ollamaCmd} />
+
+<p>
+  โมเดล llama3 ต้องใช้ RAM ราว 16 GB เครื่องที่ RAM น้อยกว่านั้น เล่มแนะนำ phi3 ขนาด 3.8 พันล้านที่ใช้ราว 8 GB ส่วนเครื่องแรง ๆ ใช้ตัว 70 พันล้าน (<code>llama3:70b</code>) ได้ ผมสังเกตว่าในกล่องนี้เล่มพิมพ์คำสั่งของ phi3 เป็น <code>ollama run llama3</code> ซึ่งน่าจะพิมพ์ผิด ชื่อโมเดลควรเป็น phi3
+</p>
+
+<h2>เช็กก่อนว่า Ollama รันอยู่</h2>
+<p class="bl-where">Section 7.8 · p.241-242</p>
+<p>
+  ก่อนส่งงานให้กรรมการ เล่มเขียนฟังก์ชันไล่ดูทุกโปรเซสในเครื่องด้วยไลบรารี psutil ว่ามีชื่อ ollama อยู่ไหม ถ้าไม่มีก็หยุดพร้อมข้อความเตือน ถ้าปิด Python ไปแล้ว เล่มมีกล่องบอกวิธีเปิดไฟล์ <code>instruction-data-with-response.json</code> ของตอนก่อนกลับมา และนิยาม <code>format_input</code> ใหม่ เพื่อทำต่อในรอบใหม่ได้
+</p>
+
+<CodeBlock lang="python" title="ดูว่าโปรเซส ollama รันอยู่ไหม" code={checkCode} />
+
+<h2>query_model: คุยกับ Ollama จาก Python</h2>
+<p class="bl-where">Section 7.8 · Listing 7.10 · p.242-243</p>
+<p>
+  นอกจากพิมพ์คุยในเทอร์มินัล Ollama ยังเปิด <ReadsTerm t={TERMS.rest} text="REST API" /> ไว้ที่ <code>http://localhost:11434/api/chat</code> (<code>localhost</code> คือเครื่องตัวเองแบบตอนที่ 17 ส่วน 11434 คือเลขพอร์ตที่ Ollama รอรับคำขอ) <code>query_model</code> ห่อข้อความของเราเป็น JSON ส่งไปแบบ POST (วิธีส่งคำขอของ HTTP ที่แนบข้อมูลไปด้วย) แล้วอ่านคำตอบที่ทยอยกลับมาทีละบรรทัด มาต่อกันเป็นคำตอบเดียว ใน <code>options</code> ตั้ง <code>seed</code> 123 กับ <code>temperature</code> 0 ให้ได้ผลเดิมมากที่สุด (ถึงตั้งแบบนี้ เล่มก็เตือนว่ารันต่างระบบปฏิบัติการยังได้ผลต่างกันได้ ดูหัวข้อคะแนนเฉลี่ยข้างล่าง) และ <code>num_ctx</code> 2048 คือความยาว context ที่ให้กรรมการอ่าน
+</p>
+
+<CodeBlock lang="python" title="Listing 7.10 query_model" code={queryCode} />
+
+<h2>ลองให้ Llama 3 ให้คะแนนสามข้อ</h2>
+<p class="bl-where">Section 7.8 · p.243-246</p>
+<p>
+  ข้อความขอคะแนนมีสี่ส่วน คือคำสั่ง (ผ่าน <code>format_input</code>) เฉลย คำตอบของโมเดลเรา และสเกล 0 ถึง 100 ที่ 100 ดีที่สุด เล่มลองกับสามข้อแรกที่อ่านกันไปเมื่อตอนก่อน
+</p>
+
+<CodeBlock lang="python" title="ขอคะแนนสามข้อแรก" code={judgeCode} />
+
+<div class="bl-scroll">
+  <table class="bl-table">
+    <thead><tr><th>ข้อ</th><th>คะแนน</th><th>เหตุผลที่กรรมการให้ (ผมสรุป)</th></tr></thead>
+    <tbody>
+      <tr><td>รถเร็วเหมือนกระสุน</td><td>85</td><td>ใช้การเปรียบเทียบถูก แต่สายฟ้าของเฉลยเห็นภาพกว่า</td></tr>
+      <tr><td>เมฆ cumulus</td><td>40</td><td>รู้ว่าเป็นเรื่องเมฆ แต่ระบุชนิดผิด ซึ่งเป็นข้อผิดใหญ่</td></tr>
+      <tr><td>Jane Austen</td><td>95</td><td>ถูกและชัด แต่ทวนคำถามเกินจำเป็น</td></tr>
+    </tbody>
+  </table>
+</div>
+<p class="bl-tone">คะแนนและเหตุผลจากเล่ม p.244-245 กรรมการตอบเป็นย่อหน้ายาว ผมย่อเหลือประเด็นเดียว</p>
+
+<p>
+  เล่มชี้ว่ากรรมการให้คะแนนบางส่วนได้สมเหตุสมผล ข้อเมฆได้ 40 ไม่ใช่ 0 ผมสังเกตเพิ่มว่าข้อ Jane Austen กรรมการขึ้นต้นว่าให้คะแนน "my own response" (p.245) เหมือนเข้าใจว่าตัวเองเป็นคนตอบ กรรมการที่เป็น LLM ก็สับสนบทบาทได้ การอ่านเหตุผลประกอบคะแนนจึงช่วยจับเรื่องแบบนี้ได้
+</p>
+
+<h2>เฉลี่ยทั้ง 110 ข้อ: 50.32</h2>
+<p class="bl-where">Section 7.8 · Listing 7.11 · p.246-247</p>
+<p>
+  คะแนนที่มากับย่อหน้ายาว ๆ เอามาเฉลี่ยไม่ได้ <code>generate_model_scores</code> จึงเติมท้ายข้อความขอคะแนนว่าให้ตอบเป็นจำนวนเต็มอย่างเดียว แปลงคำตอบด้วย <code>int()</code> ถ้าแปลงไม่ได้ก็พิมพ์บอกแล้วข้ามข้อนั้น
+</p>
+
+<CodeBlock lang="python" title="Listing 7.11 ให้คะแนนทั้งชุดทดสอบ" code={scoresCode} />
+<CodeBlock lang="text" title="ผลของเล่ม (M3 MacBook Air, p.246)" code={scoresBook} />
+<CodeBlock lang="text" title="ผลของ notebook ใน repo" code={scoresRepo} />
+
+<p>
+  เล่มได้เฉลี่ย 50.32 notebook ใน repo ได้ 49.45 ทั้งสองรอบแปลงคะแนนได้ครบ 110 ข้อ เล่มเตือนว่าตอนที่เขียน Ollama ให้ผลไม่ตรงกันทุกครั้งเมื่อรันต่างระบบปฏิบัติการ ถ้าอยากได้ตัวเลขที่เชื่อได้มากขึ้นให้วัดหลายรอบแล้วเฉลี่ย คะแนนนี้มีประโยชน์ไว้เทียบกับโมเดลอื่น หรือกับการตั้งค่าฝึกแบบอื่นด้วยวิธีวัดเดียวกัน ผมเสริมว่ากรรมการเองก็ผิดได้ อย่างที่เห็นในข้อ Jane Austen คะแนนนี้จึงใช้เทียบกันภายใต้กรรมการและข้อความขอคะแนนชุดเดียวกัน มากกว่าเป็นคะแนนที่บอกคุณภาพตรง ๆ
+</p>
+<p>
+  เพื่อให้เห็นภาพ เล่มให้เลขอ้างอิงไว้สองตัว Llama 3 8B ตัว base ที่ยังไม่ fine-tune ได้ 58.51 ส่วนตัว instruct ที่ fine-tune กับข้อมูลคำสั่งทั่วไปแล้วได้ 82.6
+</p>
+
+<ZoomableDiagram caption="คะแนนเฉลี่ยบนชุดทดสอบ 110 ข้อ ให้คะแนนด้วย Llama 3 8B วิธีเดียวกัน (วาดเอง)">
+  <svg viewBox="-69 0 720 326" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label={SCORES.map((s) => `${s.label} ${s.v}`).join(' · ')} font-family="Sarabun, sans-serif">
+    {SCORES.map((s, i) => (
+      <g>
+        <text x="20" y={34 + i * 52} font-size="14" style="fill:var(--rd-ink)">{s.label}</text>
+        <rect x="20" y={42 + i * 52} width={s.v * SW} height="20" rx="4" style={s.mine ? 'fill:var(--rd-accent);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width="1.3" />
+        <text x={28 + s.v * SW} y={57 + i * 52} font-size="15" font-weight="700" style="fill:var(--rd-strong)">{s.v}</text>
+      </g>
+    ))}
+    <line x1={20 + 100 * SW} y1="16" x2={20 + 100 * SW} y2="222" style="stroke:var(--rd-line)" stroke-width="1" stroke-dasharray="4 4" />
+    <text x={20 + 100 * SW} y="240" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">100</text>
+    <rect x="20" y="256" width="22" height="16" rx="3" style="fill:var(--rd-accent);stroke:var(--rd-accent)" stroke-width="1.3" />
+    <text x="50" y="269" font-size="14" style="fill:var(--rd-ink)">GPT-2 ที่ fine-tune ในบทนี้</text>
+    <rect x="290" y="256" width="22" height="16" rx="3" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.3" />
+    <text x="320" y="269" font-size="14" style="fill:var(--rd-ink)">Llama 3 8B ของ Meta (เลขอ้างอิงของเล่ม)</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>อยากได้คะแนนสูงขึ้น</h2>
+<p class="bl-where">Section 7.8 · p.247</p>
+<p>
+  เล่มเสนอทางไว้สี่ทาง
+</p>
+<ul>
+  <li>ปรับ hyperparameter ตอน fine-tune เช่น learning rate ขนาด batch หรือจำนวน epoch</li>
+  <li>เพิ่มข้อมูลฝึก หรือทำให้หลากหลายขึ้นทั้งหัวข้อและสำนวน</li>
+  <li>ลองแบบฟอร์มคำสั่งแบบอื่น (Exercise 7.1 คือตัวอย่างหนึ่ง)</li>
+  <li>เริ่มจากโมเดลที่ใหญ่กว่า ซึ่งเก็บรูปแบบที่ซับซ้อนได้มากกว่า</li>
+</ul>
+<p>
+  ยังมีอีกทางที่เล่มตั้งเป็นโจทย์ปิดท้าย คือ fine-tune ด้วย LoRA ของภาคผนวก E ตอนหน้าเปิดด้วยโจทย์นั้น แล้วปิดเล่ม
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ทำไมบทนี้ไม่วัดผลด้วยความแม่น (ตอบตรงเฉลยกี่ข้อ) แบบบทที่ 6',
+      choices: [
+        'เพราะชุดทดสอบไม่มีเฉลย',
+        'เพราะคำตอบที่ถูกเขียนได้หลายแบบ และบางข้อถูกแค่บางส่วน',
+        'เพราะความแม่นคิดบน CPU ไม่ได้',
+      ],
+      answer: 1,
+      why: 'ข้อกระสุนถูกทั้งที่ไม่ตรงเฉลย ข้อ Jane Austen ถูกแต่ยาวกว่า ข้อเมฆผิดแต่ใกล้เคียง การนับตรงเฉลยให้ศูนย์ทั้งสามข้อ จึงต้องมีคนหรือ LLM อ่านแล้วให้คะแนนเป็นช่วง',
+    },
+    {
+      q: 'Ollama ในบทนี้ทำหน้าที่อะไร',
+      choices: [
+        'รัน Llama 3 8B ในเครื่องให้เป็นกรรมการให้คะแนน',
+        'fine-tune GPT-2 ให้เร็วขึ้น',
+        'ดาวน์โหลดข้อมูลคำสั่ง 1,100 คู่',
+      ],
+      answer: 0,
+      why: 'Ollama ใช้ได้แค่ให้โมเดลตอบ (inference) ฝึกหรือ fine-tune ไม่ได้ บทนี้ใช้มันรันกรรมการ ส่วนการ fine-tune ทำด้วยโค้ด PyTorch ของเราเอง',
+    },
+    {
+      q: 'generate_model_scores เติม "Respond with the integer number only." ท้ายข้อความเพื่ออะไร',
+      choices: [
+        'ให้กรรมการตอบเร็วขึ้น',
+        'ให้คะแนนสูงขึ้น',
+        'ให้ได้ตัวเลขล้วนที่แปลงด้วย int() แล้วเฉลี่ยได้',
+      ],
+      answer: 2,
+      why: 'ถ้ากรรมการตอบเป็นย่อหน้า int() แปลงไม่ได้ การขอแค่จำนวนเต็มทำให้รวมคะแนน 110 ข้อแล้วหาค่าเฉลี่ยได้ ข้อไหนยังแปลงไม่ได้ฟังก์ชันจะข้ามไป',
+    },
+    {
+      q: 'เล่มได้ 50.32 notebook ใน repo ได้ 49.45 อ่านความต่างนี้ยังไงดี',
+      choices: [
+        'โมเดลใน repo แย่กว่า',
+        'กรรมการใน Ollama ให้ผลไม่ตรงกันทุกรอบ ต่างกันราว 1 คะแนนแบบนี้เกิดได้ ควรวัดหลายรอบแล้วเฉลี่ย',
+        'repo ให้คะแนนแค่ 55 ข้อ',
+      ],
+      answer: 1,
+      why: 'ทั้งสองรอบให้คะแนนครบ 110 ข้อ เล่มเตือนเองว่า Ollama ไม่ได้ให้ผลเดิมทุกครั้งเมื่อต่างระบบ และ notebook ฝึกบน mps ซึ่งตัวเลขก็ขยับต่างจากเล่มเล็กน้อยอยู่แล้ว',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  .bl-scroll{
+    overflow-x:auto;
+    margin:1rem 0 0.4rem;
+  }
+  .bl-table{
+    border-collapse:collapse;
+    font-size:0.92rem;
+    color:var(--rd-ink);
+    min-width:30rem;
+  }
+  .bl-table th,
+  .bl-table td{
+    padding:0.45rem 0.9rem 0.45rem 0;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+  }
+  .bl-table th{
+    font-weight:700;
+    color:var(--rd-strong);
+  }
+  .bl-table td:first-child{
+    color:var(--rd-strong);
+  }
+</style>

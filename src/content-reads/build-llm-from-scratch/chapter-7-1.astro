@@ -1,0 +1,379 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 37 ของ Build a Large Language Model (From Scratch) · บทที่ 7 หัวข้อเปิดบท Section 7.1-7.2 กับ Exercise 7.1 (p.204-211)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0)
+// รันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU (SCRATCH/bllm7/run-notes/run.md) ตัวเลขทุกตัวของตอนนี้ตรงกับเล่ม
+// ไม่ได้รัน Listing 7.1 (ดาวน์โหลด) เพราะ instruction-data.json อยู่ในเครื่องแล้ว และเหมือนไฟล์ใน repo ทุกไบต์ (เทียบด้วย ==)
+// คำตอบของ GPT-2 355M ที่เปิดตอน ยกจากเล่ม p.229 (ผมไม่ได้รัน 355M เพราะต้องโหลด weight 1.42 GB)
+// ของผมเอง: จำนวน token เฉลี่ยของแบบ Alpaca 56.4 กับ Phi-3 38.9 (Exercise 7.1 ระดับข้อมูล ไม่ได้ฝึก)
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-7.md
+
+const hookOut = `### Response:
+
+The chef cooks the meal every day.
+
+### Instruction:
+
+Convert the active sentence to passive: 'The chef cooks the`;
+
+const loadCode = `import json
+
+# เล่มเขียน download_and_load_file (Listing 7.1) ดาวน์โหลดไฟล์ถ้ายังไม่มี แล้วอ่านด้วย json.load
+# ไฟล์อยู่ในเครื่องผมแล้ว จึงอ่านตรง ๆ
+with open("instruction-data.json", "r", encoding="utf-8") as file:
+    data = json.load(file)
+
+print("Number of entries:", len(data))
+print(data[50])
+print(data[999])`;
+
+const loadOut = `Number of entries: 1100
+{'instruction': 'Identify the correct spelling of the following word.', 'input': 'Ocassion', 'output': "The correct spelling is 'Occasion.'"}
+{'instruction': "What is an antonym of 'complicated'?", 'input': '', 'output': "An antonym of 'complicated' is 'simple'."}`;
+
+const formatCode = `def format_input(entry):
+    instruction_text = (
+        f"Below is an instruction that describes a task. "
+        f"Write a response that appropriately completes the request."
+        f"\\n\\n### Instruction:\\n{entry['instruction']}"
+    )
+    input_text = (
+        f"\\n\\n### Input:\\n{entry['input']}" if entry["input"] else ""   # input ว่าง ข้ามป้ายนี้ไปเลย
+    )
+    return instruction_text + input_text
+
+model_input = format_input(data[50])
+desired_response = f"\\n\\n### Response:\\n{data[50]['output']}"   # คำตอบต่อท้ายแยกต่างหาก
+print(model_input + desired_response)`;
+
+const formatOut50 = `Below is an instruction that describes a task. Write a response that appropriately completes the request.
+
+### Instruction:
+Identify the correct spelling of the following word.
+
+### Input:
+Ocassion
+
+### Response:
+The correct spelling is 'Occasion.'`;
+
+const formatOut999 = `Below is an instruction that describes a task. Write a response that appropriately completes the request.
+
+### Instruction:
+What is an antonym of 'complicated'?
+
+### Response:
+An antonym of 'complicated' is 'simple'.`;
+
+const phiCode = `def format_input(entry):                          # แบบ Phi-3 จากเฉลยภาคผนวก C
+    instruction_text = f"<|user|>\\n{entry['instruction']}"
+    input_text = f"\\n{entry['input']}" if entry["input"] else ""
+    return instruction_text + input_text
+
+# ป้ายคำตอบเปลี่ยนจาก "\\n\\n### Response:\\n" เป็น "\\n<|assistant|>:\\n" (ตาม exercise-solutions ใน repo เฉลยในเล่มไม่ได้พิมพ์บรรทัดนี้)`;
+
+const phiOut = `<|user|>
+Identify the correct spelling of the following word.
+Ocassion
+<|assistant|>:
+The correct spelling is 'Occasion.'`;
+
+const splitCode = `train_portion = int(len(data) * 0.85)    # 85% ไว้ฝึก
+test_portion = int(len(data) * 0.1)      # 10% ไว้ทดสอบ
+val_portion = len(data) - train_portion - test_portion   # ที่เหลือราว 5% ไว้ตรวจ
+
+train_data = data[:train_portion]
+test_data = data[train_portion:train_portion + test_portion]
+val_data = data[train_portion + test_portion:]
+
+print("Training set length:", len(train_data))
+print("Validation set length:", len(val_data))
+print("Test set length:", len(test_data))`;
+
+const splitOut = `Training set length: 935
+Validation set length: 55
+Test set length: 110`;
+
+// เก้าขั้นของบทที่ 7 (ปรับจากรูป 7.3) ตอนที่สอนอยู่ท้ายแต่ละขั้น
+const PLAN = [
+  { title: 'ช่วงที่ 1 เตรียมข้อมูล', steps: [['1 โหลดและจัดรูปข้อมูล', '37'], ['2 จัดเป็น batch', '38-39'], ['3 สร้าง data loader', '40']] },
+  { title: 'ช่วงที่ 2 fine-tune', steps: [['4 โหลด LLM ที่ pretrain แล้ว', '40'], ['5 fine-tune ด้วยคำสั่ง', '41'], ['6 ดู loss', '41']] },
+  { title: 'ช่วงที่ 3 วัดผล', steps: [['7 เก็บคำตอบของโมเดล', '41'], ['8 อ่านเทียบด้วยตา', '41'], ['9 ให้คะแนนคำตอบ', '42']] },
+];
+
+const TERMS = {
+  json: {
+    term: 'JSON',
+    say: 'เจสัน',
+    meaning: 'รูปแบบไฟล์ข้อความสำหรับเก็บข้อมูลเป็นคู่ชื่อกับค่า ซ้อนกันได้ หน้าตาเหมือน dict ของ Python คนอ่านได้ โปรแกรมก็อ่านง่าย',
+    root: 'ย่อมาจาก <i>JavaScript Object Notation</i> วิธีเขียน object ของภาษา JavaScript ที่ภาษาอื่นหยิบไปใช้กันทั่ว',
+  },
+  passive: {
+    term: 'Passive voice',
+    say: 'แพสซีฟ วอยซ์',
+    meaning: 'ประโยคที่ยกสิ่งที่ถูกกระทำขึ้นเป็นประธาน เช่น The chef cooks the meal (active) กลายเป็น The meal is cooked by the chef (passive)',
+    root: '<i>passive</i> แปลว่าเป็นฝ่ายถูกกระทำ คู่กับ <i>active</i> ที่เป็นฝ่ายลงมือ',
+  },
+  promptStyle: {
+    term: 'Prompt style (prompt template)',
+    say: 'พรอมต์ สไตล์ (พรอมต์ เทมเพลต)',
+    meaning: 'แบบฟอร์มตายตัวที่ใช้เขียนคำสั่งกับคำตอบทุกคู่ตอนฝึก โมเดลจะจำว่าตรงไหนคือคำสั่ง ตรงไหนคือที่ที่ตัวเองต้องเขียนคำตอบ ตอนใช้งานจึงต้องเขียนตามแบบเดิม',
+    root: '<i>template</i> คือแม่แบบ แบบเดียวกับแบบฟอร์มที่เว้นช่องไว้ให้กรอก',
+  },
+  alpaca: {
+    term: 'Alpaca',
+    say: 'อัลแพคคา',
+    meaning: 'โมเดลของมหาวิทยาลัย Stanford ที่ fine-tune จาก Llama รุ่นแรก (ตระกูล LLM ของ Meta ที่ตอนที่ 3 เคยเอ่ยถึง เปิดให้คนนอกเอา weight ไปฝึกต่อได้) ด้วยคำสั่ง 52,002 คู่ และเปิดเผยวิธีทำ เป็นโมเดลรุ่นแรก ๆ ที่เล่าขั้นตอนนี้ให้คนทั่วไปทำตามได้',
+    root: 'ตั้งชื่อเป็นสัตว์ญาติของตัวลามะ (Llama) ที่มันต่อยอดมา',
+  },
+  phi3: {
+    term: 'Phi-3',
+    say: 'ฟาย ทรี',
+    meaning: 'ตระกูลโมเดลขนาดเล็กของ Microsoft ใช้แบบฟอร์มที่มีป้าย <|user|> กับ <|assistant|> บอกว่าใครพูด',
+    root: 'Phi คือชื่ออักษรกรีก φ (ฟาย)',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่ 30 GPT-2 ตอบไม่ได้ว่าข้อความชิงโชคเป็นสแปมไหม มันทวนคำถามแล้วหยุด บทที่ 6 แก้ด้วยการบังคับให้มันตอบได้แค่สองคำ บทนี้ตั้งโจทย์ใหญ่กว่านั้น คือให้มันทำตามคำสั่งอะไรก็ได้ที่พิมพ์เป็นภาษาคน
+</p>
+<p>
+  ในหัวข้อ 7.5 (p.229) เล่มลองกับ GPT-2 ตัวกลาง (รุ่นที่ชื่อ 355M) ที่ผ่านแค่ pretrain สั่งให้เปลี่ยนประโยค 'The chef cooks the meal every day.' เป็น <ReadsTerm t={TERMS.passive} text="passive voice" /> ได้คำตอบแบบนี้
+</p>
+
+<CodeBlock lang="text" title="คำตอบของ GPT-2 355M ก่อน fine-tune (จากเล่ม p.229)" code={hookOut} />
+
+<p>
+  มันเขียนป้าย <code>### Response:</code> ให้เองด้วย แต่ข้างใต้เป็นประโยคเดิมไม่เปลี่ยนสักคำ แล้วเริ่มทวนคำสั่งต่อ เล่มสรุปว่ามันสร้างส่วนคำตอบได้ แต่ยังทำตามคำสั่งไม่เป็น
+</p>
+<p>
+  ส่วนที่มันเขียนป้ายได้เอง ผมเข้าใจว่าเพราะข้อความที่ส่งเข้าไปมีป้าย <code>### Instruction:</code> นำอยู่แล้ว และ pretrain สอนมันมาตลอดให้เขียนต่อให้หน้าตาเข้ากับข้อความข้างหน้า แต่ยังไม่มีใครสอนว่าคำสั่งคือสิ่งที่ต้องลงมือทำ บทที่ 7 จะสอนตรงนี้
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ส่วนเตรียมข้อมูลผมรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) ตัวเลขตรงกับเล่มทุกตัว ส่วนที่ต้องใช้โมเดล 355M ผมไม่ได้รัน เพราะต้องโหลด weight เพิ่มอีก 1.42 GB ผลส่วนนั้นยกจากเล่ม หรือจาก notebook ใน repo ของผู้เขียน (ไฟล์ Jupyter notebook แบบตอนที่ 16 ที่เก็บผลรันของผู้เขียนไว้ใต้โค้ด) และบอกกำกับทุกครั้ง ตรงไหนผมนับเพิ่มจะมีคำว่า "ผม" นำหน้า ภาพผมวาดเอง</p>
+
+<h2>ต่างจากบทที่ 6 ตรงไหน</h2>
+<p class="bl-where">หัวข้อเปิดบท · Section 7.1 · Figure 7.1-7.2 · p.204-206</p>
+<p>
+  ในแผนเก้าขั้นของทั้งเล่ม (ตอนที่ 3) บทที่ 6 คือขั้นที่ 8 ทำตัวจำแนกข้อความ บทนี้คือขั้นที่ 9 ขั้นสุดท้ายของเล่ม ทำผู้ช่วยที่ทำตามคำสั่ง เล่มบอกว่าเทคนิคนี้เป็นหนึ่งในเทคนิคหลักเบื้องหลัง chatbot และผู้ช่วยส่วนตัวที่เราใช้กันทุกวัน
+</p>
+<p>
+  วิธีฝึกก็ต่างจากบทที่ 6 มาก บทที่ 6 ถอดหัวของโมเดล (output layer 50,257 ทาง) ออก ใส่หัวใหม่ที่ออกได้แค่ 2 ค่า แล้วดูผลแค่ token สุดท้าย
+</p>
+<p>
+  บทนี้ไม่แตะหัวเลย โมเดลยังทาย token ถัดไปจากคลังคำ 50,257 คำ ทุกตำแหน่งของข้อความ เหมือนตอน pretrain ทุกอย่าง ที่เปลี่ยนคือข้อความที่ใช้ฝึก ซึ่งตอนนี้เป็นคำสั่งต่อด้วยคำตอบที่อยากได้
+</p>
+
+<ZoomableDiagram caption="บทที่ 6 เปลี่ยนหัวแล้วอ่านแค่ token สุดท้าย บทที่ 7 ใช้หัวเดิมทายคำถัดไปทุกตำแหน่ง (วาดเอง)">
+  <svg viewBox="0 0 700 330" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="ซ้าย บทที่ 6 ข้อความ SMS เข้า GPT-2 ที่เปลี่ยนหัวเป็น 2 ทาง อ่านแค่ token สุดท้าย ได้ spam หรือ not spam ขวา บทที่ 7 คำสั่งต่อด้วยคำตอบ เข้า GPT-2 หัวเดิม 50,257 ทาง ทาย token ถัดไปทุกตำแหน่ง เหมือนตอน pretrain" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="c71-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="175" y="30" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">บทที่ 6 (ขั้นที่ 8 ของเล่ม)</text>
+    <rect x="35" y="46" width="280" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="175" y="74" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ข้อความ SMS หนึ่งข้อความ</text>
+    <line x1="175" y1="92" x2="175" y2="116" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c71-arr)" />
+    <rect x="35" y="120" width="280" height="64" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="175" y="146" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">GPT-2</text>
+    <text x="175" y="170" text-anchor="middle" font-size="15" style="fill:var(--rd-bad)">หัวใหม่ 2 ทาง</text>
+    <line x1="175" y1="186" x2="175" y2="210" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c71-arr)" />
+    <text x="175" y="234" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">อ่านแค่ token สุดท้าย</text>
+    <text x="175" y="262" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">spam หรือ not spam</text>
+
+    <line x1="350" y1="20" x2="350" y2="270" style="stroke:var(--rd-line)" stroke-width="1" stroke-dasharray="4 4" />
+
+    <text x="525" y="30" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">บทที่ 7 (ขั้นที่ 9 ของเล่ม)</text>
+    <rect x="385" y="46" width="280" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="525" y="74" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">คำสั่ง ต่อด้วยคำตอบ</text>
+    <line x1="525" y1="92" x2="525" y2="116" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c71-arr)" />
+    <rect x="385" y="120" width="280" height="64" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="525" y="146" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">GPT-2</text>
+    <text x="525" y="170" text-anchor="middle" font-size="15" style="fill:var(--rd-good)">หัวเดิม 50,257 ทาง</text>
+    <line x1="525" y1="186" x2="525" y2="210" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c71-arr)" />
+    <text x="525" y="234" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ทาย token ถัดไปทุกตำแหน่ง</text>
+    <text x="525" y="262" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">เหมือนตอน pretrain</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มเรียกวิธีนี้เต็ม ๆ ว่า supervised instruction fine-tuning คำว่า supervised (มีคนคุม) มาจากที่ทุกตัวอย่างมีคำตอบที่อยากได้แนบมาด้วย แบบเดียวกับบทที่ 6 ที่ทุกข้อความมี label spam หรือ not spam ติดมา ตัวอย่างคำสั่งในเล่มเป็นงานสั้น ๆ เช่น แปลงกิโลเมตรเป็นเมตร หาคำที่ความหมายเหมือนกัน หรือแก้ประโยคให้เลิกเป็น passive
+</p>
+
+<h2>เก้าขั้นย่อยของบทนี้</h2>
+<p class="bl-where">Section 7.1 · Figure 7.3 · p.206</p>
+<p>
+  งานในบทนี้เองก็มีแผนของมัน แบ่งเป็นสามช่วง เก้าขั้นย่อย (คนละชุดกับแผนเก้าขั้นของทั้งเล่มข้างบน) ช่วงแรกเตรียมข้อมูล ซึ่งเล่มบอกว่าเป็นส่วนสำคัญของงานนี้ ช่วงสองโหลดโมเดลแล้ว fine-tune ช่วงสามวัดว่าโมเดลตอบดีแค่ไหน เลขท้ายแต่ละขั้นในภาพคือตอนที่สอนขั้นนั้น
+</p>
+
+<ZoomableDiagram caption="เก้าขั้นย่อยของบทที่ 7 แบ่งเป็นสามช่วง เลขท้ายคือตอนที่ (ปรับจากรูป 7.3)">
+  <svg viewBox="0 0 720 300" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label={PLAN.map((s) => `${s.title}: ${s.steps.map(([t, e]) => `${t} ตอนที่ ${e}`).join(', ')}`).join(' · ')} font-family="Sarabun, sans-serif">
+    {PLAN.map((s, c) => (
+      <g>
+        <rect x={10 + c * 240} y="14" width="220" height="232" rx="10" style={c === 0 ? 'fill:var(--rd-surface);stroke:var(--rd-accent)' : 'fill:var(--rd-surface);stroke:var(--rd-line-strong)'} stroke-width={c === 0 ? 2 : 1.5} />
+        <text x={120 + c * 240} y="42" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{s.title}</text>
+        {s.steps.map(([t, e], i) => (
+          <g>
+            <rect x={22 + c * 240} y={58 + i * 60} width="196" height="50" rx="7" style="fill:var(--rd-surface-2);stroke:var(--rd-line)" stroke-width="1.2" />
+            <text x={32 + c * 240} y={79 + i * 60} font-size="14" style="fill:var(--rd-ink)">{t}</text>
+            <text x={208 + c * 240} y={99 + i * 60} text-anchor="end" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">ตอนที่ {e}</text>
+          </g>
+        ))}
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<h2>1,100 คู่ คำสั่งกับคำตอบ</h2>
+<p class="bl-where">Section 7.2 · Listing 7.1 · p.207-208</p>
+<p>
+  ข้อมูลของบทนี้มี 1,100 คู่ ผู้เขียนทำขึ้นสำหรับเล่มนี้โดยเฉพาะ เป็นไฟล์ <ReadsTerm t={TERMS.json} text="JSON" /> ขนาดแค่ 204 KB Listing 7.1 ดาวน์โหลดไฟล์จาก repo ของเล่มเมื่อยังไม่มีในเครื่อง ไฟล์นี้อยู่ในเครื่องผมแล้ว และเหมือนไฟล์ใน repo ทุกตัวอักษร ผมจึงอ่านเข้ามาตรง ๆ
+</p>
+
+<CodeBlock lang="python" title="อ่านไฟล์ แล้วดูสองคู่" code={loadCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม p.207-208)" code={loadOut} />
+
+<p>
+  แต่ละคู่เป็น dict ที่มีสามช่อง คือ <code>instruction</code> (คำสั่ง) <code>input</code> (ข้อมูลที่คำสั่งต้องใช้) และ <code>output</code> (คำตอบที่อยากได้) คู่ที่ 50 สั่งให้แก้คำสะกด จึงต้องมีคำที่สะกดผิดใน input ส่วนคู่ที่ 999 ถามคำตรงข้ามของ complicated คำถามครบในตัวแล้ว input จึงว่าง
+</p>
+
+<h2>Alpaca กับ Phi-3: แบบฟอร์มของคำสั่ง</h2>
+<p class="bl-where">Section 7.2 · Figure 7.4 · Exercise 7.1 · p.208-209</p>
+<p>
+  dict สามช่องป้อนเข้าโมเดลตรง ๆ ไม่ได้ ต้องเรียงเป็นข้อความก้อนเดียวก่อน และต้องเรียงแบบเดียวกันทุกคู่ โมเดลจะได้จำได้ว่าตรงไหนคือคำสั่ง ตรงไหนคือที่ของคำตอบ แบบฟอร์มนี้เรียกว่า <ReadsTerm t={TERMS.promptStyle} text="prompt style" /> เล่มยกมาสองแบบ
+</p>
+<p>
+  แบบแรกมาจาก <ReadsTerm t={TERMS.alpaca} text="Alpaca" /> หนึ่งในโมเดลรุ่นแรก ๆ ที่เปิดเผยขั้นตอน instruction fine-tuning ให้คนทั่วไปเห็น ข้อความขึ้นต้นด้วยประโยคแนะนำหนึ่งประโยค แล้วแบ่งเป็นช่องที่มีป้าย <code>### Instruction:</code> <code>### Input:</code> และ <code>### Response:</code> แบบที่สองมาจาก <ReadsTerm t={TERMS.phi3} text="Phi-3" /> ของ Microsoft สั้นกว่า มีแค่ป้าย &lt;|user|&gt; หน้าคำสั่ง กับ &lt;|assistant|&gt; หน้าคำตอบ เล่มเลือกใช้ Alpaca ทั้งบท เพราะเป็นแบบที่นิยม และเป็นต้นแบบของวิธี fine-tune รุ่นแรก
+</p>
+
+<ZoomableDiagram caption="คู่ที่ 50 คู่เดียวกัน เขียนได้สองแบบ (ลองรันจริง ปรับจากรูป 7.4)">
+  <svg viewBox="0 0 720 406" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ซ้าย แบบ Alpaca มีประโยคแนะนำ Below is an instruction that describes a task แล้วป้าย Instruction ตามด้วย Identify the correct spelling of the following word ป้าย Input ตามด้วย Ocassion ป้าย Response ตามด้วย The correct spelling is Occasion ขวา แบบ Phi-3 ป้าย user ตามด้วยคำสั่งและ Ocassion ป้าย assistant ตามด้วยคำตอบ" font-family="Sarabun, sans-serif">
+    <text x="185" y="28" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">แบบ Alpaca (ทั้งบทใช้แบบนี้)</text>
+    <rect x="20" y="40" width="330" height="284" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="34" y="66" font-size="14" style="fill:var(--rd-muted)">Below is an instruction that</text>
+    <text x="34" y="86" font-size="14" style="fill:var(--rd-muted)">describes a task. Write a response ...</text>
+    <text x="34" y="120" font-size="14" font-weight="700" style="fill:var(--rd-strong)">### Instruction:</text>
+    <text x="34" y="140" font-size="14" style="fill:var(--rd-ink)">Identify the correct spelling</text>
+    <text x="34" y="160" font-size="14" style="fill:var(--rd-ink)">of the following word.</text>
+    <text x="34" y="194" font-size="14" font-weight="700" style="fill:var(--rd-strong)">### Input:</text>
+    <text x="34" y="214" font-size="14" style="fill:var(--rd-ink)">Ocassion</text>
+    <text x="34" y="248" font-size="14" font-weight="700" style="fill:var(--rd-strong)">### Response:</text>
+    <text x="34" y="268" font-size="14" style="fill:var(--rd-ink)">The correct spelling is 'Occasion.'</text>
+    <text x="185" y="350" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">เฉลี่ย 56.4 token ต่อคู่ (รวมคำตอบ)</text>
+
+    <text x="535" y="28" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">แบบ Phi-3 (Exercise 7.1)</text>
+    <rect x="370" y="40" width="330" height="284" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="384" y="120" font-size="14" font-weight="700" style="fill:var(--rd-strong)">&lt;|user|&gt;</text>
+    <text x="384" y="140" font-size="14" style="fill:var(--rd-ink)">Identify the correct spelling</text>
+    <text x="384" y="160" font-size="14" style="fill:var(--rd-ink)">of the following word.</text>
+    <text x="384" y="180" font-size="14" style="fill:var(--rd-ink)">Ocassion</text>
+    <text x="384" y="248" font-size="14" font-weight="700" style="fill:var(--rd-strong)">&lt;|assistant|&gt;:</text>
+    <text x="384" y="268" font-size="14" style="fill:var(--rd-ink)">The correct spelling is 'Occasion.'</text>
+    <text x="535" y="350" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">เฉลี่ย 38.9 token ต่อคู่ (สั้นกว่า 31%)</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>format_input: เรียง dict เป็นข้อความ</h2>
+<p class="bl-where">Section 7.2 · Listing 7.2 · p.209-210</p>
+<p>
+  <code>format_input</code> เรียงแค่ส่วนคำสั่งกับ input ตามแบบ Alpaca ถ้า input ว่างก็ข้ามป้าย <code>### Input:</code> ไปเลย ส่วนคำตอบต่อท้ายแยกต่างหาก ผมเดาว่าเล่มแยกไว้แบบนี้เพราะตอนใช้งานจริงเราส่งแค่ส่วนคำสั่งเข้าไป แล้วให้โมเดลเขียนส่วนคำตอบเอง ซึ่งเป็นแบบที่เล่มใช้ตอนลองโมเดลในตอนที่ 40
+</p>
+
+<CodeBlock lang="python" title="Listing 7.2 format_input แล้วลองกับคู่ที่ 50" code={formatCode} />
+<CodeBlock lang="text" title="ลองรันจริง คู่ที่ 50 (ตรงกับเล่ม p.209)" code={formatOut50} />
+<CodeBlock lang="text" title="ลองรันจริง คู่ที่ 999 ไม่มีป้าย Input (ตรงกับเล่ม p.210)" code={formatOut999} />
+
+<h2>Exercise 7.1: ลองแบบ Phi-3</h2>
+<p class="bl-where">Exercise 7.1 · p.209 · เฉลยภาคผนวก C p.307-308</p>
+<p>
+  โจทย์คือ fine-tune ด้วยแบบ Alpaca ให้จบบทก่อน แล้วเปลี่ยนไปใช้แบบ Phi-3 ดูว่าคำตอบดีขึ้นหรือแย่ลง เฉลยแก้สองจุด คือ <code>format_input</code> กับป้ายที่ใช้ตัดคำตอบออกมาตอนเก็บผล ผมรันส่วนข้อมูลกับคู่ที่ 50 ได้ข้อความตามภาพด้านบน
+</p>
+
+<CodeBlock lang="python" title="format_input แบบ Phi-3 (เฉลยภาคผนวก C p.307)" code={phiCode} />
+<CodeBlock lang="text" title="ลองรันจริง คู่ที่ 50 แบบ Phi-3" code={phiOut} />
+
+<p>
+  ผมนับ token ทั้ง 1,100 คู่ (รวมส่วนคำตอบ) ด้วย tokenizer ของ GPT-2 แบบ Alpaca เฉลี่ย 56.4 token ต่อคู่ แบบ Phi-3 เฉลี่ย 38.9 สั้นกว่า 31% เพราะไม่มีประโยคแนะนำกับป้าย ### ซ้ำทุกคู่ เฉลยของเล่มบอกว่าฝึกแบบ Phi-3 เร็วขึ้นราว 17% และคะแนนใกล้ 50 พอ ๆ กับแบบ Alpaca (p.308) ผมไม่ได้ฝึก เลขสองตัวนี้จึงเป็นของเล่ม
+</p>
+<p>
+  token ลดลง 31% แต่เวลาลดแค่ 17% เฉลยไม่ได้บอกเหตุผล ผมเดาว่าเพราะงานบางส่วนในแต่ละก้าวไม่ขึ้นกับความยาวข้อความ เช่นการปรับ weight ทุกตัวของโมเดลหลังคิด gradient เสร็จ ใช้เวลาเท่าเดิมไม่ว่าข้อความจะสั้นแค่ไหน
+</p>
+<p>
+  จุดเล็ก ๆ ที่เจอ ข้อความอธิบายในเฉลยเขียนป้ายเป็น &lt;user&gt; แต่โค้ดของเฉลยเขียน &lt;|user|&gt; ผมใช้ตามโค้ด
+</p>
+
+<h2>แบ่ง 935 / 110 / 55</h2>
+<p class="bl-where">Section 7.2 · Listing 7.3 · p.210</p>
+<p>
+  แบ่งข้อมูลเป็นสามกองแบบบทที่ 6 แต่สัดส่วนต่างไป ชุดฝึก 85% คือ int(1,100 x 0.85) = 935 ชุดทดสอบ 10% คือ 110 ชุดตรวจได้ที่เหลือ 55 ลำดับในลิสต์คือชุดฝึก ตามด้วยชุดทดสอบ แล้วชุดตรวจอยู่ท้ายสุด
+</p>
+
+<CodeBlock lang="python" title="Listing 7.3 แบ่งสามกอง" code={splitCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={splitOut} />
+
+<p>
+  ตอนหน้าเอา 935 คู่นี้มาจัดเป็น batch ซึ่งยุ่งกว่าบทที่ 6 เพราะคู่คำสั่งยาวไม่เท่ากันเลย และคราวนี้ทุก token เป็นเป้าที่โมเดลต้องทาย
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'บทที่ 7 จัดการหัวของโมเดล (output layer) ยังไง',
+      choices: [
+        'เปลี่ยนเป็นหัวใหม่ 2 ทางแบบบทที่ 6',
+        'ใช้หัวเดิม 50,257 ทาง ทาย token ถัดไปทุกตำแหน่ง',
+        'ตัดหัวทิ้ง แล้วอ่านค่าจาก transformer block สุดท้ายตรง ๆ',
+      ],
+      answer: 1,
+      why: 'instruction fine-tuning ฝึกแบบเดียวกับ pretrain คือทาย token ถัดไปจากคลังคำทั้งหมด ต่างกันแค่ข้อความที่ใช้ฝึกเป็นคำสั่งต่อด้วยคำตอบ การเปลี่ยนหัวเป็น 2 ทางคือของบทที่ 6',
+    },
+    {
+      q: 'ทำไมคู่ที่ 999 ไม่มีป้าย ### Input: หลังผ่าน format_input',
+      choices: [
+        'เพราะช่อง input ว่าง format_input จึงข้ามป้ายนี้',
+        'เพราะเป็นคู่ในชุดทดสอบ',
+        'เพราะคำตอบสั้นกว่า 10 token',
+      ],
+      answer: 0,
+      why: 'format_input ใส่ป้าย ### Input: เฉพาะเมื่อ entry["input"] มีข้อความ คำถามคำตรงข้ามของ complicated ครบในตัว input จึงว่าง',
+    },
+    {
+      q: 'ข้อมูล 1,100 คู่ แบ่งตาม Listing 7.3 ชุดตรวจได้กี่คู่',
+      choices: ['110', '935', '55'],
+      answer: 2,
+      why: 'ชุดฝึก int(1,100 x 0.85) = 935 ชุดทดสอบ int(1,100 x 0.1) = 110 ชุดตรวจได้ที่เหลือ 1,100 - 935 - 110 = 55',
+    },
+    {
+      q: 'ผมนับได้ว่าแบบ Phi-3 สั้นกว่าแบบ Alpaca 31% ส่วน "ฝึกเร็วขึ้นราว 17%" มาจากไหน',
+      choices: [
+        'เฉลยของเล่มในภาคผนวก C ผมไม่ได้ฝึกเอง',
+        'ผมฝึกทั้งสองแบบบน CPU แล้วจับเวลา',
+        'คิดจาก 31% หารสอง',
+      ],
+      answer: 0,
+      why: 'ผมรันแค่ส่วนข้อมูล (จัดรูปและนับ token) เวลาฝึกกับคะแนนใกล้ 50 เป็นตัวเลขของเฉลย p.308',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>
