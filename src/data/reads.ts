@@ -1895,6 +1895,21 @@ written(financialSoftwareGenai, 'chapter-11-3/', { draft: true, dateISO: '2026-1
 written(financialSoftwareGenai, 'chapter-11-4/', { draft: true, dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
 written(financialSoftwareGenai, 'chapter-11-5/', { draft: true, dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
 written(financialSoftwareGenai, 'chapter-11-6/', { draft: true, dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
+// บทที่ 12 (p.393-403 บทสุดท้ายของเล่ม) แตกสองตอน (ตอนสุดท้ายของเล่ม): 12.1 = ต้นบทถึง 12.2.5 p.393-398 (แผนที่ระบบ, asynchronous กับสถานะของไฟล์, ORM, API ที่ขาด, GraphQL,
+// Docker, multitenant สองทาง, CI/CD, เทสต์, เปลี่ยนฐานข้อมูล), 12.2 = 12.3-Summary p.398-403 (กราฟข้ามเวลา, ฟอร์ม, dashboard สามขั้น, มือถือ, บัญชี, origination กับ return, Positive Pay, ค่าธรรมเนียม, ปิดเล่ม)
+// บทนี้ไม่มีโค้ด ไม่ได้รันอะไรเพิ่ม ตัวเลขที่ชี้กลับเป็นผลที่รันไว้ในตอนก่อน ภาพทั้งหมดวาดเอง
+splitChapter(financialSoftwareGenai, 12, [
+  [
+    'ไปต่อจากนี้: หลังบ้านกับโครงสร้างพื้นฐาน',
+    'ไฟล์ใหญ่ที่ทำให้ผู้ใช้กดซ้ำจนเงินลงบัญชีสองรอบ ตอบก่อนแล้วทำเบื้องหลังพร้อมสถานะของไฟล์ ORM กับ API ที่ยังขาด ธนาคารที่สองบน dashboard เดียวกัน CI/CD และเทสต์ที่ยังบาง',
+  ],
+  [
+    'ไปต่อจากนี้: หน้าจอ เรื่องเงิน และปิดเล่ม',
+    'กราฟที่ดูข้ามเวลา dashboard ที่ผู้ใช้จัดเองสามขั้น บัญชีที่ลงซ้ำแล้วต้องย้อนสามขั้น ส่งไฟล์ออกกับรายการที่ถูกตีกลับ Positive Pay และแผนที่ทั้งเล่มจากตอนที่ 1 ถึง 57',
+  ],
+]);
+written(financialSoftwareGenai, 'chapter-12-1/', { draft: true, dateISO: '2026-12-18', readingMinutes: 9, videos: [] });
+written(financialSoftwareGenai, 'chapter-12-2/', { draft: true, dateISO: '2026-12-18', readingMinutes: 9, videos: [] });
 
 const promptEngineeringInPractice = chapterEpisodes('prompt-engineering-in-practice', PROMPT_ENGINEERING_IN_PRACTICE_CHAPTERS);
 // PE-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
