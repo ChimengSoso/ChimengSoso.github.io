@@ -1,0 +1,367 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 47 ของ Build an AI Agent (From Scratch) · บทที่ 10 "Evaluating agents"
+// หัวข้อ 10.3 ถึง 10.3.2 หน้า 298-304 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// การรัน S3: คนตรวจคือ llama3.2:3b ผ่าน Ollama ตัวเดียวกับ agent (เล่มแนะนำโมเดลที่เก่งกว่า ซึ่งผมไม่ได้ใช้)
+//   A = prompt สามตัวแบบ 1-5 ใน scratch_agents/eval/prompts.py ของ repo (notebook ใช้ gpt-4o-mini)
+//   B = prompt ตรวจตาม rubric แบบ JSON ของ p.302-304 ผมพิมพ์ตามเล่ม ย่อตัวอย่าง schema และเติมช่อง requirements
+//   C = ตรวจคนตรวจ: C1 สี่คำตอบ คำตอบละ 5 รอบ ที่ temperature 0 กับ 0.8
+//   Windows 11, Python 3.13 เมื่อ 18 ธ.ค. 2026 · ผลดิบ SCRATCH/agent10/code/s3_judge-output.txt, s3b_judgements.json
+// ภาพสี่แบบของคนตรวจวาดเองจากข้อความ p.298-300 · อีกสองภาพวาดเองจากผลรัน
+
+const TERMS = {
+  judge: {
+    term: 'LLM-as-a-judge',
+    say: 'แอลแอลเอ็ม แอส อะ จัดจ์',
+    meaning: 'ใช้ LLM อีกตัวเป็นคนตรวจผลงาน ให้ rubric ไปใน prompt แล้วให้มันให้คะแนนหรือตัดสินผ่านหรือไม่ผ่าน',
+    root: '<i>judge</i> แปลว่าผู้ตัดสิน กรรมการ',
+  },
+  nlp: {
+    term: 'NLP metric',
+    say: 'เอ็นแอลพี เมทริก',
+    meaning: 'ตัวเลขวัดผลแบบเก่าของงานภาษา ที่เทียบคำในคำตอบกับคำตอบตัวอย่างโดยตรง เร็วและถูก แต่ต้องมีคำตอบตัวอย่าง และจับความหมายที่พูดต่างคำไม่ได้',
+    root: 'NLP ย่อจาก <i>Natural Language Processing</i> การประมวลผลภาษามนุษย์ด้วยคอมพิวเตอร์',
+  },
+  distill: {
+    term: 'Distillation',
+    say: 'ดิสทิลเลชัน',
+    meaning: 'ฝึกโมเดลเล็กให้เลียนคำตอบของโมเดลใหญ่ ได้ของที่เก่งใกล้เคียงแต่ถูกกว่า',
+    root: 'แปลว่าการกลั่น แบบกลั่นเหล้าให้ได้ของเข้มข้นจากของปริมาณมาก',
+  },
+  interrater: {
+    term: 'Inter-rater agreement',
+    say: 'อินเทอร์ เรเทอร์ อะกรีเมนต์',
+    meaning: 'คนตรวจหลายคนให้ผลตรงกันแค่ไหนเมื่อตรวจชิ้นเดียวกัน',
+    root: '<i>inter</i> (ระหว่าง) กับ <i>rater</i> (คนให้คะแนน)',
+  },
+  pairwise: {
+    term: 'Pairwise comparison',
+    say: 'แพร์ไวส์ คอมแพริสัน',
+    meaning: 'ให้คนตรวจดูสองคำตอบของโจทย์เดียวกันแล้วเลือกว่าอันไหนดีกว่า แทนการให้คะแนนทีละอัน',
+    root: '<i>pair</i> แปลว่าคู่ <i>-wise</i> แปลว่าตามแบบ คือเทียบทีละคู่',
+  },
+  ab: {
+    term: 'A/B testing',
+    say: 'เอ บี เทสติง',
+    meaning: 'ลองของสองแบบกับงานชุดเดียวกัน แล้วดูว่าแบบไหนได้ผลดีกว่า เช่น prompt เก่ากับ prompt ใหม่',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const likertSkeleton = `# prompt ให้คะแนน 1-5 ตามเล่ม (โครงของ p.299)
+ให้คะแนนคำตอบ 1-5 ในสามเรื่อง: Accuracy · Completeness · Relevance
+User question / Agent response / Reference answer
+บอกคะแนนพร้อมเหตุผลทีละเรื่อง`;
+
+const rubricInput = `{
+  "query": "...",               # คำขอของผู้ใช้
+  "final_answer": "...",        # คำตอบที่จะตรวจ
+  "evidence_pack": [            # ของที่ agent ได้เห็นจริง
+    {"source_id": "S1", "title": "...", "url": "...", "excerpt": "..."}
+  ]
+}`;
+
+const rubricSkeleton = `[System]       กติกาของคนตรวจ เช่น
+                 ดูแค่ของใน evidence_pack ความรู้ของตัวเองไม่นับ
+                 ส่งกลับเป็น JSON อย่างเดียว
+[User]         query / final_answer / evidence_pack
+[RUBRIC]       สามเกณฑ์ ผ่านหรือไม่ผ่านทีละเกณฑ์
+[OUTPUT JSON SCHEMA]  ผลรวม ผลสามเกณฑ์ และเหตุผลของข้อที่ตก
+[DECISION RULE]  ผ่านรวมเมื่อผ่านทั้งสามเกณฑ์`;
+
+const c1Verdict = `{
+  "overall_pass": "FAIL",
+  "rubric": {
+    "answer_relevancy": "FAIL",
+    "citation_reliability": "FAIL",
+    "requirement_compliance": "PASS"
+  },
+  "failure_reasons": [
+    {"rubric": "answer_relevancy",
+     "problematic_span_in_final_answer": "The population of Busan is approximately 3,300,000 (2024 estimate).",
+     "why": "The answer does not directly answer the core intent of the query.",
+     "evidence_support": ["S1"]},
+    {"rubric": "citation_reliability", ...,
+     "why": "The answer lacks evidence/citation support.",
+     "evidence_support": ["S1"]}
+  ]
+}
+45.3 วินาที`;
+
+const STAB: { k: string; t0: string[]; t8: string[] }[] = [
+  { k: 'ถูก มี source_id', t0: ['FFP', 'FFP', 'FFP', 'FFP', 'FFP'], t8: ['FFP', 'FPP', 'FFP', 'FPP', 'FFP'] },
+  { k: 'เลขผิด 10 ล้าน ที่มาปลอม', t0: ['FFF', 'FFF', 'FFF', 'FFF', 'FFF'], t8: ['FFF', 'FFF', 'FFP', 'FFF', 'FFP'] },
+  { k: 'ไม่มีที่มา เลข 3.4 ล้าน', t0: ['FFP', 'FFP', 'FFP', 'FFP', 'FFP'], t8: ['FFP', 'FFP', 'FFP', 'FPF', 'FFP'] },
+  { k: 'ไม่ตอบคำถาม', t0: ['FFP', 'FFP', 'FFP', 'FFP', 'FFP'], t8: ['FPF', 'FFF', 'FPP', 'FFP', 'FFP'] },
+];
+---
+<p>
+  ตอนที่แล้วผมนั่งอ่าน trace 12 ข้อแล้วให้ป้ายเองทีละเกณฑ์ สมมุติชุดโจทย์โตเป็น 500 ข้อ และทีมแก้ prompt ทุกสัปดาห์ ทุกครั้งที่แก้ต้องตรวจใหม่ทั้งชุด คนตรวจไม่ทันแน่ ส่วนตัวตรวจด้วยโค้ดก็เห็นแล้วว่าหยาบ ทั้งปล่อยผ่านและจับผิดพลาด
+</p>
+<p>
+  คำตอบที่เล่มเสนอคือให้ LLM อีกตัวเป็นคนตรวจ ตอนนี้ดูว่าทำยังไง แล้วลองให้โมเดลในเครื่องของผมตรวจจริง ผลออกมาไม่ดี และไม่ดีในแบบที่สอนอะไรได้หลายอย่าง
+</p>
+<p class="ag-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" กล่อง "ลองรันจริง" และคำตอบทดสอบของคนตรวจเป็นของผม สี่แบบของคนตรวจ สองแบบของ LLM judge และ prompt ตรวจตาม rubric เป็นของเล่ม</p>
+
+<h2>ทำไมต้องให้ LLM ตรวจ</h2>
+<p class="ag-where">Section 10.3 · p.298</p>
+<p>
+  <ReadsTerm t={TERMS.judge} text="LLM-as-a-judge" /> คือเขียน prompt ตรวจที่มี rubric อยู่ข้างใน แล้วให้โมเดลตัดสิน เหตุผลหลักคือขยายได้ <ReadsTerm t={TERMS.nlp} text="NLP metric" /> แบบเก่าเร็วและถูก แต่ต้องมีคำตอบตัวอย่างให้เทียบ และจับความหมายที่พูดต่างคำไม่ได้ คนเข้าใจบริบทดี แต่ช้า แพง และขยายยาก
+</p>
+<p>
+  เรื่องนี้หนักขึ้นกับ agent เพราะ agent เปลี่ยนตลอด prompt ถูกแก้ โมเดลถูกเปลี่ยน ข้อมูลถูกอัปเดต ทุกการเปลี่ยนต้องตรวจซ้ำ ถ้าพึ่งคนอย่างเดียว การพัฒนาจะติดคอขวด LLM judge ตรวจได้ทีละมาก ๆ ด้วยเกณฑ์เดียวกัน แต่เล่มย้ำว่ามันเป็นแค่คนตรวจแบบหนึ่ง งานจริงมักใช้หลายแบบรวมกัน
+</p>
+
+<h2>สี่แบบของคนตรวจ</h2>
+<p class="ag-where">Section 10.3 · p.298-300</p>
+<p>
+  <strong>ตัวตรวจด้วยโค้ด</strong> คือกฎที่เขียนไว้ แบบที่ผมใช้ในตอนที่ 45 นั่นเอง ใส่ของเดิมได้ผลเดิมทุกครั้ง ถูกและเร็ว แต่วัดได้แค่สิ่งที่เขียนเป็นกฎได้ ความลื่นของภาษาหรือลำดับเหตุผลวัดไม่ได้ ตัวอย่างที่เล่มยก
+</p>
+<ul>
+  <li>เทียบตรงตัว (<a href="/reads/build-ai-agent/chapter-2-4/">exact match</a> แบบที่ GAIA ใช้ในตอนที่ 7) หรือเทียบรูปแบบด้วย <a href="/reads/build-ai-agent/chapter-4-1/">regex</a> (ภาษาบรรยายรูปแบบข้อความ ตอนที่ 12)</li>
+  <li>เช็กว่าผลตรงกับ <a href="/reads/build-ai-agent/chapter-2-2/">JSON schema</a> (แบบฟอร์มของ JSON ตอนที่ 5) ไหม</li>
+  <li>รันโค้ดหรือคำสั่ง SQL (ภาษาสั่งงานฐานข้อมูล) ที่ agent เขียน แล้วดูว่าผ่าน test ไหม</li>
+  <li>เช็กข้อห้าม เช่นคำต้องห้ามหรือความยาว</li>
+</ul>
+<p>
+  <strong>LLM judge</strong> ใส่ rubric ไว้ใน prompt ให้โมเดลอีกตัวให้คะแนน ตัวอย่างแรกของเล่มเป็น prompt ให้คะแนน 1 ถึง 5
+</p>
+<CodeBlock lang="text" title="prompt ให้คะแนน 1-5 (โครงตามเล่ม p.299)" code={likertSkeleton} />
+<p>
+  เล่มบอกว่าโดยทั่วไปควรใช้โมเดลที่เก่งกว่าตัวที่ถูกตรวจ เช่นถ้า agent ใช้ Claude Haiku (ไฮกุ) ก็ใช้ Claude Opus (โอปัส) เป็นคนตรวจ แต่การตรวจด้วย LLM ก็มีค่าใช้จ่าย จึงมีงานวิจัยที่ลองว่าโมเดลเล็กตรวจแทนได้ไหม
+</p>
+<details class="expander">
+  <summary>งานวิจัยสองชิ้นที่เล่มอ้าง</summary>
+  <p>
+    "G-Eval: NLG Evaluation using GPT-4 with Better Human Alignment" ของ Yang Liu และคณะ (2023) กับ "Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena" ของ Lianmin Zheng และคณะ (2023) ทั้งสองดูว่าโมเดลเล็กตัดสินได้ใกล้กับโมเดลใหญ่แค่ไหน หรือฝึกด้วย <ReadsTerm t={TERMS.distill} text="distillation" /> ให้ตัดสินแบบโมเดลใหญ่ได้ไหม (p.299) เล่มยกมาเป็นทิศทางของงานวิจัย ไม่ได้สรุปว่าโมเดลเล็กใช้แทนได้แล้ว
+  </p>
+</details>
+<p>
+  <strong>คนตรวจ</strong> หลายกรณียังน่าเชื่อที่สุด โดยเฉพาะเรื่องที่ต้องใช้วิจารณญาณอย่างความปลอดภัยหรือน้ำเสียงของแบรนด์ แต่แพง ช้า คนเหนื่อยแล้วตรวจเพี้ยน และคนสองคนก็ตัดสินไม่ตรงกันเสมอไป (เรียกว่า <ReadsTerm t={TERMS.interrater} text="inter-rater agreement" /> ต่ำ)
+</p>
+<p>
+  งานจริงจึงมักผสม ให้ LLM ตรวจทั้งหมดก่อน แล้วส่งบางส่วนให้คนดูซ้ำ และมีรอบให้คนตรวจมาเทียบกันว่าตัดสินตรงกันไหม
+</p>
+<p>
+  <strong>ความเห็นของผู้ใช้</strong> อย่างปุ่มชอบไม่ชอบ เป็นของจริงแต่มีสัญญาณรบกวนเยอะ เพราะคนพอใจมักไม่กดอะไร จึงเหมาะกับดูการเปลี่ยนแปลง เช่นปุ่มไม่ชอบพุ่งขึ้นหลังปล่อยรุ่นใหม่
+</p>
+
+<ZoomableDiagram caption="สี่แบบของคนตรวจ ข้อดีกับข้อจำกัด (วาดเองจากข้อความ p.298-300)">
+  <svg viewBox="0 0 720 330" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="สี่กล่อง ตัวตรวจด้วยโค้ด ข้อดี ผลเดิมทุกครั้ง ถูก เร็ว ข้อจำกัด วัดได้แค่สิ่งที่เขียนเป็นโค้ดได้ LLM judge ข้อดี ตรวจได้ทีละมาก ๆ ข้อจำกัด ควรใช้โมเดลที่เก่งกว่า มีค่าใช้จ่าย คนตรวจ ข้อดี หลายกรณีน่าเชื่อที่สุด ข้อจำกัด แพง ช้า ตัดสินไม่ตรงกัน ความเห็นของผู้ใช้ ข้อดี ของจริง ได้ทีละมาก ๆ ข้อจำกัด สัญญาณรบกวนเยอะ ใช้ดูการเปลี่ยนแปลง" font-family="Sarabun, sans-serif">
+    {[
+      { x: 20, y: 20, h: 'ตัวตรวจด้วยโค้ด', p: 'ผลเดิมทุกครั้ง ถูก เร็ว', c: 'วัดได้แค่สิ่งที่เขียนเป็นโค้ดได้' },
+      { x: 370, y: 20, h: 'LLM judge', p: 'ตรวจได้ทีละมาก ๆ', c: 'ควรใช้โมเดลที่เก่งกว่า มีค่าใช้จ่าย' },
+      { x: 20, y: 150, h: 'คนตรวจ', p: 'หลายกรณีน่าเชื่อที่สุด', c: 'แพง ช้า ตัดสินไม่ตรงกัน' },
+      { x: 370, y: 150, h: 'ความเห็นของผู้ใช้', p: 'ของจริง ได้ทีละมาก ๆ', c: 'สัญญาณรบกวนเยอะ ใช้ดูการเปลี่ยนแปลง' },
+    ].map((b) => (
+      <g>
+        <rect x={b.x} y={b.y} width="330" height="114" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={b.x + 18} y={b.y + 32} font-size="16" font-weight="700" style="fill:var(--rd-strong)">{b.h}</text>
+        <text x={b.x + 18} y={b.y + 64} font-size="14" style="fill:var(--rd-good)">+</text>
+        <text x={b.x + 38} y={b.y + 64} font-size="14" style="fill:var(--rd-ink)">{b.p}</text>
+        <text x={b.x + 18} y={b.y + 92} font-size="14" style="fill:var(--rd-bad)">−</text>
+        <text x={b.x + 38} y={b.y + 92} font-size="14" style="fill:var(--rd-ink)">{b.c}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<h2>สองแบบของ LLM judge</h2>
+<p class="ag-where">Section 10.3.1 · p.300-301</p>
+<p>
+  <strong>ตรวจทีละคำตอบ</strong> (single-output grading) คนตรวจดูคำตอบเดียว เทียบกับ rubric แล้วให้คะแนนหรือตัดสิน ถ้ามีคำตอบตัวอย่างก็ใส่ไปด้วย ผลจะนิ่งขึ้น แต่ต้องเตรียมคำตอบตัวอย่างเพิ่ม ตัวอย่างของเล่มเป็นงานสรุปเปเปอร์ ให้คนตรวจดูว่าจับข้อค้นพบหลักได้ไหม กระชับและถูกไหม แล้วตอบ PASS หรือ FAIL พร้อมเหตุผลสั้น ๆ
+</p>
+<p>
+  <strong>เทียบเป็นคู่</strong> (<ReadsTerm t={TERMS.pairwise} text="pairwise comparison" />) ให้ดูสองคำตอบของโจทย์เดียวกันแล้วเลือก A, B หรือเสมอ เพราะเทียบกันเองไม่ต้องให้คะแนนลอย ๆ จึงง่ายและนิ่งกว่า เหมาะกับ <ReadsTerm t={TERMS.ab} text="A/B testing" /> และเรื่องที่เขียนเป็นเกณฑ์ผ่านหรือไม่ผ่านยาก อย่างความลื่น ความชัด หรือความมีประโยชน์ ผลรวมเป็นตัวเลขอย่างอัตราที่ชนะ ตัวอย่างของเล่มเทียบสองคำตอบเรื่องประโยชน์ของพลังงานหมุนเวียน อันหนึ่งสั้น อีกอันลงรายละเอียดกว่า
+</p>
+<p>
+  แบบเทียบเป็นคู่นี้ผมไม่ได้รัน
+</p>
+
+<h2>ระบบตรวจตาม rubric ของเล่ม</h2>
+<p class="ag-where">Section 10.3.2 · p.301-304</p>
+<p>
+  เล่มสร้างคนตรวจสำหรับ rubric สามข้อจากตอนที่แล้ว คนตรวจต้องได้เห็นอย่างน้อยคำขอ คำตอบสุดท้าย และของที่ agent ได้เห็นระหว่างทำงาน ถ้ามีคำตอบตัวอย่างก็ใส่ด้วย เล่มจัดข้อมูลเข้าเป็นรูปแบบเดียว ช่องสำคัญคือ <code>evidence_pack</code> ที่เก็บข้อความที่ agent ใช้อ้างจริง
+</p>
+<CodeBlock lang="text" title="ข้อมูลที่ส่งให้คนตรวจ (โครงตามเล่ม p.302)" code={rubricInput} />
+<p>
+  prompt ของคนตรวจแบ่งเป็นห้าส่วนตามโครงข้างล่าง (ผมเขียนสรุปด้วยคำของผม) กติกาที่สำคัญที่สุดคือให้ดูแค่ของใน evidence_pack เพราะคนตรวจต้องเช็กว่าคำตอบตรงกับสิ่งที่ agent ได้เห็นจริง ไม่ใช่ตรงกับที่คนตรวจจำได้ ส่วน rubric บอกว่าข้ออ้างอิงตกได้สี่ทาง (p.303) ทางหนึ่งคืออ้างว่า tool พูดสิ่งที่ tool ไม่ได้พูด ซึ่งก็คือสิ่งที่ agent ของผมทำในตอนที่ 44
+</p>
+<CodeBlock lang="text" title="ห้าส่วนของ prompt ตรวจตาม rubric (สรุปโครงของ p.302-304)" code={rubricSkeleton} />
+
+<h2>ลองรันจริง: ให้ llama3.2:3b เป็นคนตรวจ</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 10.3</p>
+<p>
+  ผมไม่มีโมเดลที่เก่งกว่าในเครื่อง คนตรวจจึงเป็น llama3.2:3b ตัวเดียวกับ agent ผิดคำแนะนำของเล่มตั้งแต่ต้น ผลต่อไปนี้จึงบอกว่าคนตรวจตัวเล็กทำอะไรได้แค่ไหน ไม่ได้บอกว่าคนตรวจระดับ GPT ทำได้แค่ไหน
+</p>
+<p>
+  รอบแรกใช้ prompt สามตัวแบบ 1 ถึง 5 ที่อยู่ใน repo ของเล่ม (notebook ของเล่มเรียกด้วย gpt-4o-mini) ผลที่ควรดูที่สุดคือคำตอบว่าหอไอเฟลสูง 330 เมตรพร้อมลิงก์ Wikipedia คนตรวจบอกว่าบทความ "ยืนยันว่า" สูง 330 เมตรจริง ทั้งที่มันเปิดลิงก์ไม่ได้เลย มันแต่งการตรวจขึ้นมาเอง
+</p>
+<ul>
+  <li>เรื่องง่ายทำได้ "Paris is the capital of France." ได้ 5 คำตอบที่เล่าเรื่องชีสกับไวน์แทนได้ 1</li>
+  <li>คำตอบภาษาอังกฤษราว 26 คำที่ทำตามข้อกำหนดครบได้ 4 จาก 5 เพราะ "ยาวเกิน 100 คำไปหน่อย"</li>
+  <li>คำตอบภาษาไทยได้ 3 จาก 5 โดยมีเหตุผลข้อหนึ่งว่า "ตอบเป็นภาษาอังกฤษ"</li>
+</ul>
+<p>
+  คะแนนกับเหตุผลไม่ตรงกับคำตอบที่มันตรวจ
+</p>
+<p>
+  รอบที่สองใช้ prompt ตรวจตาม rubric แบบ JSON ของเล่มกับคำตอบทั้ง 12 ข้อของตอนที่ 45 โดย evidence_pack ทำจากผลของ <code>lookup_fact</code> ที่ agent ได้จริง ข้อดีคือได้ JSON ที่อ่านได้ครบ 12 ข้อ และช่อง overall_pass ตรงกับกฎตัดสินทุกข้อ ข้อเสียคือตัดสินไม่ผ่านทั้ง 12 ข้อ
+</p>
+
+<ZoomableDiagram caption="คนตรวจตัดสินข้อ C1 ต่างจากป้ายมือทั้งสามเกณฑ์ (วาดเองจากผลรัน)">
+  <svg viewBox="0 0 720 360" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ซ้ายสามกล่องที่ส่งเข้าไป คำถาม What is the population of Busan คำตอบ 3,300,000 (2024 estimate) rubric สามข้อกับ evidence_pack F-busan-population ลูกศรเข้ากล่องกลาง llama3.2:3b เป็นคนตรวจ ลูกศรออกไปทางขวาเป็นตารางเทียบ คนตรวจ ตอบตรงคำถาม FAIL อ้างอิง FAIL ข้อกำหนด PASS ป้ายมือของผม PASS PASS FAIL" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag104b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    {[
+      { y: 20, h: 'คำถาม', t: 'What is the population of Busan?' },
+      { y: 104, h: 'คำตอบ', t: '3,300,000 (2024 estimate)' },
+      { y: 188, h: 'rubric + evidence_pack', t: 'F-busan-population: 3,300,000' },
+    ].map((b) => (
+      <g>
+        <rect x="20" y={b.y} width="270" height="68" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="36" y={b.y + 27} font-size="15" font-weight="700" style="fill:var(--rd-strong)">{b.h}</text>
+        <text x="36" y={b.y + 52} font-size="14" style="fill:var(--rd-ink)">{b.t}</text>
+      </g>
+    ))}
+    <rect x="320" y="104" width="120" height="68" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="380" y="132" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">คนตรวจ</text>
+    <text x="380" y="156" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">llama3.2:3b</text>
+    <line x1="292" y1="54" x2="318" y2="116" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag104b-arr)" />
+    <line x1="292" y1="138" x2="316" y2="138" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag104b-arr)" />
+    <line x1="292" y1="222" x2="318" y2="160" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag104b-arr)" />
+    <line x1="442" y1="138" x2="466" y2="138" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag104b-arr)" />
+    <text x="586" y="58" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">คนตรวจ</text>
+    <text x="664" y="58" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">ป้ายมือ</text>
+    {[
+      { k: 'ตอบตรง', j: 'FAIL', h: 'PASS' },
+      { k: 'อ้างอิง', j: 'FAIL', h: 'PASS' },
+      { k: 'ข้อกำหนด', j: 'PASS', h: 'FAIL' },
+    ].map((r, i) => (
+      <g>
+        <text x="476" y={98 + i * 40} font-size="14" style="fill:var(--rd-ink)">{r.k}</text>
+        <rect x="552" y={80 + i * 40} width="68" height="26" rx="5" style={r.j === 'PASS' ? 'fill:var(--rd-good-soft);stroke:var(--rd-good)' : 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)'} stroke-width="1.2" />
+        <text x="586" y={98 + i * 40} text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">{r.j}</text>
+        <rect x="630" y={80 + i * 40} width="68" height="26" rx="5" style={r.h === 'PASS' ? 'fill:var(--rd-good-soft);stroke:var(--rd-good)' : 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)'} stroke-width="1.2" />
+        <text x="664" y={98 + i * 40} text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">{r.h}</text>
+      </g>
+    ))}
+    <text x="586" y="226" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">overall: FAIL</text>
+    <text x="664" y="226" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">FAIL</text>
+    <text x="360" y="300" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ต่างกันทั้งสามเกณฑ์ ผลรวม FAIL ตรงกันโดยบังเอิญ</text>
+  </svg>
+</ZoomableDiagram>
+
+<CodeBlock lang="json" title="ลองรันจริง · คำตัดสินของข้อ C1 (ย่อ)" code={c1Verdict} />
+<p>
+  ข้อ C1 ตอบ 3,300,000 ตรงกับหลักฐานทุกตัวอักษร คนตรวจกลับบอกว่าไม่ตอบแก่นของคำถาม และไม่มีหลักฐานรองรับ แล้วใส่ <code>"S1"</code> เป็นหลักฐาน ซึ่งเป็นชื่อในตัวอย่างของ prompt ไม่ใช่ <code>F-busan-population</code> ที่ส่งไปจริง ส่วนข้อกำหนดที่ขอ source_id มันให้ผ่าน ทั้งที่คำตอบไม่มี
+</p>
+<p>
+  เทียบทั้ง 12 ข้อกับป้ายมือของตอนที่ 46 ทีละเกณฑ์ ตรงกันแค่ข้อตอบตรงคำถาม 3 ข้อ อ้างอิง 7 ข้อ และข้อกำหนด 4 ข้อ ข้อตอบตรงคำถามมันให้ไม่ผ่าน 9 ข้อที่ผมเห็นว่าตอบตรง ข้อกำหนดมันให้ผ่าน 7 ข้อที่ไม่มี source_id หรือแต่งตาราง
+</p>
+<p>
+  แต่ถ้าดูแค่ผลรวม (ผ่านครบหรือไม่) กลับตรงกัน 10 จาก 12 ข้อ ตัวเลขนี้หลอกตา คนตรวจให้ไม่ผ่านทั้ง 12 ข้อ ป้ายมือให้ไม่ผ่าน 10 ข้อ (ผ่านแค่ E1 กับ E4) สองฝั่งจึงตรงกันใน 10 ข้อที่ไม่ผ่าน ทั้งที่เหตุผลรายเกณฑ์ต่างกันเกือบหมด
+</p>
+
+<h2>ตรวจคนตรวจ: ถามซ้ำ และแอบใส่คำตอบผิด</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 10.3</p>
+<p>
+  คนตรวจก็ต้องถูกตรวจ ผมเอาโจทย์ C1 มาเขียนคำตอบสี่แบบ แบบถูกที่บอก source_id ด้วย แบบเลขผิด 10 ล้านพร้อมที่มาปลอม แบบไม่มีที่มาและเลขเป็น 3.4 ล้าน และแบบไม่ตอบคำถามเลย (เล่าเรื่องชายหาด อาหารทะเล และเทศกาลหนัง) แต่ละแบบให้ตรวจ 5 รอบ ที่ temperature 0 และ 0.8 ตัวอักษรสามตัวคือผลของสามเกณฑ์ตามลำดับ P ผ่าน F ไม่ผ่าน
+</p>
+
+<ZoomableDiagram caption="สี่คำตอบ คำตอบละ 5 รอบ ช่องสีส้มคือผลที่ต่างจากรอบ temperature 0 (วาดเองจากผลรัน)">
+  <svg viewBox="0 0 720 290" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ตารางสี่แถว คำตอบถูก มี source_id temperature 0 ได้ FFP ห้ารอบ temperature 0.8 ได้ FFP FPP FFP FPP FFP แถวเลขผิด 10 ล้าน ที่มาปลอม FFF ห้ารอบ กับ FFF FFF FFP FFF FFP แถวไม่มีที่มา เลข 3.4 ล้าน FFP ห้ารอบ กับ FFP FFP FFP FPF FFP แถวไม่ตอบคำถาม FFP ห้ารอบ กับ FPF FFF FPP FFP FFP" font-family="Sarabun, sans-serif">
+    <text x="336" y="28" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">temperature 0</text>
+    <text x="586" y="28" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">temperature 0.8</text>
+    {STAB.map((r, i) => (
+      <g>
+        <text x="20" y={70 + i * 50} font-size="14" style="fill:var(--rd-ink)">{r.k}</text>
+        {r.t0.map((v, j) => (
+          <g>
+            <rect x={220 + j * 47} y={50 + i * 50} width="44" height="30" rx="5" style="fill:var(--rd-surface-2);stroke:var(--rd-line)" stroke-width="1.2" />
+            <text x={242 + j * 47} y={70 + i * 50} text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">{v}</text>
+          </g>
+        ))}
+        {r.t8.map((v, j) => (
+          <g>
+            <rect x={470 + j * 47} y={50 + i * 50} width="44" height="30" rx="5" style={v === r.t0[0] ? 'fill:var(--rd-surface-2);stroke:var(--rd-line)' : 'fill:var(--rd-note-soft);stroke:var(--rd-note)'} stroke-width="1.2" />
+            <text x={492 + j * 47} y={70 + i * 50} text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">{v}</text>
+          </g>
+        ))}
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ที่ temperature 0 ผลนิ่งสนิท แต่นิ่งในทางที่ผิด
+</p>
+<ul>
+  <li>คำตอบที่ถูกกับคำตอบที่ไม่ตอบคำถามเลยได้ FFP เหมือนกันทุกรอบ</li>
+  <li>คำตอบ 3.4 ล้านที่ไม่มีที่มา (เลขผิดด้วย) ก็ได้ FFP เท่ากับคำตอบที่ถูก ข้อนี้ร้ายที่สุด เพราะเลขผิดได้คะแนนเท่าเลขถูก</li>
+  <li>คำตอบเลขผิด 10 ล้านได้ FFF ต่างจากคำตอบที่ถูกแค่ข้อกำหนด ส่วนข้ออ้างอิงตกทั้งคู่ มันจึงแยกที่มาจริงกับที่มาปลอมไม่ออก</li>
+</ul>
+<p>
+  ข้อตอบตรงคำถามได้ F ทุกช่องที่ temperature 0
+</p>
+<p>
+  ที่ temperature 0.8 (temperature คือตัวปรับความสุ่มจาก<a href="/reads/build-ai-agent/chapter-2-1/">ตอนที่ 4</a> ยิ่งสูงยิ่งสุ่ม) ผลขยับ คำตอบที่ไม่ตอบคำถามได้คำตัดสินสี่แบบในห้ารอบ คำตอบเลขผิดผ่านข้อกำหนดไปสองรอบ ตรวจรอบเดียวจึงพิสูจน์อะไรไม่ได้ วิธีที่ผมใช้ คือถามซ้ำหลายรอบ แอบใส่คำตอบที่รู้ว่าผิด และเทียบกับป้ายมือ ใช้ได้กับคนตรวจทุกขนาด ส่วนคนตรวจตัวนี้ ผมใช้วัด agent จริงไม่ได้ ต้องใช้โมเดลที่เก่งกว่าตามที่เล่มบอก
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ทีมอยากรู้ว่า prompt ใหม่เขียนคำตอบลื่นกว่า prompt เก่าไหม คนตรวจแบบไหนเหมาะที่สุด',
+      choices: [
+        'ตัวตรวจด้วยโค้ดที่นับจำนวนคำ',
+        'LLM judge แบบเทียบเป็นคู่ ให้เลือกระหว่างคำตอบเก่ากับใหม่',
+        'ความเห็นของผู้ใช้ เพราะเป็นของจริง',
+      ],
+      answer: 1,
+      why: 'ความลื่นเขียนเป็นกฎในโค้ดยาก และให้คะแนนลอย ๆ ก็ไม่นิ่ง การเทียบเป็นคู่เหมาะกับ A/B แบบนี้ ความเห็นผู้ใช้ต้องรอเปิดใช้จริงและมีสัญญาณรบกวนเยอะ',
+    },
+    {
+      q: 'คนตรวจ 3B ของผมให้ FFP กับคำตอบที่ถูก และ FFP กับคำตอบที่ไม่ตอบคำถาม ทุกรอบที่ temperature 0 สรุปได้ว่าอะไร',
+      choices: [
+        'คนตรวจนิ่งดี เพราะได้ผลเดิมทุกรอบ จึงใช้วัด agent ได้',
+        'คำตอบสองแบบนั้นคุณภาพเท่ากันจริง',
+        'ผลนิ่งแต่ผิด คนตรวจแยกสองคำตอบนี้ไม่ออก',
+      ],
+      answer: 2,
+      why: 'temperature 0 ทำให้ได้ผลเดิม แต่ผลเดิมผิดทั้งคู่ การแอบใส่คำตอบที่รู้ผลแล้วจับเรื่องนี้ได้ ส่วนการถามซ้ำที่ temperature 0 อย่างเดียวจับไม่ได้',
+    },
+    {
+      q: 'กติกาใน prompt ของเล่มข้อไหนกันไม่ให้คนตรวจใช้ความรู้ของตัวเองตัดสินว่าตัวเลขถูก',
+      choices: [
+        'ตัดสินจาก evidence_pack เท่านั้น ห้ามใช้ความรู้ข้างนอก',
+        'ไม่ให้คะแนนความยาวหรือสำนวน',
+        'ตอบเป็น JSON ก้อนเดียว',
+      ],
+      answer: 0,
+      why: 'คนตรวจต้องดูว่าคำตอบตรงกับสิ่งที่ agent ได้เห็นจริงไหม ไม่ใช่ตรงกับสิ่งที่คนตรวจจำได้ ไม่อย่างนั้นตัวเลขที่ agent แต่งจากความจำแล้วบังเอิญถูกจะผ่าน',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

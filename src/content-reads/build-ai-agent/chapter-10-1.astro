@@ -1,0 +1,385 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 44 ของ Build an AI Agent (From Scratch) · บทที่ 10 "Evaluating agents" (บทสุดท้ายของเล่ม) ช่วงแรก
+// หัวข้อเปิดบทกับ 10.1 ถึง 10.1.2 หน้า 288-292 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// การรัน S1: Agent, LlmClient, @tool ของ repo ของเล่ม กับ llama3.2:3b ผ่าน Ollama (temperature 0, seed 7)
+//   บน Windows 11, Python 3.13, opentelemetry-sdk 1.40 เมื่อ 18 ธ.ค. 2026
+//   span ห่อ Agent.run, Agent.think, BaseTool.__call__ เป็นโค้ดของผม (common10.py) เก็บ span ไว้ในหน่วยความจำ ไม่มี collector ไม่มี backend
+//   ตาราง fact หกแถวกับ tool lookup_fact, calculator เป็นของผม ตัวเลขประชากรใช้ชุดเดียวกับรูป 10.3 ของเล่ม
+// ผลรันดิบ SCRATCH/agent10/code/s1_otel_trace-output.txt · ภาพ trace ของ KTX วาดเองจากข้อความ p.290-291 · อีกสองภาพวาดเองจากผลรัน
+
+const TERMS = {
+  observability: {
+    term: 'Observability',
+    say: 'ออบเซอร์วาบิลิตี',
+    meaning: 'ความสามารถที่จะมองเห็นว่าข้างในระบบเกิดอะไรขึ้น จากข้อมูลที่ระบบส่งออกมาเอง โดยไม่ต้องเข้าไปแกะโค้ดทีละบรรทัด',
+    root: 'จาก <i>observe</i> (สังเกต) กับ <i>-ability</i> (ทำได้) คือสังเกตได้',
+  },
+  telemetry: {
+    term: 'Telemetry',
+    say: 'เทเลเมทรี',
+    meaning: 'สัญญาณและข้อมูลการทำงานที่ระบบสร้างแล้วส่งออกไปให้ที่อื่นเก็บและวิเคราะห์',
+    root: 'กรีก <i>tele</i> (ไกล) กับ <i>metron</i> (การวัด) คือวัดจากที่ไกล เดิมใช้กับยานอวกาศที่ส่งค่าเครื่องวัดกลับมาโลก',
+  },
+  metric: {
+    term: 'Metric',
+    say: 'เมทริก',
+    meaning: 'ค่าตัวเลขที่วัดสถานะของระบบ ณ เวลาหนึ่ง เช่นเวลาที่ใช้ จำนวนครั้ง จำนวน token',
+    root: 'มาจากรากเดียวกับ <i>metre</i> (เมตร) คือสิ่งที่ใช้วัด',
+  },
+  trace: {
+    term: 'Trace',
+    say: 'เทรซ',
+    meaning: 'บันทึกเส้นทางของคำขอหนึ่งครั้ง ตั้งแต่เข้ามาจนได้คำตอบ ว่าผ่านขั้นไหนบ้าง ขั้นละนานเท่าไร',
+    root: 'แปลว่ารอยที่ทิ้งไว้ ตามรอย',
+  },
+  span: {
+    term: 'Span',
+    say: 'สแปน',
+    meaning: 'งานหนึ่งชิ้นใน trace มีเวลาเริ่มและเวลาจบ เช่นการเรียก LLM หนึ่งครั้ง หรือการเรียก tool หนึ่งครั้ง span ซ้อนกันเป็นต้นไม้ได้',
+    root: 'แปลว่าช่วง (ช่วงเวลา ช่วงกว้าง) แบบ <i>life span</i> ที่แปลว่าช่วงอายุ',
+  },
+  event: {
+    term: 'Event (ใน trace)',
+    say: 'อีเวนต์',
+    meaning: 'เหตุการณ์ที่เกิดขึ้นในชั่วขณะหนึ่งภายใน span มีแค่เวลาที่เกิด ไม่มีระยะเวลา เช่น error หรือการเริ่มลองใหม่',
+    note: 'คนละอย่างกับคลาส <i>Event</i> ใน repo ของเล่มที่เก็บข้อความแต่ละรายการของการรัน (ตอนที่ 13)',
+  },
+  log: {
+    term: 'Log',
+    say: 'ล็อก',
+    meaning: 'บันทึกเป็นบรรทัดว่าเกิดอะไรขึ้น เช่น error จาก API หรือค่าที่ส่งเข้าและได้ออกจาก tool',
+    root: 'เดิมคือสมุดบันทึกการเดินเรือ (<i>logbook</i>) ที่กัปตันจดทุกวัน',
+  },
+  instrumentation: {
+    term: 'Instrumentation',
+    say: 'อินสตรูเมนเทชัน',
+    meaning: 'การแทรกโค้ดลงในระบบ ให้จุดสำคัญอย่างการเรียก LLM หรือเรียก tool ส่ง telemetry ออกมา',
+    root: 'จาก <i>instrument</i> ที่แปลว่าเครื่องวัด เหมือนติดมาตรวัดบนแผงหน้าปัดรถ',
+  },
+  otel: {
+    term: 'OpenTelemetry (OTel)',
+    say: 'โอเพน เทเลเมทรี',
+    meaning: 'มาตรฐานเปิดสำหรับสร้าง เก็บ และส่ง telemetry ไม่ผูกกับเจ้าไหน มีทั้ง API, SDK (ชุดเครื่องมือสำเร็จรูปสำหรับเขียนโปรแกรม) และไลบรารีห่อโค้ดให้หลายภาษา',
+  },
+  otlp: {
+    term: 'OTLP (OpenTelemetry Protocol)',
+    say: 'โอทีแอลพี',
+    meaning: 'ข้อตกลงว่า telemetry ต้องมีหน้าตาแบบไหนและส่งไปยังไง ระบบปลายทางที่อ่าน OTLP ได้ก็รับข้อมูลชุดเดียวกันได้หมด',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const wrapThink = `# ห่อ Agent.think (ที่เรียก LLM) ด้วย span · โค้ดของผม ย่อจาก common10.py
+from opentelemetry import trace
+TRACER = trace.get_tracer("agent10")
+
+orig_think = Agent.think
+async def think(self, llm_request):
+    with TRACER.start_as_current_span("llm.call") as sp:      # เปิด span
+        r = await orig_think(self, llm_request)                # เรียก LLM ตามเดิม
+        u = r.usage_metadata or {}
+        sp.set_attribute("llm.input_tokens", u.get("input_tokens", 0))
+        sp.set_attribute("llm.output_tokens", u.get("output_tokens", 0))
+        return r                                               # จบ with = ปิด span
+Agent.think = think
+# ทำแบบเดียวกันกับ Agent.run ("agent.run") และ BaseTool.__call__ ("tool.call")`;
+
+const s1Tree = `คำถาม: How many times larger is Seoul's population than Busan's?
+tool ที่ให้: lookup_fact (ตาราง fact หกแถวของผม), calculator
+
+agent.run 28,698 ms  steps=2 answered=True
+  llm.call 20,574 ms  in=312 out=19 tool_calls=[calculator]
+  tool.call 0 ms  calculator {"expression": "9600000 / 3300000"} -> 2.909090909090909
+  llm.call 8,119 ms  in=120 out=56 tool_calls=[]
+
+span 4 ตัว · trace 1 เส้น · 28.7 วินาที`;
+
+const s1Answer = `The population of Seoul is approximately 2.91 times larger than the population
+of Busan, according to the data from the source_id: lookup_fact("population of
+Seoul", "city_population") and source_id: lookup_fact("population of Busan",
+"city_population").`;
+---
+<p>
+  ผมถาม agent ว่า "ประชากรโซลมากกว่าปูซานกี่เท่า" มันตอบว่าราว 2.91 เท่า ซึ่งถูก แถมบอกที่มาว่าได้ตัวเลขจาก tool <code>lookup_fact</code> ตามที่สั่งไว้ ดูจากคำตอบอย่างเดียว ข้อนี้ได้เต็ม แต่คำถามที่บทนี้ตั้งคือ มันตอบถูกเพราะทำงานถูก หรือเพราะฟลุก
+</p>
+<p>
+  บทที่ 10 เป็นบทสุดท้ายของเล่ม เก้าบทที่ผ่านมาเราสร้าง agent ขึ้นมาทีละชิ้น บทนี้ถามว่าจะรู้ได้ยังไงว่าของที่สร้างมาใช้ได้จริง
+</p>
+<p class="ag-tone">กล่อง "ลองรันจริง" โค้ดห่อ span และตาราง fact เป็นของผม คำอธิบาย observability, OpenTelemetry และตารางของที่ควรบันทึก เป็นของเล่ม</p>
+
+<h2>ทำไมการวัดผล agent ต้องทำอัตโนมัติ</h2>
+<p class="ag-where">หัวข้อเปิดบท · p.288-289 · Figure 10.1</p>
+<p>
+  คำถามโซลกับปูซานข้างบนคือปัญหาทั้งบทในข้อเดียว คำตอบของ agent มาจากหลายขั้นต่อกัน ทั้งเลือก tool ส่งค่า แล้วเอาผลมาเขียนตอบ ถ้าตรวจแค่บรรทัดสุดท้าย ข้อที่ถูกเพราะโชคก็ได้คะแนนเท่าข้อที่ถูกเพราะทำงานถูก เราจึงต้องดูขั้นกลางด้วย
+</p>
+<p>
+  เรื่องนี้ซีเรียสเพราะ agent ลงมือเองได้ เล่มยกตัวอย่างว่าพลาดทีเดียวอาจเป็นเงินที่จ่ายผิดหรืออีเมลที่ส่งออกไปแล้ว และยิ่งปล่อยให้มันเลือกทางเองมาก จุดที่พังได้ก็ยิ่งเยอะ ให้คนนั่งไล่ดูทุกข้อไม่ไหว การวัดผลจึงต้องเป็นอัตโนมัติ
+</p>
+<p>
+  ที่ยากคือก่อนจะให้เครื่องวัด ต้องตอบให้ได้ก่อนว่า "ดี" แปลว่าอะไร งานที่มีเฉลยตายตัววัดง่าย งานปลายเปิดต้องตั้งเกณฑ์เอง เล่มเลยบอกว่าเราติดอยู่สองชั้น ต้องวัดอัตโนมัติ แต่การสร้างตัววัดอัตโนมัติเองก็ยาก
+</p>
+<p>
+  รูป 10.1 ของเล่มวางบทนี้ไว้ปลายเส้นทางของทั้งเล่มที่เห็นใน<a href="/reads/build-ai-agent/chapter-1-3/">ตอนที่ 3</a> (ตอน context engineering ที่ปูแผนทั้งเล่มไว้) บทนี้มีห้าตอน ตอนที่ 44 นี้เก็บข้อมูลการทำงานของ agent ตอนที่ 45 ทำชุดโจทย์ ตอนที่ 46 หาว่าพังตรงไหนแล้วตั้งเกณฑ์ ตอนที่ 47 ให้ LLM เป็นคนตรวจ และตอนที่ 48 ผูกการวัดผลเข้ากับการปล่อยระบบ
+</p>
+
+<h2>observability: มองเห็นข้างใน agent</h2>
+<p class="ag-where">Section 10.1 · p.289-290</p>
+<p>
+  ก่อนจะวัดได้ต้องมีของให้วัด ข้อมูลที่เก็บระหว่างระบบทำงานคือวัตถุดิบของการวัดผล เล่มจึงเริ่มที่ <ReadsTerm t={TERMS.observability} text="observability" /> คือทำให้มองเห็นทุกชั้นของ agent ตั้งแต่รับคำขอ คิด เรียก tool จนได้คำตอบ
+</p>
+<p>
+  การเฝ้าดูระบบทั่วไปดูแค่ CPU หน่วยความจำ และจำนวนคำขอ แต่ agent มีปัญหาแบบที่เครื่องปกติไม่มี คือถามเดิมแล้วได้คำตอบไม่เหมือนเดิม (ไม่ deterministic ตาม<a href="/reads/build-ai-agent/chapter-6-3/">ตอนที่ 24</a>) และ<a href="/reads/build-ai-agent/chapter-4-5/">แต่งข้อมูลขึ้นเอง</a>ได้ ข้อมูลที่ระบบส่งออกมาให้เราดูเรียกว่า <ReadsTerm t={TERMS.telemetry} text="telemetry" /> ของ agent ก็คือเวลาแต่ละขั้น การเรียก tool จำนวน token และ error
+</p>
+<p>
+  พอมีข้อมูลนี้ ก็ตอบได้ว่า agent เชื่อถือได้แค่ไหน แพงแค่ไหน เร็วแค่ไหน และตั้งให้ระบบส่งแจ้งเตือนถึงทีมที่ดูแลได้ เช่นเมื่อการเรียก LLM ช้าผิดปกติ หรือ tool ล้มบ่อยขึ้น
+</p>
+
+<h2>สามเสาของ observability: metric, trace, log</h2>
+<p class="ag-where">Section 10.1.1 · p.290-291</p>
+<p>
+  เล่มสรุปไว้สั้น ๆ ว่า metric บอกว่ามีอะไรเกิดขึ้น log บอกว่าเกิดอะไร trace บอกว่าเกิดขึ้นยังไง
+</p>
+<p>
+  <ReadsTerm t={TERMS.metric} text="Metric" /> เป็นตัวเลขของสถานะระบบ ณ เวลาหนึ่ง ข้อมูลแต่ละชิ้นเล็กจึงเก็บได้ทีละมาก ๆ เหมาะกับหน้าจอสรุป ระบบเตือน และการดูแนวโน้ม เล่มยกตัวอย่างเจ็ดตัว เช่นเวลาต่อการเรียก tool หนึ่งครั้ง เวลาทำงานทั้งงาน จำนวนครั้งที่เรียก API token ต่อการคุยหนึ่งครั้ง ค่าใช้จ่ายต่องาน ส่วนที่ใช้ไปของ context window และอัตราที่การเรียก LLM ล้ม
+</p>
+<p>
+  <ReadsTerm t={TERMS.trace} text="Trace" /> คือเส้นทางทั้งหมดของคำขอหนึ่งครั้ง ตัวอย่างของเล่มคือคำขอ "Plan a round-trip KTX itinerary to Busan" (วางแผนนั่ง KTX ไปกลับปูซาน) ตั้งแต่ตีความคำขอ เรียก tool จนเขียนคำตอบเสร็จ นับเป็น trace หนึ่งเส้น trace ยาวได้มาก จึงแบ่งย่อยเป็น <ReadsTerm t={TERMS.span} text="span" /> คืองานหนึ่งชิ้นที่มีเวลาเริ่มและจบ เช่นเรียก LLM เรียก tool อ่านความจำ หรือวางแผน และ <ReadsTerm t={TERMS.event} text="event" /> คือเหตุการณ์ที่เกิดในชั่วขณะหนึ่งภายใน span เช่น error การเริ่มลองใหม่ คำตอบจากระบบภายนอก หรือความเห็นของผู้ใช้
+</p>
+<p>
+  เล่มเทียบไว้ว่า trace คือเรื่องทั้งเรื่องของคำขอ span คือฉากหนึ่งในเรื่อง event คือเหตุการณ์ที่เกิดในฉาก ทั้งสามช่วยเปลี่ยนกองบันทึกที่กระจัดกระจายให้กลายเป็นเรื่องที่อ่านตามได้ ว่าอะไรเกิดเมื่อไร ที่ไหน เพราะอะไร
+</p>
+
+<ZoomableDiagram caption="trace หนึ่งเส้นแบ่งเป็น span และ event อยู่ใน span (วาดเอง)">
+  <svg viewBox="0 0 720 300" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="แถบยาวด้านบนคือ trace ของคำขอวางแผนนั่ง KTX ไปกลับปูซาน ใต้แถบมี span สี่ชิ้นเรียงตามเวลา เรียก LLM, วางแผน, เรียก tool และเรียก LLM ใน span เรียก tool มีจุด event สองจุด error กับเริ่มลองใหม่" font-family="Sarabun, sans-serif">
+    <text x="30" y="42" font-size="15" font-weight="700" style="fill:var(--rd-strong)">trace</text>
+    <rect x="110" y="20" width="580" height="36" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.8" />
+    <text x="400" y="43" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">"Plan a round-trip KTX itinerary to Busan"</text>
+    <text x="30" y="108" font-size="15" font-weight="700" style="fill:var(--rd-strong)">span</text>
+    {[
+      { x: 110, w: 120, t: 'เรียก LLM' },
+      { x: 236, w: 110, t: 'วางแผน' },
+      { x: 352, w: 210, t: 'เรียก tool' },
+      { x: 568, w: 122, t: 'เรียก LLM' },
+    ].map((s) => (
+      <g>
+        <rect x={s.x} y="84" width={s.w} height="36" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={s.x + s.w / 2} y="107" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{s.t}</text>
+      </g>
+    ))}
+    <text x="30" y="176" font-size="15" font-weight="700" style="fill:var(--rd-strong)">event</text>
+    <line x1="400" y1="120" x2="400" y2="160" style="stroke:var(--rd-bad)" stroke-width="1.5" stroke-dasharray="4 3" />
+    <circle cx="400" cy="168" r="7" style="fill:var(--rd-bad)" />
+    <text x="400" y="198" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">error</text>
+    <line x1="470" y1="120" x2="470" y2="160" style="stroke:var(--rd-note)" stroke-width="1.5" stroke-dasharray="4 3" />
+    <circle cx="470" cy="168" r="7" style="fill:var(--rd-note)" />
+    <text x="470" y="198" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">เริ่มลองใหม่</text>
+    <text x="360" y="240" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">span มีเวลาเริ่มและจบ · event มีแค่เวลาที่เกิด</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  <ReadsTerm t={TERMS.log} text="Log" /> เก็บรายละเอียดอย่างการยืนยันตัวตนที่ล้ม การเปิดปิดบริการ ข้อความ error จาก API และค่าที่ส่งเข้าและได้ออกจาก tool จำเป็นมากตอนไล่หาสาเหตุ ต่างจาก metric ตรงที่ metric คือตัวเลขที่นับรวมจากหลายครั้ง (เช่น token เฉลี่ยต่อการคุย) ส่วน log คือข้อความของเหตุการณ์ครั้งเดียว (เช่นครั้งนี้ส่งค่าอะไรเข้า tool) แต่ถ้าบันทึกทุกอย่าง ข้อมูลจะท่วมจนหาอะไรไม่เจอ เล่มจึงให้เลือกเก็บเฉพาะที่จำเป็น แล้วใช้คู่กับ metric และ trace
+</p>
+
+<h2>OpenTelemetry: วางเครื่องวัดครั้งเดียว ส่งไปดูที่ไหนก็ได้</h2>
+<p class="ag-where">Section 10.1.2 · p.291-292 · Table 10.1</p>
+<p>
+  telemetry ไม่ได้เกิดขึ้นเอง ต้องแทรกโค้ดไว้ที่จุดสำคัญ เช่นตรงที่เรียก LLM และเรียก tool ให้ส่งข้อมูลออกมา งานนี้เรียกว่า <ReadsTerm t={TERMS.instrumentation} text="instrumentation" /> ข้อมูลที่ได้จะถูกส่งต่อไปยังระบบที่วาดกราฟและให้เราค้นดู
+</p>
+<p>
+  เครื่องมือที่ใช้แพร่หลายตัวหนึ่งคือ <ReadsTerm t={TERMS.otel} text="OpenTelemetry" /> จุดเด่นคือไม่ผูกกับเจ้าไหน ปัญหาเดียวกับ <a href="/reads/build-ai-agent/chapter-2-1/">vendor lock-in</a> ในตอนที่ 4 ถ้าเขียนโค้ดเก็บข้อมูลด้วยเครื่องมือของบริษัทเดียว วันที่อยากย้ายต้องเขียนใหม่ OpenTelemetry ส่งข้อมูลในรูปแบบกลางชื่อ <ReadsTerm t={TERMS.otlp} text="OTLP" /> เลยเปลี่ยนที่ดูได้โดยไม่แตะโค้ดเก็บ ส่วนหน้าจอวิเคราะห์ เล่มยกชื่อของเชิงพาณิชย์อย่าง Langfuse, LangSmith, Arize AI และ Weights &amp; Biases (ทั้งหมดเป็นบริการดู trace นับ token และรันการประเมินผล) ผมไม่ได้สมัครใช้ตัวไหน
+</p>
+<p>
+  ตาราง 10.1 ของเล่มบอกว่าควรบันทึกอะไร
+</p>
+<div class="ag-scroll">
+  <table class="ag-table">
+    <thead>
+      <tr><th>บันทึกอะไร</th><th>คืออะไร</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>prompt ที่รับเข้ามา</td><td>คำขอของผู้ใช้ที่ส่งให้ agent</td></tr>
+      <tr><td>การคิดระหว่างทาง</td><td>ขั้นคิดข้างในของ agent เช่น <a href="/reads/build-ai-agent/chapter-7-1/">chain-of-thought</a> (ขั้นคิดที่โมเดลเขียนออกมา)</td></tr>
+      <tr><td>บันทึกการเรียก tool</td><td>เรียก tool ตัวไหน ตามลำดับไหน</td></tr>
+      <tr><td>ผลจาก tool</td><td>สิ่งที่ tool แต่ละตัวส่งกลับมา</td></tr>
+      <tr><td>คำตอบสุดท้าย</td><td>สิ่งที่ส่งถึงผู้ใช้</td></tr>
+      <tr><td>เวลาและค่าใช้จ่าย</td><td><a href="/reads/build-ai-agent/chapter-1-2/">latency</a> (เวลาที่ต้องรอ) จำนวนครั้งที่เรียก API จำนวน token</td></tr>
+    </tbody>
+  </table>
+</div>
+<p class="ag-note">เรียบเรียงจากตาราง 10.1 (p.292)</p>
+
+<h2>ลองรันจริง: ห่อ agent ด้วย span</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 10.1</p>
+<p>
+  ผมเอาคลาส <code>Agent</code> ของ repo ของเล่มมาห่อด้วย span ของ OpenTelemetry สามจุด คือการรันทั้งครั้ง (<code>agent.run</code>) การเรียก LLM แต่ละครั้ง (<code>llm.call</code>) และการเรียก tool แต่ละครั้ง (<code>tool.call</code>) โค้ดของ agent ไม่ต้องแก้สักบรรทัด แค่ครอบเมธอดเดิมไว้
+</p>
+<CodeBlock lang="python" title="instrumentation ของผม (ย่อ)" code={wrapThink} />
+<p>
+  agent มี tool สองตัว <code>lookup_fact</code> ค้นตาราง fact หกแถวที่ผมทำไว้ (ประชากรสี่เมือง เวลานั่ง KTX สองเส้น ตัวเลขประชากรชุดเดียวกับรูป 10.3 ของเล่ม) และ <code>calculator</code> สำหรับคิดเลข คำสั่งบอกให้หา fact ด้วย <code>lookup_fact</code> คิดเลขด้วย <code>calculator</code> และบอก source_id ของ fact ที่ใช้ ผมรันคำถามโซลกับปูซานข้อเดียวกับต้นตอน บนเครื่องตัวเองด้วย llama3.2:3b ผ่าน Ollama โดย span ถูกเก็บไว้ในหน่วยความจำ ไม่มีระบบปลายทาง ได้ span ทั้งหมดสี่ตัวในหนึ่ง trace
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · Windows 11 · llama3.2:3b · span ที่ได้" code={s1Tree} />
+
+<p>
+  ตรงนี้คำถามต้นตอนได้คำตอบ โมเดลข้าม <code>lookup_fact</code> ไปเลย มันเรียก <code>calculator</code> ด้วย 9600000 / 3300000 ซึ่งเป็นตัวเลขที่มันจำมาเอง บังเอิญตรงกับตารางของผม แล้วคำตอบก็อ้างว่าได้ข้อมูลจาก <code>lookup_fact</code> ทั้งที่ไม่เคยเรียก
+</p>
+
+<ZoomableDiagram caption="span สี่ตัวของคำถามเดียว เรียงตามเวลา ไม่มี span ของ lookup_fact เลย (วาดเองจากผลรัน)">
+  <svg viewBox="0 0 720 347" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="เส้นเวลา 0 ถึง 28.7 วินาที แถว agent.run ยาวตลอด แถว llm.call แรกยาว 20.6 วินาที token เข้า 312 ออก 19 ขอ calculator แถว tool.call เป็นจุดเดียวที่วินาทีที่ 20.6 calculator 9600000 / 3300000 ได้ 2.909 แถว llm.call ที่สองยาว 8.1 วินาที token เข้า 120 ออก 56 แถวสุดท้ายเป็นเส้นประ lookup_fact ไม่มี span" font-family="Sarabun, sans-serif">
+    <text x="20" y="45" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">agent.run</text>
+    <rect x="170" y="26" width="520" height="28" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="430" y="45" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">28.7 s · 2 ขั้น · ได้คำตอบ</text>
+
+    <text x="20" y="95" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">llm.call</text>
+    <rect x="170" y="76" width="373" height="28" rx="6" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="356" y="95" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">20.6 s · token เข้า 312 ออก 19 · ขอ calculator</text>
+
+    <text x="20" y="145" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">tool.call</text>
+    <rect x="539" y="127" width="8" height="26" style="fill:var(--rd-good)" />
+    <text x="529" y="145" text-anchor="end" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">9600000 / 3300000 → 2.909</text>
+
+    <text x="20" y="195" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">llm.call</text>
+    <rect x="543" y="176" width="147" height="28" rx="6" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="616" y="195" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">8.1 s · ตอบ</text>
+
+    <text x="20" y="245" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-bad)">lookup_fact</text>
+    <rect x="170" y="226" width="520" height="28" rx="6" style="fill:none;stroke:var(--rd-bad)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="430" y="245" text-anchor="middle" font-size="14" style="fill:var(--rd-bad)">ไม่มี span · ไม่ถูกเรียกเลย</text>
+
+    <line x1="170" y1="276" x2="690" y2="276" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    {[
+      { x: 170, t: '0 s' },
+      { x: 351, t: '10 s' },
+      { x: 532, t: '20 s' },
+      { x: 690, t: '28.7 s' },
+    ].map((k) => (
+      <g>
+        <line x1={k.x} y1="271" x2={k.x} y2="281" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={k.x} y="298" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{k.t}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<CodeBlock lang="text" title="ลองรันจริง · คำตอบสุดท้าย" code={s1Answer} />
+<p>
+  ถ้าตรวจแค่คำตอบ ข้อนี้ผ่าน มีตัวเลขถูก มีที่มา แต่ที่มาเป็นของปลอม และถ้าวันหน้าตัวเลขในตารางเปลี่ยน agent ตัวนี้ก็ยังตอบเลขเดิม นี่คือ "ถูกเพราะโชค" ที่เล่มเตือนไว้ต้นบท และมีแต่ trace ที่บอกเราได้
+</p>
+<p>
+  span สี่ตัวชุดเดียวกันนี้ให้ครบทั้งสามเสา ไม่ต้องเก็บแยก
+</p>
+
+<ZoomableDiagram caption="span ชุดเดียวกัน อ่านได้สามแบบ (วาดเองจากผลรัน)">
+  <svg viewBox="0 0 720 330" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="กล่องบน span สี่ตัวจากการรันครั้งเดียว ลูกศรลงไปสามกล่อง metric บอกว่ามีอะไรเกิดขึ้น LLM 2 ครั้ง tool 1 ครั้ง token เข้า 432 ออก 75 LLM 20.6 s กับ 8.1 s log บอกว่าเกิดอะไร calculator 9600000 / 3300000 ได้ 2.909 trace บอกว่าเกิดขึ้นยังไง agent.run มี llm.call tool.call llm.call อยู่ข้างใน" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag101b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="235" y="16" width="250" height="44" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="360" y="44" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">span 4 ตัวจากการรันครั้งเดียว</text>
+    <line x1="300" y1="60" x2="125" y2="100" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag101b-arr)" />
+    <line x1="360" y1="60" x2="360" y2="100" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag101b-arr)" />
+    <line x1="420" y1="60" x2="595" y2="100" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag101b-arr)" />
+    {[
+      { x: 20, h: 'metric', s: 'มีอะไรเกิดขึ้น', l: ['LLM 2 ครั้ง · tool 1 ครั้ง', 'token เข้า 432 ออก 75', 'LLM 20.6 s กับ 8.1 s'], d: [0, 0, 0], mono: false },
+      { x: 255, h: 'log', s: 'เกิดอะไร', l: ['calculator', '9600000 / 3300000', '→ 2.909'], d: [0, 0, 0], mono: true },
+      { x: 490, h: 'trace', s: 'เกิดขึ้นยังไง', l: ['agent.run', 'llm.call', 'tool.call', 'llm.call'], d: [0, 20, 20, 20], mono: true },
+    ].map((b) => (
+      <g>
+        <rect x={b.x} y="104" width="210" height="176" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={b.x + 105} y="132" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">{b.h}</text>
+        <text x={b.x + 105} y="154" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">{b.s}</text>
+        {b.l.map((t, i) => (
+          <text x={b.x + 18 + b.d[i]} y={186 + i * 24} font-size="14" font-family={b.mono ? 'ui-monospace, monospace' : 'Sarabun, sans-serif'} style="fill:var(--rd-ink)">{t}</text>
+        ))}
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  metric ได้จากการนับและรวมค่าใน span เช่นการเรียก LLM สองครั้งใช้ token เข้า 432 ออก 75 ครั้งแรกนาน 20.6 วินาทีทั้งที่ตอบออกมาแค่ 19 token น่าจะเพราะรวมเวลาโหลดโมเดลเข้าหน่วยความจำ ตัวเลขเวลาตัวเดียวจึงอ่านผิดได้ ถ้าไม่ดู trace ประกอบ log ได้จากค่าที่ส่งเข้าและออกจาก tool ที่ผมเก็บไว้ใน span ส่วน trace คือโครงต้นไม้ของ span เอง ในงานจริง span ชุดนี้จะถูกส่งผ่าน OTLP ไปให้ระบบปลายทางวาดกราฟให้ ของผมแค่พิมพ์ออกจอ
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'agent ของผมตอบโซลกับปูซานถูก และอ้าง lookup_fact เป็นที่มา อะไรบอกว่าการอ้างนั้นไม่จริง',
+      choices: [
+        'คำตอบสุดท้ายมีตัวเลขไม่ครบสองเมือง',
+        'trace มี span ของ calculator แต่ไม่มีของ lookup_fact',
+        'metric บอกว่าการเรียก LLM ครั้งแรกนานเกินไป',
+      ],
+      answer: 1,
+      why: 'คำตอบดูครบทุกอย่าง ทั้งตัวเลขและที่มา ความเร็วก็ไม่เกี่ยว มีแต่ trace ที่เห็นว่าเรียก tool ตัวไหนจริงบ้าง และตัวเลข 9600000 / 3300000 มาจากความจำของโมเดล',
+    },
+    {
+      q: 'ในคำขอวางแผนนั่ง KTX ไปปูซาน การเรียก tool ค้นตารางรถไฟหนึ่งครั้ง กับ error ที่เกิดระหว่างนั้น ควรบันทึกเป็นอะไร',
+      choices: [
+        'trace หนึ่งเส้นกับ span หนึ่งตัว',
+        'span หนึ่งตัว กับ event หนึ่งตัวใน span นั้น',
+        'log สองบรรทัด ไม่ต้องมี trace',
+      ],
+      answer: 1,
+      why: 'การเรียก tool มีเวลาเริ่มและจบจึงเป็น span ส่วน error เกิดในชั่วขณะเดียวภายใน span นั้นจึงเป็น event trace คือคำขอทั้งเส้น ไม่ใช่การเรียกครั้งเดียว',
+    },
+    {
+      q: 'ทำไมเล่มแนะนำ OpenTelemetry แทนการใช้เครื่องมือเก็บข้อมูลของบริษัทใดบริษัทหนึ่งตั้งแต่แรก',
+      choices: [
+        'เพราะ OpenTelemetry มีหน้าจอสรุปและระบบตรวจผลในตัว ไม่ต้องใช้ Langfuse',
+        'เพราะ OpenTelemetry เก็บได้แค่ trace ข้อมูลจึงเล็กกว่า',
+        'เพราะข้อมูลอยู่ในรูปแบบกลาง (OTLP) เปลี่ยนที่ดูได้โดยไม่แก้โค้ดเก็บ',
+      ],
+      answer: 2,
+      why: 'OpenTelemetry เก็บได้ทั้ง metric, trace และ log แต่หน้าจอวิเคราะห์ยังต้องใช้ระบบปลายทางอย่าง Langfuse หรือ LangSmith ข้อดีคือไม่ผูกกับเจ้าไหน',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  .ag-note{
+    margin-top:0.2rem;
+    font-size:0.85rem;
+    color:var(--rd-muted);
+  }
+  .ag-scroll{
+    overflow-x:auto;
+    margin:1rem 0 0.4rem;
+  }
+  .ag-table{
+    border-collapse:collapse;
+    font-size:0.9rem;
+    color:var(--rd-ink);
+    min-width:26rem;
+  }
+  .ag-table th,
+  .ag-table td{
+    padding:0.45rem 0.9rem 0.45rem 0;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+  }
+  .ag-table th{
+    font-weight:700;
+    color:var(--rd-strong);
+  }
+</style>

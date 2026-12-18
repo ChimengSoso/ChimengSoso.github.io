@@ -2549,6 +2549,35 @@ written(buildAiAgent, 'chapter-9-3/', { draft: true, dateISO: '2026-12-18', read
 written(buildAiAgent, 'chapter-9-4/', { draft: true, dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
 written(buildAiAgent, 'chapter-9-5/', { draft: true, dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
 written(buildAiAgent, 'chapter-9-6/', { draft: true, dateISO: '2026-12-18', readingMinutes: 7, videos: [] });
+// บทที่ 10 (p.288-306 บทสุดท้ายของเล่ม) แตกห้าตอน (ตอนสุดท้ายของเล่ม): เปิดบทกับ 10.1 observability และ OpenTelemetry, 10.2-10.2.2 สามมุมของการวัดและชุดโจทย์, 10.2.3-10.2.4 วิเคราะห์ข้อผิดพลาด rubric และ OPR, 10.3 LLM-as-a-judge, 10.4 ประตูกั้นก่อนปล่อย วงล้อคุณภาพ และปิดเล่ม (ภาคผนวก OpenAI API key ไม่ได้ทำเป็นตอน)
+// รันคู่กับ llama3.2:3b ผ่าน Ollama ในเครื่อง (18 ธ.ค. 2026) span ของ OpenTelemetry เก็บในหน่วยความจำ ไม่มี backend ชุดโจทย์ 12 ข้อ ป้ายมือ และสคริปต์ประตูกั้นเป็นของผม คนตรวจเป็นโมเดล 3B ตัวเดียวกับ agent GAIA กับ backend เชิงพาณิชย์เล่าตามเล่ม
+splitChapter(buildAiAgent, 10, [
+  [
+    'วัดผล agent: มองเห็นข้างในด้วย metric, trace และ log',
+    'คำตอบถูกที่อาจได้มาเพราะโชค ทำไมการวัดผลต้องอัตโนมัติ telemetry สามเสา trace span event OpenTelemetry กับ OTLP และ span สี่ตัวที่เผยว่า lookup_fact ไม่เคยถูกเรียก',
+  ],
+  [
+    'ชุดโจทย์ และสามมุมของการวัด: คำตอบ ชิ้นส่วน เส้นทาง',
+    'agent ที่บอกว่าเลื่อนนัดแล้วแต่ปฏิทินไม่เปลี่ยน หกขั้นจากชุดโจทย์ถึง metric โซลกับปูซานที่ตกมุมเส้นทาง benchmark ชุดที่ทำเอง ข้อมูลจริง และชุด 12 ข้อของผมที่ผ่านตัวตรวจแค่ 3',
+  ],
+  [
+    'อ่าน trace หาจุดพัง แล้วตั้ง rubric กับ OPR',
+    'trace ของ C2 ที่แต่งตัวเลข open coding ทีละข้อ สี่หมวดของความผิดพลาด ผ่านหรือไม่ผ่านดีกว่าให้ 1 ถึง 5 สามเกณฑ์ของเล่ม และ OPR 2 จาก 12 จากป้ายมือ',
+  ],
+  [
+    'LLM-as-a-judge: ให้ LLM เป็นคนตรวจ แล้วตรวจคนตรวจ',
+    'สี่แบบของคนตรวจ ตรวจทีละคำตอบกับเทียบเป็นคู่ prompt ตรวจตาม rubric แบบ JSON คนตรวจ 3B ที่ให้ไม่ผ่านทั้ง 12 ข้อ และคำตอบที่ถูกกับคำตอบนอกเรื่องที่ได้ผลเท่ากัน',
+  ],
+  [
+    'ประตูกั้นก่อนปล่อย วงล้อคุณภาพ และปิดเล่ม',
+    'คำสั่ง v2 ที่ดูดีแต่ทำให้ OPR ตกเหลือศูนย์ CI ก่อนรวมโค้ด staging สคริปต์ที่ exit 1 วงล้อสี่ขั้น และแผนที่ agent ทั้งเล่มจากตอนที่ 1 ถึง 48',
+  ],
+]);
+written(buildAiAgent, 'chapter-10-1/', { draft: true, dateISO: '2026-12-18', readingMinutes: 7, videos: [] });
+written(buildAiAgent, 'chapter-10-2/', { draft: true, dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-10-3/', { draft: true, dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-10-4/', { draft: true, dateISO: '2026-12-18', readingMinutes: 8, videos: [] });
+written(buildAiAgent, 'chapter-10-5/', { draft: true, dateISO: '2026-12-18', readingMinutes: 7, videos: [] });
 
 const buildLlmFromScratch = chapterEpisodes('build-llm-from-scratch', BUILD_LLM_FROM_SCRATCH_CHAPTERS);
 // BLLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
