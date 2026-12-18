@@ -2418,11 +2418,11 @@ splitChapter(buildAiAgent, 5, [
     'จุดเสียบรอบ LLM และ tool สองกติกาของค่าที่คืน Early Exit คนตอบ y กับ n ที่ได้ผลเป็น success ทั้งคู่ และผลค้นสองแสนตัวอักษรที่เหลือ 1,503 ก่อนเข้า context',
   ],
 ]);
-written(buildAiAgent, 'chapter-5-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
-written(buildAiAgent, 'chapter-5-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
-written(buildAiAgent, 'chapter-5-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
-written(buildAiAgent, 'chapter-5-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
-written(buildAiAgent, 'chapter-5-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
+written(buildAiAgent, 'chapter-5-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-5-1.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-5-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-5-2.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-5-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-ai-agent/chapter-5-3.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-5-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-5-4.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-5-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [{ local: 'reads-video/build-ai-agent/chapter-5-5.mp4', unchecked: true }] });
 // บทที่ 6 (p.149-200) แตกหกตอน: เปิดบทกับ 6.1 ความจำสามแบบและสามรูปแบบ, 6.2.1-6.2.3 แยกที่เก็บกับที่ส่ง นับ token และ sliding window, 6.2.4-6.2.6 compaction summarization และการเรียงเป็นชั้น, 6.3-6.3.4 Session กับ SessionManager, 6.3.5-6.3.8 หยุดรออนุมัติแล้วทำต่อ, 6.4 ความจำระยะยาว
 // รันคู่กับ llama3.2:3b และ nomic-embed-text ผ่าน Ollama ในเครื่อง (10 ธ.ค. 2026) บทสนทนาทดลองกับความจำสามรายการผมเขียนเอง คนอนุมัติเป็นสคริปต์
 splitChapter(buildAiAgent, 6, [
@@ -2451,12 +2451,12 @@ splitChapter(buildAiAgent, 6, [
     'ต่อแนวนอนกับแนวตั้ง ADD กับ SKIP แบบฟอร์ม TaskMemory ChromaDB ขั้นดึงความจำที่โมเดล 3B ทำพัง ความจำสามรายการที่ผมเขียนเอง กลอนที่ก็ยังค้นเจอ และบทเรียนเรื่อง PDF ที่ข้ามไป session ใหม่',
   ],
 ]);
-written(buildAiAgent, 'chapter-6-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
-written(buildAiAgent, 'chapter-6-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
-written(buildAiAgent, 'chapter-6-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 7, videos: [] });
-written(buildAiAgent, 'chapter-6-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
-written(buildAiAgent, 'chapter-6-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
-written(buildAiAgent, 'chapter-6-6/', { draft: true, dateISO: '2026-12-10', readingMinutes: 8, videos: [] });
+written(buildAiAgent, 'chapter-6-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [{ local: 'reads-video/build-ai-agent/chapter-6-1.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-6-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-6-2.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-6-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 7, videos: [{ local: 'reads-video/build-ai-agent/chapter-6-3.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-6-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-ai-agent/chapter-6-4.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-6-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-6-5.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-6-6/', { draft: true, dateISO: '2026-12-10', readingMinutes: 8, videos: [{ local: 'reads-video/build-ai-agent/chapter-6-6.mp4', unchecked: true }] });
 // บทที่ 7 (p.201-215) แตกสี่ตอน: เปิดบทกับ 7.1 ReAct พังตรงไหนและเวลาคิด, 7.2 tool วางแผน, 7.3 tool ทบทวนงาน, 7.4 ต่อเป็นวงเดียวกับปิดบท
 // รันคู่กับ llama3.2:3b ผ่าน Ollama ในเครื่อง (12 ธ.ค. 2026) ค้น Wikipedia แทน Tavily โมเดล 3B ไม่เคยเดินวงวางแผน ติ๊ก ทบทวน ตามที่เล่มเล่า ผลของ gpt-5-mini เป็นของเล่ม
 splitChapter(buildAiAgent, 7, [
@@ -2477,10 +2477,10 @@ splitChapter(buildAiAgent, 7, [
     'Wikipedia พังกับข้อมูลฮาล์ฟมาราธอนที่ผิด วงจรวางแผน ลงมือ ทบทวน ตารางสี่อาการกับตัวที่แก้ ใส่ครบทุก tool แล้วช้าลงแต่ไม่แม่นขึ้น และ sandbox ในบทที่ 8',
   ],
 ]);
-written(buildAiAgent, 'chapter-7-1/', { draft: true, dateISO: '2026-12-12', readingMinutes: 6, videos: [] });
-written(buildAiAgent, 'chapter-7-2/', { draft: true, dateISO: '2026-12-12', readingMinutes: 7, videos: [] });
-written(buildAiAgent, 'chapter-7-3/', { draft: true, dateISO: '2026-12-12', readingMinutes: 6, videos: [] });
-written(buildAiAgent, 'chapter-7-4/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
+written(buildAiAgent, 'chapter-7-1/', { draft: true, dateISO: '2026-12-12', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-7-1.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-7-2/', { draft: true, dateISO: '2026-12-12', readingMinutes: 7, videos: [{ local: 'reads-video/build-ai-agent/chapter-7-2.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-7-3/', { draft: true, dateISO: '2026-12-12', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-7-3.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-7-4/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [{ local: 'reads-video/build-ai-agent/chapter-7-4.mp4', unchecked: true }] });
 // บทที่ 8 (p.216-251) แตกหกตอน: เปิดบทกับ 8.1 tool ที่เตรียมไว้กับโค้ดและ CodeAct, 8.2.1-8.2.2 sandbox กับ E2B, 8.2.3-8.2.4 ต่อเข้า Agent กับ Fibonacci, 8.3 port tool เข้า sandbox, 8.4 workspace, 8.5 agent skills กับปิดบท
 // รันคู่กับ llama3.2:3b ผ่าน Ollama ในเครื่อง (12 ธ.ค. 2026) sandbox เป็น Docker ในเครื่องของผมแทน E2B (ไม่มีเน็ต) ทางที่ถูกเดินด้วยมือได้ครบ โมเดล 3B ไม่ได้คำตอบเองสักรอบ ผลของ gpt-5 เป็นของเล่ม
 splitChapter(buildAiAgent, 8, [
@@ -2509,12 +2509,12 @@ splitChapter(buildAiAgent, 8, [
     'พนักงานใหม่กับคู่มือบริษัท SKILL.md สามระดับ token ที่วัดจริง 896 กับ 735 skill รวม PDF ที่โมเดลไม่เคยเปิดอ่าน tool สามชั้น และหลาย agent ในบทที่ 9',
   ],
 ]);
-written(buildAiAgent, 'chapter-8-1/', { draft: true, dateISO: '2026-12-12', readingMinutes: 8, videos: [] });
-written(buildAiAgent, 'chapter-8-2/', { draft: true, dateISO: '2026-12-12', readingMinutes: 6, videos: [] });
-written(buildAiAgent, 'chapter-8-3/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
-written(buildAiAgent, 'chapter-8-4/', { draft: true, dateISO: '2026-12-12', readingMinutes: 8, videos: [] });
-written(buildAiAgent, 'chapter-8-5/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
-written(buildAiAgent, 'chapter-8-6/', { draft: true, dateISO: '2026-12-12', readingMinutes: 8, videos: [] });
+written(buildAiAgent, 'chapter-8-1/', { draft: true, dateISO: '2026-12-12', readingMinutes: 8, videos: [{ local: 'reads-video/build-ai-agent/chapter-8-1.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-8-2/', { draft: true, dateISO: '2026-12-12', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-8-2.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-8-3/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [{ local: 'reads-video/build-ai-agent/chapter-8-3.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-8-4/', { draft: true, dateISO: '2026-12-12', readingMinutes: 8, videos: [{ local: 'reads-video/build-ai-agent/chapter-8-4.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-8-5/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [{ local: 'reads-video/build-ai-agent/chapter-8-5.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-8-6/', { draft: true, dateISO: '2026-12-12', readingMinutes: 8, videos: [{ local: 'reads-video/build-ai-agent/chapter-8-6.mp4', unchecked: true }] });
 // บทที่ 9 (p.252-287) แตกหกตอน: เปิดบทกับ 9.1-9.2 ทำไมต้องหลาย agent และสามแบบ, 9.3-9.3.2 workflow ที่เป็น agent กับ Sequential, 9.3.3-9.3.5 Parallel Loop และการซ้อน, 9.4 Agent as Tool, 9.5 Transfer, 9.6 A2A กับปิดบท
 // รันคู่กับ llama3.2:3b ผ่าน Ollama ในเครื่อง (18 ธ.ค. 2026) ค้น Wikipedia แทน Tavily sandbox Docker ของผมแทน E2B แอป Starlette บน 127.0.0.1 แทน a2a-sdk callback เติมบรรทัด user เป็นของผม ผลของ gpt-5 เป็นของเล่ม
 splitChapter(buildAiAgent, 9, [
