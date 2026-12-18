@@ -1,0 +1,359 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 43 ของ Build an AI Agent (From Scratch) · บทที่ 9 "Orchestrating multi-agent systems" ช่วงท้าย
+// หัวข้อ 9.6 ถึง 9.6.3 กับ Summary หน้า 281-287 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// โค้ดในเล่มใช้แพ็กเกจ a2a-sdk ซึ่งผมไม่ได้ติดตั้ง ส่วน A2A ของเล่มจึงเล่าจากหน้ากระดาษ
+// การรัน (S6) ใช้ MathAgentExecutor กับ RemoteAgent ของ repo ของเล่ม (scratch_agents/a2a_server.py, remote.py)
+//   วางหลังแอป Starlette เล็ก ๆ ของผม ฟังที่ 127.0.0.1:29901 เท่านั้น ไม่มีการยืนยันตัวตน ไม่มี TLS
+//   llama3.2:3b ผ่าน Ollama (temperature 0, seed 7) บน Windows 11, Python 3.13 เมื่อ 18 ธ.ค. 2026
+// ตารางท้ายตอนรวมตัวเลขจาก S1 S2a S4 S5 S6 S7c S7d ของ SCRATCH/agent9/run-notes/run.md
+// ภาพ A2A วาดเองจากผลรัน S6
+
+const TERMS = {
+  a2a: {
+    term: 'A2A (Agent-to-Agent)',
+    say: 'เอ ทู เอ',
+    meaning: 'ข้อตกลงกลางแบบเปิดที่ Google ออก ให้ agent ที่สร้างด้วย framework หรือภาษาต่างกัน หากันเจอและส่งงานหากันผ่าน HTTP ได้',
+    root: '<i>2</i> อ่านว่า <i>to</i> แบบเดียวกับ B2B ที่แปลว่าธุรกิจกับธุรกิจ',
+  },
+  protocol: {
+    term: 'Protocol',
+    say: 'โพรโทคอล',
+    meaning: 'ข้อตกลงว่าสองฝั่งจะคุยกันด้วยรูปแบบไหน ส่งอะไร ตอบอะไร ใครทำตามก็คุยกันรู้เรื่อง',
+    root: 'เดิมหมายถึงพิธีการทางการทูต ว่าใครต้องทำอะไรก่อนหลัง',
+  },
+  endpoint: {
+    term: 'Endpoint',
+    say: 'เอนด์พอยต์',
+    meaning: 'ที่อยู่ปลายทาง (URL) ที่ server รอรับคำขอแบบหนึ่ง ๆ',
+    root: '<i>end</i> (ปลาย) กับ <i>point</i> (จุด) คือจุดปลายทางของการสื่อสาร',
+  },
+  jsonrpc: {
+    term: 'JSON-RPC',
+    say: 'เจสัน อาร์พีซี',
+    meaning: 'รูปแบบการส่งคำขอเป็น JSON ที่บอกชื่อคำสั่ง (method) กับค่าที่ส่ง (params) แล้วได้ผลกลับมาในช่อง result',
+    root: 'RPC ย่อจาก <i>Remote Procedure Call</i> คือเรียกฟังก์ชันที่อยู่บนเครื่องอื่นเหมือนเรียกในเครื่องตัวเอง',
+  },
+  localhost: {
+    term: 'localhost (127.0.0.1)',
+    say: 'โลคัลโฮสต์',
+    meaning: 'ที่อยู่ที่หมายถึงเครื่องตัวเอง server ที่ฟังที่นี่ รับคำขอได้แค่จากโปรแกรมในเครื่องเดียวกัน ส่วน 0.0.0.0 คือฟังทุกช่องทางเครือข่ายของเครื่อง เครื่องอื่นในเครือข่ายก็เรียกเข้ามาได้',
+  },
+  tls: {
+    term: 'TLS (Transport Layer Security)',
+    say: 'ทีแอลเอส',
+    meaning: 'การเข้ารหัสข้อมูลระหว่างทาง ตัวเดียวกับที่ทำให้ http กลายเป็น https คนที่ดักกลางทางอ่านไม่ได้',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const cardBook = `# agent card ตามเล่ม (p.282-283) ใช้คลาสของ a2a-sdk
+agent_card = AgentCard(
+    name="math_expert",
+    description="Specializes in mathematical calculations and equation solving",
+    url="http://localhost:9999/",          # ที่อยู่สำหรับส่งงาน
+    version="1.0.0",
+    capabilities=AgentCapabilities(streaming=True),
+)`;
+
+const serverBook = `# ฝั่ง server ตามเล่ม (p.283-284 ย่อ)
+class MathAgentExecutor(AgentExecutor):         # adapter ระหว่าง A2A กับ Agent ของเรา
+    def __init__(self, agent): self.agent = agent
+    async def execute(self, context: RequestContext, event_queue: EventQueue):
+        user_input = context.get_user_input()                 # 1. ดึงข้อความจากรูปแบบ A2A
+        result = await self.agent.run(user_input)             # 2. รัน Agent ของเรา
+        await event_queue.enqueue_event(new_agent_text_message(result.output))  # 3. ตอบกลับ
+
+request_handler = DefaultRequestHandler(agent_executor=MathAgentExecutor(math_agent),
+                                        task_store=InMemoryTaskStore())
+server = A2AStarletteApplication(agent_card=agent_card, http_handler=request_handler)
+uvicorn.run(server.build(), host="0.0.0.0", port=9999)`;
+
+const clientBook = `# ฝั่ง client ตามเล่ม (p.285-286 ย่อ)
+class RemoteAgent(Agent):
+    def __init__(self, base_url):
+        self.base_url = base_url
+        self._load_agent_info()          # GET {base_url}/.well-known/agent.json
+                                         # แล้วตั้ง self.name, self.description จากการ์ด
+    async def run(self, user_input, context=None, verbose=False):
+        response = await client.post(self._agent_card["url"], json={"input": user_input})
+        return AgentResult(output=response.json().get("output", ""), context=context)
+
+# ใช้ได้ทั้งสองแบบ
+router = Agent(name="router", sub_agents=[local_search_agent, RemoteAgent("http://partner.com")])
+orchestrator = Agent(tools=[search_web, AgentTool(RemoteAgent("http://math-service.internal"))])`;
+
+const s6Card = `GET http://127.0.0.1:29901/.well-known/agent.json   -> 200
+{"name": "math_expert",
+ "description": "Specializes in mathematical calculations and equation solving",
+ "url": "http://127.0.0.1:29901/",
+ "version": "1.0.0",
+ "capabilities": {"streaming": true}}`;
+
+const s6Task = `POST /tasks/send  (รูปแบบของ repo: JSON-RPC)
+{"jsonrpc": "2.0", "method": "tasks/send",
+ "params": {"message": {"role": "user",
+            "parts": [{"type": "text", "text": "ping, what is 6 times 7? use the calculator"}]}}}
+
+-> 200
+{"jsonrpc": "2.0", "id": 1,
+ "result": {"id": "task-1", "status": {"state": "completed"},
+            "artifacts": [{"type": "artifact", "parts": [{"type": "text",
+               "text": "{\\"name\\":\\"calculator\\",\\"\\"parameters\\":{\\"operator\\":\\"multiply\\", ...}}"}]}]}}
+LLM 1 รอบ (ฝั่ง server) · 16.2 วินาที`;
+
+const s6Remote = `remote = RemoteAgent("http://127.0.0.1:29901")   # อ่านการ์ดตอนสร้าง: name=math_expert
+remote.run("What is 123 plus 456? Use the calculator tool.")
+  -> "The result of 123 plus 456 is 579."     LLM 2 รอบฝั่ง server · 7.3 วินาที
+
+orchestrator = Agent(tools=[AgentTool(remote)])
+  คำถาม: What is 48 divided by 6? Ask the math expert.
+  [orchestrator] call math_expert {"request": "48 / 6"}     -> HTTP ไปที่ server
+  [orchestrator] ผล: "The result of 48 divided by 6 is 8."
+  [orchestrator] "The final answer is 8."
+  LLM 4 รอบ (orchestrator 2, server 2) · 18.7 วินาที
+
+Agent(sub_agents=[remote])
+  AttributeError: 'RemoteAgent' object has no attribute 'parent'
+
+log ของ server: GET การ์ด 2 ครั้ง (ครั้งแรกผมขอเองตรง ๆ ครั้งที่สองตอนสร้าง remote ตัวเดียวที่ใช้ทั้งสามแบบ)
+                POST /tasks/send 3 ครั้ง (ส่งเองตรง ๆ, remote.run, ผ่าน AgentTool)`;
+---
+<p>
+  สมมุติอีกทีมในบริษัทมี agent คิดเลขที่ทำไว้ดีมาก รันอยู่บน server ของเขา เขียนด้วยภาษาอื่น เราอยากให้ router ของเราส่งโจทย์เลขไปให้มัน แต่ทุกแบบที่ผ่านมาในบทนี้ ทั้ง workflow Agent as Tool และ Transfer ต้องมีออบเจกต์ agent อยู่ในโปรแกรมเดียวกับเรา import ของเขามาก็ไม่ได้
+</p>
+<p class="ag-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" โจทย์ท้ายตอน ตารางรวมผล และส่วน "ลองรันจริง" เป็นของผม ตัวอย่างการ์ด โค้ด server และ client เป็นของเล่ม ผมไม่ได้รันโค้ด a2a-sdk ของเล่ม แต่รันชิ้นส่วนแบบเดียวกันจาก repo ของเล่มหลังแอปเล็ก ๆ ของผมเอง</p>
+
+<h2>เมื่อ agent ไม่ได้อยู่ในโปรแกรมเดียวกัน</h2>
+<p class="ag-where">Section 9.6 · p.281-282</p>
+<p>
+  เล่มยกสี่สถานการณ์ที่เจอบ่อย อยากใช้ agent ที่ทีมอื่นดูแลอยู่แล้ว กฎความปลอดภัยบังคับให้ agent บางตัวแยกไปอยู่อีก server ต้องต่อกับบริการ agent ของบริษัทคู่ค้า และ agent ถูกเขียนด้วยภาษาหรือ framework ต่างกัน ทุกกรณี import ออบเจกต์ตรง ๆ ไม่ได้ ต้องมีวิธีคุยข้ามเครือข่ายที่ตกลงกันไว้ วิธีที่ใช้คือ HTTP กติกาเดียวกับที่เว็บเบราว์เซอร์ใช้ขอหน้าเว็บจาก server
+</p>
+<p>
+  คำตอบของเล่มคือ <ReadsTerm t={TERMS.a2a} text="A2A" /> <ReadsTerm t={TERMS.protocol} text="protocol" /> แบบเปิดที่ Google ออก agent ที่ทำตาม A2A คุยกันได้ไม่ว่าจะสร้างด้วยอะไร เล่มบอกไว้ตรง ๆ (p.282) ว่าโค้ดในหัวข้อนี้เป็นตัวอย่างให้เห็นแนวคิด ไม่ใช่โค้ดที่รันได้ครบ ของจริงต้องทำตามสเปกของไลบรารี A2A
+</p>
+
+<h2>การ์ดแนะนำตัว กับคำขอทำงาน</h2>
+<p class="ag-where">Section 9.6.1 · p.282-283 · Figure 9.12</p>
+<p>
+  A2A เป็นแบบ client กับ server ผ่าน HTTP ฝั่งที่เปิด agent ให้คนอื่นเรียกคือ server ฝั่งที่เรียกคือ client ทั้งหมดหมุนรอบของสองอย่าง
+</p>
+<p>
+  อย่างแรกคือ <strong>agent card</strong> นามบัตรของ agent เป็นเอกสาร JSON ที่ server เปิดไว้ที่ path <code>/.well-known/agent.json</code> (<code>.well-known</code> เป็นชื่อโฟลเดอร์ที่เว็บตกลงกันไว้สำหรับไฟล์บอกข้อมูลของ server ใครก็รู้ว่าต้องมาหาที่นี่) ในการ์ดมี
+</p>
+<ul>
+  <li>ชื่อ กับคำอธิบายว่าทำอะไร</li>
+  <li>url ที่ให้ส่งงาน กับเวอร์ชัน</li>
+  <li>ความสามารถพิเศษ เช่นส่งผลแบบทยอยทีละส่วน (streaming)</li>
+</ul>
+<p>
+  คำอธิบายในการ์ดทำหน้าที่เดียวกับคำอธิบายใน <code>transfer_to_agent</code> ของตอนที่แล้ว คือให้ LLM ฝั่ง client อ่านแล้วตัดสินว่าจะส่งงานให้ตัวนี้ไหม
+</p>
+<CodeBlock lang="python" title="agent card (ตามเล่ม p.282-283)" code={cardBook} />
+<p>
+  อย่างที่สองคือ <strong>คำขอทำงานกับคำตอบ</strong> client ส่งงานไปที่ url ในการ์ด server รัน agent แล้วส่งผลกลับ A2A กำหนดหน้าตาของคำขอและคำตอบให้เหมือนกันทุกที่
+</p>
+
+<h2>ฝั่ง server: เปิด agent ให้คนอื่นเรียก</h2>
+<p class="ag-where">Section 9.6.2 · p.283-284</p>
+<p>
+  ฝั่ง server ทำแค่สองอย่าง ให้การ์ดที่ <code>/.well-known/agent.json</code> กับรับคำขอ รัน agent แล้วตอบ ชิ้นที่เราเขียนเองคือ <code>AgentExecutor</code> adapter อีกตัว รับคำขอแบบ A2A ดึงข้อความผู้ใช้ออกมา เรียก <code>run()</code> ของ agent เรา แล้วแปลงผลกลับเป็นแบบ A2A ที่เหลือ ทั้ง <ReadsTerm t={TERMS.endpoint} text="endpoint" /> และการส่งคำขอไปให้ executor ไลบรารี a2a-sdk ทำให้
+</p>
+<CodeBlock lang="python" title="server ตามเล่ม (โครงของ p.283-284)" code={serverBook} />
+<p>
+  บรรทัดสุดท้ายของเล่มเปิด server ที่ <code>0.0.0.0</code> พอร์ต 9999 (พอร์ตคือเลขช่องบนเครื่อง ให้หลายโปรแกรมรอรับคำขอบนเครื่องเดียวกันได้) <code>0.0.0.0</code> แปลว่าฟังทุกช่องทางเครือข่ายของเครื่อง ในการรันของผมใช้ <ReadsTerm t={TERMS.localhost} text="127.0.0.1" /> แทน ให้เรียกได้แค่จากเครื่องตัวเอง เพราะ server ตัวนี้ไม่มีการยืนยันตัวตน (authentication คือให้คนเรียกพิสูจน์ว่าเป็นใครและมีสิทธิ์) เลย
+</p>
+
+<h2>ฝั่ง client: RemoteAgent</h2>
+<p class="ag-where">Section 9.6.3 · p.285-286</p>
+<p>
+  <code>RemoteAgent</code> ซ่อนการคุย HTTP ไว้ข้างใน ตอนสร้างมันขอการ์ดมาก่อน จึงรู้ <code>name</code> กับ <code>description</code> ตั้งแต่ต้น ตอนเรียก <code>run()</code> ก็ส่งคำขอไปที่ server จากฝั่งคนเรียก แยกไม่ออกว่าเป็น agent ในเครื่องหรือข้ามเครือข่าย เล่มให้มันสืบทอด <code>Agent</code> และเขียนตัวอย่างว่าใส่ใน <code>sub_agents</code> ให้ส่งต่อแบบ Transfer หรือห่อด้วย <code>AgentTool</code> ก็ได้
+</p>
+<CodeBlock lang="python" title="client ตามเล่ม (โครงของ p.285-286)" code={clientBook} />
+<p>
+  repo ของเล่มเขียนฝั่ง server กับ client ต่างจากหน้ากระดาษ เป็นของจำลองเล็ก ๆ ที่ไม่ใช้ a2a-sdk <code>RemoteAgent</code> ใน repo ไม่ได้สืบทอด <code>Agent</code> และส่งคำขอแบบ <ReadsTerm t={TERMS.jsonrpc} text="JSON-RPC" /> ไปที่ <code>/tasks/send</code> แทน <code>{`{"input": ...}`}</code> ของเล่ม
+</p>
+
+<h2>ลองรันจริง: math_expert บนเครื่องตัวเอง</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 9.6</p>
+<p>
+  ผมไม่ได้ติดตั้ง a2a-sdk แต่เขียนแอปเล็ก ๆ ด้วย Starlette (ไลบรารีทำเว็บ server ของ Python ตัวเดียวกับที่ a2a-sdk ใช้) ให้การ์ดที่ <code>/.well-known/agent.json</code> และรับ <code>POST /tasks/send</code> ข้างหลังเป็น <code>MathAgentExecutor</code> ของ repo กับ agent ที่มี tool เครื่องคิดเลข เปิดที่ <code>127.0.0.1:29901</code>
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · ขอการ์ด" code={s6Card} />
+<p>
+  ฟิลด์ตรงกับ <code>AgentCard</code> ของเล่มทุกช่อง แค่ของผมเป็น dict ธรรมดา ต่อมาลองส่งคำขอดิบ ๆ เอง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · ส่งงานตรง ๆ" code={s6Task} />
+<p>
+  การรับส่งผ่าน HTTP ทำงานครบ สถานะเป็น completed ซึ่งแปลว่างานจบ ไม่ได้แปลว่าตอบถูก ข้อความข้างใน (ใน <code>artifacts</code> ช่องเก็บผลงานของ task แต่ละ <code>parts</code> คือข้อความหนึ่งชิ้น) คือการเรียก tool ที่โมเดลพิมพ์ออกมาเป็นข้อความ (แถมเครื่องหมายคำพูดเพี้ยน) อาการเดียวกับ router ในตอนที่แล้ว ไม่ได้คำตอบ 42 จากนั้นใช้ <code>RemoteAgent</code> ของ repo เรียกแบบที่คนเขียนโค้ดจะเรียกจริง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · RemoteAgent และ AgentTool(RemoteAgent)" code={s6Remote} />
+
+<ZoomableDiagram caption="ขอการ์ดก่อน แล้วส่งงานไปที่ url ในการ์ด ทั้งหมดอยู่บนเครื่องเดียว (วาดเองจากผลรัน)">
+  <svg viewBox="0 0 720 370" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ซ้ายคือ client มี orchestrator กับ AgentTool ที่ห่อ RemoteAgent ลูกศรทุกเส้นออกจากและกลับมาที่กล่อง AgentTool ขวาคือ server ที่ 127.0.0.1:29901 มี agent card, MathAgentExecutor และ agent คิดเลขที่มี calculator ลูกศรหนึ่ง GET /.well-known/agent.json ได้การ์ด name math_expert กลับมา ลูกศรสอง POST /tasks/send request 48 / 6 ลูกศรสาม ตอบ The result of 48 divided by 6 is 8" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag96a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="20" y="20" width="200" height="270" rx="12" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="120" y="48" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">client</text>
+    <rect x="40" y="60" width="160" height="36" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="120" y="83" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">orchestrator</text>
+    <rect x="40" y="116" width="160" height="120" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="120" y="170" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">AgentTool</text>
+    <text x="120" y="192" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-muted)">RemoteAgent</text>
+    <line x1="120" y1="96" x2="120" y2="112" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag96a-arr)" />
+
+    <rect x="480" y="20" width="220" height="270" rx="12" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="590" y="48" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">server</text>
+    <text x="590" y="70" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-muted)">127.0.0.1:29901</text>
+    <rect x="500" y="106" width="180" height="44" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="590" y="133" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">agent card</text>
+    <rect x="500" y="172" width="180" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="590" y="197" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">MathAgentExecutor</text>
+    <rect x="500" y="228" width="180" height="54" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="590" y="251" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">agent คิดเลข</text>
+    <text x="590" y="272" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-muted)">calculator</text>
+    <line x1="590" y1="212" x2="590" y2="224" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag96a-arr)" />
+
+    <line x1="202" y1="124" x2="496" y2="124" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag96a-arr)" />
+    <text x="350" y="114" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-accent-text)">1 GET /.well-known/agent.json</text>
+    <line x1="496" y1="140" x2="204" y2="140" style="stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ag96a-arr)" />
+    <text x="350" y="158" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">การ์ด: name = math_expert</text>
+    <line x1="202" y1="190" x2="496" y2="190" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag96a-arr)" />
+    <text x="350" y="182" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-accent-text)">2 POST /tasks/send "48 / 6"</text>
+    <line x1="496" y1="206" x2="204" y2="206" style="stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ag96a-arr)" />
+    <text x="350" y="226" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">3 "... 48 divided by 6 is 8."</text>
+    <text x="360" y="320" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">HTTP ธรรมดา ไม่มีการยืนยันตัวตน ฟังแค่ในเครื่อง</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ทางที่ห่อไว้ทำงานได้ทั้งสองแบบ <code>RemoteAgent.run()</code> ได้ 579 จาก agent ฝั่ง server ที่เรียกเครื่องคิดเลขจริง และเมื่อห่อด้วย <code>AgentTool</code> orchestrator เห็น tool ชื่อ <code>math_expert</code> พร้อมคำอธิบายจากการ์ด เรียกด้วย "48 / 6" แล้วคำขอก็วิ่งผ่าน HTTP ไปกลับจนได้ 8 จาก orchestrator ไม่รู้เลยว่า agent ตัวนี้อยู่อีกโปรแกรม
+</p>
+<p>
+  แต่ <code>RemoteAgent</code> ของ repo ใส่ใน <code>sub_agents</code> ไม่ได้ เพราะไม่ได้สืบทอด <code>Agent</code> จึงไม่มีช่อง <code>parent</code> ที่ต้นไม้ของตอนที่แล้วต้องใช้ <code>AgentTool</code> ใช้ได้เพราะมันต้องการแค่ <code>name</code>, <code>description</code> กับ <code>run()</code>
+</p>
+<p>
+  แบบในหน้ากระดาษก็น่าจะเจอปัญหาเดียวกัน ข้อนี้ผมอ่านจากโค้ดที่พิมพ์ ไม่ได้รัน <code>RemoteAgent</code> ของเล่มสืบทอด <code>Agent</code> ก็จริง แต่ <code>__init__</code> ของมัน (p.285) ไม่ได้เรียก <code>super().__init__()</code> ส่วนช่อง <code>parent</code> กับ <code>sub_agents</code> ถูกตั้งใน <code>Agent.__init__</code> (listing 9.10 p.274) ถ้าจะใส่ใน <code>sub_agents</code> จริง ต้องเรียก <code>super().__init__()</code> หรืออย่างน้อยตั้งสองช่องนี้เอง
+</p>
+
+<h2>เรื่องความปลอดภัย</h2>
+<p class="ag-where">Section 9.6.3 · p.286</p>
+<p>
+  พอ agent คุยข้ามเครือข่าย ความปลอดภัยสำคัญมาก เล่มให้คิดสามเรื่อง ยืนยันตัวตนว่าคนเรียกมีสิทธิ์ (เช่น API key หรือ token แบบ OAuth) เข้ารหัสทุกการคุยระหว่าง agent ด้วย HTTPS หรือ <ReadsTerm t={TERMS.tls} text="TLS" /> และกำหนดว่า agent ไหนขอทำอะไรได้บ้าง สเปกของ A2A มีที่รองรับเรื่องเหล่านี้ เล่มให้ปฏิบัติกับการคุยระหว่าง agent เข้มเท่ากับ API สาธารณะตัวหนึ่ง server ในการรันของผมไม่มีทั้งสามเรื่อง จึงเปิดไว้แค่ในเครื่องและปิดทันทีที่รันเสร็จ
+</p>
+<p>
+  เล่มยังบอกว่า A2A มีความสามารถอีกหลายอย่างสำหรับงานบนเครือข่าย เช่น streaming กับการรับงานแบบไม่ต้องรอผลทันที ให้ไปอ่านต่อในเอกสารทางการของ A2A ซึ่งเล่มให้ที่อยู่ไว้ตั้งแต่ต้นหัวข้อ (p.282) คือ <code>a2a-protocol.org</code>
+</p>
+
+<h2>สามแบบในการรันของผม</h2>
+<p class="ag-where">Summary · p.287 · ตัวเลขเป็นของผม</p>
+<p>
+  สรุปท้ายบทของเล่มเพิ่ม A2A เข้าไปในรายการที่ใช้ปนกันได้ ให้ต่อข้ามระบบ นี่คือตัวเลขของการรันแต่ละแบบในบทนี้ด้วย llama3.2:3b รอบละครั้ง
+</p>
+<div class="ag-scroll">
+  <table class="ag-table">
+    <thead>
+      <tr><th>การรัน</th><th>LLM (รอบ)</th><th>tool (ครั้ง)</th><th>เวลา (วินาที)</th><th>ผล</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Sequential สามตัว (ตอนที่ 39)</td><td>10</td><td>1</td><td>84.9</td><td>output ว่าง</td></tr>
+      <tr><td>Sequential ใส่ callback ของผม</td><td>5</td><td>2</td><td>66.0</td><td>ครบคิว แต่สรุปเติมเรื่องที่ไม่มีใครพูด</td></tr>
+      <tr><td>Parallel สามเมือง (ตอนที่ 40)</td><td>6</td><td>3</td><td>61.1</td><td>ตรงกับหน้าที่ค้นได้</td></tr>
+      <tr><td>Loop ใส่ callback ของผม</td><td>4</td><td>0</td><td>13.2</td><td>หยุดรอบสอง แต่ผิดกติกาหกคำ</td></tr>
+      <tr><td>Agent as Tool (ตอนที่ 41)</td><td>6</td><td>2 + 2 ข้างใน</td><td>154.7</td><td>คำตอบเป็นโค้ด ไม่ใช่ตัวเลข</td></tr>
+      <tr><td>Transfer คำถามโค้ด (ตอนที่ 42)</td><td>2</td><td>1</td><td>30.7</td><td>ส่งถูกตัว</td></tr>
+      <tr><td>A2A ผ่าน AgentTool</td><td>4</td><td>1 + 1 ฝั่ง server</td><td>18.7</td><td>ได้ 8 ถูก</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>
+  ความเห็นของผม ในรอบที่ผมรัน แบบที่จบถูกคือแบบที่แต่ละตัวทำงานแคบมาก ค้นเมืองเดียว ส่งต่อครั้งเดียว คิดเลขข้อเดียว แต่งานแคบก็ยังพลาดได้ เช่นคำถามเลขของ router ที่พิมพ์การเรียก tool เป็นข้อความ
+</p>
+<p>
+  พอต้องส่งผลต่อกันหลายทอด หรือให้ LLM ตัวกลางวางแผนเองว่าจะเรียกใครด้วยอะไร ทุกรอบที่ผมลองหลุด รอบที่เดินจนจบได้ก็ต้องพึ่ง callback ของผม และผลก็ยังเพี้ยน (writer เติมเรื่อง GDP, reviewer ปล่อยสโลแกน 14 คำ) การแบ่งงานช่วยให้ prompt ของแต่ละตัวสั้นจริง แต่ไม่ได้ทำให้โมเดลเล็กเก่งขึ้น ผลนี้บอกได้แค่ว่าโมเดลตัวนี้ทำอะไรได้ เล่มทดสอบกับ gpt-5 ซึ่งผมไม่ได้รัน
+</p>
+
+<h2>บทถัดไป</h2>
+<p class="ag-where">Chapter 10 · p.288-305 (จากสารบัญของเล่ม)</p>
+<p>
+  บทที่ 10 ว่าด้วยการวัดผล agent ว่าทำงานได้ดีแค่ไหน เริ่มจากการเฝ้าดู agent ตอนทำงาน (metric, trace และ log) ทำชุดโจทย์กับเกณฑ์ให้คะแนน ให้ LLM เป็นกรรมการตัดสิน (LLM-as-a-judge) แล้วปิดด้วยการให้ผลวัดเป็นด่านก่อนปล่อยของขึ้นระบบจริง ตารางข้างบนผมจดทีละรอบเอง บทหน้าดูว่าเล่มวัดผลอย่างเป็นระบบยังไง
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'client ของ A2A รู้ได้ยังไงว่า agent ปลายทางทำอะไรและต้องส่งงานไปที่ไหน',
+      choices: [
+        'ขอ agent card ที่ /.well-known/agent.json',
+        'ต้องตั้งชื่อกับคำอธิบายเองในโค้ดของ client',
+        'ส่งคำถามทดสอบไปก่อนแล้วดูคำตอบ',
+      ],
+      answer: 0,
+      why: 'RemoteAgent ขอการ์ดตอนสร้าง แล้วตั้ง name กับ description จากการ์ด ใน log ของ server ของผม RemoteAgent หนึ่งตัวขอการ์ดครั้งเดียว แล้วใช้ต่อได้ทุกแบบ',
+    },
+    {
+      q: 'ทำไมผมเปิด server ที่ 127.0.0.1 แทน 0.0.0.0 แบบในเล่ม',
+      choices: [
+        'เพราะพอร์ต 9999 ใช้บน Windows ไม่ได้',
+        'เพราะ server ไม่มีการยืนยันตัวตน',
+        'เพราะ a2a-sdk บังคับให้ใช้ที่อยู่นี้',
+      ],
+      answer: 1,
+      why: '0.0.0.0 ฟังทุกช่องทางเครือข่าย เครื่องอื่นเรียกเข้ามาได้ server ที่ไม่มีทั้งการยืนยันตัวตนและ TLS จึงควรอยู่แค่ในเครื่อง ผมไม่ได้ใช้ a2a-sdk เลย',
+    },
+    {
+      q: 'RemoteAgent ของ repo ห่อด้วย AgentTool ได้ แต่ใส่ใน sub_agents ไม่ได้ เพราะอะไร',
+      choices: [
+        'เพราะ sub_agents ต้องเป็น agent ที่มี tool อย่างน้อยหนึ่งตัว',
+        'เพราะมันไม่ได้สืบทอด Agent จึงไม่มีช่อง parent',
+        'เพราะ AgentTool เรียกได้โดยไม่ต้องผ่าน HTTP',
+      ],
+      answer: 1,
+      why: 'การรันได้ AttributeError ว่าไม่มี parent ส่วน AgentTool ยังส่งงานผ่าน HTTP เหมือนเดิม แบบในหน้ากระดาษสืบทอด Agent แต่ไม่ได้เรียก super().__init__() จากการอ่านโค้ดก็น่าจะขาด parent เหมือนกัน',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  .ag-scroll{
+    overflow-x:auto;
+    margin:1rem 0 0.4rem;
+  }
+  .ag-table{
+    border-collapse:collapse;
+    font-size:0.9rem;
+    color:var(--rd-ink);
+    min-width:30rem;
+  }
+  .ag-table th,
+  .ag-table td{
+    padding:0.45rem 0.9rem 0.45rem 0;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+  }
+  .ag-table th{
+    font-weight:700;
+    color:var(--rd-strong);
+  }
+</style>

@@ -1,0 +1,388 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 40 ของ Build an AI Agent (From Scratch) · บทที่ 9 "Orchestrating multi-agent systems"
+// หัวข้อ 9.3.3 ถึง 9.3.5 หน้า 261-266 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// ParallelWorkflow, ParallelWorkflowIncomplete, LoopWorkflow เป็นของ repo ของเล่ม (scratch_agents/workflows/)
+//   ParallelWorkflow ของ repo ต่างจาก listing 9.6 ที่พิมพ์: deepcopy context ให้แต่ละสาขา และโยน ParallelWorkflowIncomplete
+// รอบ S2 S3 S7d รันจริงด้วย llama3.2:3b ผ่าน Ollama (temperature 0, seed 7) บน Windows 11, Python 3.13 เมื่อ 18 ธ.ค. 2026
+//   ค้นด้วยตัวค้น Wikipedia ของผม แทน Tavily · S8 กับ loop แบบ agent ปลอม ไม่มีโมเดล
+// ภาพเส้นเวลาวาดเองจากผลรัน S2a ภาพวงวนวาดเองจากผลรัน S7d
+
+const TERMS = {
+  merge: {
+    term: 'Merge',
+    say: 'เมิร์จ',
+    meaning: 'รวมผลหลายชุดที่ทำแยกกันให้เป็นชุดเดียว',
+    root: 'แปลว่าหลอมรวม เดิมใช้กับถนนหรือแม่น้ำที่ไหลมารวมกัน',
+  },
+  deepcopy: {
+    term: 'Deep copy',
+    say: 'ดีพ ก๊อปปี้',
+    meaning: 'ก๊อปปี้ออบเจกต์พร้อมทุกอย่างที่อยู่ข้างใน ได้ของชุดใหม่ที่แก้แล้วไม่กระทบตัวเดิม ต่างจากการส่งตัวแปรเดิมไปให้หลายที่ ซึ่งทุกที่แก้ของชิ้นเดียวกัน',
+    root: '<i>deep</i> คือลึก ก๊อปปี้ลงไปถึงชั้นในสุด ใน Python ใช้ <i>copy.deepcopy</i>',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const listing96 = `# โครงของ ParallelWorkflow.run (listing 9.6)
+existing_event_count = len(context.events) if context else 0
+
+results = await asyncio.gather(                     # รันทุกตัวพร้อมกัน
+    *[agent.run(user_input, context=context, verbose=verbose) for agent in self.agents])
+
+merged_context = ExecutionContext()
+# 1. ก๊อปปี้ event เดิมของ context (ถ้ามี)
+# 2. เติมเฉพาะ event ใหม่ของแต่ละตัว (หลัง existing_event_count)
+#    event ของ user เก็บครั้งเดียว ที่เหลือเก็บหมด
+combined_output = "\\n\\n".join(f"[{agent.name}]\\n{result.output}" ...)
+return AgentResult(output=combined_output, context=merged_context)`;
+
+const s2aRun = `ParallelWorkflow([researcher_tokyo, researcher_osaka, researcher_kyoto])
+.run("Give the population of your city.")
+
+[researcher_tokyo]
+The population of Tokyo is over 14 million as of 2023.
+
+[researcher_osaka]
+The population of Osaka is approximately 2.8 million.
+
+[researcher_kyoto]
+The population of Kyoto is approximately 1.46 million.
+
+LLM 6 รอบ · tool 3 ครั้ง · 61.1 วินาที (เวลาของทั้งหกรอบบวกกัน 135.1 วินาที)
+events หลัง merge: user 1 รายการ แล้วของแต่ละสาขาสาขาละ 3 รายการ เรียงตามสาขา`;
+
+const repoParallel = `# ParallelWorkflow ใน repo ของเล่ม (ย่อ)
+seed = context or ExecutionContext()
+branches = [ExecutionContext(events=deepcopy(seed.events), state=deepcopy(seed.state), ...)
+            for _ in self.agents]                           # สาขาละ context ของตัวเอง
+results = await asyncio.gather(*[...], return_exceptions=True)
+if any(result.status != "complete" for result in results):
+    raise ParallelWorkflowIncomplete(...)                   # ไม่ merge ถ้ามีสาขาไหนไม่จบ`;
+
+const failRuns = `สาขา osaka ต่อโมเดลที่ไม่มีใครฟังอยู่ (127.0.0.1:9)
+  ParallelWorkflowIncomplete: Parallel workflow did not complete
+  (researcher_osaka: error). Inspect branch_results; automatic parallel
+  resume is not supported.                                 20.5 วินาที
+
+สาขาหนึ่งมี tool ที่ตั้ง requires_confirmation=True
+  ParallelWorkflowIncomplete: ... (reporter: pending_confirmation) ...   19.0 วินาที
+
+agent ปลอม สาขา coder โยน error
+  branch_results: researcher complete · coder error · writer complete
+  งานของ researcher กับ writer อยู่ใน e.branch_results เท่านั้น`;
+
+const s8Run = `agent ปลอมสามตัว optimist pessimist realist ส่ง context ที่มี event เดิม 1 รายการเข้าไป
+
+listing 9.6 ตามที่พิมพ์     events หลัง merge 16 รายการ (user 4 รายการ, แต่ละตัว 4 รายการ)
+                          context ของคนเรียกถูกแก้ไปด้วย กลายเป็น 7 รายการ (เดิมมี 1)
+ตัวใน repo                 events หลัง merge 5 รายการ: user, user, optimist, pessimist, realist
+                          context ของคนเรียกยังเป็น 1 รายการเท่าเดิม`;
+
+const listing97 = `StopCondition = Callable[[AgentResult, int], bool]   # (ผลล่าสุด, รอบที่) -> หยุดไหม
+
+class LoopWorkflow(Agent):
+    def __init__(self, agents, stop_condition=None, max_iterations=10, name="loop_workflow"): ...
+
+    async def run(self, user_input=None, context=None, verbose=False) -> AgentResult:
+        is_first_agent = True                  # user_input ส่งให้ครั้งแรกสุดครั้งเดียว
+        for iteration in range(1, self.max_iterations + 1):
+            for agent in self.agents:          # หนึ่งรอบ = ทุกตัวต่อคิวกัน
+                ... (ล้าง final_result, current_step แล้ว run แบบ Sequential)
+            if self.stop_condition and self.stop_condition(result, iteration):
+                break
+        return result`;
+
+const reviewExample = `class Review(BaseModel):          # reviewer ตอบเป็นโครงนี้ (output_type=Review)
+    content: str
+    score: int                     # 0-100
+    feedback: str
+
+def quality_reached(result, iteration) -> bool:
+    if isinstance(result.output, Review):
+        return result.output.score >= 80
+    return False
+
+workflow = LoopWorkflow(agents=[writer, reviewer],
+                        stop_condition=quality_reached, max_iterations=5)
+
+# เงื่อนไขแบบอื่นที่เล่มยกมา (p.266)
+def keyword_found(result, iteration):      return "APPROVED" in str(result.output)
+def sufficient_content(result, iteration): return iteration >= 3 and len(str(result.output)) > 1000`;
+
+const loopRuns = `writer + reviewer ร้านกาแฟ Moon Bean · หยุดเมื่อ reviewer ตอบว่า APPROVED · max_iterations=4
+กติกาของ reviewer: ไม่เกิน 6 คำ และต้องมีคำว่า coffee
+
+ไม่ใส่ callback
+  [writer] "Fuel your dreams under the lunar glow."
+  ที่เหลือทุกรอบตอบว่าง ทั้ง writer และ reviewer
+  วน 4 รอบ เงื่อนไขไม่เป็นจริงสักรอบ · output None · LLM 15 รอบ · 14.2 วินาที
+
+ใส่ callback ของผมจากตอนที่แล้ว
+  รอบ 1  [writer]   "Fuel your dreams under the lunar glow."
+         [reviewer] Fix: Add the word 'coffee'.                stop_condition -> False
+  รอบ 2  [writer]   "Fuel your dreams under the lunar glow, one cup of coffee at a time."
+         [reviewer] APPROVED                                    stop_condition -> True
+  LLM 4 รอบ · 13.2 วินาที`;
+
+const stubLoop = `agent ปลอม reviewer ที่ไม่มีวันตอบ APPROVED · max_iterations=3
+  วนครบ 3 รอบ · คืน output ล่าสุด "needs work"
+  ไม่มีอะไรบอกคนเรียกว่าเงื่อนไขหยุดไม่เคยเป็นจริง`;
+
+const compose = `workflow = SequentialWorkflow(agents=[
+    researcher,
+    ParallelWorkflow(agents=[optimist, pessimist, realist]),
+    LoopWorkflow(agents=[writer, reviewer],
+                 stop_condition=quality_reached, max_iterations=3),
+    editor,
+])
+result = await workflow.run("Write an AI market analysis report")`;
+
+const S2 = [
+  { s: 0, e: 15.0, r: 1 },
+  { s: 0, e: 23.7, r: 1 },
+  { s: 0, e: 35.0, r: 1 },
+  { s: 23.7, e: 44.1, r: 2 },
+  { s: 33.0, e: 52.2, r: 2 },
+  { s: 39.3, e: 61.1, r: 2 },
+];
+const tx = (t: number) => 150 + t * 8.6;
+---
+<p>
+  สมมุติอยากรู้จำนวนประชากรของโตเกียว โอซากา และเกียวโต สามเมืองนี้ค้นแยกกันได้ ไม่มีเมืองไหนต้องรอผลของอีกเมือง ถ้าให้ agent สามตัวต่อคิวกันแบบตอนที่แล้ว ตัวที่สามต้องรอสองตัวแรกจบก่อนทั้งที่ไม่ได้ใช้ผลของใครเลย
+</p>
+<p>
+  ตอนนี้ต่อจากตอนที่แล้วอีกสองท่าของ workflow ท่าแรกให้ agent ทำพร้อมกันแล้วรวมผล ท่าที่สองให้วนเขียนกับตรวจจนผ่าน แล้วปิดด้วยการเอาทุกท่ามาซ้อนเป็นงานใหญ่งานเดียว
+</p>
+<p class="ag-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" โจทย์ท้ายตอน และส่วน "ลองรันจริง" เป็นของผม ตัวอย่าง optimist pessimist realist การเขียนกับรีวิวคะแนน 80 และโค้ดที่ติดเลข listing เป็นของเล่ม</p>
+
+<h2>Parallel: ถามคำถามเดียวกับหลายตัวพร้อมกัน</h2>
+<p class="ag-where">Section 9.3.3 · p.261-263 · Listing 9.6 · Figure 9.4</p>
+<p>
+  Parallel ส่งคำถามเดียวกันให้ agent หลายตัวพร้อมกัน แล้วเอาผลมารวม เล่มยกงานที่เข้าทางแบบนี้
+</p>
+<ul>
+  <li>ประเมินไอเดียธุรกิจจากสามมุม มองบวก มองลบ มองตามจริง</li>
+  <li>รีวิวโค้ดสามด้านพร้อมกัน ความปลอดภัย ความเร็ว อ่านง่าย</li>
+  <li>แบ่งหัวข้อย่อยของรายงานให้หลายตัวค้นพร้อมกัน</li>
+</ul>
+<p>
+  ข้อแม้คืองานต้องไม่พึ่งผลของกันและกัน
+</p>
+<p>
+  การรันพร้อมกันใช้ <code>asyncio.gather()</code> จาก<a href="/reads/build-ai-agent/chapter-2-2/">ตอนที่ 5</a> สั่งงานหลายงานพร้อมกันแล้วรอจนครบทุกงาน ส่วนที่เล่มบอกว่ายากที่สุดคือการ <ReadsTerm t={TERMS.merge} text="merge" /> agent สามตัวสร้าง event ของตัวเองสามชุด ต้องรวมเป็น context เดียวโดยระวังสามเรื่อง
+</p>
+<ul>
+  <li><strong>ไม่ให้คำถามของผู้ใช้ซ้ำ</strong> ทุกตัวได้ <code>user_input</code> เดียวกัน ข้อความ user จึงอยู่ในทุกชุด ตอนรวมเก็บไว้ครั้งเดียว</li>
+  <li><strong>เก็บ event เดิมไว้</strong> ถ้า Parallel อยู่กลางคิวของ Sequential ใน context มีงานของขั้นก่อนหน้าอยู่แล้ว เก็บของเดิมก่อน แล้วเติมเฉพาะ event ใหม่</li>
+  <li><strong>รู้ว่าผลไหนของใคร</strong> ทุก event มีช่อง <code>author</code> บอกชื่อ agent และ output รวมเขียนชื่อในวงเล็บเหลี่ยมนำหน้าแต่ละก้อน</li>
+</ul>
+<CodeBlock lang="python" title="ParallelWorkflow ตามเล่ม (โครงของ listing 9.6)" code={listing96} />
+
+<h2>ลองรันจริง: สามเมืองพร้อมกัน</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 9.3.3</p>
+<p>
+  ผมสร้าง researcher สามตัว ตัวละเมือง ใช้ตัวค้น Wikipedia ของผม แล้วส่งคำถามเดียวกันให้ทั้งสาม แต่ละสาขาเรียกโมเดลสองรอบ รอบแรกขอค้น รอบที่สองตอบ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · ParallelWorkflow สามสาขา" code={s2aRun} />
+<p>
+  รอบนี้ทั้งสามตอบตรงกับข้อความในหน้าที่ค้นได้ (โตเกียวเป็นตัวเลขของตัวเมือง) ผลรวมมีชื่อนำหน้าแบบที่เล่มเขียน และข้อความ user เหลือรายการเดียว
+</p>
+
+<ZoomableDiagram caption="สามสาขาเริ่มพร้อมกัน แต่ใช้โมเดลตัวเดียว แต่ละรอบเลยช้าลง (วาดเองจากผลรัน)">
+  <svg viewBox="0 0 720 333" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="แกนเวลา 0 ถึง 61.1 วินาที หกแถบ สามแถบแรกเริ่มที่ 0 จบที่ 15.0 23.7 และ 35.0 วินาที เป็นรอบแรกของแต่ละสาขา อีกสามแถบเริ่ม 23.7 33.0 39.3 จบ 44.1 52.2 61.1 เป็นรอบที่สอง เส้นตั้งที่ 61.1 วินาทีคือเวลาทั้งงาน" font-family="Sarabun, sans-serif">
+    <rect x="150" y="16" width="16" height="16" style="fill:var(--rd-accent)" />
+    <text x="172" y="29" font-size="14" style="fill:var(--rd-ink)">รอบแรกของสาขา (ขอค้น)</text>
+    <rect x="450" y="16" width="16" height="16" style="fill:var(--rd-note)" />
+    <text x="472" y="29" font-size="14" style="fill:var(--rd-ink)">รอบที่สองของสาขา (ตอบ)</text>
+    {S2.map((c, i) => (
+      <g>
+        <text x="20" y={70 + i * 34} font-size="14" style="fill:var(--rd-strong)">LLM รอบที่ {i + 1}</text>
+        <rect x={tx(c.s)} y={54 + i * 34} width={tx(c.e) - tx(c.s)} height="22" rx="3" style={c.r === 1 ? 'fill:var(--rd-accent)' : 'fill:var(--rd-note)'} />
+        <text x={tx(c.e) + 6} y={70 + i * 34} font-size="14" style="fill:var(--rd-ink)">{c.e.toFixed(1)}</text>
+      </g>
+    ))}
+    <line x1={tx(0)} y1="260" x2={tx(61.1)} y2="260" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    {[0, 15, 30, 45, 60].map((t) => (
+      <g>
+        <line x1={tx(t)} y1="260" x2={tx(t)} y2="266" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={tx(t)} y="284" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{t} วินาที</text>
+      </g>
+    ))}
+    <line x1={tx(61.1)} y1="46" x2={tx(61.1)} y2="260" style="stroke:var(--rd-bad)" stroke-width="1.5" stroke-dasharray="5 4" />
+    <text x={tx(61.1) - 6} y="48" text-anchor="end" font-size="14" style="fill:var(--rd-bad)">จบทั้งงาน 61.1 วินาที</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เวลาของทั้งหกรอบบวกกันได้ 135.1 วินาที แต่ทั้งหมดซ้อนกันอยู่ในช่วง 61.1 วินาที ได้งานราว 2.2 เท่าของเวลาจริง ไม่ถึงสามเท่า
+</p>
+<p>
+  เพราะทั้งสามสาขาเรียกโมเดลตัวเดียวกันในเครื่องเดียว Ollama รับสามงานพร้อมกันได้ แต่แต่ละงานช้าลง รอบแรกของสามสาขาเริ่มที่วินาทีศูนย์เหมือนกัน แต่จบที่ 15.0, 23.7 และ 35.0 วินาที
+</p>
+<p>
+  ผมไม่ได้รันโจทย์นี้แบบต่อคิวไว้เทียบ ถ้ารันทีละรอบ แต่ละรอบน่าจะเร็วกว่านี้
+</p>
+<p>
+  กับ agent ปลอมที่แค่หลับหนึ่งวินาที สามตัวต่อคิวใช้ 3.03 วินาที ทำพร้อมกันใช้ 1.01 วินาที เร็วขึ้นสามเท่าพอดี เพราะไม่มีใครแย่งเครื่องกัน
+</p>
+
+<h2>เมื่อสาขาหนึ่งไม่จบ</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · เทียบ listing 9.6 กับ repo ของเล่ม</p>
+<p>
+  listing 9.6 ที่พิมพ์ในเล่มส่ง <code>context</code> ตัวเดียวกันให้ทุกสาขา และไม่ได้จัดการตอนที่สาขาใดพัง ตัวใน repo ของเล่มเขียนต่างไปสองจุด จุดแรกสร้าง context ใหม่ให้แต่ละสาขาด้วย <ReadsTerm t={TERMS.deepcopy} text="deep copy" /> จุดที่สอง ถ้ามีสาขาไหนจบไม่สมบูรณ์ จะโยน <code>ParallelWorkflowIncomplete</code> แทนการรวมผล
+</p>
+<CodeBlock lang="python" title="ParallelWorkflow ใน repo ของเล่ม (ย่อ)" code={repoParallel} />
+<p>
+  ทำไมต้องแยก context ผมลองรันทั้งสองแบบกับ agent ปลอมเพื่อดู ถ้าไม่ส่ง context เข้าไป (แบบตัวอย่างในเล่ม) ทั้งสองแบบได้ผลเหมือนกัน แต่ถ้าส่ง context ที่มีของเดิมอยู่ ซึ่งเกิดเมื่อ Parallel อยู่กลางคิว ผลต่างกันมาก
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · listing 9.6 ที่พิมพ์ กับตัวใน repo (agent ปลอม ไม่มี LLM)" code={s8Run} />
+<p>
+  แบบที่พิมพ์ ทั้งสามสาขาเขียนลงออบเจกต์ context ก้อนเดียวกัน ก้อนนั้นจึงโตจาก 1 เป็น 7 รายการ คือ user 4 (ของเดิม 1 กับที่สามสาขาเติมคนละ 1) และ event ของสามสาขา ก้อนนี้คือ context ของคนเรียกเอง จึงถูกแก้ไปด้วย
+</p>
+<p>
+  ตอนรวม แต่ละสาขาคืน event ใหม่ทั้งหมดในก้อนนั้น ซึ่งรวมของสาขาอื่นด้วย แทนที่จะคืนแค่ของตัวเอง ผลรวมเลยได้ event ของ agent ซ้ำหลายรอบจนเป็น 16 รายการ ตัวใน repo ให้แต่ละสาขามีของตัวเอง ผลรวมถูกต้อง และของเดิมไม่ถูกแตะ
+</p>
+<p>
+  อีกเรื่องคือสาขาที่ไม่จบ ผมลองให้สาขาหนึ่งต่อโมเดลไม่ได้ และอีกรอบให้สาขาหนึ่งมี tool ที่ต้องรอคนอนุมัติ (<code>requires_confirmation</code> จาก<a href="/reads/build-ai-agent/chapter-6-5/">ตอนที่ 26</a>)
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · สาขาที่ไม่จบ" code={failRuns} />
+<p>
+  ทั้งสองกรณี workflow ทั้งก้อนล้ม ได้ทั้งหมดหรือไม่ได้เลย
+</p>
+<p>
+  สาขาที่ทำงานเสร็จแล้วไม่ได้ถูกทิ้ง แต่ผลของมันอยู่แค่ในตัว exception (ข้อผิดพลาดที่โยนออกมา) คนเรียกต้องเปิด <code>branch_results</code> ดูเอง
+</p>
+<p>
+  ข้อความยังบอกตรง ๆ ว่าไม่รองรับการกลับมาทำต่ออัตโนมัติ กรณีรออนุมัติจึงต้องคิดเองว่าจะรันสาขาไหนใหม่ เพราะสาขาที่จบแล้วอาจทำงานที่มีผลจริงไปแล้ว เรื่องสาขาพังกับการรออนุมัติ ผมไม่พบในบทนี้ของเล่ม
+</p>
+
+<h2>Loop: เขียน ตรวจ แล้ววนใหม่</h2>
+<p class="ag-where">Section 9.3.4 · p.263-266 · Listing 9.7 · Figure 9.5</p>
+<p>
+  บางงานทำรอบเดียวไม่ดีพอ ต้องเขียน ให้คนตรวจ แก้ตามที่ติ แล้วตรวจอีก Loop วน agent ชุดเดิมจนกว่าจะผ่านเงื่อนไข เล่มบอกว่าเหมาะเมื่อวัดคุณภาพของผลได้ เช่นมีคะแนน ผ่านหรือไม่ผ่าน หรือมีคำที่กำหนด ตัวอย่างในเล่ม นักเขียนกับคนรีวิว คนเขียนโค้ดกับคนรันเทสต์จนผ่านหมด นักแปลกับคนตรวจความถูกต้อง
+</p>
+<p>
+  หัวใจคือ <code>stop_condition</code> ฟังก์ชันที่รับผลล่าสุดกับเลขรอบ แล้วตอบว่าหยุดได้หรือยัง กับ <code>max_iterations</code> เพดานกันวนไม่รู้จบ <code>user_input</code> ส่งให้ตัวแรกในรอบแรกเท่านั้น รอบถัดไปทุกตัวเห็นของเดิมจาก context ที่ส่งต่อกันมา
+</p>
+<CodeBlock lang="python" title="LoopWorkflow (โครงของ listing 9.7)" code={listing97} />
+<p>
+  ตัวอย่างของเล่มให้ writer เขียนข้อความโฆษณา reviewer ให้คะแนน 0 ถึง 100 พร้อมคำติ และหยุดเมื่อได้ 80 ขึ้นไป เล่มบอกว่า 80 เป็นเส้น "ดีพอ" ของงานนี้ งานอื่นปรับได้ เล่มยกตัวอย่างว่า ถ้ารอบแรกได้ 60 รอบสองได้ 75 ก็วนต่อ พอรอบสามได้ 85 <code>quality_reached</code> คืน True วงวนก็หยุด
+</p>
+<CodeBlock lang="python" title="ตัวอย่าง writer กับ reviewer และเงื่อนไขหยุดแบบอื่น (p.265-266)" code={reviewExample} />
+<p>
+  <code>Review</code> เป็นโมเดล <a href="/reads/build-ai-agent/chapter-2-2/">Pydantic</a> (ไลบรารีตรวจชนิดข้อมูลของ Python จากตอนที่ 5) และ <code>output_type=Review</code> คือการบังคับให้ reviewer ตอบเป็นแบบฟอร์มที่มีช่อง content score feedback แบบใน<a href="/reads/build-ai-agent/chapter-4-5/">ตอนที่ 16</a> <code>quality_reached</code> จึงอ่าน <code>score</code> ได้ตรง ๆ
+</p>
+
+<h2>ลองรันจริง: สโลแกนร้าน Moon Bean</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 9.3.4</p>
+<p>
+  ผมใช้เงื่อนไขแบบหาคำ <code>keyword_found</code> ของเล่ม ซึ่งไม่ต้องให้โมเดลตอบเป็นโครง <code>Review</code> writer เขียนสโลแกนร้านกาแฟ reviewer มีกติกาสองข้อ ไม่เกินหกคำ และต้องมีคำว่า coffee ผ่านแล้วให้ตอบว่า APPROVED
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · LoopWorkflow writer กับ reviewer" code={loopRuns} />
+
+<ZoomableDiagram caption="วนสองรอบแล้วหยุด เพราะ reviewer ตอบ APPROVED (วาดเองจากผลรัน)">
+  <svg viewBox="0 0 720 300" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="สองแถว แถวรอบ 1 writer เขียน Fuel your dreams under the lunar glow ไป reviewer ตอบ Fix Add the word coffee ไปกล่อง stop_condition False ลูกศรวนกลับลงไปรอบ 2 writer เพิ่ม one cup of coffee at a time ไป reviewer ตอบ APPROVED ไปกล่อง stop_condition True หยุด" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag93b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    {[
+      { y: 30, n: 'รอบ 1', w: 'lunar glow', r: 'Fix: add coffee', ok: false },
+      { y: 150, n: 'รอบ 2', w: '+ one cup of coffee', r: 'APPROVED', ok: true },
+    ].map((row) => (
+      <g>
+        <text x="20" y={row.y + 38} font-size="15" font-weight="700" style="fill:var(--rd-strong)">{row.n}</text>
+        <rect x="80" y={row.y} width="190" height="64" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="96" y={row.y + 26} font-size="14" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">writer</text>
+        <text x="96" y={row.y + 50} font-size="14" style="fill:var(--rd-ink)">{row.w}</text>
+        <rect x="300" y={row.y} width="190" height="64" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="316" y={row.y + 26} font-size="14" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">reviewer</text>
+        <text x="316" y={row.y + 50} font-size="14" style="fill:var(--rd-ink)">{row.r}</text>
+        <rect x="520" y={row.y} width="180" height="64" rx="8" style={row.ok ? 'fill:var(--rd-good-soft);stroke:var(--rd-good)' : 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)'} stroke-width="1.5" />
+        <text x="536" y={row.y + 26} font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">stop_condition</text>
+        <text x="536" y={row.y + 50} font-size="14" style="fill:var(--rd-ink)">{row.ok ? 'True · หยุด' : 'False · วนต่อ'}</text>
+        <line x1="272" y1={row.y + 32} x2="296" y2={row.y + 32} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag93b-arr)" />
+        <line x1="492" y1={row.y + 32} x2="516" y2={row.y + 32} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag93b-arr)" />
+      </g>
+    ))}
+    <path d="M610 96 L610 120 L175 120 L175 146" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag93b-arr)" />
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ไม่ใส่ callback อาการตอบว่างจากตอนที่แล้วกลับมา writer เขียนได้ประโยคเดียว ที่เหลือว่างทั้งหมด เงื่อนไขไม่เป็นจริงจนครบสี่รอบ ใส่ callback แล้ว วงวนหยุดในรอบที่สองตามเงื่อนไข
+</p>
+<p>
+  แต่ลองนับคำสโลแกนที่ผ่าน 14 คำ เกินหกคำที่กติกากำหนดไปมาก reviewer เช็กแค่คำว่า coffee แล้วปล่อยผ่าน Loop หยุดเมื่อผู้ตรวจบอกว่าผ่าน ไม่ได้หยุดเมื่องานถูกจริง คุณภาพของวงวนจึงดีได้เท่าผู้ตรวจ เงื่อนไขที่โค้ดเช็กเองได้ เช่นนับคำ มักแม่นกว่าให้ LLM ตัดสิน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · วงวนที่ไม่เคยผ่าน (agent ปลอม)" code={stubLoop} />
+<p>
+  อีกด้านของ <code>max_iterations</code> พอวนครบเพดาน <code>LoopWorkflow</code> คืนผลล่าสุดเหมือนจบปกติ คนเรียกต้องเช็กเองว่าจบเพราะผ่าน หรือจบเพราะหมดรอบ
+</p>
+
+<h2>ซ้อน workflow เป็นงานใหญ่</h2>
+<p class="ag-where">Section 9.3.5 · p.266</p>
+<p>
+  เพราะสามท่าสืบทอด <code>Agent</code> เหมือนกัน จะเอาไปซ้อนแบบไหนก็ได้ ตัวอย่างของเล่มเขียนรายงานวิเคราะห์ตลาด AI สี่ขั้น ค้นข้อมูล วิเคราะห์สามมุมพร้อมกัน วนเขียนกับรีวิวไม่เกินสามรอบ แล้วให้ editor เกลารอบสุดท้าย
+</p>
+<CodeBlock lang="python" title="ค้น วิเคราะห์สามมุม วนเขียนรีวิว แล้วเกลา (p.266)" code={compose} />
+<p>
+  Parallel กับ Loop ซ้อนอยู่ใน Sequential แต่จากข้างนอกทั้งก้อนยังเรียกเหมือน agent ตัวเดียว และ context ไหลผ่านทุกขั้น ส่วนงานที่ไม่รู้ล่วงหน้าว่าต้องใช้ใคร เป็นเรื่องของตอนหน้า
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ParallelWorkflow สามสาขาในการรันของผมใช้ 61.1 วินาที ทั้งที่ทุกรอบบวกกันได้ 135.1 วินาที ทำไมไม่เร็วขึ้นสามเท่า',
+      choices: [
+        'asyncio.gather รันทีละสาขาตามลำดับ',
+        'ตัวค้น Wikipedia จำกัดให้ค้นได้ทีละครั้ง',
+        'ทุกสาขาแย่งโมเดลตัวเดียวกันในเครื่องเดียว',
+      ],
+      answer: 2,
+      why: 'รอบแรกของสามสาขาเริ่มพร้อมกันที่วินาทีศูนย์จริง แต่จบที่ 15.0, 23.7 และ 35.0 เพราะแย่งเครื่องกัน กับ agent ปลอมที่ไม่แย่งอะไร สามตัวใช้ 1.01 วินาทีพอดี',
+    },
+    {
+      q: 'Loop ของผมหยุดที่รอบสองด้วยสโลแกน 14 คำ ทั้งที่กติกาบอกไม่เกินหกคำ บอกอะไรเรา',
+      choices: [
+        'max_iterations ตั้งน้อยไป จึงหยุดก่อนงานเสร็จ',
+        'วงวนหยุดเมื่อผู้ตรวจบอกว่าผ่าน งานจึงดีได้เท่าผู้ตรวจ',
+        'LoopWorkflow ข้ามการเรียก stop_condition ในรอบแรก',
+      ],
+      answer: 1,
+      why: 'stop_condition เช็กแค่คำว่า APPROVED ซึ่ง reviewer ให้ทั้งที่กติกาไม่ผ่าน เงื่อนไขที่โค้ดตรวจเองได้อย่างการนับคำมักแม่นกว่า stop_condition ถูกเรียกทุกรอบ รวมรอบแรกที่ได้ False',
+    },
+    {
+      q: 'ถ้าส่ง context ที่มีของเดิมเข้า ParallelWorkflow ตามที่พิมพ์ใน listing 9.6 จะเกิดอะไร (จากการรันกับ agent ปลอม)',
+      choices: [
+        'ผลรวมได้ event ซ้ำ และ context ของคนเรียกถูกแก้ไปด้วย',
+        'ผลรวมถูกต้อง ได้ห้า event เหมือนตัวใน repo',
+        'โยน ParallelWorkflowIncomplete ทันทีก่อนรวมผล',
+      ],
+      answer: 0,
+      why: 'listing 9.6 ส่งออบเจกต์เดียวให้ทุกสาขา ได้ 16 event แทน 5 ตัวใน repo deep copy ให้สาขาละชุดจึงไม่เจอปัญหานี้ ส่วน ParallelWorkflowIncomplete มีเฉพาะใน repo และเกิดเมื่อสาขาไม่จบ',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

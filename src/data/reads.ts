@@ -2515,6 +2515,40 @@ written(buildAiAgent, 'chapter-8-3/', { draft: true, dateISO: '2026-12-12', read
 written(buildAiAgent, 'chapter-8-4/', { draft: true, dateISO: '2026-12-12', readingMinutes: 8, videos: [] });
 written(buildAiAgent, 'chapter-8-5/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
 written(buildAiAgent, 'chapter-8-6/', { draft: true, dateISO: '2026-12-12', readingMinutes: 8, videos: [] });
+// บทที่ 9 (p.252-287) แตกหกตอน: เปิดบทกับ 9.1-9.2 ทำไมต้องหลาย agent และสามแบบ, 9.3-9.3.2 workflow ที่เป็น agent กับ Sequential, 9.3.3-9.3.5 Parallel Loop และการซ้อน, 9.4 Agent as Tool, 9.5 Transfer, 9.6 A2A กับปิดบท
+// รันคู่กับ llama3.2:3b ผ่าน Ollama ในเครื่อง (18 ธ.ค. 2026) ค้น Wikipedia แทน Tavily sandbox Docker ของผมแทน E2B แอป Starlette บน 127.0.0.1 แทน a2a-sdk callback เติมบรรทัด user เป็นของผม ผลของ gpt-5 เป็นของเล่ม
+splitChapter(buildAiAgent, 9, [
+  [
+    'หลาย agent ช่วยกัน: แบ่งงานแบบไหนดี',
+    'ผู้ช่วยเขียนบล็อกที่แบกสี่บทบาท tool เกินสิบตัว ทีมผู้เชี่ยวชาญสี่ตัว สองคำถามว่าใครเลือกตัวถัดไปและเห็น context ร่วมกันไหม Workflow Agent as Tool Transfer และผู้จัดการกับการโอนสาย',
+  ],
+  [
+    'Workflow แบบต่อคิว: ส่ง context ต่อเป็นทอด',
+    'workflow ที่สืบทอด Agent จึงซ้อนกันได้ SequentialWorkflow สามจุดที่ต้องระวัง agent ปลอม 3.03 วินาที คิวโตเกียวกับโอซากาที่ได้ output ว่าง และ callback บรรทัดเดียวที่แก้คำตอบว่างแต่ไม่แก้ตัวเลข',
+  ],
+  [
+    'Parallel กับ Loop: ทำพร้อมกัน และวนจนผ่าน',
+    'สามเมืองพร้อมกัน 61.1 วินาที การ merge event listing 9.6 ที่ได้ event ซ้ำ ParallelWorkflowIncomplete stop_condition กับ max_iterations สโลแกน 14 คำที่ผ่านกติกาหกคำ และการซ้อนทุกท่าเป็นงานเดียว',
+  ],
+  [
+    'Agent as Tool: เรียก agent เหมือนเรียกฟังก์ชัน',
+    'ผู้เชี่ยวชาญที่ต้องใช้เปลี่ยนตามคำขอ นิยาม tool ที่มี request ตัวเดียว AgentTool ที่เป็น adapter การแยก context ได้อะไรเสียอะไร และ coordinator ที่ตอบโจทย์พื้นที่กรุงเทพเป็นโค้ด Python',
+  ],
+  [
+    'Transfer: ส่งต่อทั้งบทสนทนาให้ผู้เชี่ยวชาญ',
+    'โอนสายค่ายมือถือ transfer_to_agent ต้นไม้ของ agent ลูก parent พี่น้อง enum ที่กันชื่อผิด สี่จุดใน Agent repo ที่ส่งกลับไม่ได้ และ router ที่พิมพ์การเรียก tool เป็นข้อความ',
+  ],
+  [
+    'A2A: ให้ agent ข้ามเครือข่ายมาช่วยกัน',
+    'agent ของอีกทีมที่ import ไม่ได้ agent card ที่ /.well-known/agent.json server กับ client ตามเล่ม math_expert บน 127.0.0.1 ที่ได้ 579 กับ 8 ความปลอดภัย ตารางรวมผลของทั้งบท และบทที่ 10',
+  ],
+]);
+written(buildAiAgent, 'chapter-9-1/', { draft: true, dateISO: '2026-12-18', readingMinutes: 7, videos: [] });
+written(buildAiAgent, 'chapter-9-2/', { draft: true, dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-9-3/', { draft: true, dateISO: '2026-12-18', readingMinutes: 7, videos: [] });
+written(buildAiAgent, 'chapter-9-4/', { draft: true, dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-9-5/', { draft: true, dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-9-6/', { draft: true, dateISO: '2026-12-18', readingMinutes: 7, videos: [] });
 
 const buildLlmFromScratch = chapterEpisodes('build-llm-from-scratch', BUILD_LLM_FROM_SCRATCH_CHAPTERS);
 // BLLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
