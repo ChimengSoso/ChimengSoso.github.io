@@ -3020,6 +3020,34 @@ written(managersPath, 'chapter-7-2/', { draft: true, dateISO: '2026-12-19', read
 written(managersPath, 'chapter-7-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
 written(managersPath, 'chapter-7-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
 written(managersPath, 'chapter-7-5/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+// บทที่ 8 (The Big Leagues) แตกห้าตอน เล่าจากมุมพี่ต่อที่เป็น VP ตามคำถามของเราเอง (เขียนจาก digest ของบท): วันของ VP กับชิ้นงานของผู้บริหาร, CTO กับการเปลี่ยนลำดับงาน, กลยุทธ์ ข่าวร้าย และหัวหน้าที่ไม่ใช่สายเทคนิค, เพื่อนผู้บริหารกับเสียงสะท้อน, ความกลัว True North และคำถามทบทวน
+splitChapter(managersPath, 8, [
+  [
+    'VP คนใหม่ กับสัปดาห์ที่หายไปในห้องประชุม',
+    'วันของ VP หายไปกับอะไร ทำไมไม่ต้องเป็นคนเก่งที่สุดในห้อง ตำแหน่งชื่อเดียวกันทำไมสองบริษัททำงานไม่เหมือนกัน และ VP of Engineering ทำอะไรจริง ๆ',
+  ],
+  [
+    'CTO คืออะไร และงานด่วนที่ไม่ขยับ',
+    'CTO ต่างจาก VP ตรงไหน CTO ที่ไม่มีทีมในมือจะเหลืออะไร เลือกทางไหนดี และทำไมงานด่วนที่ประกาศไปสองสัปดาห์แล้วยังไม่ขยับ',
+  ],
+  [
+    'กลยุทธ์เทคโนโลยี ข่าวร้าย และหัวหน้าที่ไม่ใช่สายเทคนิค',
+    'กลยุทธ์ใหญ่กว่าแผนสถาปัตยกรรมตรงไหน เขียนแผนให้รับอนาคตสองแบบยังไง ข่าวหยุดรับคนควรบอกใครก่อน และ 1-1 กับซีอีโอที่ไม่ใช่สายเทคนิค',
+  ],
+  [
+    'เพื่อนผู้บริหาร กับเสียงสะท้อนของคำพูด',
+    'เถียงแพ้ในห้องผู้บริหารแล้วออกมาพูดอะไร ทำงานกับเพื่อนผู้บริหารที่คิดไม่เหมือนเรา ทำไมพูดลอย ๆ ประโยคเดียวแล้วทีมทำตาม และควรห่างจากทีมแค่ไหน',
+  ],
+  [
+    'ความกลัว ความไว้ใจ และ True North',
+    'ทำไมข่าวร้ายมาถึงช้าทั้งที่ทีมรู้ แก้เริ่มจากคำขอโทษสั้น ๆ มาตรฐานที่ไม่ลดแม้งานด่วน และถ้าไม่ได้อ่านโค้ดมาครึ่งปีจะถือมาตรฐานยังไง',
+  ],
+]);
+written(managersPath, 'chapter-8-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-8-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
+written(managersPath, 'chapter-8-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-8-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-8-5/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
   ...akkaInAction,
