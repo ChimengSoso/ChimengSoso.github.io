@@ -2946,6 +2946,29 @@ written(managersPath, 'chapter-4-1/', { draft: true, dateISO: '2026-12-19', read
 written(managersPath, 'chapter-4-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
 written(managersPath, 'chapter-4-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
 written(managersPath, 'chapter-4-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
+// บทที่ 5 (Managing a Team) แตกสี่ตอน เล่าตามคำถามของเราเอง: งานใหม่ของหัวหน้าทั้งทีม อดีตเพื่อนร่วมระดับกับการอยู่ในโค้ด, ทีมป่วยสี่แบบกับหัวหน้าที่เป็นโล่, ทีมเถียงเรื่องออกแบบกับการตัดสินใจ, วางแผนไตรมาสกับคนที่ทำทีมแตก
+splitChapter(managersPath, 5, [
+  [
+    'หัวหน้าทั้งทีม กับอดีตเพื่อนร่วมระดับ',
+    'ดูแลหกคนก็แค่ 1-1 หกนัดใช่ไหม คุยกับเพื่อนรุ่นพี่ที่ตอนนี้มารายงานกับเราครั้งแรกควรพูดอะไร งานเก่าของเราควรยกให้ใคร และหัวหน้าทีมยังต้องเขียนโค้ดไหม ถ้าได้แค่แก้บั๊กเล็ก ๆ',
+  ],
+  [
+    'ทีมป่วยตรงไหน กับหัวหน้าที่เป็นโล่',
+    'ทีมเหนื่อยเกินแก้ที่ไหน งานไม่ออกเพราะคนหรือเพราะท่อ ปัญหากับทีมอื่นและคนที่ทำบรรยากาศเสียเริ่มจากตรงไหน และข่าวร้ายจากข้างนอกควรบอกทีมแค่ไหน',
+  ],
+  [
+    'ให้ทีมโหวต หรือหัวหน้าตัดสิน',
+    'ทีมเถียงเรื่องออกแบบไม่จบควรให้โหวตไหม หัวหน้ามีส่วนอะไรในการตัดสินใจเมื่อมี PM กับ tech lead แล้ว ลูกทีมบ่นครั้งเดียวต้องลงไปดูไหม และทำตัวให้คนชอบกับใจดีจริงต่างกันยังไง',
+  ],
+  [
+    'ตัวเลขของหนึ่งไตรมาส กับคนที่ทำทีมแตก',
+    'ไตรมาสหน้ารับโปรเจกต์ใหม่ได้ไหม ตอบจากตัวเลขอะไร คนเก่งที่เหยียดเพื่อนกลางประชุมต้องพูดทันทีไหม ทีมที่ดีวัดจากอะไร และหัวหน้าที่ย้ายมาใหม่ควรเริ่มยังไง',
+  ],
+]);
+written(managersPath, 'chapter-5-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
+written(managersPath, 'chapter-5-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-5-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
+written(managersPath, 'chapter-5-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
   ...akkaInAction,
