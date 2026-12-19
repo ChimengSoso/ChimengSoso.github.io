@@ -2992,6 +2992,34 @@ written(managersPath, 'chapter-6-1/', { draft: true, dateISO: '2026-12-19', read
 written(managersPath, 'chapter-6-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
 written(managersPath, 'chapter-6-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
 written(managersPath, 'chapter-6-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+// บทที่ 7 (Managing Managers) แตกห้าตอน เล่าจากมุมพี่ต่อ ตามคำถามของเราเอง: skip-level กับ accountability, หัวหน้าสี่คนที่ต้องการคนละอย่าง, สัมภาษณ์หัวหน้ากับทีมนอกความถนัด, ไล่บั๊กของทีมกับทำไมนานจัง, แผนที่เปลี่ยนกับการยังรู้เทคนิค
+splitChapter(managersPath, 7, [
+  [
+    'หัวหน้าของหัวหน้า กับข่าวที่มาถึงช้า',
+    'ประตูเปิดตลอดแล้วทำไมไม่มีใครเข้ามา ทำไมรู้ข่าวเป็นคนสุดท้าย คุยกับคนที่อยู่ห่างไปสองชั้นยังไง และปัญหาที่ต้นเหตุอยู่ทีมอื่นเป็นของใคร',
+  ],
+  [
+    'หัวหน้าสี่คน ต้องการสี่อย่าง',
+    'หัวหน้ามือใหม่ที่ตอบงานวันอาทิตย์ หัวหน้าที่ลูกทีมรักแต่งานไม่ออก หัวหน้ามือเก่าที่ทำไม่เหมือนเรา และหัวหน้าที่เก่งแล้วต้องการอะไรจากเรา',
+  ],
+  [
+    'สัมภาษณ์หัวหน้า และทีมที่เราไม่รู้งาน',
+    'ได้ทีมที่ไม่รู้งานเลยต้องเริ่มยังไง คนที่พูดเก่งทำงานหัวหน้าได้จริงไหม ควรถามอะไรคนที่เคยทำงานกับผู้สมัคร และทำไมวัฒนธรรมหนักกว่าเมื่อเป็นหัวหน้า',
+  ],
+  [
+    'ไล่บั๊กของทีม กับคำถามว่าทำไมนานจัง',
+    'ถูกถามว่าทำไมนานจังตอบอะไรได้ก่อน ทีมช้าลงโดยไม่มีอะไรพังเริ่มหาสาเหตุจากไหน เข้าไปนั่งดูเองเห็นของจริงไหม และให้หัวหน้าทีมแก้หรือลงไปช่วย',
+  ],
+  [
+    'แผนที่เปลี่ยน และหัวหน้าที่ยังรู้เทคนิค',
+    'งานเทคนิคที่สัญญาว่าไว้ทีหลังทำยังไงให้เกิด แผนเปลี่ยนกลางปีบอกทีมยังไง ไม่ได้เขียนโค้ดแล้วต้องรู้เทคนิคแค่ไหน และคำขอจากข้างบนควรกรองหรือส่งต่อ',
+  ],
+]);
+written(managersPath, 'chapter-7-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-7-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-7-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-7-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-7-5/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
   ...akkaInAction,
