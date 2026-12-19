@@ -2882,6 +2882,24 @@ splitChapter(managersPath, 1, [
 // ร่าง ยังไม่มีวิดีโอ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz ไม่รวมภาพ) หาร 1050
 written(managersPath, 'chapter-1-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 9, videos: [] });
 written(managersPath, 'chapter-1-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+// บทที่ 2 (Mentoring) แตกสามตอน: พี่เลี้ยงน้องฝึกงาน, พี่เลี้ยงคนใหม่กับพี่เลี้ยงด้านเทคนิคและอาชีพ, alpha geek กับงานของหัวหน้าที่จับคู่พี่เลี้ยงและคำถามทบทวน
+splitChapter(managersPath, 2, [
+  [
+    'เป็นพี่เลี้ยงน้องฝึกงาน',
+    'ถ้าเป็นพี่เลี้ยงได้ไม่ดีจะพังแค่ไหน ก่อนน้องมาต้องมีอะไรรอไว้ น้องเงียบจะรู้ได้ยังไงว่าติด และควรนัดเช็กถี่แค่ไหน',
+  ],
+  [
+    'พี่เลี้ยงคนใหม่ และพี่เลี้ยงข้ามทีม',
+    'สัปดาห์แรกของคนใหม่ กฎที่ไม่มีใครเขียน ทำไมต้องพาไปรู้จักคน และเป็นพี่เลี้ยงข้ามทีมหรือหาพี่เลี้ยงให้ตัวเองต้องตกลงอะไรกัน',
+  ],
+  [
+    'Alpha geek และการเลือกพี่เลี้ยง',
+    'ทำไมไม่มีใครกล้าถามคนที่เก่งที่สุด เรากำลังเป็นแบบนั้นหรือเปล่า ควรดันเขาขึ้นเป็นหัวหน้าไหม และหัวหน้าเลือกพี่เลี้ยงให้คนใหม่ยังไง',
+  ],
+]);
+written(managersPath, 'chapter-2-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-2-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
+written(managersPath, 'chapter-2-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
   ...akkaInAction,
