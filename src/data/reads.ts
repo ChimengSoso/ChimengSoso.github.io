@@ -3071,6 +3071,15 @@ written(managersPath, 'chapter-9-1/', { draft: true, dateISO: '2026-12-19', read
 written(managersPath, 'chapter-9-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
 written(managersPath, 'chapter-9-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
 written(managersPath, 'chapter-9-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+// บทที่ 10 (Conclusion) ตอนเดียว ตอนสุดท้ายของเล่ม เล่าจากมุมมายด์ (เขียนจาก digest ของบท): มองย้อนเก้าขั้นของเรา ดูแลตัวเองก่อน ego กับเรื่องที่แต่งเพิ่ม ความอยากรู้ และคำถามสำหรับวันจันทร์
+splitChapter(managersPath, 10, [
+  [
+    'ปิดเล่ม: เก้าขั้นที่เดินมา กับตัวเราที่ไม่เปลี่ยน',
+    'ทางทั้งเล่มผ่านอะไรมาบ้าง ทุกขั้นเปลี่ยนงานในมือแล้วอะไรที่ไม่เปลี่ยน เวลาขัดกับใครเราเห็นข้อเท็จจริงหรือเรื่องที่แต่งเพิ่ม ถามอะไรเมื่อหงุดหงิดกับใคร และฝึกเห็นตัวเองให้ทันยังไง',
+  ],
+]);
+written(managersPath, 'chapter-10-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 8, videos: [] });
+
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
   ...akkaInAction,
