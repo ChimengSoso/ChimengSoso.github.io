@@ -1,0 +1,352 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 25 ของ Build an AI Agent (From Scratch) · บทที่ 6 "Adding memory to your agent"
+// หัวข้อ 6.3-6.3.4 หน้า 167-175 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// Agent, Session, InMemorySessionManager ที่รันเป็นของ repo ของเล่ม (scratch_agents) ไม่ได้แก้ ประโยคที่พิมพ์เข้าไปเป็นของเล่ม (listing 6.14)
+// รันจริงบน Windows 11, Python 3.13, Ollama กับ llama3.2:3b เมื่อ 10 ธ.ค. 2026 คำถามใน bob_session ผมเติม
+// ภาพ Session กับ ExecutionContext ปรับจากรูป 6.5 ภาพคลาส SessionManager กับภาพสอง run() วาดเอง
+
+const TERMS = {
+  multiturn: {
+    term: 'Multiturn conversation',
+    say: 'มัลติเทิร์น คอนเวอร์เซชัน',
+    meaning: 'บทสนทนาที่โต้ตอบกันหลายรอบ แต่ละรอบต้องรู้ว่ารอบก่อนคุยอะไรไป',
+    root: '<i>turn</i> คือตาของแต่ละฝ่าย แบบผลัดกันพูด',
+  },
+  lifecycle: {
+    term: 'Lifecycle',
+    say: 'ไลฟ์ไซเคิล',
+    meaning: 'ช่วงชีวิตของออบเจกต์ ตั้งแต่ถูกสร้างจนเลิกใช้',
+  },
+  inMemory: {
+    term: 'In-memory',
+    say: 'อิน เมมโมรี',
+    meaning: 'เก็บไว้ในหน่วยความจำของโปรแกรมที่รันอยู่ ปิดโปรแกรมเมื่อไรข้อมูลก็หาย ต่างจากเก็บลงไฟล์หรือฐานข้อมูล',
+  },
+  backward: {
+    term: 'Backward compatibility',
+    say: 'แบ็กเวิร์ด คอมแพทิบิลิตี',
+    meaning: 'การแก้ของใหม่โดยที่โค้ดเก่าที่เรียกใช้อยู่ยังทำงานได้เหมือนเดิม ไม่ต้องตามแก้',
+    root: '<i>backward</i> คือย้อนหลัง <i>compatible</i> คือเข้ากันได้',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const runSession = `agent = Agent(model=llama3.2:3b, instructions="You are a helpful assistant.",
+              session_manager=InMemorySessionManager())
+
+ไม่ส่ง session_id
+  R1: Hi Alice! It's nice to meet you. As a software engineer, I'm sure ...
+  R2: I don't have any information about you, including your name. ...
+
+session_id="alice_session" ทั้งสองครั้ง
+  R1: Hi Alice! It's nice to meet you. I'm happy to help with any questions ...
+  R2: You're Alice, and you're a software engineer.
+  ใน session: events 4 ตัว (user, agent, user, agent)   state = {}
+
+ถาม "What's my name?" ด้วย session_id="bob_session" (agent ตัวเดิม)
+  I don't know your name. ...`;
+
+const listing68 = `class Session(BaseModel):
+    session_id: str
+    user_id: str | None = None
+    events: list[Event] = Field(default_factory=list)       # event สะสมจากทุก run()
+    state: dict[str, Any] = Field(default_factory=dict)     # สถานะอะไรก็ได้
+    created_at: datetime = Field(default_factory=datetime.now)
+    updated_at: datetime = Field(default_factory=datetime.now)`;
+
+const listing610 = `class BaseSessionManager(ABC):
+    @abstractmethod
+    async def create(self, session_id: str, user_id: str | None = None) -> Session: ...
+    @abstractmethod
+    async def get(self, session_id: str) -> Session | None: ...
+    @abstractmethod
+    async def save(self, session: Session) -> None: ...
+
+    async def get_or_create(self, session_id, user_id=None) -> Session:
+        session = await self.get(session_id)          # มีอยู่แล้วก็ใช้ตัวเดิม
+        if session is None:
+            session = await self.create(session_id, user_id)
+        return session
+
+class InMemorySessionManager(BaseSessionManager):
+    def __init__(self):
+        self._sessions: dict[str, Session] = {}       # เก็บใน dict ปิดโปรแกรมแล้วหาย
+
+    async def create(self, session_id, user_id=None):
+        if session_id in self._sessions:
+            raise ValueError(f"Session {session_id} already exists")
+        session = Session(session_id=session_id, user_id=user_id)
+        self._sessions[session_id] = session
+        return session
+
+    async def get(self, session_id):
+        return self._sessions.get(session_id)
+
+    async def save(self, session):
+        self._sessions[session.session_id] = session`;
+
+const listing611 = `@dataclass
+class ExecutionContext:
+    # ... ช่องเดิม ...
+    session: Session | None = None
+    session_manager: BaseSessionManager | None = None
+
+    @property
+    def events(self) -> list[Event]:
+        if self.session:
+            return self.session.events        # อ่าน context.events ได้ของใน session
+
+    @property
+    def state(self) -> dict[str, Any]:
+        if self.session:
+            return self.session.state
+
+    def add_event(self, event: Event):
+        self.events.append(event)
+        if self.session:
+            self.session.updated_at = datetime.now()`;
+
+const listing613 = `async def run(self, user_input: str, session_id: str | None = None,
+              context: ExecutionContext | None = None) -> AgentResult:
+    session = None
+    if session_id:
+        session = await self.session_manager.get_or_create(session_id)   # เริ่ม: โหลดหรือสร้าง
+    if context is None:
+        context = ExecutionContext(session=session,
+                                   session_manager=self.session_manager)
+    # ... วงวนเดิมของ run() ...
+    if session:
+        await self.session_manager.save(session)                          # จบ: บันทึก
+    return AgentResult(output=context.final_result, context=context)`;
+---
+<p>
+  ผมสั่ง agent ตัวเดียวกันสองครั้งติดกัน ครั้งแรกพิมพ์ว่า "Hi! My name is Alice and I'm a software engineer." ครั้งที่สองถามว่า "What's my name and what do I do?" แบบที่เล่มทำใน listing 6.14 ผลเป็นแบบนี้
+</p>
+<p class="ag-tone">ตอนนี้ไม่มีช่วง "สมมุติ" โจทย์ท้ายตอนผมแต่งเอง โค้ดที่ติดเลข listing เป็นของเล่ม ประโยคที่คุยกับ agent ก็เป็นของเล่ม ส่วนกล่องที่เขียนว่า "ลองรันจริง" ผมรันโค้ดของ repo ของเล่มในเครื่องตัวเองกับโมเดลเล็ก llama3.2:3b (คำถามใน bob_session ผมเติม)</p>
+<CodeBlock lang="text" title="ลองรันจริง · Agent กับ InMemorySessionManager ของ repo + llama3.2:3b (ตัดให้สั้น)" code={runSession} />
+<p>
+  ไม่ส่ง <code>session_id</code> (รหัสประจำบทสนทนา) ครั้งที่สองจำไม่ได้ว่าเพิ่งคุยอะไรไป ส่ง <code>session_id</code> เดียวกัน มันตอบถูก และ session อื่นก็ยังไม่รู้จัก Alice ผลตรงกับที่เล่มพิมพ์ไว้ ตอนนี้เราจะดูว่าเบื้องหลังมีอะไรบ้าง
+</p>
+
+<h2>ปัญหาของ run() ที่เริ่มใหม่ทุกครั้ง</h2>
+<p class="ag-where">Section 6.3 · p.167</p>
+<p>
+  ผลแรกในกล่องคือปัญหาเดิมจาก<a href="/reads/build-ai-agent/chapter-6-1/">ตอนที่ 22</a> ทางแก้ของเล่มคือเก็บบทสนทนาไว้ใน <code>Session</code> แล้วเรียกกลับมาด้วย <code>session_id</code> เดิม agent ก็คุยต่อได้ เป็น <ReadsTerm t={TERMS.multiturn} text="multiturn conversation" />
+</p>
+<p>
+  เล่มบอกว่า session ทำได้มากกว่าเก็บประวัติแชต มันเก็บสถานะของงานที่ค้างอยู่กลางทางได้ด้วย ซึ่งใช้แก้ปัญหาการขออนุมัติด้วย <code>input()</code> ใน<a href="/reads/build-ai-agent/chapter-5-5/">ตอนที่ 21</a> ที่ทั้งโปรแกรมต้องหยุดรอคนพิมพ์ เรื่องนั้นอยู่ตอนหน้า ตอนนี้ดูพื้นฐานก่อน
+</p>
+
+<h2>Session อยู่นานกว่า ExecutionContext</h2>
+<p class="ag-where">Section 6.3.1 · p.167-169 · รูป 6.5 · listing 6.8</p>
+<p>
+  session คือกล่องเก็บทุกอย่างที่ต้องอยู่ข้ามหลาย <code>run()</code> มีสองหน้าที่ เก็บประวัติการคุยไว้คุยต่อ และเก็บสถานะของงานไว้ทำต่อเมื่องานถูกขัดกลางทาง
+  ส่วน <code>ExecutionContext</code> มี <ReadsTerm t={TERMS.lifecycle} text="lifecycle" /> ยาวแค่ <code>run()</code> ครั้งเดียว พอ <code>run()</code> จบ ของที่ต้องใช้ต่อถูกบันทึกลง session พอครั้งถัดไปเริ่ม ก็โหลดกลับมา
+</p>
+
+<ZoomableDiagram caption="session อยู่ข้ามหลาย run() แต่ละ run() มี ExecutionContext ของตัวเองที่โหลดจากและบันทึกกลับไปที่ session (ปรับจากรูป 6.5)">
+  <svg viewBox="0 0 720 302" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="กล่องใหญ่ด้านบนคือ Session session_id alice_session มี events สะสมจากทุก run state สถานะอะไรก็ได้ และเวลาสร้างกับเวลาแก้ ด้านล่างมี ExecutionContext ของ run ครั้งที่ 1 และของ run ครั้งที่ 2 ลูกศรจาก run ครั้งที่ 1 ขึ้นไปบันทึก และลูกศรจาก session ลงมาโหลดให้ run ครั้งที่ 2" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag64a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="150" y="20" width="420" height="104" rx="12" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="360" y="46" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">Session (session_id="alice_session")</text>
+    <text x="172" y="74" font-size="14" style="fill:var(--rd-ink)">events: สะสมจากทุก run()</text>
+    <text x="172" y="98" font-size="14" style="fill:var(--rd-ink)">state: สถานะอะไรก็ได้</text>
+    <text x="420" y="74" font-size="14" style="fill:var(--rd-ink)">created_at</text>
+    <text x="420" y="98" font-size="14" style="fill:var(--rd-ink)">updated_at</text>
+
+    <rect x="30" y="180" width="250" height="76" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="155" y="206" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">run() ครั้งที่ 1</text>
+    <text x="155" y="234" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ExecutionContext ใบที่ 1</text>
+    <rect x="440" y="180" width="250" height="76" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="565" y="206" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">run() ครั้งที่ 2</text>
+    <text x="565" y="234" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ExecutionContext ใบที่ 2</text>
+
+    <line x1="200" y1="178" x2="250" y2="128" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag64a-arr)" />
+    <text x="236" y="168" font-size="14" font-weight="700" style="fill:var(--rd-ink)">จบแล้วบันทึก</text>
+    <line x1="470" y1="128" x2="520" y2="176" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag64a-arr)" />
+    <text x="484" y="160" text-anchor="end" font-size="14" font-weight="700" style="fill:var(--rd-ink)">เริ่มแล้วโหลด</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ช่องของ <code>Session</code> มี <code>session_id</code> ไว้ระบุตัว <code>user_id</code> ระบุผู้ใช้ (ไม่ใส่ก็ได้) <code>events</code> สะสมจากทุก <code>run()</code> <code>state</code> เป็น dict ไว้เก็บสถานะ กับเวลาที่สร้างและเวลาที่แก้ล่าสุด
+</p>
+<CodeBlock lang="python" title="Session (listing 6.8)" code={listing68} />
+<p>
+  เล่มชี้ว่าช่อง <code>state</code> ที่เป็น <code>dict[str, Any]</code> ยืดหยุ่นมาก จะเก็บ tool call ที่รออนุมัติ หรือความคืบหน้าของงานยาว ๆ ก็ได้ เพิ่มรูปแบบการทำงานใหม่ได้โดยไม่ต้องแก้คลาส <code>Session</code>
+</p>
+
+<h2>SessionManager: สร้าง หา และบันทึก</h2>
+<p class="ag-where">Section 6.3.2 · p.169-171 · listing 6.9-6.10</p>
+<p>
+  <code>Session</code> เป็นแค่กล่องข้อมูล มันไม่รู้ว่าตัวเองจะถูกสร้างหรือถูกเก็บที่ไหน งานนั้นเป็นของ <code>SessionManager</code> ที่มีสี่หน้าที่ สร้าง session ใหม่ (create) หาตัวที่มีอยู่ด้วย <code>session_id</code> (get) หาก่อนแล้วไม่เจอค่อยสร้าง (get_or_create) และบันทึกการเปลี่ยนแปลงกลับลงที่เก็บ (save)
+</p>
+<p>
+  เล่มเขียนหน้าที่เหล่านี้เป็น abstract class (แม่แบบจาก<a href="/reads/build-ai-agent/chapter-4-2/">ตอนที่ 13</a>) คลาสลูกเขียนแค่ <code>create</code>, <code>get</code> และ <code>save</code> ส่วน <code>get_or_create</code> เขียนเป็นเมธอดธรรมดาในแม่แบบ เพราะมันแค่เรียกสองตัวแรกต่อกัน
+</p>
+<p>
+  ทุกเมธอดเป็น async ถึงตัวที่เก็บใน dict จะไม่ต้องรออะไร แต่ตัวที่เก็บลงฐานข้อมูลหรือเรียก API ต้องรอ ประกาศเป็น async ไว้ตั้งแต่แม่แบบ วันหลังสลับไปใช้ฐานข้อมูลก็ไม่ต้องแก้โค้ดที่เรียก
+</p>
+<p>
+  ตัวที่เล่มเขียนให้คือ <code>InMemorySessionManager</code> เก็บแบบ <ReadsTerm t={TERMS.inMemory} text="in-memory" /> ใน dict ของ Python เหมาะกับตอนพัฒนาและทดสอบ ปิดโปรแกรมเมื่อไร session ทั้งหมดก็หาย ถ้าสร้างซ้ำด้วย <code>session_id</code> ที่มีอยู่แล้ว <code>create</code> จะโยน <code>ValueError</code> (error ที่ Python ใช้บอกว่าค่าที่ส่งมาใช้ไม่ได้) กันเขียนทับโดยไม่ตั้งใจ
+  ตัวที่เก็บลงฐานข้อมูลสำหรับใช้งานจริง เล่มไม่ได้เขียนให้ ต้องเขียนเองจากแม่แบบเดียวกัน ถ้าจะให้งานที่ค้างรอคนตอบหลายวัน (ตอนหน้า) รอดตอน server รีสตาร์ต ก็ต้องใช้ตัวแบบนั้น
+</p>
+<CodeBlock lang="python" title="แม่แบบกับตัวเก็บใน dict (listing 6.9-6.10 ตัด docstring)" code={listing610} />
+
+<ZoomableDiagram caption="แม่แบบกำหนดสามเมธอดที่ต้องเขียน get_or_create ได้ฟรี ตัวเก็บใน dict เป็นตัวเดียวที่มีในเล่ม (วาดเอง)">
+  <svg viewBox="0 0 720 282" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="กล่องบน BaseSessionManager แม่แบบ ต้องเขียน create get save ได้ฟรี get_or_create ลูกศรลงไปสองกล่อง ซ้าย InMemorySessionManager เก็บใน dict ปิดโปรแกรมแล้วหาย มีในเล่ม ขวา ตัวที่เก็บลงฐานข้อมูล สำหรับใช้งานจริง ไม่มีในเล่ม" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag64b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="190" y="20" width="340" height="90" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="360" y="46" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">BaseSessionManager (แม่แบบ)</text>
+    <text x="360" y="72" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ต้องเขียน: create · get · save</text>
+    <text x="360" y="96" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ได้ฟรี: get_or_create</text>
+    <line x1="290" y1="112" x2="200" y2="156" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag64b-arr)" />
+    <line x1="430" y1="112" x2="520" y2="156" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag64b-arr)" />
+    <rect x="40" y="160" width="290" height="76" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="185" y="186" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">InMemorySessionManager</text>
+    <text x="185" y="212" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">เก็บใน dict · ปิดโปรแกรมแล้วหาย</text>
+    <rect x="390" y="160" width="290" height="76" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="535" y="186" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ตัวที่เก็บลงฐานข้อมูล</text>
+    <text x="535" y="212" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ใช้งานจริง · ไม่มีในเล่ม</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>ต่อ session เข้ากับ agent</h2>
+<p class="ag-where">Section 6.3.3 · p.171-173 · listing 6.11-6.13</p>
+<p>
+  งานต่อมีสองจุด จุดแรกคือ <code>ExecutionContext</code> ที่เดิมเก็บ <code>events</code> กับ <code>state</code> ไว้เอง ตอนนี้สองอย่างนี้ย้ายไปอยู่ใน session แล้ว context แค่ถือตัวชี้ไปที่ session ปัญหาคือโค้ดเก่าทั้งหมดเขียน <code>context.events</code> กับ <code>context.state</code> ไว้เต็มไปหมด
+</p>
+<p>
+  เล่มแก้ด้วย <code>@property</code> (แบบ <code>tool_definition</code> ใน<a href="/reads/build-ai-agent/chapter-4-2/">ตอนที่ 13</a>) <code>context.events</code> เคยเป็นช่องเก็บของ ตอนนี้กลายเป็นเมธอดที่ไปอ่าน <code>session.events</code> แทน แต่หน้าตาตอนเรียกยังเป็น <code>context.events</code> เหมือนเดิม โค้ดเก่าจึงทำงานต่อได้โดยไม่ต้องแก้สักบรรทัด เล่มเรียกหลักนี้ว่า <ReadsTerm t={TERMS.backward} text="backward compatibility" />
+  ส่วน <code>add_event</code> นอกจากต่อ event แล้ว ยังอัปเดต <code>updated_at</code> ของ session ด้วย
+</p>
+<CodeBlock lang="python" title="ExecutionContext ที่ชี้ไปที่ session (listing 6.11)" code={listing611} />
+<p>
+  listing นี้พิมพ์แค่กรณีที่มี session ถ้าอ่านตามที่พิมพ์ ตอนไม่มี session property จะคืน <code>None</code> และ <code>add_event</code> ก็ไม่มีที่ให้ต่อ event แต่โค้ดใน repo ที่ผมรันทำอีกแบบ มันเก็บ <code>events</code> กับ <code>state</code> เป็นช่องของ context เหมือนเดิม แล้ว <code>run()</code> คัดลอกจาก session ตอนเริ่มและคัดลอกกลับตอนจบ ตอนไม่ส่ง <code>session_id</code> จึงยังทำงานได้ ผลที่ได้ออกมาแบบเดียวกัน
+</p>
+<p>
+  จุดที่สองคือ <code>Agent</code> รับ <code>session_manager</code> ตอนสร้าง ไม่ส่งมาก็ใช้ <code>InMemorySessionManager</code> ให้เอง (listing 6.12) แล้ว <code>run()</code> เพิ่มสามอย่าง รับ <code>session_id</code> โหลดหรือสร้าง session ตอนเริ่ม และบันทึก session ตอนจบ
+</p>
+<CodeBlock lang="python" title="run() ที่โหลดและบันทึก session (listing 6.13)" code={listing613} />
+
+<h2>สองครั้งของ Alice ทีละขั้น</h2>
+<p class="ag-where">Section 6.3.4 · p.173-175 · listing 6.14</p>
+<p>
+  กลับไปที่ผลรันตอนต้น ตอนส่ง <code>session_id</code> เดียวกัน <code>run()</code> ครั้งแรกเรียก <code>get_or_create("alice_session")</code> แล้วไม่เจอ จึงสร้างใหม่ บทสนทนาถูกเก็บใน <code>session.events</code> แล้ว <code>save()</code>
+  ครั้งที่สอง <code>get_or_create</code> เจอตัวเดิม context ชี้ไปที่ session นั้น <code>context.events</code> จึงมีบทสนทนาครั้งแรกอยู่ LLM เห็นทั้งหมดก่อนตอบ
+</p>
+
+<ZoomableDiagram caption="session_id เดียวกัน ครั้งที่สองได้ session ตัวเดิมที่มี event ของครั้งแรกอยู่แล้ว (วาดเองจากผลรัน)">
+  <svg viewBox="0 0 720 300" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="run ครั้งที่ 1 get_or_create alice_session ไม่เจอ สร้างใหม่ events 0 ตัว รันแล้วได้ 2 ตัว save run ครั้งที่ 2 get_or_create เจอตัวเดิม events 2 ตัว LLM เห็นว่าชื่อ Alice ตอบ You're Alice รันจบได้ 4 ตัว save" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag64c-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="20" y="54" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">ครั้งที่ 1</text>
+    <rect x="110" y="28" width="180" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="200" y="48" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">get_or_create</text>
+    <text x="200" y="66" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ไม่เจอ สร้างใหม่</text>
+    <line x1="292" y1="50" x2="326" y2="50" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag64c-arr)" />
+    <rect x="330" y="28" width="200" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="430" y="48" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">"My name is Alice ..."</text>
+    <text x="430" y="66" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">events 0 ตัว ตอนเริ่ม</text>
+    <line x1="532" y1="50" x2="566" y2="50" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag64c-arr)" />
+    <rect x="570" y="28" width="130" height="44" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="635" y="48" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">save</text>
+    <text x="635" y="66" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">events 2 ตัว</text>
+
+    <line x1="635" y1="74" x2="635" y2="104" style="stroke:var(--rd-line)" stroke-width="1.5" stroke-dasharray="5 4" />
+    <line x1="635" y1="104" x2="200" y2="104" style="stroke:var(--rd-line)" stroke-width="1.5" stroke-dasharray="5 4" />
+    <line x1="200" y1="104" x2="200" y2="130" style="stroke:var(--rd-line)" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ag64c-arr)" />
+    <text x="418" y="98" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">อยู่ใน InMemorySessionManager</text>
+
+    <text x="20" y="160" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">ครั้งที่ 2</text>
+    <rect x="110" y="134" width="180" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="200" y="154" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">get_or_create</text>
+    <text x="200" y="172" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">เจอตัวเดิม</text>
+    <line x1="292" y1="156" x2="326" y2="156" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag64c-arr)" />
+    <rect x="330" y="134" width="200" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="430" y="154" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">"What's my name ...?"</text>
+    <text x="430" y="172" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">events 2 ตัว ตอนเริ่ม</text>
+    <line x1="532" y1="156" x2="566" y2="156" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag64c-arr)" />
+    <rect x="570" y="134" width="130" height="44" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="635" y="154" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">save</text>
+    <text x="635" y="172" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">events 4 ตัว</text>
+
+    <rect x="200" y="200" width="460" height="40" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="430" y="226" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">"You're Alice, and you're a software engineer."</text>
+    <line x1="430" y1="180" x2="430" y2="196" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag64c-arr)" />
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ตอนไม่ส่ง <code>session_id</code> (หรือส่งคนละตัว) ทุก <code>run()</code> เริ่มจาก event ว่าง LLM จึงตอบโดยไม่มีบทสนทนาก่อนหน้า ผลใน <code>bob_session</code> ที่ผมลองเพิ่มก็เป็นแบบนั้น agent ตัวเดียวกัน แต่คนละ session ข้อมูลไม่ข้ามกัน
+</p>
+<p>
+  งานที่ถามครั้งเดียวจบอย่างโจทย์ GAIA ไม่ต้องใช้ session ส่วนช่อง <code>state</code> ที่ยังว่าง (<code>{"{}"}</code>) ในการรันนี้ จะได้ใช้จริงในตอนหน้า ตอนที่ agent ต้องหยุดรอคนอนุมัติ
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'เรียก InMemorySessionManager.create("s1") ทั้งที่มี s1 อยู่แล้ว จะเกิดอะไรขึ้น',
+      choices: [
+        'ได้ session เดิมกลับมา',
+        'โยน ValueError',
+        'สร้างตัวใหม่ทับตัวเดิม',
+      ],
+      answer: 1,
+      why: 'create กันการเขียนทับโดยไม่ตั้งใจ ถ้า session_id ซ้ำจะโยน ValueError ถ้าอยากได้ตัวเดิมเมื่อมีอยู่แล้ว ต้องใช้ get_or_create ซึ่ง run() ใช้อยู่',
+    },
+    {
+      q: 'ทำไม events กับ state ของ ExecutionContext ถึงเขียนเป็น @property ที่คืนของใน session',
+      choices: [
+        'ให้โค้ดเก่าที่อ่าน context.events ทำงานได้โดยไม่ต้องแก้',
+        'เพราะ Pydantic ไม่ยอมให้มีช่องชื่อ events ในคลาสนี้',
+        'เพื่อให้ event ถูกเก็บลงฐานข้อมูลอัตโนมัติทุกครั้ง',
+      ],
+      answer: 0,
+      why: 'event กับ state ย้ายไปอยู่ใน session แล้ว แต่โค้ดเดิมอ่าน context.events อยู่ทั่วไป property ส่งต่อไปที่ session.events ให้ นี่คือ backward compatibility ส่วนการเก็บลงฐานข้อมูลเป็นงานของ SessionManager',
+    },
+    {
+      q: 'agent ตอบโจทย์ GAIA ทีละข้อ แต่ละข้อไม่เกี่ยวกัน ควรส่ง session_id ไหม',
+      choices: [
+        'ต้องส่งเสมอ ไม่อย่างนั้น agent พัง',
+        'ส่ง session_id เดียวกันทุกข้อ จะได้เรียนรู้จากข้อก่อน',
+        'ไม่ต้อง งานครั้งเดียวจบให้แต่ละ run() แยกกันก็พอ',
+      ],
+      answer: 2,
+      why: 'เล่มบอกว่างานครั้งเดียวจบอย่าง GAIA ไม่ต้องใช้ session ถ้าใช้ session_id เดียวกันทุกข้อ บทสนทนาของข้อก่อนจะกองใน context ของข้อถัดไปโดยไม่ได้ช่วยอะไร การเรียนรู้ข้ามงานเป็นเรื่องของ long-term memory ในตอนสุดท้ายของบท',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

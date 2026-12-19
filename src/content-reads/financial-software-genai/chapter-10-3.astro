@@ -1,0 +1,381 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 3 ของบทที่ 10 · หัวข้อ 10.3-10.4 หน้า 326-333 ของเล่ม
+// รันจริงบน Windows 11, Python 3.13, FastAPI 0.166.0, Pydantic 2.14.4, psycopg 3.3.10, pytest-bdd 9.0.1, PostgreSQL ใน Docker,
+// Next.js 16.5.0, MUI 9, ภาพหน้าจอจาก Edge แบบ headless
+// (SCRATCH fin10/run-notes/run.md ข้อ 0.7, 0.9, 0.12, 0.18, run-logs c1, c2, g1)
+// ของเรา: ขั้น "N batch with ACH credits and debits" ของตัวสร้างไฟล์, การ์ด Company Information แบบอ่านอย่างเดียว (เล่มไม่ได้ทำฟอร์ม),
+// 404 แทน KeyError, ข้าม address/phone ที่เป็น None ใน loop ของ 10.25, React.use(params) แทน { params }: any
+
+const pageTree = `src/app/companies/
+  page.tsx                  หน้ารายการบริษัท (ตอนที่แล้ว)
+  [companyId]/
+    dashboard/
+      page.tsx              dashboard ของบริษัทเดียว`;
+
+const page1020 = `// listing 10.20 (p.326-327 ย่อ)
+export default function CompanyDashboard({params}: any) {
+    const companyId: string = params.companyId;
+    ...
+}
+
+// ของผม: Next.js 16 ส่ง params มาเป็น Promise
+export default function CompanyDashboard(
+    { params }: Readonly<{ params: Promise<{ companyId: string }> }>) {
+    const companyId: string = React.use(params).companyId;
+    ...
+}`;
+
+const scenario1021 = `# listing 10.21 (p.327 ย่อ)
+Scenario: Create an ACH file for company "Elemental Resources Inc"
+    Given I want to create an ACH file named "elemental_resources.ach"
+    ...
+    And I want to have 2 batch with ACH credits and debits and a standard entry class code of "PPD"
+    And I want 10 entries per batch with random amounts between 100 and 5000
+    And I want to use individual names of "Rocky Gravel, Sandy Stone, ..."
+    And I want to have company name "ElementalResourcesInc" and company id "459876543"
+    When my ACH is created
+    Then I should have a file of the same name
+    ...`;
+
+const nameRun = `ลองรันจริง: สร้างไฟล์ตามฉากโดยยังไม่มี listing 10.22 แล้วอัปโหลด
+batch header ยาว 99 ตัว (ชื่อ 21 ตัวลงช่อง 16 ตัว)
+ตัวแกะจด exception 001 (ความยาวไม่ใช่ 94) แล้วข้ามบรรทัดนั้น
+psycopg.errors.NotNullViolation: null value in column "ach_records_type_5_id"
+    of relation "ach_records_type_6" violates not-null constraint
+DETAIL:  Failing row contains (..., null, 622876543212111222333 ... Rocky Grav..., 3)
+
+เติม listing 10.22 แล้วสร้างใหม่: 26 บรรทัด ยาว 94 ทุกบรรทัด`;
+
+const trunc1022 = `# listing 10.22 (p.328)
+setup_info["company_name"] = company_name[:16].ljust(16, " ")`;
+
+const query1024 = `-- listing 10.24 (p.329-330 ย่อ)
+SELECT c.company_id, c.ach_company_id, c.name, ...,
+       ca.company_address_id, ca.address_type, ca.address_line_1, ...,
+       cp.company_phone_id, cp.phone_type, cp.phone_number, cp.extension
+  FROM companies AS c
+  LEFT JOIN company_addresses AS ca USING (company_id)
+  LEFT JOIN company_phones AS cp USING (company_id)
+ WHERE company_id = %s`;
+
+const joinRun = `ลองรันจริง: บริษัททดลองที่มีที่อยู่ 2 แห่ง (mailing, street) กับเบอร์ 3 เบอร์ (main, fax, mobile)
+query ของ listing 10.24     ได้ 6 แถว
+get_company_by_id (10.25)   addresses 2 รายการ, phones 3 รายการ`;
+
+const loop1025 = `# listing 10.25 (p.330-331 ย่อ)
+rows = result.fetchall()
+if not rows:
+    raise KeyError(f"Record with id {company_id} not found")
+addresses = {}
+phones = {}
+for row in rows:
+    if row["company_address_id"] not in addresses:
+        addresses[row["company_address_id"]] = Address(...)
+    if row["company_phone_id"] not in phones:
+        phones[row["company_phone_id"]] = Phone(...)
+company_data = {
+    "company_id": rows[0]["company_id"],
+    "name": rows[0]["name"],
+    ...
+    "addresses": list(addresses.values()),
+    "phones": list(phones.values()),
+}
+return CompanyDetailRecord(**company_data)`;
+
+const json1026 = `-- listing 10.26 (p.331-332 ย่อ)
+WITH company_info AS (
+    SELECT c.company_id, c.name, ... FROM companies AS c WHERE c.company_id = %s
+),
+addresses AS (
+    SELECT ca.company_id,
+           JSON_AGG(JSON_BUILD_OBJECT('company_address_id', ca.company_address_id,
+                                      'address_type', ca.address_type, ...)) AS addresses
+      FROM company_addresses AS ca
+     WHERE ca.company_id = %s
+     GROUP BY ca.company_id
+),
+phones AS ( ... WHERE cp.company_id = %s ... )
+SELECT ci.company_id, ci.name, ...,
+       COALESCE(a.addresses, '[]'::json) AS addresses,
+       COALESCE(p.phones, '[]'::json) AS phones
+  FROM company_info AS ci
+  LEFT JOIN addresses AS a ON ci.company_id = a.company_id
+  LEFT JOIN phones AS p ON ci.company_id = p.company_id;`;
+
+const py1027 = `# listing 10.27 (p.332 ย่อ)
+row = result.fetchone()
+addresses = [Address(**address) for address in row["addresses"]]
+phones = [Phone(**phone) for phone in row["phones"]]`;
+
+const jsonRun = `ลองรันจริง: เทียบสองทางกับบริษัทเดียวกัน (เทสต์ของผม)
+listing 10.25 กับ listing 10.27      addresses และ phones ตรงกันทุกช่อง
+บริษัทที่ไม่มีที่อยู่และเบอร์          ทั้งสองทางได้ addresses = [] และ phones = []`;
+
+const TERMS = {
+  cartesian: {
+    term: 'Cartesian product',
+    say: 'คาร์ทีเซียน โปรดักต์',
+    meaning: 'ผลของการจับคู่ทุกตัวจากชุดหนึ่งกับทุกตัวจากอีกชุด ชุดละ 2 กับ 3 ได้ 6 คู่ เกิดใน SQL เมื่อ join สองตารางที่ไม่เกี่ยวกันเข้ากับแถวเดียวกัน',
+    root: 'ตั้งตามชื่อ René Descartes (อ่านว่า เรอเน เดการ์ต) นักคณิตศาสตร์ชาวฝรั่งเศส คนเดียวกับที่ให้ชื่อแกน x-y ว่าระบบพิกัดคาร์ทีเซียน',
+  },
+  jsonAgg: {
+    term: 'JSON_AGG / JSON_BUILD_OBJECT',
+    say: 'เจสัน แอ็ก / เจสัน บิลด์ ออบเจกต์',
+    meaning: 'ฟังก์ชันของ PostgreSQL ตัวแรกรวมหลายแถวเป็น JSON array ก้อนเดียว ตัวที่สองสร้าง JSON object จากคู่ชื่อกับค่า ใช้คู่กันแล้วได้ array ของ object ต่อหนึ่งกลุ่ม',
+    root: '<i>agg</i> ย่อจาก <i>aggregate</i> แปลว่ารวมเข้าด้วยกัน แบบเดียวกับ SUM หรือ COUNT',
+  },
+  explain: {
+    term: 'EXPLAIN ANALYZE',
+    say: 'เอ็กซ์เพลน แอนาไลซ์',
+    meaning: 'คำสั่งของ PostgreSQL ที่รัน query จริงแล้วบอกว่าฐานข้อมูลทำอะไรไปบ้างทีละขั้น แต่ละขั้นใช้เวลาเท่าไรและได้กี่แถว ใช้เทียบว่า query แบบไหนเร็วกว่า',
+  },
+  profiling: {
+    term: 'Profiling',
+    say: 'โพรไฟลิ่ง',
+    meaning: 'การวัดว่าโปรแกรมใช้เวลาและหน่วยความจำไปกับส่วนไหนบ้างตอนทำงานจริง จะได้รู้ว่าควรเร่งตรงไหน แทนที่จะเดา',
+    root: '<i>profile</i> คือภาพร่างประวัติหรือลักษณะของสิ่งหนึ่ง',
+  },
+} satisfies Record<string, ReadTerm>;
+
+// แผนผัง dashboard
+const boxes = [
+  { x: 40, y: 40, w: 390, h: 110, title: 'Company Information', api: 'GET /companies/{id}', note: 'หน้า page.tsx ดึงแล้วส่งให้' },
+  { x: 450, y: 40, w: 270, h: 110, title: 'Company Limits', api: 'GET /companies/{id}/limits', note: 'กล่องดึงเอง' },
+  { x: 40, y: 170, w: 680, h: 92, title: 'Recent Company Batches', api: 'GET /files/batches/search?criteria={id}', note: 'กล่องดึงเอง' },
+  { x: 40, y: 282, w: 680, h: 92, title: 'Expected Files', api: 'GET /companies/{id}/expected-files', note: 'กล่องดึงเอง' },
+];
+
+// ภาพคูณแถว
+const addrs = ['mailing', 'street'];
+const phs = ['main', 'fax', 'mobile'];
+const pairs = addrs.flatMap((a) => phs.map((p) => [a, p]));
+
+// ภาพการ์ด Company Information: ตัดจาก ch10-dashboard-elemental.png ช่วง x 224-834, y 120-364
+const card = { sx: 224, sy: 120, sw: 610, sh: 244, x: 75, y: 20 };
+const cx = (x: number) => card.x + (x - card.sx);
+const cy = (y: number) => card.y + (y - card.sy);
+---
+<p>
+  คลิกแถวในรายการบริษัทแล้วต้องมีหน้าให้ไปถึง ตอนนี้สร้างหน้า dashboard ของบริษัท ทำไฟล์ ACH ที่เป็นของบริษัทจริง ๆ ไว้ให้หน้ามีอะไรแสดง แล้วทำกล่องแรก คือข้อมูลบริษัท ซึ่งเจอปัญหาแบบใหม่ บริษัทเดียวแต่ข้อมูลมาหลายแถว
+</p>
+<p class="fs-tone">
+  ช่วงที่บอกว่า "ลองรันจริง" คือผลที่รันเองบน Windows 11 กับ Python 3.13, PostgreSQL ใน Docker และ Next.js 16 การ์ดข้อมูลบริษัทกับเทสต์ที่เทียบสองวิธีเป็นของผม
+  ภาพที่บอกว่าวาดเองหรือภาพจากเครื่องผมเป็นของผม ที่เหลือเล่าตามเล่ม
+</p>
+
+<h2>ทางไปหน้า dashboard ของบริษัท</h2>
+<p class="fs-where">Section 10.3-10.3.1 · p.326-327 · Listings 10.19-10.20</p>
+<p>
+  เล่มบอกว่ากล่องแบบนี้ไม่จำเป็นต้องผูกกับบริษัท วันหน้าทำฉบับระดับไฟล์ (แสดงข้อมูลของไฟล์เดียว) ก็ได้ แต่รอบนี้เริ่มที่ระดับบริษัท
+  โครงโฟลเดอร์ใช้ <a href="/reads/financial-software-genai/chapter-6-4/">dynamic route</a> แบบเดียวกับหน้ารายละเอียดไฟล์ โฟลเดอร์ชื่อ [companyId] รับ UUID ของบริษัทจาก URL
+</p>
+<CodeBlock lang="text" title="listing 10.19 (p.326 ย่อ)" code={pageTree} />
+<p>
+  หน้าแรกของ dashboard (listing 10.20) ยังว่าง ดึงข้อมูลบริษัทจาก /companies/{'{id}'} แล้วพิมพ์ลง console กับขึ้นคำว่า Empty Company Dashboard ไว้เช็กว่าคลิกจากรายการแล้วมาถึงจริง เล่มใช้หน้า dashboard ระดับไฟล์เป็นแม่แบบ
+  โค้ดหน้านี้ในเล่มรับ <code>{'{params}: any'}</code> แล้วอ่าน params.companyId ตรง ๆ แต่ Next.js 16 ส่ง params มาเป็น Promise ผมเจอเรื่องนี้แล้วใน<a href="/reads/financial-software-genai/chapter-6-4/">ตอนที่ 27</a> จึงใช้ React.use และใส่ชนิดแทน any
+</p>
+<CodeBlock lang="tsx" title="listing 10.20 (p.326-327 ย่อ) และฉบับที่ผมใช้" code={page1020} />
+<p>
+  พอครบทั้งบท หน้านี้จะมีสี่กล่องตามรูปข้างล่าง กล่องข้อมูลบริษัทใช้ข้อมูลที่หน้าดึงไว้แล้ว อีกสามกล่องเรียก endpoint ของตัวเอง เหตุผลที่แยกแบบนี้อยู่ใน<a href="/reads/financial-software-genai/chapter-10-4/">ตอนที่ 47</a> (URL ของกล่อง Expected Files เล่มพิมพ์ไม่ครบ ที่เห็นในรูปเป็นของผม)
+</p>
+
+<ZoomableDiagram caption="dashboard ของบริษัทมีสี่กล่อง แต่ละกล่องรู้จัก endpoint ของตัวเอง (วาดเอง)">
+  <svg viewBox="0 0 760 436" role="img" aria-label="แผนผังหน้า dashboard บริษัท แถวบนซ้ายกล่อง Company Information ใช้ GET /companies/{id} ที่หน้า page.tsx ดึงแล้วส่งให้ แถวบนขวากล่อง Company Limits ใช้ GET /companies/{id}/limits แถวที่สองกล่อง Recent Company Batches ใช้ GET /files/batches/search?criteria={id} แถวที่สามกล่อง Expected Files ใช้ GET /companies/{id}/expected-files สามกล่องหลังดึงเอง" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <rect x="20" y="20" width="720" height="370" rx="10" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="4 4" />
+    {boxes.map((b) => (
+      <>
+        <rect x={b.x} y={b.y} width={b.w} height={b.h} rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x={b.x + 16} y={b.y + 28} font-size="16" font-weight="700" style="fill:var(--rd-strong)">{b.title}</text>
+        <text x={b.x + 16} y={b.y + 54} font-size="14" style="fill:var(--rd-accent-text)">{b.api}</text>
+        <text x={b.x + 16} y={b.y + 76} font-size="14" style="fill:var(--rd-muted)">{b.note}</text>
+      </>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<h2>ไฟล์ ACH ของบริษัทเราเอง</h2>
+<p class="fs-where">Section 10.3.2 · p.327-328 · Listings 10.21-10.22</p>
+<p>
+  ไฟล์ทดลองที่มีอยู่เป็นของบริษัทอื่นทั้งหมด dashboard ของ Elemental จะว่างเปล่า เล่มจึงเพิ่มฉากในตัวสร้างไฟล์แบบ <a href="/reads/financial-software-genai/chapter-7-4/">BDD</a> ให้สร้างไฟล์ของ Elemental สอง batch batch ละสิบรายการ ใส่ชื่อบริษัทกับเลข 459876543 ลงใน batch header
+  ชื่อลูกค้าของบริษัท (Rocky Gravel, Sandy Stone และเพื่อน ๆ ที่เล่นคำกับหินและแร่) เล่มให้ ChatGPT ช่วยคิด
+</p>
+<CodeBlock lang="gherkin" title="listing 10.21 (p.327 ย่อ)" code={scenario1021} />
+<p>
+  ฉากนี้ต้องใช้ประโยคที่ตัวสร้างของบทที่ 7 ไม่มี คือ batch ที่มีทั้งเงินเข้าและเงินออกแบบ PPD กับรายชื่อลูกค้า ผมเขียนขั้นสองตัวนี้เอง (ให้รายการสลับเครดิตกับเดบิต และรายการที่ N ใช้ชื่อที่ N)
+  แล้วเจอเรื่องที่เล่มเตือนไว้ ชื่อ "ElementalResourcesInc" ยาว 21 ตัว (เล่มเขียนว่า 22) แต่ช่องชื่อบริษัทใน batch header กว้าง 16 ตัว โค้ดเดิมเติมช่องว่างให้ครบเวลาชื่อสั้น แต่ไม่เคยตัดเวลาชื่อยาว
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={nameRun} />
+<p>
+  บรรทัด header ยาวเกินไป 5 ตัว ตัวแกะของ<a href="/reads/financial-software-genai/chapter-8-2/">บทที่ 8</a> จึงมองว่าเป็นบรรทัดเสียแล้วข้ามไป entry ที่ตามมาจึงไม่มี batch ให้สังกัด และพังตอนใส่ฐานข้อมูล ถ้าอัปโหลดผ่านหน้าจอจะได้ 500
+  listing 10.22 แก้ด้วยบรรทัดเดียว ตัดให้เหลือ 16 แล้วเติมช่องว่างให้ครบ 16 ไฟล์จึงได้ 26 บรรทัด (file header 1 บรรทัด, batch ละ 12 บรรทัดคือ header กับ entry สิบตัวกับ control, และ file control 1) ยาว 94 ตัวทุกบรรทัดตามมาตรฐาน ช่องชื่อใน header กลายเป็น "ElementalResourc" แต่หน้าจอไม่สนเพราะเอาชื่อจากตารางบริษัทมาแสดง
+</p>
+<CodeBlock lang="python" title="listing 10.22 (p.328)" code={trunc1022} />
+<p>
+  เล่มเตือนต่อว่าอาจอยากไล่หาทุกจุดในโค้ดที่น่าจะต้องตัดข้อความแบบนี้ ถ้าจะทำก็เผื่อเวลาเทสต์ไว้ด้วย
+</p>
+<details class="expander">
+  <summary>กล่องในเล่ม: แก้แค่ที่แจ้ง หรือแก้ทั้งหมด</summary>
+  <div class="expander-body">
+    <p>
+      ผู้เขียนเล่าว่าเคยเจอ story ที่แจ้งยอดเงินผิดในช่องเดียว พอหาต้นเหตุก็พบรูปแบบโค้ดเดียวกันอีกหลายจุด และข้อมูลผิดถูกส่งออกไปให้บุคคลภายนอก ทีมจึงตัดสินใจขยาย story (ชิ้นงานหนึ่งใบบนบอร์ด) เพิ่ม story point (คะแนนประเมินขนาดงาน) แล้วแก้ให้หมดในรอบเดียว (p.328)
+    </p>
+  </div>
+</details>
+
+<h2>บริษัทเดียว ได้กลับมาหลายแถว</h2>
+<p class="fs-where">Section 10.4 · p.328-331 · Listings 10.23-10.25</p>
+<p>
+  กล่องแรกแสดงข้อมูลของบริษัท โมเดล CompanyDetailRecord (listing 10.23) ส่งข้อมูลมากกว่าที่กล่องใช้ เพราะเล่มตั้งใจให้ข้อมูลชุดเดียวกันไปลงฟอร์มแก้ไขด้วย ช่องใหม่คือ addresses กับ phones ที่เป็น list เพราะบริษัทหนึ่งมีได้หลายที่อยู่และหลายเบอร์
+</p>
+<p>
+  เล่มอยากได้ทุกอย่างใน query เดียว จึง <a href="/reads/financial-software-genai/chapter-7-6/">LEFT JOIN</a> ตารางบริษัทกับตารางที่อยู่และตารางเบอร์ (listing 10.24) ใช้ LEFT เพราะบริษัทอาจยังไม่มีที่อยู่หรือเบอร์ เช่นเปิดบัญชีแล้วยังไม่มีเอกสารยืนยันที่อยู่ หรือข้อมูลหล่นหายตอนย้ายระบบ ถ้าใช้ INNER JOIN บริษัทแบบนั้นจะหายไปจากผลเลย
+</p>
+<CodeBlock lang="sql" title="listing 10.24 (p.329-330 ย่อ)" code={query1024} />
+<p>
+  เล่มบอกว่าบริษัทที่มีสองที่อยู่กับสามเบอร์จะได้ห้าแถว ผมลองแล้วได้หก
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={joinRun} />
+<p>
+  join ตัวแรกให้แถวละที่อยู่ คือสองแถว join ตัวที่สองเอาแต่ละแถวนั้นไปจับกับทุกเบอร์ของบริษัท ได้ 2 x 3 จำนวนแถวจึงเป็นผลคูณ ไม่ใช่ผลบวก ที่อยู่กับเบอร์ไม่เกี่ยวกันเลย แต่ถูกจับคู่กันครบทุกแบบ เรียกว่า <ReadsTerm t={TERMS.cartesian} text="Cartesian product" />
+  สมมุติบริษัทมีที่อยู่สองแห่งกับเบอร์ครบแปดชนิดตามรายการใน listing 10.5 ก็เป็น 16 แถว (ตัวเลขนี้ผมคิดเอง) ทุกแถวพกข้อมูลบริษัทกับโลโก้ซ้ำไปด้วย
+  เล่มบอกแค่ว่าข้อมูลบริษัทที่ซ้ำในทุกแถวแสดงว่ายังทำให้ดีกว่านี้ได้ แต่ตอนนี้แต่ละบริษัทมีที่อยู่กับเบอร์ไม่กี่อัน จึงยังไม่เป็นปัญหา
+</p>
+
+<ZoomableDiagram caption="สอง LEFT JOIN จับทุกที่อยู่คู่กับทุกเบอร์ จึงได้ 2 x 3 = 6 แถว (วาดเอง)">
+  <svg viewBox="-10 0 760 330" role="img" aria-label="ซ้ายคือที่อยู่สองแถว mailing กับ street กลางคือเบอร์สามแถว main, fax, mobile ขวาคือผลของ query หกแถว mailing คู่กับ main, fax, mobile และ street คู่กับ main, fax, mobile ใต้ผลเขียนว่า 2 x 3 = 6 แถว เล่มเขียนว่า 5" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <text x="100" y="34" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ที่อยู่ 2 แถว</text>
+    {addrs.map((a, i) => (
+      <>
+        <rect x="40" y={50 + i * 44} width="120" height="34" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+        <text x="100" y={72 + i * 44} text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{a}</text>
+      </>
+    ))}
+    <text x="200" y="76" text-anchor="middle" font-size="20" font-weight="700" style="fill:var(--rd-muted)">x</text>
+    <text x="300" y="34" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">เบอร์ 3 แถว</text>
+    {phs.map((p, i) => (
+      <>
+        <rect x="240" y={50 + i * 44} width="120" height="34" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-note)" stroke-width="1.5" />
+        <text x="300" y={72 + i * 44} text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{p}</text>
+      </>
+    ))}
+    <text x="410" y="76" text-anchor="middle" font-size="20" font-weight="700" style="fill:var(--rd-muted)">=</text>
+    <text x="580" y="34" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ผลของ query</text>
+    {pairs.map(([a, p], i) => (
+      <>
+        <rect x="460" y={46 + i * 36} width="240" height="30" rx="5" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1" />
+        <text x="476" y={66 + i * 36} font-size="14" style="fill:var(--rd-muted)">Elemental</text>
+        <text x="580" y={66 + i * 36} text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">{a}</text>
+        <text x="660" y={66 + i * 36} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{p}</text>
+      </>
+    ))}
+    <text x="580" y="284" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">2 x 3 = 6 แถว (เล่มเขียนว่า 5)</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ฝั่ง Python ต้องยุบแถวที่ซ้ำกลับ (listing 10.25) วนทีละแถว ใช้ <a href="/reads/financial-software-genai/chapter-2-2/">dictionary</a> ที่มี id ของที่อยู่เป็นคีย์ ที่อยู่ไหนเคยเห็นแล้วก็ข้าม เบอร์ก็ทำแบบเดียวกัน ส่วนข้อมูลบริษัทหยิบจากแถวแรกได้เลยเพราะทุกแถวเหมือนกัน
+  ถ้าไม่ได้แถวเลย เล่มโยน KeyError (error ของ Python ที่ปกติใช้บอกว่าหาคีย์ไม่เจอ)
+</p>
+<CodeBlock lang="python" title="listing 10.25 (p.330-331 ย่อ)" code={loop1025} />
+<p>
+  ผมแก้สองจุด บริษัทที่ไม่มีที่อยู่ LEFT JOIN จะคืนแถวที่ company_address_id เป็น None loop ตามเล่มจะสร้าง Address จากแถวว่างนั้นหนึ่งรายการ ผมจึงข้ามแถวที่ id เป็น None
+  และ KeyError ที่ไม่มีใครจับจะออกไปเป็น 500 router ของผมจับไว้แล้วตอบ 404 แทน
+</p>
+
+<h3>ให้ฐานข้อมูลรวมเป็น array ให้เลย</h3>
+<p class="fs-where">Section 10.4 · p.331-333 · Listings 10.26-10.27</p>
+<p>
+  ทางที่สองไม่ปล่อยให้แถวซ้ำออกมาตั้งแต่แรก listing 10.26 ใช้ <a href="/reads/financial-software-genai/chapter-8-4/">CTE</a> สามก้อน ก้อนแรกเลือกบริษัท ก้อนที่สองรวมที่อยู่ทั้งหมดของบริษัทเป็น JSON array ก้อนเดียวด้วย <ReadsTerm t={TERMS.jsonAgg} text="JSON_AGG กับ JSON_BUILD_OBJECT" /> ก้อนที่สามทำแบบเดียวกันกับเบอร์
+  แล้วต่อสามก้อนเข้าด้วยกัน ผลจึงเหลือแถวเดียว <a href="/reads/financial-software-genai/chapter-8-3/">COALESCE</a> เปลี่ยน NULL เป็น array ว่างให้บริษัทที่ไม่มีที่อยู่หรือเบอร์
+</p>
+<CodeBlock lang="sql" title="listing 10.26 (p.331-332 ย่อ)" code={json1026} />
+<p>
+  ฝั่ง Python (listing 10.27) เหลือแค่แปลง JSON แต่ละก้อนเป็นโมเดล <code>Address(**address)</code> คือแตก dictionary ออกเป็นอาร์กิวเมนต์ตามชื่อช่อง
+  query มี <code>%s</code> สามตัว (ในก้อนบริษัท ที่อยู่ และเบอร์) บรรทัดที่ส่งค่าเล่มตัดเป็น ... ไว้ ใครเขียนเองต้องส่ง id ของบริษัทสามครั้ง ส่งครั้งเดียวแบบ listing 10.25 psycopg จะฟ้องว่าจำนวนค่าไม่พอ
+</p>
+<CodeBlock lang="python" title="listing 10.27 (p.332 ย่อ)" code={py1027} />
+<CodeBlock lang="text" title="ลองรันจริง" code={jsonRun} />
+<p>
+  เล่มเตือนว่า JSON ทำให้ SQL ย้ายไปฐานข้อมูลอื่นยากขึ้น แต่บอกว่าฐานข้อมูลใหญ่อย่าง MySQL ก็มีฟังก์ชันจัดการ JSON แก้นิดหน่อยก็ใช้ได้ (p.332)
+  ส่วนจะเลือกทางไหน ให้วัดจริงด้วย <ReadsTerm t={TERMS.profiling} text="profiling" /> ของแอป และ <ReadsTerm t={TERMS.explain} text="EXPLAIN ANALYZE" /> ของ query แล้วชั่งกับเรื่องคน คือคนในทีมอ่านแบบไหนเข้าใจและดูแลง่ายกว่า
+</p>
+
+<h3>ฟอร์มที่เล่มฝากไว้</h3>
+<p>
+  เล่มไม่ได้ทำหน้าจอของกล่องนี้ บอกว่าฟอร์มใช้ความรู้จากบทก่อน ๆ ครบแล้ว ให้ผู้อ่านลองทำเองจะเริ่มจากศูนย์ หาแม่แบบ หรือให้ generative AI ร่างโค้ดจากตารางหรือ interface ก็ได้
+  ผมทำแค่การ์ดที่แสดงข้อมูลอย่างเดียว ไม่ได้ทำฟอร์มแก้ไข หน้า dashboard ดึงข้อมูลบริษัทครั้งเดียวแล้วส่งให้การ์ด
+</p>
+
+<ZoomableDiagram caption="การ์ดข้อมูลบริษัทของผม อ่านอย่างเดียว ข้อมูลมาจาก /companies/{id} (ภาพจากเครื่องผม ข้อมูลปลอม)">
+  <svg viewBox="0 0 760 370" role="img" aria-label="ภาพการ์ด Company Information ของ Elemental Resources Inc. มีโลโก้วงกลมสีน้ำตาล ชื่อ อุตสาหกรรม basic materials, EIN 459876543, ACH company id 459876543, DUNS 123456789, เว็บไซต์ ที่อยู่ mailing 123 Mineral Lane, Boulder, CO 80301 และเบอร์ main (719) 266-2837 ป้าย 1 ชี้โลโก้ที่ใช้ ImageBase64 ตัวเดียวกับหน้ารายการ ป้าย 2 ชี้ที่อยู่กับเบอร์ที่มาจาก addresses และ phones" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <svg x={card.x} y={card.y} width={card.sw} height={card.sh} viewBox={`${card.sx} ${card.sy} ${card.sw} ${card.sh}`}>
+      <image href="/reads/financial-software-genai/ch10-dashboard-elemental.png" x="0" y="0" width="1280" height="900" />
+    </svg>
+    <rect x={card.x} y={card.y} width={card.sw} height={card.sh} style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1" />
+    <rect x={cx(240)} y={cy(180)} width="98" height="165" rx="5" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <rect x={cx(345)} y={cy(304)} width="304" height="44" rx="5" style="fill:none;stroke:var(--rd-note)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <circle cx={cx(240)} cy={cy(180)} r="12" style="fill:var(--rd-accent)" />
+    <text x={cx(240)} y={cy(180) + 5} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">1</text>
+    <circle cx={cx(649)} cy={cy(304)} r="12" style="fill:var(--rd-note)" />
+    <text x={cx(649)} y={cy(304) + 5} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">2</text>
+    <text x="75" y="296" font-size="15" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-accent-text)">1</tspan> โลโก้ใช้ ImageBase64 ตัวเดียวกับหน้ารายการ</text>
+    <text x="75" y="322" font-size="15" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-note)">2</tspan> ที่อยู่กับเบอร์มาจาก addresses และ phones</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'บริษัทมีที่อยู่ 2 แห่งกับเบอร์ 4 เบอร์ query ของ listing 10.24 คืนกี่แถว',
+      choices: [
+        '6 แถว เท่ากับจำนวนที่อยู่บวกจำนวนเบอร์',
+        '1 แถว เพราะ WHERE เลือกบริษัทเดียว',
+        '8 แถว เพราะทุกที่อยู่ถูกจับคู่กับทุกเบอร์',
+      ],
+      answer: 2,
+      why: 'สอง LEFT JOIN ต่อกันให้ผลคูณ 2 x 4 ไม่ใช่ผลบวก เล่มเขียนว่าบวก ผมรันกรณี 2 กับ 3 ได้ 6 แถว',
+    },
+    {
+      q: 'ถ้ายังไม่มี listing 10.22 ไฟล์ของ Elemental พังตรงไหน',
+      choices: [
+        'ตัวสร้างไฟล์ปฏิเสธชื่อที่ยาวเกิน 16 ตัวตั้งแต่ต้น',
+        'ตัวแกะข้าม header ที่ยาวเกิน แล้ว entry หา batch ไม่เจอ',
+        'ฐานข้อมูลตัดชื่อเหลือ 16 ตัวให้เอง ไฟล์จึงไม่พัง',
+      ],
+      answer: 1,
+      why: 'ชื่อ 21 ตัวดันบรรทัด header ยาวเกิน 94 ตัวแกะจด exception 001 แล้วข้าม entry ที่ตามมาจึงชน NotNullViolation',
+    },
+    {
+      q: 'listing 10.26 มี %s สามตัว ถ้าส่ง id ของบริษัทไปค่าเดียว จะเป็นอย่างไร',
+      choices: [
+        'psycopg ฟ้องว่าจำนวนค่าไม่พอ',
+        'ฐานข้อมูลใช้ค่าเดิมแทน %s ทุกตัวให้เอง',
+        'ได้แค่ข้อมูลบริษัท ส่วนที่อยู่และเบอร์เป็น array ว่าง',
+      ],
+      answer: 0,
+      why: 'psycopg จับคู่ %s กับค่าในลิสต์ทีละตัว สามตัวต้องได้สามค่า จึงต้องส่ง id ซ้ำสามครั้ง',
+    },
+  ]}
+/>
+
+<style>
+  .fs-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .fs-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

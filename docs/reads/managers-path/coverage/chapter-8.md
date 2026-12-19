@@ -1,0 +1,54 @@
+# Coverage map · The Manager's Path · Chapter 8 "The Big Leagues"
+
+The ebook has no printed page numbers, so the second column names the book's section (refs in episodes read `บท 8 · หัวข้อ "<section>"`). Titles only, no book text.
+
+Written 2026-12-19 by the writer, revised the same day by the fixer after the book check and editor panel. From chapter 8 on the writer never opens the book: every claim comes from `SCRATCH/mgr8/digest.md`; the book check and the fixer verified against the book. Five episodes, ตอนที่ 27-31. Each episode is built around four questions of our own, answered from our own สมมุติ case (viewpoint พี่ต่อ as VP of Engineering). None of the digest's "Book's own stories" is used as a case; the author's own anecdotes appear only as one-line facts (her 2014 promotion to CTO; her first strategy draft sent back for being all system detail). Lists (Grove's four tasks, role parts, CTO shapes, bad-news dos and don'ts, fear-correction habits, True North risks, Assessing questions, Recommended Reading) are named in two or three items at most; the two Ask the CTO boxes get one line of gist each. 8-4 opens with the cone of silence before the peers section's trust material, against the book's order.
+
+Episodes and their questions:
+- `chapter-8-1` (ตอนที่ 27): where did the VP's first week go (Grove's tasks; deciding is one of the most draining parts) · why not be the smartest in the room (leadership value, Turnbull quote, two traits) · same title, different job (role parts, our two-company figure) · what a VP of Engineering does and why the role is hard to hire.
+- `chapter-8-2` (ตอนที่ 28): how CTO differs from VP (What's a CTO?, quote) · a CTO with no team (executive first, figurehead, execution arm) · which path for พี่ต่อ (Ask the CTO one line; his good-day list) · the cloud-cost priority that did not move (Changing Priorities).
+- `chapter-8-3` (ตอนที่ 29): strategy vs architecture plan (our case: พี่ต่อ is tempted to plan for one future; quote; author fact one line) · slicing systems by the two futures (four sub-sections named in one sentence; author's rejected draft one line; our own axis) · bad news: who first (hiring freeze, managers then teams then all-hands) · 1-1 with a nontechnical CEO (Ask the CTO one line; our one-page format).
+- `chapter-8-4` (ตอนที่ 30): lost the argument in the exec room, what to say outside (cone of silence) · a first team of non-engineers (two kinds of trust, Lencioni, two clash axes, quote, unasked advice) · one passing remark redirects a team (The Echo) · how distant is right.
+- `chapter-8-5` (ตอนที่ 31): why the team sat on bad news for two days (culture of fear, causes, props trap) · where the fix starts (two habits in depth, two named; quote; 30-minute rule) · a standard that holds under deadline (True North, two of six risks, functions pull) · holding standards without reading code · Assessing + Recommended Reading as topic lines and three actions of our own.
+
+Cast and timeline (our สมมุติ): "สมมุติราวหกเดือนหลังตอนที่ 26", start of a new year; พี่ภพ (founder-CEO, nontechnical) makes พี่ต่อ VP of Engineering over about 55 engineers in six teams, six managers reporting to him. 8-1 month 1, 8-2 month 2, 8-3 months 3-4, 8-4 months 4-5, 8-5 month 6. New people: พี่ภพ, พี่หมู (CFO), พี่ปุ้ย (HR head), plus unnamed: an investor, the head of marketing, an engineer at the all-hands, a final-round candidate of ทีมไรเดอร์, customer service. Details in `SCRATCH/mgr8/cast-additions.md`.
+
+Status: 18 rows: 14 taught, 4 brief, 0 skipped.
+
+| Item | Section | Where taught | Status |
+|---|---|---|---|
+| Opening: value is leadership (direction, tone, values); questioning habit is not enough, the org must carry change; traits expected (topic lines) | chapter opener | 8-1 · h2 "ทำไมไม่ต้องเป็นคนเก่งที่สุดในห้อง" (เจ's queue question; two traits named) + quiz Q2 | taught |
+| Opening: Grove's four kinds of management work; deciding is one of the most draining parts | chapter opener | 8-1 · h2 "สัปดาห์แรกของ VP หายไปไหน" (31 hours sorted; three tasks named, the fourth as one word; bar SVG วาดเอง; "main work, keep time for it" marked as ours) + quiz Q1 | taught |
+| James Turnbull's "What Is My Job?" box | chapter opener (sidebar) | 8-1 · same h2 as the first row (name + one-line gist + the episode's one quote) | brief: gist line (guest rule) |
+| Models for Thinking About Tech Senior Leadership (role parts; companies combine them differently; big companies split them again; the title-combination list incl. the "Head of Engineering (VP/SVP)" line) | Models for Thinking About Tech Senior Leadership | 8-1 · h2 "ตำแหน่งชื่อเดียวกัน งานคนละเรื่อง" (three parts named: technology strategy, organization, execution; our own two-company SVG, not the book's mapping) + quiz Q3 | taught |
+| What's a VP of Engineering? (top of the management ladder; delivery, hiring plans, coaching managers; ground game; often owns organizational strategy, works with product so the roadmap is realistic, negotiates deliverables; hard to hire; drifts to division strategy) | What's a VP of Engineering? | 8-1 · h2 "VP of Engineering ทำอะไร และทำไมหาคนยาก" (พี่ภพ's two outside candidates) + quiz Q4 | taught |
+| What's a CTO? (strategic + executive; not necessarily the top engineer; CTOs vary widely, one line) | What's a CTO? | 8-2 · h2 "CTO ต่างจาก VP ตรงไหน" (investor question; the episode's quote) + quiz Q1 | taught |
+| So, what does a CTO actually do? (executive first; staff the biggest technical risks; goodwill, figurehead; execution arm) | What's a CTO? (sub-heading) | 8-2 · h2 "CTO ที่ไม่มีทีมในมือ" (our nested สมมุติ; comparison SVG วาดเอง) + quiz Q2 | taught |
+| Ask the CTO: Where Do I Fit? | Ask the CTO | 8-2 · h2 "พี่ต่อควรเป็นทางไหน" (one gist line: pick by daily work; answered from พี่ต่อ's good-day list; self-check questions and routes not retold) + quiz Q3 | brief: gist line (Ask the CTO rule) |
+| Changing Priorities (communication and trade-off gap; stop or postpone in-flight work; hear it at least three times; argue up and compromise; raising things to your boss three times, not a policy; keep a founder CEO informed) | Changing Priorities | 8-2 · h2 "ประกาศงานด่วนแล้ว ทำไมไม่มีอะไรขยับ" (cloud-cost case told first; board SVG วาดเอง after the decision; Monday line for tech leads) + quiz Q4 | taught |
+| Setting the Strategy (strategy for a product company enables many possible futures: architecture + team structure + business direction; author's 2014 promotion) | Setting the Strategy (closing paragraphs, under "Consider Your Board's Communication Style") | 8-3 · h2 "กลยุทธ์ที่ใหญ่กว่าแผนสถาปัตยกรรม" (our case: picking one future; quote; "bet" framing marked ours) + quiz Q1-Q2 | taught |
+| Do a Lot of Research · Combine Your Research and Your Ideas · Draft a Strategy · Consider Your Board's Communication Style | the four sub-headings | 8-3 · h2 "หั่นระบบด้วยอนาคตสองแบบ" (four steps named in one sentence; author's rejected draft one line as hers; our own slicing axis and SVG; boards read dense documents beforehand; our tip: ask for a document the board approved) | taught |
+| Challenging Situations: Delivering Bad News (no blast message, all-in-one-room second worst; in person, most-affected first; managers with talking points, then teams, then the whole group; get help if you cannot hide disagreement) | Challenging Situations | 8-3 · h2 "ข่าวร้าย บอกใครก่อน" (hiring freeze; timeline SVG วาดเอง after the schedule; พี่ปุ้ย sits in) + quiz Q3 | taught |
+| Ask the CTO: I Have a Nontechnical Boss | Ask the CTO | 8-3 · h2 "1-1 กับหัวหน้าที่ไม่ใช่สายเทคนิค" (one gist line: you run the relationship; our one-page case; practices not retold) + quiz Q4 | brief: gist line (Ask the CTO rule) |
+| Senior Peers in Other Functions (first team are execs; two layers of trust, Lencioni; clash axes; quote; cone of silence; open disagreement is the worst, fall in line or leave; unasked advice) | Senior Peers in Other Functions | 8-4 · h2 "เถียงแพ้ในห้อง ออกมาพูดอะไร" + h2 "ทีมแรกที่ไม่ใช่วิศวกร" (axes SVG วาดเอง, positions stated in text) + quiz Q1-Q2 | taught |
+| The Echo (amplified words; presence; habits become culture; keep distance, favouritism, boss vs buddy; still care; don't unload stress on reports) | The Echo | 8-4 · h2 "พูดลอย ๆ ประโยคเดียว ทีมทำตาม" + h2 "ห่างแค่ไหนถึงพอดี" + quiz Q3-Q4; Steve Jobs example not told | taught |
+| Ruling with Fear, Guiding with Trust · Correcting a Culture of Fear (fear created unnoticed; causes; props trap; habits: short apology and curiosity in depth, relatedness and fair accountability named) | Ruling with Fear, Guiding with Trust | 8-5 · h2 "ทีมรู้สองวัน ทำไมไม่บอก" (props picture marked ours) + h2 "แก้เริ่มจากตรงไหน" (our own apology; quote; 30-minute rule) + quiz Q1-Q3 | taught |
+| True North (don't ship what you don't believe ready; some risks sometimes acceptable, two of six named; functions pull, healthy; instinct; set standards, not every decision; delegate areas) | True North | 8-5 · h2 "มาตรฐานที่ไม่ลดแม้งานด่วน" (sales vs engineering example marked ours) + h2 "ไม่ได้อ่านโค้ดมาครึ่งปี จะถือมาตรฐานยังไง" + quiz Q4 | taught |
+| Recommended Reading · Assessing Your Own Experience | Recommended Reading · Assessing Your Own Experience | 8-5 · h2 "ลองถามตัวเองดู" (growth from outside; three question topics; reading list one line; three actions of our own) | brief (topic lines, copyright rule) |
+
+## Key points (our words) and where they land
+- A senior leader's value is leading (direction, tone, values), not being the best engineer → 8-1 h2 2.
+- Most of the day is gathering and sharing information, nudging and deciding; deciding is among the heaviest parts → 8-1 h2 1.
+- Senior titles are mixes of role parts; the same title means different jobs → 8-1 h2 3.
+- The VP of Engineering runs delivery, hiring plans, managers and often the org's plan; hard to hire → 8-1 h2 4.
+- CTO is a strategic technical executive shaped by the company's stage → 8-2 h2 1.
+- A CTO needs people to staff the biggest risks, or becomes a figurehead → 8-2 h2 2.
+- Choose CTO or VP by the daily work you want → 8-2 h2 3.
+- A new top priority means nothing until in-flight work is stopped; say it several times; argue up and compromise → 8-2 h2 4.
+- Technology strategy enables many business futures; slice systems by those futures; fit the board's format → 8-3 h2 1-2.
+- Bad news goes in person, most affected first, through managers to teams; get help if your disagreement shows → 8-3 h2 3.
+- With a nontechnical boss you own the relationship → 8-3 h2 4.
+- Your first team is your exec peers; argue inside, one face outside → 8-4 h2 1-2.
+- Your words echo; keep some distance without coldness; don't unload stress on reports → 8-4 h2 3-4.
+- Leaders create fear without noticing; fix with short apologies and curiosity → 8-5 h2 1-2.
+- Set and hold True North; allow logged exceptions; standards, not every decision → 8-5 h2 3-4.

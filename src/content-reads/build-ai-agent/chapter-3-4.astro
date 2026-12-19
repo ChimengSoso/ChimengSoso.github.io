@@ -1,0 +1,501 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 11 ของ Build an AI Agent (From Scratch) · บทที่ 3 "Enabling actions: Tool use" ช่วงท้าย
+// หัวข้อ 3.3.4 และ 3.4 กับ Summary หน้า 66-78 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// listing 3.22-3.24 เป็นของเล่ม (repo ทางการ shangrilar/ai-agent-from-scratch, MIT) ผลของ server Tavily ทางการกับ MCP Inspector เป็นของเล่ม
+//   ผมไม่ได้รัน server ของ Tavily กับ Inspector เพราะต้องมี key ของ Tavily
+// server ของผมมีโครงเหมือน listing 3.25 (FastMCP, @mcp.tool(), stdio) แต่ข้างในค้น Wikipedia แทน Tavily
+// client ตาม listing 3.22-3.24 และ 3.26 เปิด server ด้วย python แทน uv run
+// รันจริงบน Windows 11, Python 3.13.9, mcp 1.26.0, litellm 1.83.14, Ollama กับ llama3.2:3b เมื่อ 10 ธ.ค. 2026
+//   การส่ง tool จาก MCP ให้ llama3.2:3b เรียกเป็นส่วนที่ผมเติม (รันรอบเดียว)
+// ภาพทีมกับ tool วาดเอง ภาพ host client server ปรับจากรูป 3.5 ภาพการรันของผมวาดเอง
+
+const TERMS = {
+  rest: {
+    term: 'REST API',
+    say: 'เรสต์ เอพีไอ',
+    meaning: 'แบบแผนที่เว็บเซอร์วิสส่วนใหญ่ใช้คุยกันผ่าน HTTP เช่น GET คือขอดู POST คือส่งข้อมูลไปสร้าง ใครรู้แบบแผนนี้ก็เรียกเซอร์วิสไหนก็ได้ด้วยท่าเดียวกัน',
+    root: 'ย่อจาก <i>Representational State Transfer</i>',
+  },
+  container: {
+    term: 'Container',
+    say: 'คอนเทนเนอร์',
+    meaning: 'กล่องที่ห่อโปรแกรมไว้พร้อมทุกอย่างที่มันต้องใช้ ย้ายไปรันเครื่องไหนก็ได้ผลเหมือนเดิม',
+    root: 'แปลตรงตัวว่าตู้คอนเทนเนอร์ขนของ ขนาดมาตรฐานเดียว ขึ้นเรือลำไหนก็ได้',
+  },
+  host: {
+    term: 'Host',
+    say: 'โฮสต์',
+    meaning: 'ใน MCP คือแอปที่คุยกับผู้ใช้และมี LLM เป็นคนคิด เช่น Claude Desktop หรือ agent ที่เราเขียน',
+    root: 'แปลตรงตัวว่าเจ้าบ้าน',
+  },
+  stdio: {
+    term: 'stdio (standard input/output)',
+    say: 'สแตนดาร์ด ไอโอ',
+    meaning: 'ช่องรับข้อความเข้า (stdin) กับช่องพิมพ์ข้อความออก (stdout) ที่ทุกโปรแกรมมีติดตัว เช่นที่ input() กับ print() ของ Python ใช้',
+  },
+  subprocess: {
+    term: 'Subprocess',
+    say: 'ซับโพรเซส',
+    meaning: 'โปรแกรมที่อีกโปรแกรมหนึ่งสั่งเปิดขึ้นมา และคุมอยู่ ปิดตัวแม่เมื่อไรตัวลูกก็ปิดตาม',
+    root: '<i>sub-</i> แปลว่าย่อยหรือข้างใต้ <i>process</i> คือโปรแกรมที่กำลังรัน',
+  },
+  npx: {
+    term: 'Node.js กับ npx',
+    say: 'โหนด เจเอส · เอ็นพีเอ็กซ์',
+    meaning: 'Node.js คือตัวรัน JavaScript นอกเบราว์เซอร์ ส่วน npx คือคำสั่งที่มากับมัน ใช้ดาวน์โหลดแพ็กเกจจาก npm แล้วรันทันทีโดยไม่ต้องติดตั้งถาวร',
+  },
+  decorator: {
+    term: 'Decorator',
+    say: 'เดคคอเรเตอร์',
+    meaning: 'บรรทัดที่ขึ้นต้นด้วย @ วางเหนือฟังก์ชัน เป็นการส่งฟังก์ชันนั้นให้โค้ดอีกชิ้นจัดการเพิ่ม โดยไม่ต้องแก้ตัวฟังก์ชัน',
+    root: 'แปลตรงตัวว่าของแต่ง ห่อฟังก์ชันเดิมด้วยของเพิ่มเติม',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const listing322 = `import asyncio
+import os
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+from dotenv import load_dotenv
+
+load_dotenv()
+
+server_params = StdioServerParameters(
+    command="npx",
+    args=["-y", "tavily-mcp@latest"],
+    env={
+        "TAVILY_API_KEY": os.getenv("TAVILY_API_KEY"),
+    }
+)
+
+async with stdio_client(server_params) as (read_stream, write_stream):
+    async with ClientSession(read_stream, write_stream) as session:
+        await session.initialize()
+
+        # List available tools
+        tools_result = await session.list_tools()
+        print("Available tools:")
+        for tool in tools_result.tools:
+            print(f" - {tool.name}: {tool.description[:60]}...")
+
+        result = await session.call_tool(
+            "tavily_search",
+            arguments={"query": "2025 Nobel Physics"}
+        )
+        print("Search Result:")
+        print(result.content)`;
+
+const bookOut322 = `Available tools:
+ - tavily_search: A powerful web search tool that provides comprehensive, real...
+ - tavily_extract: A powerful web content extraction tool that retrieves and pr...
+ - tavily_crawl: A powerful web crawler that initiates a structured web crawl...
+ - tavily_map: A powerful web mapping tool that creates a structured map of...
+Search Result:
+[TextContent(type='text', text='Detailed Results:\\n\\nTitle: Press release: Nobel Prize in Physics 2025...`;
+
+const listing323 = `def mcp_tools_to_openai_format(mcp_tools) -> list[dict]:
+    """Convert MCP tool definitions to OpenAI tool format."""
+    return [
+        format_tool_definition(
+            name=tool.name,
+            description=tool.description,
+            parameters=tool.inputSchema,
+        )
+        for tool in mcp_tools.tools
+    ]`;
+
+const ourServer = `import requests
+from mcp.server.fastmcp import FastMCP
+
+mcp = FastMCP("custom-wiki-search")
+
+@mcp.tool()
+def search_web(query: str, max_results: int = 5) -> str:
+    """
+    Search the web using Wikipedia API (OURS, stands in for Tavily).
+
+    Args:
+        query: Search query string
+        max_results: Maximum number of results to return (default: 5)
+
+    Returns:
+        Search results as formatted string
+    """
+    try:
+        r = requests.get("https://en.wikipedia.org/w/api.php",
+            params={"action": "query", "list": "search", "srsearch": query,
+                    "format": "json", "srlimit": max_results},
+            headers={"User-Agent": "reads-run/0.1"}, timeout=20)
+        results = r.json()["query"]["search"]
+        return "\\n\\n".join(
+            f"Title: {h['title']}\\nURL: https://en.wikipedia.org/wiki/{h['title'].replace(' ', '_')}\\nContent: {h['snippet']}"
+            for h in results)
+    except Exception as e:
+        return f"Error searching web: {str(e)}"
+
+if __name__ == "__main__":
+    mcp.run(transport="stdio")`;
+
+const ourParams = `# แทน listing 3.26 (เล่มใช้ command="uv", args=["run", "tavily_mcp_server.py"])
+server_params = StdioServerParameters(command=sys.executable,
+                                      args=["-I", "wiki_mcp_server.py"])`;
+
+const ourMcpOut = `initialize -> name='custom-wiki-search' version='1.26.0' protocol 2025-11-25
+Available tools:
+  - search_web:
+Search the web using Wikipedia API (OURS, stands in for Tavily).
+
+Args:
+    query: Search query string
+    max_results: Maximum number of results to return (default: 5)
+
+Returns:
+    Search results as formatted string
+
+# parameters หลังแปลงด้วย mcp_tools_to_openai_format (มาจาก inputSchema ของ server)
+{"properties": {"query": {"title": "Query", "type": "string"},
+                "max_results": {"default": 5, "title": "Max Results", "type": "integer"}},
+ "required": ["query"], "title": "search_webArguments", "type": "object"}
+
+# call_tool("search_web", {"query": "2025 Nobel Physics", "max_results": 2})
+isError= False  n content= 1
+Title: List of Nobel laureates in Physics
+URL: https://en.wikipedia.org/wiki/List_of_Nobel_laureates_in_Physics
+Content: The <span class="searchmatch">Nobel</span> Prize in <span class="searchmatch">Physics</span> (Swedish: Nobelpriset i fysik) ...
+
+Title: Nobel Prize in Physics
+URL: https://en.wikipedia.org/wiki/Nobel_Prize_in_Physics
+Content: The <span class="searchmatch">Nobel</span> Prize in <span class="searchmatch">Physics</span> is an annual award ...`;
+
+const ourMcpLlm = `# "What is the capital of South Korea? Use the search tool."
+[step 0] tool_call raw: search_web {"max_results": 5, "query": "Capital of South Korea"}
+[step 0] MCP result isError=False: Title: Seoul
+URL: https://en.wikipedia.org/wiki/Seoul
+Content: Special Metropolitan City, is the <span class="searchmatch">capital</span> and largest city ...
+
+[step 1] FINAL: The capital of South Korea is Seoul.`;
+
+const TEAMS = ['ทีมการตลาด', 'ทีมดูแลลูกค้า', 'ทีมวิจัย'];
+---
+<p>
+  tool ค้นเว็บใน<a href="/reads/build-ai-agent/chapter-3-3/">ตอนที่ 10</a> เขียนเสร็จในไม่กี่นาที ติดตั้งไลบรารี เขียนฟังก์ชันสั้น ๆ แปลงเป็น definition จบ
+  สมมุติร้านบ้านใบเขียวโตขึ้น อยากให้ agent ค้นแชตเก่าใน Slack เปิดไฟล์ราคาใน Google Drive และดึงประวัติลูกค้าจากระบบสมาชิก เล่มเตือนว่าความง่ายตอนแรกหลอกตา
+</p>
+<p>
+  ตอนนี้ไล่ว่าความยากของ tool ที่เขียนเองมาจากไหน แล้วดู MCP ที่ตั้งมาแก้เรื่องนี้ ทั้งโครงสร้าง วิธีต่อ และลองเขียน server กับ client เอง
+</p>
+<p class="ag-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" และโจทย์ท้ายตอน ผมแต่งเองให้เห็นภาพ โค้ดที่ติดเลข listing กับผลของ server Tavily เป็นของเล่ม ส่วนกล่องที่เขียนว่า "ลองรันจริง" ผมรัน server กับ client ในเครื่องตัวเอง server ของผมค้น Wikipedia แทน Tavily</p>
+
+<h2>tool ที่เขียนเอง ยิ่งเยอะยิ่งหนัก</h2>
+<p class="ag-where">Section 3.3.4 · p.66-67</p>
+<p>
+  เล่มแยกความยากไว้สี่เรื่อง
+</p>
+<ul>
+  <li><strong>API ที่ไม่คุ้น</strong> Tavily ทำมาเพื่อ LLM ต่อง่าย แต่ Slack หรือ Google Drive ไม่ใช่ ทุกเจ้ามีกติกาของตัวเอง ต้องนั่งอ่านเอกสารก่อนเขียนทุก tool</li>
+  <li><strong>จับ error ให้ทน</strong> ของจริงต้องรับมือ timeout, rate limit, บริการล่ม และบอก LLM ว่าพังเพราะอะไร เล่มประมาณว่าสิบบรรทัดจะบวมเป็นห้าสิบขึ้นไป</li>
+  <li><strong>ทำซ้ำกันข้ามทีม</strong> ทีมการตลาด ทีมดูแลลูกค้า ทีมวิจัย ต่างเขียน tool ค้นเว็บของตัวเอง บริษัทเดียวมีของทำงานเดียวกันหลายแบบ</li>
+  <li><strong>ภาระดูแลไม่จบ</strong> API ข้างนอกเปลี่ยนเรื่อย ๆ tool หนึ่งสองตัวยังไหว แต่ agent มักต้องใช้หลายตัว ทั้งค้นเว็บ อ่านไฟล์ ฐานข้อมูล อีเมล ปฏิทิน</li>
+</ul>
+<p>
+  เรื่องทำซ้ำข้ามทีม ฟังดูแก้ง่าย ให้ทีมหนึ่งเขียนแล้วทีมอื่นยืมไปใช้ แต่เล่มบอกว่าในทางปฏิบัติมักไม่รอด
+  สมมุติทีมหน้าร้านของบ้านใบเขียวเขียน tool ค้นสต็อกไว้แบบ asynchronous (ส่งคำขอแล้วไปทำอย่างอื่นระหว่างรอผล) และคืนผลเป็นข้อความยาวก้อนเดียว ส่วนโค้ดของทีมออนไลน์รอผลทีละขั้นและอยากได้ list
+  ยืมมาแล้วต้องรื้อจนแทบเขียนใหม่ เล่มบอกว่าบ่อยครั้งการดัดแปลงกินเวลามากกว่าเขียนเองตั้งแต่ต้น (เป็นข้อสังเกตของผู้เขียน ไม่มีตัวเลขประกอบ)
+</p>
+
+<ZoomableDiagram caption="ไม่มีมาตรฐาน ทุกทีมเขียนเอง มีมาตรฐาน เขียนครั้งเดียวแล้วต่อใช้ได้ทุกทีม (วาดเอง)">
+  <svg viewBox="0 0 720 320" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ภาพซ้าย ไม่มีมาตรฐาน ทีมการตลาด ทีมดูแลลูกค้า ทีมวิจัย แต่ละทีมมี tool ค้นเว็บของตัวเอง รวมสามตัวทำงานเดียวกัน ภาพขวา มี MCP ทั้งสามทีมต่อเข้า server ค้นเว็บตัวเดียว" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag34a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="175" y="28" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">ไม่มีมาตรฐาน</text>
+    <text x="545" y="28" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">มี MCP</text>
+    <line x1="360" y1="20" x2="360" y2="270" style="stroke:var(--rd-line)" stroke-width="1.5" stroke-dasharray="5 5" />
+    {TEAMS.map((t, i) => (
+      <g>
+        <rect x="20" y={48 + i * 76} width="140" height="52" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="90" y={80 + i * 76} text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">{t}</text>
+        <line x1="162" y1={74 + i * 76} x2="206" y2={74 + i * 76} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag34a-arr)" />
+        <rect x="210" y={48 + i * 76} width="130" height="52" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+        <text x="275" y={80 + i * 76} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">tool ค้นเว็บ {i + 1}</text>
+        <rect x="380" y={48 + i * 76} width="140" height="52" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="450" y={80 + i * 76} text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">{t}</text>
+        <line x1="522" y1={74 + i * 76} x2="566" y2={150} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag34a-arr)" />
+      </g>
+    ))}
+    <rect x="570" y="114" width="130" height="72" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="635" y="144" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">server</text>
+    <text x="635" y="168" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ค้นเว็บ ตัวเดียว</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มชี้ว่าปัญหาแบบนี้วงการซอฟต์แวร์เคยแก้มาแล้วด้วยมาตรฐาน <ReadsTerm t={TERMS.rest} text="REST API" /> ทำให้เว็บเซอร์วิสคุยกันด้วยท่าเดียวกัน ตัวจัดการแพ็กเกจอย่าง pip หรือ npm ทำให้แชร์โค้ดและบอกเวอร์ชันได้แบบเดียวกัน <ReadsTerm t={TERMS.container} text="container" /> ทำให้ย้ายแอปไปรันที่ไหนก็ได้แบบเดียวกัน
+  tool ของ LLM ก็ต้องการมาตรฐานแบบนั้น คือวิธีกลางในการนิยาม tool แชร์ข้ามโปรเจกต์ และต่อใช้ได้ไม่ว่าจะใช้ LLM เจ้าไหน
+</p>
+
+<h2>MCP: ทำ tool ครั้งเดียว ต่อใช้ได้ทุกที่</h2>
+<p class="ag-where">Section 3.4 · p.67-68</p>
+<p>
+  MCP ที่เจอชื่อมาตั้งแต่<a href="/reads/build-ai-agent/chapter-1-3/">ตอนที่ 3</a> คือมาตรฐานนั้น Anthropic เปิดตัวเมื่อพฤศจิกายน 2024 เล่มเล่าว่าคนเริ่มหันมาใช้กันมากช่วงต้นปี 2025 (p.67)
+  เหมือนที่ REST API ทำให้เรียกเซอร์วิสไหนก็ได้ด้วยท่า HTTP เดียวกัน agent ที่รองรับ MCP ก็ใช้ tool ไหนก็ได้ที่รองรับ MCP โดยไม่ต้องเขียนโค้ดเชื่อมเอง
+  ทางเลือกจึงเปิดกว้าง แทนที่จะเขียน tool เองทุกตัว หยิบ tool ที่บริษัทหรือชุมชนทำไว้มาต่อได้เลย เช่นของ Google Drive, Slack, Tavily, Brave Search, GitHub และ Figma
+</p>
+
+<h2>สามบทบาท: host, client, server</h2>
+<p class="ag-where">Section 3.4.1 · p.68-70 · รูป 3.5 p.69</p>
+<p>
+  เล่มบอกว่า MCP แยกสมองของ agent ออกจากแขนขา (tool) โดยแบ่งเป็นสามบทบาท
+</p>
+<ul>
+  <li><strong><ReadsTerm t={TERMS.host} text="Host" /></strong> แอปที่คุยกับผู้ใช้ และใช้ LLM คิดว่าจะใช้ tool ไหนเมื่อไร เป็นสมองของระบบ เช่น Claude Desktop, IDE ที่มี AI ในตัวอย่าง Cursor หรือ agent ที่เรากำลังเขียน</li>
+  <li><strong>Client</strong> ตัวกลางระหว่าง host กับ server เมื่อ host อยากรู้ว่ามี tool อะไร หรืออยากรัน tool ตัวไหน client เป็นคนไปขอ client หนึ่งตัวต่อกับ server หนึ่งตัวเท่านั้น ถ้า agent ต้องใช้สาม server เช่น Slack, Google Drive และระบบสมาชิก host ก็มีสาม client</li>
+  <li><strong>Server</strong> ที่อยู่ของ tool รับคำขอแค่สองแบบ คือ "มี tool อะไรบ้าง" กับ "รัน tool นี้ด้วยค่านี้" แล้วส่งผลกลับ server จะไปต่อฐานข้อมูลหรือ API ข้างนอกต่ออีกทีก็ได้</li>
+</ul>
+
+<ZoomableDiagram caption="host คิด client ส่งคำขอ server รัน tool (ปรับจากรูป 3.5)">
+  <svg viewBox="0 0 720 300" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="สี่กล่องเรียงจากซ้ายไปขวา Host มี LLM คิดว่าจะใช้ tool ไหน เช่น Claude Desktop Cursor agent ของเรา ต่อกับ MCP client ตัวกลางส่งคำขอ ต่อกับ MCP server ที่รัน tool ต่อกับบริการข้างนอก ฐานข้อมูล API ระหว่าง client กับ server มีคำขอสองแบบ ขอรายการ tool และขอรัน tool" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag34b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="20" y="40" width="170" height="150" rx="8" style="fill:var(--rd-accent);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="105" y="72" text-anchor="middle" font-size="17" font-weight="700" style="fill:var(--rd-surface)">Host</text>
+    <text x="105" y="100" text-anchor="middle" font-size="14" style="fill:var(--rd-surface)">มี LLM คิดว่า</text>
+    <text x="105" y="122" text-anchor="middle" font-size="14" style="fill:var(--rd-surface)">จะใช้ tool ไหน</text>
+    <text x="105" y="160" text-anchor="middle" font-size="14" style="fill:var(--rd-surface)">Claude Desktop, Cursor,</text>
+    <text x="105" y="180" text-anchor="middle" font-size="14" style="fill:var(--rd-surface)">agent ของเรา</text>
+    <line x1="192" y1="115" x2="226" y2="115" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+    <rect x="228" y="70" width="140" height="90" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="298" y="106" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">MCP client</text>
+    <text x="298" y="132" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ตัวกลางส่งคำขอ</text>
+    <line x1="370" y1="94" x2="456" y2="94" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag34b-arr)" />
+    <text x="414" y="84" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">ขอรายการ</text>
+    <line x1="370" y1="138" x2="456" y2="138" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag34b-arr)" />
+    <text x="414" y="160" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">ขอรัน tool</text>
+    <rect x="460" y="70" width="130" height="90" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="525" y="106" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">MCP server</text>
+    <text x="525" y="132" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">รัน tool</text>
+    <line x1="592" y1="115" x2="620" y2="115" style="stroke:var(--rd-line-strong)" stroke-width="2" stroke-dasharray="4 4" />
+    <rect x="622" y="78" width="88" height="74" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line)" stroke-width="1.5" />
+    <text x="666" y="110" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ฐานข้อมูล</text>
+    <text x="666" y="132" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">API</text>
+    <text x="360" y="232" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ผลจาก tool ย้อนกลับทางเดิม server ไป client ไป host</text>
+  </svg>
+</ZoomableDiagram>
+
+<details class="expander">
+  <summary>เกร็ด: server ให้ได้มากกว่า tool</summary>
+  <div class="expander-body">
+    <p>
+      MCP กำหนดของที่ server ให้ได้สามแบบ คือ tools (ฟังก์ชันที่ LLM เรียก), prompts (แม่แบบ prompt ที่ใช้ซ้ำได้) และ resources (ข้อมูลที่ LLM เปิดอ่านได้) เล่มใช้แค่ tools เพราะสำคัญที่สุดกับการสร้าง agent (p.69)
+    </p>
+  </div>
+</details>
+
+<h3>สองอย่างที่ MCP ทำให้เป็นมาตรฐาน</h3>
+<p>
+  สองคำขอที่ server รับ ตรงกับสองชิ้นที่เราเขียนเองใน<a href="/reads/build-ai-agent/chapter-3-3/">ตอนที่ 10</a> พอดี
+  ข้อแรกคือการค้นหา tool (tool discovery) แทนที่จะสร้าง definition เองด้วยตัวแปลง client ขอรายการจาก server แล้วได้ definition มาในรูปแบบมาตรฐาน คนทำ tool เขียน schema ครั้งเดียว client ไหนก็หยิบไปใช้ได้
+  ข้อสองคือการรัน tool (tool execution) แทน <code>tool_execution</code> ที่เราเขียนเอง client ส่งคำขอรันไปให้ server รันแล้วส่งผลกลับมาในรูปแบบเดิมทุกครั้ง
+</p>
+
+<h3>ทางส่งข้อความสองแบบ</h3>
+<p>
+  client กับ server คุยกันได้สองทาง แบบแรกคือ <ReadsTerm t={TERMS.stdio} text="stdio" /> client เปิด server ขึ้นมาเป็น <ReadsTerm t={TERMS.subprocess} text="subprocess" /> แล้วส่งข้อความเข้าทาง stdin และอ่านผลจาก stdout ของมัน ทุกอย่างอยู่ในเครื่องเดียว ไม่ผ่านเน็ต เหมาะกับตอนพัฒนาและ tool ที่ไม่ต้องแชร์ข้ามเครื่อง
+  แบบที่สองคือ Streamable HTTP คุยข้ามเครื่องผ่านเน็ตด้วย HTTP POST และ GET และ server ทยอยส่งผลกลับได้
+  เล่มใช้ stdio ทั้งบท และบอกว่าวันที่ต้องแชร์ server ข้ามเครื่อง เปลี่ยนไปใช้ Streamable HTTP ได้โดยไม่ต้องแก้ตัว tool
+</p>
+
+<h2>ลองเปิด server สำเร็จรูป</h2>
+<p class="ag-where">Section 3.4.2 · p.70-72</p>
+<p>
+  ก่อนเขียนเอง เล่มให้ลองของจริงก่อน คือ server ทางการของ Tavily ซึ่งทำงานค้นเว็บแบบที่เราเขียนเองในตอนที่ 10 แต่ห่อเป็น MCP ไว้แล้ว
+  server ในวงการ MCP ส่วนใหญ่แจกเป็นแพ็กเกจของ npm และรันด้วย <ReadsTerm t={TERMS.npx} text="npx" /> จึงต้องมี Node.js ก่อน เล่มให้ใช้รุ่น LTS (รุ่นที่ได้รับการดูแลระยะยาว) 22 ขึ้นไป เพราะ MCP Inspector ต้องการ Node 22.7.5 ขึ้นไป
+</p>
+<p>
+  ตั้ง <code>TAVILY_API_KEY</code> ไว้ แล้วสั่ง <code>npx @modelcontextprotocol/inspector npx -y tavily-mcp@latest</code> บรรทัดเดียว คำสั่งนี้เปิด MCP Inspector (หน้าเว็บสำหรับทดสอบ server) แล้วให้มันเปิด server ของ Tavily อีกที (<code>-y</code> คือตอบตกลงทุกคำถามให้เอง)
+  เปิด URL ที่ขึ้นใน terminal กด Connect ไปที่แท็บ Tools กด List Tools จะเห็น tool สี่ตัว คือ <code>tavily_search</code> ค้นเว็บ, <code>tavily_extract</code> ดึงเนื้อหาจาก URL, <code>tavily_crawl</code> ไล่เก็บทั้งเว็บ และ <code>tavily_map</code> ทำแผนผังเว็บ
+  ลองใส่ "2025 Nobel Physics" ใน <code>tavily_search</code> แล้วกด Run Tool ก็ได้ผลค้นในเบราว์เซอร์
+</p>
+<p>
+  ไม่ได้เขียนโค้ดเลยสักบรรทัด ก็ได้ tool สี่ตัวมาใช้ และเล่มบอกว่า server นี้จับ error ไว้ครบกว่าตัวที่เราเขียนเองด้วย
+  ส่วนนี้ผมไม่ได้ลอง เพราะต้องมี key ของ Tavily ถ้าคุณไม่มี key ก็ข้ามไปได้ หัวข้อ "เขียน server เอง" ข้างล่างผมรัน server กับ client จริงให้ดู ได้ภาพแบบเดียวกัน
+</p>
+
+<h2>เขียน client ให้ agent คุยกับ server</h2>
+<p class="ag-where">Section 3.4.3 · p.72-75</p>
+<p>
+  Inspector เหมาะกับการทดสอบด้วยมือ แต่ agent ต้องคุยกับ server ด้วยโค้ด งานนี้เป็นของ client ซึ่งไลบรารี <code>mcp</code> ของ Python มีให้ (<code>uv add mcp</code>)
+  โค้ดของเล่มมีห้าจังหวะ <code>StdioServerParameters</code> บอกว่าจะเปิด server ด้วยคำสั่งอะไร, <code>stdio_client</code> เปิด server เป็น subprocess และคืนท่อรับส่งข้อความมาให้, <code>ClientSession</code> ห่อท่อเป็นคำสั่งระดับสูงและต้อง <code>initialize()</code> ก่อน
+  จากนั้น <code>list_tools()</code> ขอรายการ tool และ <code>call_tool()</code> สั่งรัน tool ตามชื่อพร้อม arguments
+</p>
+<p>
+  ในโค้ด <code>async with ... as (read_stream, write_stream)</code> คือเปิด server แล้วได้ท่อสองเส้น เส้นอ่านกับเส้นเขียน และปิดให้เองเมื่อจบบล็อก
+  ส่วน <code>initialize()</code> คือการทักทายกันครั้งแรก client กับ server แลกชื่อและรุ่นของ protocol กันก่อนจะคุยเรื่องอื่น
+</p>
+<CodeBlock lang="python" title="ต่อ server ของ Tavily (listing 3.22)" code={listing322} />
+<CodeBlock lang="text" title="ผลของเล่ม (p.73-74)" code={bookOut322} />
+<p>
+  <code>result.content</code> เป็น list เพราะ tool หนึ่งตัวคืนผลได้หลายชิ้น ชิ้นที่เป็นข้อความคือ <code>TextContent</code> ตัวหนังสือจริงอยู่ใน <code>.text</code> ตอนผมส่งผลให้ LLM ข้างล่าง ผมเอาแค่ <code>.text</code> ของชิ้นแรก
+</p>
+
+<h3>ทำไมยังต้องแปลง definition อีกรอบ</h3>
+<p>
+  definition ที่ได้จาก <code>list_tools()</code> อยู่ในรูปแบบของ MCP ส่วน LLM แต่ละเจ้ารับ <code>tools</code> ในรูปแบบของตัวเอง ถ้า MCP เป็นมาตรฐาน ทำไม OpenAI ไม่รับรูปแบบ MCP ตรง ๆ
+  เล่มตอบว่า MCP กำหนดได้แค่ฝั่ง server ว่า tool ถูกบรรยาย ค้นหา และเรียกใช้ยังไง ส่วนรูปแบบของช่อง <code>tools</code> ใน API ของ OpenAI, Anthropic และ Google แต่ละเจ้ากำหนดเองมาก่อนจะมี MCP ซึ่ง MCP ไปเปลี่ยนให้ไม่ได้
+</p>
+<p>
+  โชคดีที่ส่วนที่ต้องแปลงเหลือนิดเดียว <code>inputSchema</code> ของ MCP เป็น JSON Schema อยู่แล้ว ตรงกับช่อง <code>parameters</code> ที่ทุกเจ้าต้องการ แค่ห่อซองชั้นนอกให้ ซึ่ง <code>format_tool_definition</code> จากตอนที่ 10 ทำได้พอดี
+  เล่มคาดว่าถ้าผู้ให้บริการรองรับ MCP ในตัวมากขึ้น ขั้นนี้อาจหายไปเอง
+</p>
+<CodeBlock lang="python" title="แปลง tool ของ MCP เป็นรูปแบบของ OpenAI (listing 3.23)" code={listing323} />
+<p>
+  listing 3.24 ของเล่มเรียกฟังก์ชันนี้กับผลของ <code>list_tools()</code> แล้วพิมพ์ definition ทีละตัว ได้ tool ของ MCP มาใช้กับ API ของ OpenAI ได้ทันที
+</p>
+
+<h2>เขียน server เอง</h2>
+<p class="ag-where">Section 3.4.4 · p.75-77</p>
+<p>
+  ใช้ server ของคนอื่นอย่างเดียวก็สร้าง agent ได้ แต่เล่มให้ลองเขียนเองสักตัว จะได้รู้ว่าข้างในเกิดอะไรขึ้น เวลาแก้ปัญหาหรือต่อเติม server ของคนอื่นจะได้ไม่งง
+  ข่าวดีคือง่ายมาก ไลบรารี <code>mcp</code> มี FastMCP มาให้ เปลี่ยนฟังก์ชัน Python ที่มีอยู่แล้วเป็น tool ของ MCP ได้ด้วย <ReadsTerm t={TERMS.decorator} text="decorator" /> บรรทัดเดียว
+</p>
+<p>
+  listing 3.25 ของเล่มเอา <code>search_web</code> ที่ใช้ Tavily มาห่อ server ของผมใช้โครงเดียวกัน (FastMCP, <code>@mcp.tool()</code>, docstring, stdio) ต่างที่ชื่อ server, บรรทัด import และข้างใน <code>try</code> ที่ไปค้น Wikipedia
+</p>
+<CodeBlock lang="python" title="wiki_mcp_server.py ของผม (โครงตาม listing 3.25)" code={ourServer} />
+<p>
+  <code>FastMCP("custom-wiki-search")</code> สร้าง server พร้อมชื่อที่ client จะเห็น <code>@mcp.tool()</code> ลงทะเบียนฟังก์ชันเป็น tool โดย FastMCP อ่านชื่อ พารามิเตอร์ และ type hint ไปสร้าง schema ให้เอง ส่วน docstring กลายเป็นคำอธิบายของ tool
+  บรรทัดสุดท้ายเปิด server แบบ stdio (<code>if __name__ == "__main__"</code> แปลว่าทำบรรทัดนี้เฉพาะตอนสั่งรันไฟล์นี้ตรง ๆ) ตัวฟังก์ชันแทบไม่ต้องแก้ เป็นงานเดียวกับตัวแปลงที่เราเขียนเองในตอนที่ 10 แต่คราวนี้ไลบรารีทำให้
+</p>
+<p>
+  ฝั่ง client ใช้โค้ดเดิมของ listing 3.22 เปลี่ยนแค่วิธีเปิด server (listing 3.26) เล่มใช้ <code>uv run</code> ผมใช้ Python ตรง ๆ ซึ่งเป็นการเปิด subprocess แบบ stdio เหมือนกัน
+  <code>sys.executable</code> คือ Python ตัวเดียวกับที่รัน client อยู่ ส่วน <code>-I</code> สั่งให้ Python ไม่หยิบไฟล์หรือการตั้งค่าจากรอบตัวมาปน
+</p>
+<CodeBlock lang="python" title="วิธีเปิด server ของผม" code={ourParams} />
+<CodeBlock lang="text" title="ลองรันจริง · Windows 11, Python 3.13.9, mcp 1.26.0 (ตัดผลค้นให้สั้น)" code={ourMcpOut} />
+<p>
+  ผลนี้ตรงกับที่เล่มเล่าในส่วนที่เทียบกันได้ client เจอ tool ตัวเดียวชื่อ <code>search_web</code> คำอธิบายคือ docstring ทั้งก้อน และโค้ดฝั่ง client ใช้ <code>list_tools()</code> กับ <code>call_tool()</code> แบบเดียวกับตอนต่อ server ของ Tavily ส่วนจำนวน tool ต่างกัน server ของ Tavily มีสี่ตัว ของผมมีตัวเดียว
+</p>
+<p>
+  ที่เห็นเพิ่มจากการรันจริงมีสามอย่าง
+</p>
+<ul>
+  <li><strong>schema ละเอียดกว่า</strong> schema ที่ FastMCP สร้างมี <code>"default": 5</code> และ <code>title</code> ให้ทุกช่อง ซึ่งตัวแปลงของเราในตอนที่ 10 ไม่ได้ใส่ ส่วน <code>required</code> ได้ <code>query</code> เหมือนของเรา</li>
+  <li><strong>แท็กติดมา</strong> ชิ้นข้อความจาก Wikipedia ยังมีแท็ก <code>&lt;span&gt;</code> เพราะ server ตัวนี้ผมไม่ได้ลอกแท็กออกเหมือนตัวในตอนที่ 10 LLM ต้องอ่านผ่านแท็กพวกนี้เอง</li>
+  <li><strong>log ต้องออก stderr</strong> (ส่วนนี้ผมเติม) ข้อความ log ของ server อย่าง "Processing request of type ListToolsRequest" ขึ้นใน terminal ทาง stderr ซึ่งเป็นช่องพิมพ์ข้อความอีกช่องของทุกโปรแกรม แยกจาก stdout ไว้สำหรับข้อความแจ้งเตือนและ error
+    ที่ต้องแยกเพราะแบบ stdio ใช้ stdout ส่งข้อความของ MCP ถ้า server พิมพ์อะไรลง stdout เอง ข้อความจะปนกันจน client อ่านไม่ออก log ที่เราอยากดูตอน debug จึงต้องพิมพ์ลง stderr เช่น <code>print("debug", file=sys.stderr)</code></li>
+</ul>
+
+<h3>ส่งให้ LLM เรียกผ่าน MCP</h3>
+<p>
+  เล่มจบหัวข้อนี้ที่การต่อ server ได้ ผมลองต่ออีกขั้น เอา tool ที่ได้จาก MCP (แปลงด้วย listing 3.23) ส่งให้ llama3.2:3b แล้วรัน tool call ของมันด้วย <code>call_tool</code> แทน <code>tool_execution</code> ของตอนที่ 10
+  ผมเติมบรรทัดแปลง <code>max_results</code> เป็นจำนวนเต็มก่อนส่งด้วย เผื่อโมเดลส่งมาเป็นข้อความเหมือนรอบก่อน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · llama3.2:3b + server MCP ของผม (รันรอบเดียว)" code={ourMcpLlm} />
+
+<ZoomableDiagram caption="การรันของผม: LLM, client, server, Wikipedia (วาดเอง)">
+  <svg viewBox="0 0 720 310" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="กล่องใหญ่ซ้ายคือโปรแกรมของผม เป็น host ข้างในมี llama3.2:3b ผ่าน Ollama กับ MCP client ลูกศร stdio ไปที่ subprocess wiki_mcp_server.py ซึ่งมี tool search_web แล้วต่อไปที่ Wikipedia API ผลค้นที่มี Seoul ย้อนกลับมา" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag34c-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="20" y="24" width="300" height="220" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="170" y="52" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">โปรแกรมของผม (host)</text>
+    <rect x="44" y="72" width="252" height="64" rx="8" style="fill:var(--rd-accent);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="170" y="100" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-surface)">llama3.2:3b</text>
+    <text x="170" y="122" text-anchor="middle" font-size="14" style="fill:var(--rd-surface)">ผ่าน Ollama</text>
+    <line x1="170" y1="136" x2="170" y2="160" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag34c-arr)" />
+    <rect x="44" y="164" width="252" height="60" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="170" y="200" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">MCP client</text>
+    <line x1="298" y1="194" x2="386" y2="194" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag34c-arr)" />
+    <text x="342" y="184" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">stdio</text>
+    <rect x="390" y="150" width="190" height="90" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="485" y="178" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">subprocess</text>
+    <text x="485" y="202" text-anchor="middle" font-size="14" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">wiki_mcp_server.py</text>
+    <text x="485" y="226" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-accent-text)">search_web</text>
+    <line x1="582" y1="194" x2="606" y2="194" style="stroke:var(--rd-line-strong)" stroke-width="2" stroke-dasharray="4 4" />
+    <rect x="608" y="160" width="100" height="68" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line)" stroke-width="1.5" />
+    <text x="658" y="190" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">Wikipedia</text>
+    <text x="658" y="212" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">API</text>
+    <path d="M485 148 L485 118 L326 118" style="fill:none;stroke:var(--rd-accent-text)" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ag34c-arr)" />
+    <text x="485" y="80" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ผลค้นแรก: Seoul</text>
+    <text x="485" y="102" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ย้อนกลับทางเดิมไปให้ LLM</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  โมเดลส่ง <code>max_results</code> มาเป็นเลข 5 รอบนี้ เรียก tool รอบเดียว แล้วตอบถูก ข้อนี้ผมรันรอบเดียว จึงบอกได้แค่ว่าทางเดินทั้งเส้นใช้ได้จริง บอกไม่ได้ว่าโมเดลจะทำแบบนี้ทุกครั้ง
+</p>
+<p>
+  การรันนี้ให้เห็นแก่นของ MCP ไปในตัว server ของผมกับโปรแกรมฝั่ง host ไม่รู้ไส้ในของกันเลย จะเปลี่ยน server จาก Wikipedia เป็น Tavily ก็ทำได้โดยไม่แตะโค้ดที่คุยกับ LLM
+  บทที่ 4 ของเล่มจะประกอบทั้งหมดเป็น agent เต็มตัว พร้อมจัดการ tool และ error ให้เป็นระบบ
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'สมมุติคุณเขียน agent ด้วย Python แล้วอยากให้มันใช้ server ค้นไฟล์ที่ทีมอื่นทำไว้ ในสามบทบาทของ MCP agent ของคุณเป็นอะไร',
+      choices: [
+        'server เพราะเป็นฝ่ายที่รัน tool',
+        'host ที่มี LLM คิดว่าจะใช้ tool ไหน และใช้ client ไปคุยกับ server',
+        'client อย่างเดียว เพราะ host ต้องเป็นแอปสำเร็จรูปอย่าง Claude Desktop',
+      ],
+      answer: 1,
+      why: 'เล่มยกตัวอย่าง host ไว้ทั้ง Claude Desktop, IDE และ agent ที่เรากำลังเขียน agent ของเราเป็นฝ่ายคุยกับผู้ใช้และใช้ LLM ตัดสินใจ จึงเป็น host แล้วมี client หนึ่งตัวต่อ server หนึ่งตัว ส่วน server ของทีมอื่นเป็นคนรัน tool',
+    },
+    {
+      q: 'ทำไมยังต้องมี mcp_tools_to_openai_format ทั้งที่ MCP เป็นมาตรฐานแล้ว',
+      choices: [
+        'เพราะ inputSchema ของ MCP ไม่ใช่ JSON Schema ต้องแปลงทุกช่อง',
+        'เพราะ server ของ MCP ส่ง definition มาไม่ครบ ต้องเติมคำอธิบายเอง',
+        'เพราะแต่ละเจ้ากำหนดรูปแบบช่อง tools เอง ต้องห่อซองชั้นนอกให้ตรง',
+      ],
+      answer: 2,
+      why: 'MCP คุมได้แค่ฝั่ง server (บรรยาย ค้นหา เรียกใช้ tool) ส่วนช่อง tools ของ OpenAI, Anthropic, Google เป็นของแต่ละเจ้า inputSchema เป็น JSON Schema อยู่แล้ว จึงยกไปใส่ parameters ได้ตรง ๆ แค่ห่อด้วย format_tool_definition',
+    },
+    {
+      q: 'ใน server แบบ stdio ถ้าใส่ print("debug") ไว้ในฟังก์ชัน tool จะเสี่ยงอะไร',
+      choices: [
+        'ข้อความไปปนในท่อ stdout จน client อ่านผิด',
+        'ไม่มีผลอะไร เพราะ stdio ไม่ได้ใช้ stdout',
+        'server จะเปลี่ยนไปใช้ Streamable HTTP เอง',
+      ],
+      answer: 0,
+      why: 'แบบ stdio ใช้ stdout ของ server เป็นท่อส่งข้อความของ MCP กลับไปให้ client สิ่งที่ print ลง stdout จึงไปปนในท่อนั้น ในการรันของผม log ของ FastMCP เองจึงออกทาง stderr แทน (ส่วนนี้ผมเติม เล่มไม่ได้พูดถึง)',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  li strong{
+    color:var(--rd-strong);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+</style>

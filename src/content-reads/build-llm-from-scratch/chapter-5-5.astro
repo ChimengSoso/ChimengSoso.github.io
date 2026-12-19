@@ -1,0 +1,399 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 27 ของ Build a Large Language Model (From Scratch) · บทที่ 5 Section 5.4-5.5, Exercise 5.4-5.6 กับสรุปท้ายบท (p.159-168)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0) ผลรันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU
+// ไม่ได้ใช้ gpt_download.py กับ TensorFlow ของเล่ม ใช้ไฟล์ gpt2-small-124M.pth (weight ชุดเดียวกันที่แปลงเป็น PyTorch แล้ว
+// จาก rasbt/gpt2-from-scratch-pytorch บน Hugging Face) แล้วสร้าง dict params แบบของ OpenAI กลับจากไฟล์นั้นเพื่อรัน Listing 5.5
+// ข้อความที่ GPT-2 เขียน (seed 123, top_k 50, temperature 1.5) และ loss ของ Exercise 5.5 ตรงกับเล่ม
+// GPT-2 ขนาดใหญ่กว่า 124M ไม่มีในเครื่อง Exercise 5.6 จึงนับได้แค่จำนวนพารามิเตอร์ ข้อความเล่าตามเฉลย
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-5.md
+
+const saveCode = `torch.save(model.state_dict(), "model.pth")
+
+model = GPTModel(GPT_CONFIG_124M)
+model.load_state_dict(torch.load("model.pth", map_location=device))
+model.eval()`;
+
+const bothCode = `torch.save({
+    "model_state_dict": model.state_dict(),
+    "optimizer_state_dict": optimizer.state_dict(),
+    },
+    "model_and_optimizer.pth"
+)
+
+checkpoint = torch.load("model_and_optimizer.pth", map_location=device)
+model = GPTModel(GPT_CONFIG_124M)
+model.load_state_dict(checkpoint["model_state_dict"])
+optimizer = torch.optim.AdamW(model.parameters(), lr=5e-4, weight_decay=0.1)
+optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
+model.train()`;
+
+const ex54Out = `# โหลด model_and_optimizer.pth ในโปรเซสใหม่ แล้วฝึกต่อ 1 epoch
+loss right after loading (full loaders): train 0.9105 val 6.2799
+optimizer lr after load_state_dict: 0.0004
+Ep 1 (Step 000000): Train loss 0.825, Val loss 6.304
+Ep 1 (Step 000005): Train loss 0.640, Val loss 6.384
+Every effort moves you?"  "Yes--quite insensible to the irony. She wanted him vindicated--and by me!" ...
+loss after the extra epoch (full loaders): train 0.5536 val 6.4117
+
+# เทียบ: weight เดิม แต่สร้าง AdamW ใหม่ ไม่โหลด state
+Ep 1 (Step 000000): Train loss 2.704, Val loss 7.123
+Ep 1 (Step 000005): Train loss 1.330, Val loss 6.429`;
+
+const configCode = `model_configs = {
+    "gpt2-small (124M)":  {"emb_dim": 768,  "n_layers": 12, "n_heads": 12},
+    "gpt2-medium (355M)": {"emb_dim": 1024, "n_layers": 24, "n_heads": 16},
+    "gpt2-large (774M)":  {"emb_dim": 1280, "n_layers": 36, "n_heads": 20},
+    "gpt2-xl (1558M)":    {"emb_dim": 1600, "n_layers": 48, "n_heads": 25},
+}
+model_name = "gpt2-small (124M)"
+NEW_CONFIG = GPT_CONFIG_124M.copy()
+NEW_CONFIG.update(model_configs[model_name])
+NEW_CONFIG.update({"context_length": 1024})   # GPT-2 ฝึกมาที่ 1,024
+NEW_CONFIG.update({"qkv_bias": True})         # OpenAI ใส่ bias ใน query key value
+gpt = GPTModel(NEW_CONFIG)
+gpt.eval()`;
+
+const loadCode = `def assign(left, right):
+    if left.shape != right.shape:
+        raise ValueError(f"Shape mismatch. Left: {left.shape}, "
+                         f"Right: {right.shape}")
+    return torch.nn.Parameter(torch.tensor(right))
+
+def load_weights_into_gpt(gpt, params):
+    gpt.pos_emb.weight = assign(gpt.pos_emb.weight, params['wpe'])
+    gpt.tok_emb.weight = assign(gpt.tok_emb.weight, params['wte'])
+    for b in range(len(params["blocks"])):
+        q_w, k_w, v_w = np.split(
+            (params["blocks"][b]["attn"]["c_attn"])["w"], 3, axis=-1)
+        gpt.trf_blocks[b].att.W_query.weight = assign(
+            gpt.trf_blocks[b].att.W_query.weight, q_w.T)
+        # ... W_key, W_value แบบเดียวกัน แล้ว bias ของทั้งสามจาก c_attn["b"]
+        # ... out_proj จาก attn c_proj, ff.layers[0] จาก mlp c_fc, ff.layers[2] จาก mlp c_proj
+        # ... norm1 / norm2 (scale, shift) จาก ln_1 / ln_2 (g, b)
+    gpt.final_norm.scale = assign(gpt.final_norm.scale, params["g"])
+    gpt.final_norm.shift = assign(gpt.final_norm.shift, params["b"])
+    gpt.out_head.weight = assign(gpt.out_head.weight, params["wte"])   # weight tying
+
+load_weights_into_gpt(gpt, params)`;
+
+const genCode = `torch.manual_seed(123)
+token_ids = generate(
+    model=gpt,
+    idx=text_to_token_ids("Every effort moves you", tokenizer).to(device),
+    max_new_tokens=25,
+    context_size=NEW_CONFIG["context_length"],
+    top_k=50,
+    temperature=1.5
+)
+print("Output text:\\n", token_ids_to_text(token_ids, tokenizer))`;
+
+const genOut = `Output text:
+ Every effort moves you toward finding an ideal new way to practice something!
+
+What makes us want to be on top of that?`;
+
+const ex52Out = `T=0.0  top_k=None : ...you forward. The first step is to understand the importance of your work. ...
+T=0.5  top_k=5    : ...you forward," said the man. "But I'm not going to let you down." ...
+T=1.0  top_k=25   : ...you toward understanding what's happening. You don't have to worry about ...
+T=1.5  top_k=50   : ...you toward finding an ideal new way to practice something! What makes us want to be on top of that?
+T=2.5  top_k=50   : ...you toward finding an ideal new way down. By helping each other become partners ...`;
+
+const ex55Out = `Training loss: 3.7547490331861706
+Validation loss: 3.5596203804016113`;
+
+// ชื่อใน params ของ OpenAI กับที่อยู่ใน GPTModel ของเรา (ปรับจาก Listing 5.5)
+const MAP = [
+  { a: 'wte', b: 'tok_emb.weight และ out_head.weight' },
+  { a: 'wpe', b: 'pos_emb.weight' },
+  { a: 'attn c_attn (w, b)', b: 'แยกสาม → W_query, W_key, W_value' },
+  { a: 'attn c_proj', b: 'att.out_proj' },
+  { a: 'mlp c_fc / mlp c_proj', b: 'ff.layers[0] / ff.layers[2]' },
+  { a: 'ln_1 / ln_2 (g, b)', b: 'norm1 / norm2 (scale, shift)' },
+  { a: 'g, b (norm สุดท้าย)', b: 'final_norm.scale, final_norm.shift' },
+];
+
+// GPT-2 สี่ขนาด (ปรับจากรูป 5.17) จำนวนพารามิเตอร์ผมนับเองจาก GPTModel (qkv_bias=True นับ weight tying ครั้งเดียว)
+const SIZES = [
+  { name: 'gpt2-small', emb: '768', layers: '12', heads: '12', params: '124,439,808' },
+  { name: 'gpt2-medium', emb: '1,024', layers: '24', heads: '16', params: '354,823,168' },
+  { name: 'gpt2-large', emb: '1,280', layers: '36', heads: '20', params: '774,030,080' },
+  { name: 'gpt2-xl', emb: '1,600', layers: '48', heads: '25', params: '1,557,611,200' },
+];
+
+// ศัพท์ใหม่ของตอนนี้ คำที่ตอนก่อนแกะแล้ว (state_dict, AdamW, weight tying, transpose, bias, dropout, eval,
+// temperature, top-k, overfitting, validation set ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  checkpoint: {
+    term: 'Checkpoint',
+    say: 'เช็กพอยต์',
+    meaning: 'ไฟล์ที่เซฟสถานะของการฝึกไว้ ณ จุดหนึ่ง มักมีทั้ง weight และสถานะของ optimizer พอโหลดกลับมาก็ฝึกต่อจากจุดนั้นได้เหมือนไม่เคยหยุด',
+    root: 'จุดตรวจในเกมหรือการแข่งขัน ตายแล้วกลับมาเริ่มที่จุดนี้ ไม่ต้องเริ่มใหม่หมด',
+  },
+  hf: {
+    term: 'Hugging Face',
+    say: 'ฮักกิ้ง เฟซ',
+    meaning: 'เว็บที่คนในวงการ AI ใช้แจกไฟล์ weight ของโมเดลและชุดข้อมูล คล้ายกับที่ GitHub ใช้แจกโค้ด',
+    root: 'ตั้งชื่อตามอีโมจิหน้ายิ้มกางแขนกอด',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  การฝึกในตอนที่ 25 ใช้เวลา 33.7 นาที ถ้าปิดโปรแกรมไป weight ราว 162 ล้านตัวก็หายไปด้วย คราวหน้าต้องฝึกใหม่ตั้งแต่ต้น ตอนนี้เซฟมันเก็บไว้ แล้วไปดูว่าถ้าใช้ weight ที่ OpenAI ฝึกมากับข้อมูลมหาศาลแทน โมเดลตัวเดียวกันของเราจะเขียนได้แค่ไหน
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) weight ของ OpenAI ผมโหลดจากไฟล์ที่แปลงเป็น PyTorch แล้ว ไม่ได้ใช้โค้ดดาวน์โหลดของเล่ม ที่ผมลองหรือเติมเองจะมีคำว่า "ผม" นำหน้า ภาพผมวาดเอง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>เซฟ weight ไว้ใช้ทีหลัง</h2>
+<p class="bl-where">Section 5.4 · p.159-160</p>
+<p>
+  วิธีที่ PyTorch แนะนำคือเซฟ <code>state_dict</code> (ตอนที่ 17) ด้วย <code>torch.save</code> นามสกุล .pth เป็นแค่ธรรมเนียมของไฟล์ PyTorch จะใช้นามสกุลอื่นก็ได้
+  ตอนโหลด สร้าง GPTModel ตัวใหม่ซึ่ง weight เป็นค่าสุ่ม แล้วเทค่าจากไฟล์ทับลงไป <code>map_location</code> บอกว่าให้วาง tensor ไว้บนอุปกรณ์ไหน เช่นไฟล์ที่เซฟจากเครื่องที่มี GPU ก็โหลดลง CPU ได้
+</p>
+
+<CodeBlock lang="python" title="เซฟแล้วโหลดเข้าโมเดลตัวใหม่" code={saveCode} />
+
+<p>
+  ไฟล์ model.pth ของผมใหญ่ 652.9 MB ผมคิดเลขดู weight 162,419,712 ตัว ตัวละ 4 ไบต์ ได้ 649.7 MB บวกมาส์กของ attention ที่เก็บเป็น buffer อีก 12 ชุด (ชุดละ 256 x 256 ค่า) 3.1 MB รวม 652.8 MB ที่เหลือเป็นข้อมูลของไฟล์เอง โหลดกลับมาแล้วให้เขียนแบบ greedy ได้ข้อความเดียวกับก่อนเซฟทุกตัว
+  ต้องสั่ง <code>eval()</code> หลังโหลดเหมือนเคย เพราะตอนใช้งานเราไม่อยากให้ dropout สุ่มทิ้งสิ่งที่โมเดลเรียนมาแล้ว
+</p>
+
+<h2>จะฝึกต่อ ต้องเซฟ optimizer ด้วย</h2>
+<p class="bl-where">Section 5.4 · p.160</p>
+<p>
+  AdamW เก็บตัวเลขเพิ่มของ weight แต่ละตัวไว้ใช้ปรับขนาดก้าวจากประวัติ gradient (ตอนที่ 25) เล่มเตือนว่าถ้าโหลดแค่ weight แล้วฝึกต่อด้วย optimizer ใหม่ ประวัตินี้จะหาย โมเดลอาจเรียนได้ไม่ดีหรือพังจนเขียนไม่รู้เรื่อง
+  เล่มจึงเซฟทั้งสองอย่างลงไฟล์เดียว ไฟล์แบบนี้มักเรียกว่า <ReadsTerm t={TERMS.checkpoint} text="checkpoint" />
+</p>
+
+<CodeBlock lang="python" title="เซฟและโหลดทั้งโมเดลและ optimizer" code={bothCode} />
+
+<p>
+  ไฟล์นี้ของผมใหญ่ 1,952 MB ราวสามเท่าของ model.pth ผมเปิดดู state ของ AdamW มีสองค่าต่อ weight หนึ่งตัว คือ <code>exp_avg</code> กับ <code>exp_avg_sq</code> weight หนึ่งชุด บวกอีกสองชุดขนาดเท่ากัน จึงได้สามเท่าของส่วน weight (3 x 649.7 + มาส์ก 3.1)
+</p>
+<p>
+  ผมเติมว่าสองค่านี้ทำอะไร <code>exp_avg</code> คือค่าเฉลี่ยของ gradient รอบก่อน ๆ บอกทิศที่ weight ตัวนั้นขยับมาตลอด <code>exp_avg_sq</code> คือค่าเฉลี่ยของ gradient ยกกำลังสอง บอกว่า gradient ของตัวนั้นแรงแค่ไหน AdamW เอาค่าหลังมาหารขนาดก้าว ตัวที่ gradient แรงอยู่เสมอจึงก้าวสั้นลง ถ้าเริ่ม optimizer ใหม่ สองค่านี้กลับเป็น 0 หมด
+</p>
+
+<ZoomableDiagram caption="ขนาดไฟล์ที่เซฟจริง optimizer ของ AdamW หนักเป็นสองเท่าของ weight (ลองรันจริง วาดเอง)">
+  <svg viewBox="-11 0 640 250" style="display:block;margin:0 auto;max-width:768px" role="img" aria-label="model.pth 653 MB มีแต่ weight model_and_optimizer.pth 1,952 MB มี weight หนึ่งส่วนกับ exp_avg และ exp_avg_sq ของ AdamW อีกสองส่วน" font-family="Sarabun, sans-serif">
+    <text x="30" y="48" font-size="15" font-weight="700" style="fill:var(--rd-strong)">model.pth</text>
+    <rect x="30" y="60" width="160" height="40" rx="4" style="fill:var(--rd-accent)" />
+    <text x="110" y="86" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-ink)">weight</text>
+    <text x="202" y="86" font-size="15" style="fill:var(--rd-ink)">653 MB</text>
+    <text x="30" y="140" font-size="15" font-weight="700" style="fill:var(--rd-strong)">model_and_optimizer.pth</text>
+    <rect x="30" y="152" width="160" height="40" rx="4" style="fill:var(--rd-accent)" />
+    <text x="110" y="178" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-ink)">weight</text>
+    <rect x="192" y="152" width="160" height="40" rx="4" style="fill:var(--rd-note)" />
+    <text x="272" y="178" text-anchor="middle" font-size="14" style="fill:var(--rd-surface)">exp_avg</text>
+    <rect x="354" y="152" width="160" height="40" rx="4" style="fill:var(--rd-note)" />
+    <text x="434" y="178" text-anchor="middle" font-size="14" style="fill:var(--rd-surface)">exp_avg_sq</text>
+    <text x="526" y="178" font-size="15" style="fill:var(--rd-ink)">1,952 MB</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>Exercise 5.4: ฝึกต่ออีกหนึ่ง epoch</h2>
+<p class="bl-where">Section 5.4 · Exercise 5.4 · p.160 (เฉลยภาคผนวก C)</p>
+<p>
+  โจทย์ให้เปิด Python ใหม่ โหลดทั้งโมเดลและ optimizer แล้วฝึกต่ออีกหนึ่ง epoch ด้วย <code>train_model_simple</code> ผมรันเป็นโปรเซสใหม่จริง ใช้เวลา 104.8 วินาที
+  loss ตอนโหลดเสร็จเท่ากับตอนจบการฝึกพอดี (0.9105 กับ 6.2799) ไม่มีอะไรหาย ฝึกต่อแล้วชุดฝึกลงเหลือ 0.554 ชุดตรวจขึ้นเป็น 6.412 คือ overfitting หนักขึ้นอีก ข้อความตัวอย่างเป็นท่อนที่เล่มโชว์ตอน epoch 9 ตรงทุกตัวอักษร ทั้งที่รอบฝึกของผมกับของเล่มได้เลขต่างกัน เพราะเป็นประโยคที่ทั้งสองโมเดลท่องมาจากเรื่องสั้นเหมือนกัน (ตอนที่ 25)
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง: Exercise 5.4 กับการเทียบแบบไม่โหลด optimizer" code={ex54Out} />
+
+<p>
+  ผมลองแบบที่เล่มเตือนด้วย ใช้ weight เดิมแต่สร้าง AdamW ใหม่ ไม่โหลด state ก้าวแรก loss ชุดฝึก (วัด 5 batch เหมือนใน log) เด้งขึ้นไป 2.70 ก่อนจะค่อย ๆ ลงกลับ ขณะที่แบบโหลด state วัดแบบเดียวกันได้ 0.83 ต่อเนื่องจาก 0.91 ตอนจบการฝึก (รันรอบเดียว seed เดียว)
+</p>
+<p>
+  อีกเรื่องที่เจอ โค้ดของเล่มสร้าง AdamW ด้วย <code>lr=5e-4</code> แต่หลัง <code>load_state_dict</code> ค่า lr กลายเป็น 0.0004 ตามที่เซฟไว้ เพราะ state ของ optimizer พก learning rate มาด้วย ค่า 5e-4 ที่พิมพ์ไว้จึงถูกทับ ในข้อนี้ไม่เสียหายอะไร แต่ถ้าตั้งใจจะเปลี่ยน learning rate ตอนฝึกต่อ ต้องแก้ใน <code>optimizer.param_groups</code> หลังโหลด
+</p>
+
+<h2>weight ของ OpenAI</h2>
+<p class="bl-where">Section 5.5 · p.160-163</p>
+<p>
+  OpenAI เปิดให้โหลด weight ของ GPT-2 ได้ฟรี เล่มบอกว่าช่วยประหยัดเงินหลักหมื่นถึงหลักแสนดอลลาร์ที่ต้องจ่ายถ้าฝึกเองกับข้อมูลก้อนใหญ่ (p.161) GPTModel ของเราออกแบบมาให้ตรงกับ GPT-2 อยู่แล้ว แค่ต้องย้ายตัวเลขใส่ให้ถูกที่
+  บทที่ 6 และ 7 จะใช้ weight ชุดนี้ fine-tune ต่อให้แยกประเภทข้อความและทำตามคำสั่ง
+</p>
+<p>
+  OpenAI เซฟ weight ไว้ในรูปแบบของ TensorFlow (ไลบรารี deep learning ของ Google อีกตัวหนึ่งนอกจาก PyTorch ตอนที่ 19) ทางของเล่มคือติดตั้ง TensorFlow กับ tqdm (แถบแสดงความคืบหน้า) แล้วโหลดไฟล์ <code>gpt_download.py</code> จาก repo ของเล่ม เล่มแนะนำให้เปิดอ่านไฟล์นี้ก่อนใช้ ว่าเซฟมาครบและเป็นโค้ด Python ที่ถูกต้อง
+  ฟังก์ชัน <code>download_and_load_gpt2</code> ในไฟล์นั้นดาวน์โหลดเจ็ดไฟล์ ก้อนใหญ่สุดคือ weight 498 MB
+</p>
+<p>
+  ฟังก์ชันนี้คืนของสองอย่าง <code>settings</code> คือค่าตั้งของโมเดลแบบเดียวกับ config ของเรา และ <code>params</code> คือ dict ของ weight ที่มี key ชั้นบนห้าตัว คือ blocks, b, g, wpe, wte เช่น <code>params["wte"]</code> คือ token embedding ขนาด (50257, 768)
+  ผมเติมที่มาของชื่อ wte น่าจะย่อจาก word token embedding wpe จาก word position embedding g กับ b คือ gain กับ bias ของ layer norm ตัวสุดท้าย (ตรงกับ scale กับ shift ของเรา) ส่วน blocks เก็บของทั้ง 12 transformer block
+</p>
+<p>
+  ผมไม่ได้ไปทางนั้น เพราะเครื่องนี้ไม่ลง TensorFlow ผมใช้ไฟล์ gpt2-small-124M.pth ซึ่งเป็น weight ชุดเดียวกันที่ผู้เขียนแปลงเป็น PyTorch ไว้แล้ว แจกอยู่บน <ReadsTerm t={TERMS.hf} text="Hugging Face" /> ในหน้า rasbt/gpt2-from-scratch-pytorch โหลดเข้า GPTModel ได้ตรง ๆ ไฟล์ใหญ่ 702.5 MB มากกว่า 498 MB ของ OpenAI เพราะเก็บ out_head แยกอีกชุดและเก็บมาส์กของ attention ไว้ด้วย
+  แต่เพื่อรัน Listing 5.5 ของเล่มจริง ผมสร้าง dict <code>params</code> หน้าตาแบบของ OpenAI กลับขึ้นมาจากไฟล์นั้น แล้วให้ Listing 5.5 โหลด ผลเท่ากับการโหลดไฟล์ตรง ๆ ทุก tensor ข้อนี้พิสูจน์ได้แค่ว่าชื่อ ขนาด และการกลับด้านใน listing สอดคล้องกัน ไม่ได้พิสูจน์ว่าไฟล์ของ OpenAI โหลดผ่าน เพราะผมไม่ได้โหลดไฟล์นั้น
+</p>
+
+<h2>config ต้องตรงกับ GPT-2</h2>
+<p class="bl-where">Section 5.5 · p.163-164</p>
+<p>
+  OpenAI ปล่อยมาสี่ขนาด โครงเหมือนกันหมด ต่างแค่ขนาด embedding จำนวน transformer block (<code>n_layers</code> ในโค้ด) และจำนวน head เล่มจึงเก็บแค่สามค่านี้ไว้ใน dict ของแต่ละขนาด แล้วเอาไปอัปเดต config เดิม
+</p>
+
+<ZoomableDiagram caption="GPT-2 สี่ขนาดจากคลาสเดียวกัน จำนวนพารามิเตอร์ผมนับจาก GPTModel (ปรับจากรูป 5.17)">
+  <svg viewBox="0 0 640 275" style="display:block;margin:0 auto;max-width:768px" role="img" aria-label={`GPT-2 สี่ขนาด ${SIZES.map((s) => `${s.name} embedding ${s.emb} block ${s.layers} head ${s.heads} พารามิเตอร์ ${s.params}`).join(' ')}`} font-family="Sarabun, sans-serif">
+    {['ขนาด', 'embedding', 'block', 'head', 'พารามิเตอร์'].map((h, c) => (
+      <text x={[30, 190, 310, 390, 470][c]} y="30" font-size="14" font-weight="700" style="fill:var(--rd-muted)">{h}</text>
+    ))}
+    <line x1="30" y1="42" x2="620" y2="42" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    {SIZES.map((s, r) => (
+      <g>
+        <text x="30" y={76 + r * 40} font-size="15" font-weight="700" style={r === 0 ? 'fill:var(--rd-accent-text)' : 'fill:var(--rd-ink)'}>{s.name}</text>
+        <text x="190" y={76 + r * 40} font-size="15" style="fill:var(--rd-ink)">{s.emb}</text>
+        <text x="310" y={76 + r * 40} font-size="15" style="fill:var(--rd-ink)">{s.layers}</text>
+        <text x="390" y={76 + r * 40} font-size="15" style="fill:var(--rd-ink)">{s.heads}</text>
+        <text x="470" y={76 + r * 40} font-size="15" style="fill:var(--rd-ink)">{s.params}</text>
+      </g>
+    ))}
+    <text x="30" y="226" font-size="14" style="fill:var(--rd-muted)">ในเครื่องผมมี weight แค่ gpt2-small</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  นอกจากสามค่านั้นยังต้องแก้อีกสองที่ context กลับเป็น 1,024 ตามที่ GPT-2 ฝึกมา และเปิด <code>qkv_bias</code> เพราะ OpenAI ใส่ bias ใน layer ที่คิด query key value เล่มบอกว่า LLM ยุคหลังไม่ค่อยใส่แล้ว เพราะไม่ได้ช่วยให้โมเดลเก่งขึ้น แต่เราต้องตั้งให้ตรงกับ weight ที่จะโหลด
+  ผมนับพารามิเตอร์ของโมเดลนี้ได้ 124,439,808 (นับ weight tying ครั้งเดียว) มากกว่า 124,412,160 ของตอนที่ 21 อยู่ 27,648 ซึ่งคือ bias ที่เพิ่มมา 12 block x 3 ชุด x 768 พอดี
+</p>
+
+<CodeBlock lang="python" title="config ของแต่ละขนาด แล้วสร้าง gpt ตัวใหม่" code={configCode} />
+
+<h2>Listing 5.5: ย้าย weight ใส่ให้ถูกที่</h2>
+<p class="bl-where">Section 5.5 · Listing 5.5 · p.165-166</p>
+<p>
+  <code>assign</code> เช็กว่า tensor สองตัวขนาดเท่ากันไหม ไม่เท่าก็โยน error ทันที เท่าก็ห่อค่าใหม่เป็น parameter ที่ฝึกได้ ผมลองใส่ wte (50257, 768) ลงช่องของ pos_emb (1024, 768) ได้ error Shape mismatch ตามที่ออกแบบไว้
+  ในเล่ม ข้อความ error ท่อนที่สองลืมตัว f หน้า string จึงพิมพ์คำว่า {'{'}right.shape{'}'} ออกมาตรง ๆ แทนที่จะเป็นขนาดจริง โค้ดข้างล่างผมเติม f แล้ว
+</p>
+<p>
+  <code>load_weights_into_gpt</code> จับคู่ชื่อของ OpenAI กับที่อยู่ในโมเดลของเรา เล่มบอกว่าการเขียนฟังก์ชันนี้ต้องเดาเยอะ เพราะ OpenAI ตั้งชื่อต่างจากเรา แต่ถ้าผิดก็มักรู้ตัว <code>assign</code> จับขนาดที่ผิดให้ ส่วนถ้าจับคู่ผิดที่แต่ขนาดเท่ากัน ข้อความที่โมเดลเขียนมักเพี้ยนให้เห็น
+</p>
+
+<ZoomableDiagram caption="ชื่อใน params ของ OpenAI กับที่อยู่ใน GPTModel ของเรา ส่วน blocks ทำซ้ำทุก block (ปรับจาก Listing 5.5)">
+  <svg viewBox="10 0 533 420" style="display:block;margin:0 auto;max-width:768px" role="img" aria-label={`การจับคู่ชื่อ ${MAP.map((m) => `${m.a} ไปที่ ${m.b}`).join(' ')}`} font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl55-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <text x="30" y="26" font-size="14" font-weight="700" style="fill:var(--rd-muted)">params ของ OpenAI</text>
+    <text x="300" y="26" font-size="14" font-weight="700" style="fill:var(--rd-muted)">GPTModel ของเรา</text>
+    {MAP.map((m, i) => (
+      <g>
+        <rect x="30" y={40 + i * 44} width="210" height="34" rx="6" style={i >= 2 && i <= 5 ? 'fill:var(--rd-surface);stroke:var(--rd-note)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width="1.5" />
+        <text x="44" y={62 + i * 44} font-size="14" style="fill:var(--rd-ink)">{m.a}</text>
+        <line x1="242" y1={57 + i * 44} x2="292" y2={57 + i * 44} style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl55-arr)" />
+        <text x="300" y={62 + i * 44} font-size="14" style="fill:var(--rd-ink)">{m.b}</text>
+      </g>
+    ))}
+    <rect x="30" y="356" width="16" height="16" rx="3" style="fill:var(--rd-surface);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="54" y="369" font-size="14" style="fill:var(--rd-ink)">อยู่ใน blocks ทำทีละ block</text>
+  </svg>
+</ZoomableDiagram>
+
+<CodeBlock lang="python" title="assign และ Listing 5.5 load_weights_into_gpt (ย่อส่วนที่ซ้ำแบบเดียวกัน)" code={loadCode} />
+
+<p>
+  โค้ดข้างบนย่อส่วนที่ทำซ้ำแบบเดียวกัน ฉบับเต็มอยู่ในไฟล์ gpt_generate.py โฟลเดอร์ ch05/01_main-chapter-code ของ repo ของเล่ม
+  OpenAI เก็บ weight ของ query key value ต่อกันเป็นก้อนเดียวชื่อ c_attn <code>np.split</code> ของ NumPy ตัดเป็นสามส่วนเท่ากันตามแกนสุดท้าย (<code>axis=-1</code> ของ NumPy คือ <code>dim=-1</code> ของ PyTorch)
+</p>
+<p>
+  weight หลายตัวมี <code>.T</code> (transpose) ต่อท้าย ผมเติมเหตุผลว่า GPT-2 ของ OpenAI เก็บตาราง weight ในรูป (ขนาดเข้า, ขนาดออก) ส่วน <code>nn.Linear</code> ของ PyTorch เก็บเป็น (ขนาดออก, ขนาดเข้า) จึงต้องกลับด้านก่อนใส่
+  บรรทัดสุดท้ายเอา wte ตัวเดียวกับ token embedding ไปใส่ out_head ด้วย นี่คือ weight tying ของตอนที่ 21 ซึ่ง GPT-2 ของ OpenAI ใช้จริง
+</p>
+
+<h2>GPT-2 เขียนต่อ</h2>
+<p class="bl-where">Section 5.5 · p.166-167</p>
+
+<CodeBlock lang="python" title="ให้ GPT-2 ที่โหลด weight แล้วเขียนต่อ (top_k=50, temperature=1.5)" code={genCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่มทุกคำ)" code={genOut} />
+
+<p>
+  ข้อความตรงกับเล่มทุกคำ เล่มบอกว่าโมเดลเขียนรู้เรื่องแบบนี้ได้ แปลว่าเราโหลด weight ถูก ถ้าจับคู่ผิดที่ ข้อความมักเพี้ยนให้เห็นทันที ผมลองแบบ greedy ด้วย ได้ "Every effort moves you forward. The first step is to understand the importance of your work." อ่านรู้เรื่องและไม่ได้มาจากเรื่องสั้น
+</p>
+<p>
+  ผมกลับไปลอง Exercise 5.2 กับ GPT-2 ตามที่เล่มแนะนำ ผลต่างจากโมเดลของเราชัด แม้ T = 1.5 หรือ 2.5 กับ k = 50 ซึ่งสูงกว่า T = 1.4 ที่ทำให้โมเดลของเราเริ่มแตก ก็ยังเป็นประโยค เพราะโมเดลรู้ภาษาจริง คำที่ติด k อันดับแรกจึงเข้าท่าทุกคำ
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง: Exercise 5.2 กับ GPT-2 (seed 123, ย่อ)" code={ex52Out} />
+
+<h2>Exercise 5.5: loss ของ GPT-2 บนเรื่องสั้น</h2>
+<p class="bl-where">Section 5.5 · Exercise 5.5 · p.167 (เฉลยภาคผนวก C)</p>
+<p>
+  โจทย์ให้วัด loss ของ GPT-2 บนชุดฝึกและชุดตรวจของ The Verdict ด้วย <code>calc_loss_loader</code> ตัวเดิม ได้ 3.755 กับ 3.560 ตรงกับเฉลยถึงทศนิยมหลักที่ 5 (ชุดฝึก) และหลักที่ 4 (ชุดตรวจ) ที่เหลือต่างด้วยเศษทศนิยม
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (เฉลยพิมพ์ 3.754748503367106 กับ 3.559617757797241)" code={ex55Out} />
+
+<p>
+  ผมเทียบกับโมเดลที่เราฝึกเองกับเรื่องนี้โดยตรง ของเราได้ 0.91 กับ 6.28 ช่องห่างกว้าง ของ GPT-2 สองค่าใกล้กัน ไม่เห็นอาการ overfitting และชุดตรวจของ GPT-2 (3.56) ต่ำกว่าของเรา (6.28) มาก
+</p>
+<p>
+  ทำไม GPT-2 ไม่ overfit เฉลยให้เหตุผลไว้สองทาง (p.305-306) คือ GPT-2 อาจไม่เคยเห็นเรื่องนี้ตอนฝึกเลย หรืออาจเคยเห็นทั้งสองส่วนจนตัวเลขนี้บอกอะไรไม่ได้ ข้อมูลที่ใช้ฝึก GPT-2 ไม่ได้เปิดเผยทั้งหมด เราจึงเช็กเองไม่ได้ว่าเป็นทางไหน
+</p>
+
+<h2>Exercise 5.6: ลองขนาดใหญ่ขึ้น</h2>
+<p class="bl-where">Section 5.5 · Exercise 5.6 · p.167 (เฉลยภาคผนวก C)</p>
+<p>
+  โจทย์ให้ลองขนาดอื่น เช่น gpt2-xl แล้วเทียบข้อความกับขนาด 124M เฉลยบอกว่าแก้แค่สองบรรทัด คือ <code>model_size="1558M"</code> ตอนดาวน์โหลด กับ <code>model_name = "gpt2-xl (1558M)"</code> ตอนเลือก config
+  ผมรันข้อนี้ไม่ได้ เพราะในเครื่องมี weight แค่ขนาดเล็กสุด สิ่งที่ทำได้คือสร้างโมเดลทั้งสี่ขนาดเปล่า ๆ แล้วนับพารามิเตอร์ (ตัวเลขในภาพข้างบน) ขนาด xl ถ้าเก็บแบบ float32 ใช้ราว 6.2 GB
+</p>
+
+<h2>ปิดบทที่ 5</h2>
+<p class="bl-where">Summary · p.167-168</p>
+<p>
+  ตอนนี้เรามี GPT-2 ที่เขียนภาษาอังกฤษได้จริงอยู่ในโค้ดของเราเอง บทที่ 6 จะเอามันไป fine-tune ให้แยกประเภทข้อความ แต่ก่อนถึงตรงนั้น ตอนหน้าเป็นภาคผนวก D ที่เพิ่มสามเทคนิคเข้าไปใน loop ฝึกของตอนที่ 25
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'จะฝึกโมเดลต่อในวันหลัง ควรเซฟอะไร',
+      choices: ['state_dict ของโมเดลอย่างเดียว เพราะ optimizer สร้างใหม่ได้เสมอ', 'ข้อความตัวอย่างที่โมเดลเขียน', 'state_dict ของโมเดลและของ optimizer'],
+      answer: 2,
+      why: 'AdamW เก็บตัวเลขเพิ่มต่อ weight ไว้ปรับขนาดก้าว ถ้าไม่เซฟ optimizer ประวัตินี้หาย ในรอบที่ผมลอง ก้าวแรกของแบบไม่โหลด optimizer ได้ loss ชุดฝึก 2.70 เทียบกับ 0.83 ของแบบที่โหลด',
+    },
+    {
+      q: 'ทำไมไฟล์ที่มี optimizer ใหญ่ราวสามเท่าของไฟล์ weight อย่างเดียว',
+      choices: ['เพราะเซฟแบบไม่บีบอัด', 'เพราะเซฟข้อมูลฝึกลงไปด้วย', 'เพราะเซฟสามรอบ', 'AdamW เก็บสองค่าต่อ weight'],
+      answer: 3,
+      why: 'exp_avg กับ exp_avg_sq มีขนาดเท่า weight อย่างละชุด รวมกับ weight เองจึงเป็นสามเท่า',
+    },
+    {
+      q: 'ก่อนโหลด weight ของ GPT-2 ต้องแก้ config จากที่ใช้ฝึกในบทนี้ตรงไหนบ้าง (ขนาด small)',
+      choices: ['context_length เป็น 1,024 และ qkv_bias เป็น True', 'n_layers เป็น 24 และ n_heads เป็น 16', 'vocab_size เป็น 1,024 และ emb_dim เป็น 1,024', 'drop_rate เป็น 0.5 และ qkv_bias เป็น False'],
+      answer: 0,
+      why: 'GPT-2 ฝึกมาที่ context 1,024 และใส่ bias ใน query key value config ต้องตรงกับ weight ทุกขนาด ไม่อย่างนั้น assign จะเจอขนาดไม่ตรง',
+    },
+    {
+      q: 'GPT-2 ได้ loss ชุดฝึก 3.75 ชุดตรวจ 3.56 บน The Verdict บอกอะไร',
+      choices: [
+        'GPT-2 ท่องเรื่องนี้ได้ทั้งเรื่องตั้งแต่ต้นจนจบ',
+        'ไม่เห็นอาการ overfitting',
+        'โหลด weight ผิดจนโมเดลทายเท่ากันทุกคำ',
+      ],
+      answer: 1,
+      why: 'สองค่าใกล้กัน อาจเพราะไม่เคยเห็นเรื่องนี้ หรือเคยเห็นทั้งสองส่วนจนบอกไม่ได้ ส่วนการโหลดถูกต้องดูได้จากข้อความที่เขียนรู้เรื่องและตรงกับเล่ม',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

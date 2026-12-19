@@ -1,0 +1,420 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 21 ของ Prompt Engineering in Practice · บทที่ 8 "Prompt sampling" ช่วงหลัง
+// 8.4 Self-consistency + 8.5 Best-of-N + 8.6 When to use sampling + Hands-on + Summary หน้า 140-147 ของเล่ม
+// (เลขหน้าที่พิมพ์ในเล่ม ไม่ใช่เลขหน้า PDF)
+// บทนี้ไม่มีการรัน (เจ้าของตัดสิน 2026-12-04) เราไม่ได้ส่ง prompt ไปถามโมเดล ร่างและข้อความที่โมเดลเขียนเป็นของเล่มทั้งหมด เล่าแค่โครง
+// prompt ของเล่มย่อเป็นโครง: หัวข้อและชื่อช่องคงไว้ เนื้อหาในวงเล็บเหลี่ยมเป็นป้ายไม่กี่คำ
+// งานสามอย่างในโจทย์ข้อ 5 และใน quiz เราแต่งเอง (สมมุติ)
+// ข้อสังเกตว่าตารางของเล่ม p.142 ช่องของร่าง 2 มีของจากรายงานผู้บริหาร 2 (p.145) ปนมา เป็นของเรา
+// เรียกร่าง root cause ว่า "ร่าง 1-3" และรายงานผู้บริหารว่า "รายงาน 1-3" ไม่ให้ปนกัน
+// ศัพท์ที่แกะไปแล้วและเตือนสั้น ๆ พร้อมลิงก์: incident ตอนที่ 2, connection pool ตอนที่ 4, rollback ตอนที่ 5,
+// chain of thought ตอนที่ 10, deploy ตอนที่ 18 (prompt sampling, mean, mode, majority voting ตอนที่ 20 ไม่แกะซ้ำ)
+
+const rcaPrompt = `# Role Assignment
+[บทบาท: นักวิเคราะห์เหตุ เขียนร่าง root cause สั้น ๆ]
+# Instructions
+[ร่างจากบันทึกเหตุ: สามเรื่องที่ต้องมี]
+## Constraints
+[ห้ามเดาเกินบันทึก]
+# Incident Notes
+[ห้าบรรทัด เวลากับเหตุการณ์]
+# Output Format
+[ความยาว + สามเรื่องเดิม]`;
+
+const comparePrompt = `# Role Assignment
+[บทบาท: ผู้ตรวจที่เทียบร่างหลายฉบับ]
+# Instructions
+[บอกว่าร่างตรงกันตรงไหน ต่างกันตรงไหน]
+# Response 1
+{{response_01}}
+# Response 2
+{{response_02}}
+# Response 3
+{{response_03}}
+# Output Format
+[1 ข้อสรุปร่วม 2 จุดที่ต่าง 3 ความมั่นใจ high, medium หรือ low]`;
+
+const statusPrompt = `# Role Assignment
+[บทบาท: release manager]
+# Instructions
+[รายงานสถานะให้ผู้บริหาร เรื่อง deploy ที่ล้ม]
+## Constraints
+[ช่วงความยาวเป็นจำนวนคำ]
+# Output Format
+[ผู้อ่าน + น้ำเสียง]
+[สามเรื่องที่ต้องมี]`;
+
+const TERMS = {
+  rootCause: {
+    term: 'Root cause',
+    say: 'รูต คอส',
+    meaning: 'สาเหตุต้นตอของเหตุขัดข้อง สิ่งที่ถ้าไม่เกิด เหตุก็ไม่เกิด ต่างจากอาการที่เห็นปลายทาง',
+    root: '<i>root</i> คือราก ขุดลงไปจนเจอรากของปัญหา',
+  },
+  selfConsistency: {
+    term: 'Self-consistency',
+    say: 'เซลฟ์ คอนซิสเทนซี',
+    meaning: 'ให้โมเดลตอบเรื่องเดิมหลายครั้งแยกกัน แล้วดูว่าคำตอบเห็นตรงกันไหม ข้อสรุปที่ตรงกันในหลายครั้งเชื่อได้มากกว่าข้อสรุปจากครั้งเดียว',
+    root: '<i>consistent</i> แปลว่าคงเส้นคงวา ชื่อนี้มีมาก่อนในงานวิจัยปี 2022 ของ Xuezhi Wang และคณะที่ Google ซึ่งให้โมเดลคิดเป็นขั้นหลายรอบแล้วโหวตคำตอบสุดท้าย เล่มขยายความมาใช้กับการเทียบร่างทั้งฉบับ (เกร็ดนี้ของเรา ไม่อยู่ในเล่ม)',
+  },
+  bestOfN: {
+    term: 'Best-of-N',
+    say: 'เบสต์ ออฟ เอ็น',
+    meaning: 'ให้โมเดลเขียนคำตอบเต็ม ๆ N ฉบับจาก prompt เดียวกัน แล้วเลือกฉบับที่ดีที่สุดตามเกณฑ์ที่ตั้งไว้ก่อน',
+    root: 'แปลตรงตัวว่าดีที่สุดใน N ตัว N คือจำนวนฉบับ',
+  },
+  rubric: {
+    term: 'Rubric',
+    say: 'รูบริก',
+    meaning: 'ชุดเกณฑ์ให้คะแนนที่เขียนไว้ล่วงหน้า บอกว่าจะดูอะไรบ้าง แบบที่ครูใช้ตรวจรายงาน',
+    root: 'มาจากละติน <i>rubrica</i> ดินสีแดง หนังสือเขียนมือสมัยก่อนเขียนหัวข้อและคำสั่งด้วยหมึกแดง',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  วิศวกรที่เข้าเวร (on-call) ในเล่มสั่งให้โมเดลเขียนร่าง<ReadsTerm t={TERMS.rootCause} text="สาเหตุต้นตอ (root cause)" />สั้น ๆ จากบันทึกเหตุชุดเดียวกันสามครั้ง ได้สามย่อหน้าที่เขียนไม่เหมือนกัน
+  ฉบับหนึ่งเล่าเป็นอาการ อีกฉบับฟันธงว่าอะไรทำให้เกิดอะไร อีกฉบับพูดเผื่อไว้
+</p>
+<p>
+  ตัวเลขยังเอามาเฉลี่ยได้ ป้ายยังนับได้ แต่ย่อหน้าสามฉบับบวกหรือนับไม่ได้ แล้วจะรู้ได้ยังไงว่าสามฉบับเห็นตรงกัน
+  และถ้าต้องการข้อความชิ้นเดียวไปส่งผู้บริหาร จะเลือกฉบับไหน ตอนนี้ตอบสองคำถามนี้ แล้วปิดด้วยเรื่องว่าเมื่อไรถึงคุ้มที่จะถามหลายครั้ง
+</p>
+<p class="pe-tone">
+  ช่วงที่ขึ้นต้นว่า "สมมุติ" ผมแต่งเองให้เห็นภาพ ส่วนที่เป็นข้อสังเกตของเรา ผมบอกไว้ตรงนั้น ที่เหลือเล่าตามเล่ม
+  เราไม่ได้ส่ง prompt ไปถามโมเดลเอง ร่างและข้อความที่โมเดลเขียนเป็นของเล่มทั้งหมด เราเล่าแค่โครงและจุดที่ต่างกัน
+</p>
+
+<h2>ย่อหน้าหลายฉบับ สรุปตรงกันไหม (self-consistency)</h2>
+<p class="pe-where">Section 8.4-8.4.1 · p.140-142</p>
+<p>
+  บันทึกเหตุ (incident <a href="/reads/prompt-engineering-in-practice/chapter-1-2/">ตอนที่ 2</a>) ในเล่มมีห้าบรรทัดพร้อมเวลา
+  ใจความคือ 14:03 เริ่ม deploy (ปล่อยเวอร์ชันใหม่ขึ้นระบบ <a href="/reads/prompt-engineering-in-practice/chapter-7-1/">ตอนที่ 18</a>) checkout-api เวอร์ชัน 2.18.4 ไม่กี่นาทีต่อมา error พุ่งจากไม่ถึง 1% เป็นราว 8 ถึง 10%
+  ตามด้วยเสียงเตือนว่า connection pool ของฐานข้อมูลเต็ม (กองการเชื่อมต่อที่เปิดค้างไว้ให้หยิบใช้ซ้ำ ถูกยืมหมด <a href="/reads/prompt-engineering-in-practice/chapter-2-2/">ตอนที่ 4</a>)
+  ทีม rollback (ถอยกลับไปเวอร์ชันเก่า <a href="/reads/prompt-engineering-in-practice/chapter-2-3/">ตอนที่ 5</a>) ตอน 14:12 แล้ว error ก็กลับมาต่ำกว่า 1% ตอน 14:16
+</p>
+
+<CodeBlock lang="markdown" title="prompt ร่าง root cause · โครงตามเล่ม p.141" code={rcaPrompt} />
+
+<p>
+  ร่างสามฉบับในเล่ม (ขอเรียกว่าร่าง 1 ถึง 3) เขียนต่างกัน ซึ่งไม่เป็นไร
+  วิธีที่เล่มใช้เรียกว่า <ReadsTerm t={TERMS.selfConsistency} text="self-consistency" /> คือดูว่าทุกฉบับยังได้ข้อสรุปเดียวกันไหม ว่าอะไรเริ่มเรื่องและแก้ยังไง
+  mode นับป้ายได้ แต่ย่อหน้าไม่มีอะไรให้นับ self-consistency จึงดูแทนว่าข้อสรุปของข้อความเต็ม ๆ มาบรรจบกันไหม
+</p>
+<p>
+  อ่านสามย่อหน้าเทียบกันตรง ๆ ตาลายง่าย เล่มจึงให้ย่อแต่ละฉบับลงช่องเดียวกันก่อน
+  ช่องตั้งต้นของเล่มมีสามช่อง คือจุดชนวน (trigger สิ่งที่เกิดก่อนแล้วพาเรื่องอื่นตามมา) ผลกระทบ และแก้ทันที ตารางเทียบของเล่มเพิ่มอีกแถว ว่าแต่ละฉบับมองสาเหตุยังไง
+</p>
+
+<ZoomableDiagram caption="ร่างสามฉบับ ย่อลงช่องเดียวกัน (ย่อใหม่จากร่างในเล่ม p.141-142)">
+  <svg viewBox="7 0 720 400" style="display:block;margin:0 auto;max-width:860px" role="img" aria-label="ตารางสี่แถวสามคอลัมน์ ร่าง 1 ถึง 3 แถวจุดชนวน ทุกฉบับบอก deploy หรือ rollout v2.18.4 ร่าง 3 ระบุตอน 14:03 แถวผลกระทบ ทุกฉบับบอก error พุ่งหรือเพิ่ม และ pool เต็ม แถวมองสาเหตุยังไง ร่าง 1 เล่าเป็นอาการ ไม่โยงสาเหตุ ร่าง 2 ฟันธงว่า deploy ทำให้ pool ตึง ร่าง 3 ลำดับเหตุการณ์ชี้ว่า ไม่ฟันธง แถวแก้ทันที ทุกฉบับ rollback กลับของเดิม แถวมองสาเหตุเป็นสีของจุดที่ต่าง อีกสามแถวเป็นสีของจุดที่ตรงกัน" font-family="Sarabun, sans-serif">
+    <text x="240" y="44" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">ร่าง 1</text>
+    <text x="430" y="44" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">ร่าง 2</text>
+    <text x="620" y="44" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">ร่าง 3</text>
+
+    <text x="24" y="99" font-size="15" font-weight="700" style="fill:var(--rd-strong)">จุดชนวน</text>
+    <rect x="150" y="64" width="180" height="58" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="240" y="98" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">deploy v2.18.4</text>
+    <rect x="340" y="64" width="180" height="58" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="430" y="98" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">deploy v2.18.4</text>
+    <rect x="530" y="64" width="180" height="58" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="620" y="88" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">rollout v2.18.4</text>
+    <text x="620" y="109" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ตอน 14:03</text>
+
+    <text x="24" y="165" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ผลกระทบ</text>
+    <rect x="150" y="130" width="180" height="58" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="240" y="154" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">error พุ่ง</text>
+    <text x="240" y="175" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ตามด้วย pool เต็ม</text>
+    <rect x="340" y="130" width="180" height="58" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="430" y="154" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">error พุ่ง</text>
+    <text x="430" y="175" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">พร้อมกับ pool เต็ม</text>
+    <rect x="530" y="130" width="180" height="58" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="620" y="154" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">error เพิ่ม</text>
+    <text x="620" y="175" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ตามด้วย pool เต็ม</text>
+
+    <text x="24" y="223" font-size="15" font-weight="700" style="fill:var(--rd-strong)">มองสาเหตุ</text>
+    <text x="24" y="243" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ยังไง</text>
+    <rect x="150" y="196" width="180" height="58" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="240" y="220" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">เล่าเป็นอาการ</text>
+    <text x="240" y="241" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ไม่โยงสาเหตุ</text>
+    <rect x="340" y="196" width="180" height="58" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="430" y="220" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ฟันธงว่า deploy</text>
+    <text x="430" y="241" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ทำให้ pool ตึง</text>
+    <rect x="530" y="196" width="180" height="58" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="620" y="220" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ลำดับเหตุการณ์ชี้ว่า</text>
+    <text x="620" y="241" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ไม่ฟันธง</text>
+
+    <text x="24" y="297" font-size="15" font-weight="700" style="fill:var(--rd-strong)">แก้ทันที</text>
+    <rect x="150" y="262" width="180" height="58" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="240" y="286" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">rollback</text>
+    <text x="240" y="307" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">กลับเวอร์ชันเดิม</text>
+    <rect x="340" y="262" width="180" height="58" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="430" y="286" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">rollback</text>
+    <text x="430" y="307" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">แล้วตรวจต่อบนของเดิม</text>
+    <rect x="530" y="262" width="180" height="58" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="620" y="286" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">rollback ตอน 14:12</text>
+    <text x="620" y="307" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">กลับ build เดิม</text>
+
+    <rect x="200" y="336" width="18" height="14" rx="3" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="226" y="348" font-size="14" style="fill:var(--rd-muted)">ตรงกัน</text>
+    <rect x="330" y="336" width="18" height="14" rx="3" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="356" y="348" font-size="14" style="fill:var(--rd-muted)">ต่างกัน</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  จุดชนวนกับการแก้ตรงกันทั้งสามฉบับ คือ deploy เวอร์ชันใหม่แล้วแก้ด้วย rollback
+  จุดที่แยกทางคือการมองสาเหตุ ร่าง 1 ไม่โยงเลย ร่าง 2 ฟันธง ส่วนร่าง 3 ใช้คำว่าลำดับเหตุการณ์ "suggests" (p.142) และให้เวลาละเอียดที่สุด
+</p>
+<p>
+  เล่มชี้ว่าที่ร่าง 2 ฟันธง บันทึกเหตุไม่ได้เขียนไว้ ข้อสังเกตของเรา prompt ห้ามเดาสาเหตุเกินบันทึกตั้งแต่แรก
+  การเทียบหลายฉบับจึงช่วยจับคำตอบที่พูดเกินข้อมูลได้ด้วย ฉบับเดียวเราอาจเชื่อไปแล้ว
+</p>
+
+<h3>เทียบด้วย prompt อีกตัว</h3>
+<p class="pe-where">Section 8.4.2 · p.143</p>
+<p>
+  ขั้นเทียบ เล่มแยกเป็นอีกรอบ ส่งร่างทั้งสามฉบับเข้า prompt ตัวใหม่ที่ทำหน้าที่ผู้ตรวจ
+</p>
+
+<CodeBlock lang="markdown" title="prompt เทียบร่าง · โครงตามเล่ม p.143" code={comparePrompt} />
+
+<p>
+  <code>{'{{response_01}}'}</code> ถึง <code>{'{{response_03}}'}</code> คือช่องที่เอาร่างแต่ละฉบับมาใส่ แบบพารามิเตอร์ใน<a href="/reads/prompt-engineering-in-practice/chapter-5-1/">ตอนที่ 13</a>
+  คำตอบของเล่มออกมาครบสามส่วนตามที่สั่ง จุดที่ต่างที่ผู้ตรวจเจอคือเรื่องเดียวกับแถว "มองสาเหตุยังไง" ในรูปข้างบน และให้ความมั่นใจ high
+</p>
+<p>
+  ผู้ตรวจตัวนี้ก็คือโมเดลที่ถามครั้งเดียว คำตอบของมันจึงยังต้องมีคนอ่านทวน (ข้อสังเกตของเรา เล่มเตือนเรื่องคนตรวจไว้ในหัวข้อ 8.6 ข้างล่าง)
+  ถ้าร่างขัดกันในเรื่องสำคัญ เล่มไม่ให้บีบให้ได้ข้อสรุป ให้ถามเพิ่ม หรือส่งต่อให้นักวิเคราะห์ดูเอง
+</p>
+
+<h2>ต้องได้ข้อความชิ้นเดียว: เลือกฉบับที่ดีที่สุด (best-of-N)</h2>
+<p class="pe-where">Section 8.5-8.5.1 · p.144-145</p>
+<p>
+  ถ้าร่างไม่มาบรรจบกัน เล่มว่ามักเปลี่ยนเป้า จากหาจุดที่ตรงกัน มาเลือกฉบับเดียวที่ดีที่สุดแทน
+  วิธีนี้ชื่อ <ReadsTerm t={TERMS.bestOfN} text="best-of-N" /> ใช้เมื่อปลายทางต้องการข้อความเต็ม ๆ ชิ้นเดียวไปใช้เลย ซึ่งค่าเฉลี่ยหรือผลโหวตให้ไม่ได้
+  ให้โมเดลเขียนมา N ฉบับจาก prompt เดียวกัน แล้วเลือกหนึ่งฉบับด้วย<ReadsTerm t={TERMS.rubric} text="เกณฑ์ (rubric)" />
+</p>
+<p>
+  เล่มเน้นว่าต้องเขียนเกณฑ์ก่อนอ่านฉบับไหนเลย ถ้าอ่านก่อน ฉบับแรกที่อ่านจะกลายเป็นมาตรฐานในหัว แล้วฉบับอื่นก็ถูกตัดสินด้วยการเทียบกับมัน
+</p>
+<p>
+  ตัวอย่างของเล่ม release manager ต้องส่งรายงานสถานะให้ผู้บริหารหลัง deploy ล้ม prompt หน้าตาแบบนี้
+</p>
+
+<CodeBlock lang="markdown" title="prompt รายงานสถานะให้ผู้บริหาร · โครงตามเล่ม p.144" code={statusPrompt} />
+
+<p>
+  ทุกฉบับต้องเกิดจาก prompt เดียวกัน ข้อกำหนดเดียวกัน ไม่งั้นก็เทียบกันไม่ได้
+  เล่มให้เขียนสามฉบับ ขอเรียกว่ารายงาน 1 ถึง 3 ทั้งสามบอกเหมือนกันว่า rollback แล้ว ระบบกลับมาแล้ว
+  และจะอัปเดตครั้งถัดไป 17:00 UTC (เวลามาตรฐานสากล ตรงกับเที่ยงคืนเวลาไทย) ที่ต่างกัน สรุปสั้น ๆ ได้แบบนี้ (สรุปของผม ไม่ใช่ถ้อยคำของเล่ม)
+</p>
+<ul>
+  <li><strong>รายงาน 1</strong> บอกว่าหยุด release ไว้ก่อนและกำลังตรวจอยู่ แต่ไม่บอกว่าจะทำอะไรต่อ</li>
+  <li><strong>รายงาน 2</strong> บอกว่าเหตุนี้เผยจุดอ่อนของวิธีปล่อยของ (release safety คือการปล่อยเวอร์ชันใหม่ให้ปลอดภัย เช่นมีด่านตรวจก่อน deploy) แล้วไล่มาตรการเป็นข้อ ๆ ว่าทีมจะทำอะไรต่อ</li>
+  <li><strong>รายงาน 3</strong> เล่าเหตุและสิ่งที่ทำไปแล้วครบ แต่ไม่ชี้จุดอ่อนนั้น</li>
+</ul>
+<p>
+  เกณฑ์ที่เล่มตั้งไว้ก่อนมีสี่ข้อ คือ ชัด น้ำเสียงเหมาะกับผู้บริหาร มาตรการจับต้องได้ และนัดอัปเดตครั้งถัดไป
+  เล่มเลือกรายงาน 2 ผมอ่านว่าเพราะเป็นฉบับเดียวที่บอกชัดว่าทีมทำอะไรอยู่และจะทำอะไรต่อ
+</p>
+<p>
+  รายงาน 3 เล่มว่าน้ำเสียงเป็นแบบ passive (แปลตรงตัวว่าตั้งรับ) ผมอ่านว่าคือเล่าสิ่งที่เกิดและสิ่งที่ทำไปแล้ว แต่ไม่พาผู้บริหารไปถึงเรื่องที่ต้องตัดสินใจต่อ
+  เล่มไม่ได้บอกว่าใครให้คะแนน คำตัดสินในเล่มอ่านเหมือนคนเขียนเล่มตัดสินเอง ถ้าให้โมเดลตัดสินแทน ก็เป็นคำตอบสุ่มอีกชั้นที่ต้องตรวจ (ข้อนี้ผมอ่านเอง)
+</p>
+<p>
+  ขั้นสุดท้ายของเล่มคือส่งรายงาน 2 และเก็บเกณฑ์ไว้ตรวจย้อนหลัง เผื่อมีคนถามว่าเลือกเพราะอะไร
+</p>
+
+<ZoomableDiagram caption="เขียนเกณฑ์ก่อน แล้วค่อยอ่านทั้งสามรายงาน (วาดเอง)">
+  <svg viewBox="0 0 720 320" style="display:block;margin:0 auto;max-width:860px" role="img" aria-label="แถบบนเขียนว่า เขียนเกณฑ์ก่อนอ่าน ชัด น้ำเสียงเหมาะกับผู้บริหาร มาตรการจับต้องได้ นัดอัปเดตครั้งถัดไป ลูกศรลงไปสามกล่อง รายงาน 1 รายงาน 2 ที่เลือก และรายงาน 3 จากรายงาน 2 ลูกศรลงไปกล่องล่าง ส่งรายงาน 2 และเก็บเกณฑ์ไว้ตรวจย้อนหลัง" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="pe82b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="20" y="20" width="680" height="66" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="360" y="46" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">เขียนเกณฑ์ก่อนอ่าน</text>
+    <text x="360" y="72" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ชัด · น้ำเสียงเหมาะกับผู้บริหาร · มาตรการจับต้องได้ · นัดอัปเดตครั้งถัดไป</text>
+
+    <line x1="120" y1="86" x2="120" y2="113" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe82b-arr)" />
+    <line x1="360" y1="86" x2="360" y2="113" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe82b-arr)" />
+    <line x1="600" y1="86" x2="600" y2="113" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe82b-arr)" />
+
+    <rect x="20" y="116" width="200" height="70" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="120" y="157" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">รายงาน 1</text>
+
+    <rect x="260" y="116" width="200" height="70" rx="10" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="2.5" />
+    <text x="360" y="157" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">รายงาน 2 (เลือก)</text>
+
+    <rect x="500" y="116" width="200" height="70" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="600" y="157" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">รายงาน 3</text>
+
+    <line x1="360" y1="186" x2="360" y2="215" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe82b-arr)" />
+    <rect x="170" y="218" width="380" height="50" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="360" y="249" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ส่งรายงาน 2 · เก็บเกณฑ์ไว้ตรวจย้อนหลัง</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  best-of-N ไม่เหมาะกับป้ายหรือตัวเลขล้วน และไม่คุ้มกับร่างที่ไม่สำคัญซึ่งยังไงก็ต้องแก้อีกเยอะ
+</p>
+
+<details class="expander">
+  <summary>ข้อสังเกตของเรา: ตารางเทียบร่างในเล่มมีของจากรายงาน 2 ปนมา</summary>
+  <div class="expander-body">
+    <p>
+      ในตารางเทียบร่างของเล่ม (p.142) ช่องของร่าง 2 มีสามอย่างที่ร่าง 2 ไม่ได้เขียน คือเกินโควตาความผิดพลาดที่ทีมยอมให้เกิดได้ในช่วงหนึ่ง (error budget)
+      การตรวจ telemetry (ข้อมูลที่ระบบส่งออกมาเล่าว่าตัวเองเป็นยังไง <a href="/reads/prompt-engineering-in-practice/chapter-3-3/">ตอนที่ 8</a>) และด่านเช็กก่อน deploy
+      สามอย่างนี้ไปตรงกับรายงาน 2 ของ best-of-N (p.145) รูปร่างสามฉบับในหัวข้อ self-consistency จึงย่อใหม่จากตัวร่างในเล่มโดยตรง
+    </p>
+  </div>
+</details>
+
+<h2>เมื่อไรคุ้มที่จะถามหลายครั้ง</h2>
+<p class="pe-where">Section 8.6 · p.145-146</p>
+<p>
+  ป้าย P2 ที่ควรเป็น P1 ทำให้คนเข้าเวร (on-call) รู้ตัวช้า ระบบล่มนานขึ้น ส่วนร่างอีเมลที่เราจะเขียนใหม่เองอยู่แล้ว ผิดไปก็แค่เสียเวลาอ่านนิดเดียว (สองกรณีนี้ของเรา)
+  เล่มให้ใช้คำถามข้อเดียวเช็กก่อน ถ้าคำตอบที่ผิดทำให้เสียมากกว่าค่าถามเพิ่ม ก็มักคุ้มที่จะถามหลายครั้ง
+</p>
+<ul>
+  <li><strong>คุ้ม</strong> จัดประเภทหรือส่งต่องานที่ผลกระทบสูง คะแนนที่ไปตัดสินขั้นต่อไป และข้อความเปิดกว้างที่คุณภาพแกว่งจนมีผลจริง</li>
+  <li><strong>ไม่คุ้ม</strong> ร่างความเสี่ยงต่ำที่มีคนแก้อยู่แล้ว งานที่ถามครั้งเดียวก็ได้ผลนิ่ง และระบบที่ตั้ง temperature ให้ตอบเหมือนเดิมทุกครั้ง</li>
+</ul>
+<p>
+  ทุกครั้งที่ถามเพิ่มคือจ่าย token เพิ่ม ถามสี่ครั้งก็จ่ายราวสี่เท่าของครั้งเดียว (เลขนี้ของเรา) เล่มจึงเตือนให้เขียน prompt กระชับ ค่าต่อครั้งจะได้ไม่บวม
+</p>
+<p>
+  อีกเรื่องที่เล่มเตือน ผลที่รวมแล้วก็ยังต้องมีคนที่รู้งานตรวจก่อนเอาไปตัดสินจริง
+  ตารางท้ายหัวข้อของเล่มเพิ่มจำนวนครั้งที่ใช้กันทั่วไปให้แต่ละวิธี
+</p>
+
+<ZoomableDiagram caption="ดูชนิดของคำตอบก่อน แล้วค่อยเลือกวิธีกับจำนวนครั้ง (ปรับจากตารางของเล่ม p.146)">
+  <svg viewBox="0 0 720 330" style="display:block;margin:0 auto;max-width:860px" role="img" aria-label="ตารางสามคอลัมน์ ชนิดคำตอบ วิธี ถามกี่ครั้ง แถวที่หนึ่ง ตัวเลข เช่นคะแนน ใช้ mean สี่ถึงแปดครั้ง แถวที่สอง ป้าย เช่นระดับความรุนแรง ใช้ mode สองถึงสี่ครั้ง แถวที่สาม ข้อความที่เขียนได้หลายทาง ใช้ self-consistency สองถึงสี่ครั้ง แถวที่สี่ ต้องได้ข้อความชิ้นเดียว ใช้ best-of-N สามฉบับ" font-family="Sarabun, sans-serif">
+    <text x="30" y="42" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">ชนิดคำตอบ</text>
+    <text x="440" y="42" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">วิธี</text>
+    <text x="625" y="42" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">ถามกี่ครั้ง</text>
+    <line x1="20" y1="56" x2="700" y2="56" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+
+    <text x="30" y="92" font-size="15" style="fill:var(--rd-ink)">ตัวเลข เช่นคะแนน</text>
+    <rect x="345" y="70" width="190" height="34" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="440" y="92" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">mean</text>
+    <text x="625" y="92" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">4 ถึง 8</text>
+    <line x1="20" y1="116" x2="700" y2="116" style="stroke:var(--rd-line)" stroke-width="1" />
+
+    <text x="30" y="152" font-size="15" style="fill:var(--rd-ink)">ป้าย เช่นระดับความรุนแรง</text>
+    <rect x="345" y="130" width="190" height="34" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="440" y="152" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">mode</text>
+    <text x="625" y="152" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">2 ถึง 4</text>
+    <line x1="20" y1="176" x2="700" y2="176" style="stroke:var(--rd-line)" stroke-width="1" />
+
+    <text x="30" y="212" font-size="15" style="fill:var(--rd-ink)">ข้อความที่เขียนได้หลายทาง</text>
+    <rect x="345" y="190" width="190" height="34" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="440" y="212" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">self-consistency</text>
+    <text x="625" y="212" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">2 ถึง 4</text>
+    <line x1="20" y1="236" x2="700" y2="236" style="stroke:var(--rd-line)" stroke-width="1" />
+
+    <text x="30" y="272" font-size="15" style="fill:var(--rd-ink)">ต้องได้ข้อความชิ้นเดียว</text>
+    <rect x="345" y="250" width="190" height="34" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="440" y="272" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">best-of-N</text>
+    <text x="625" y="272" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">3 ฉบับ</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  แถวป้ายกับข้อความ (2 ถึง 4) แคบกว่าช่วงสองถึงแปดครั้งที่ Section 8.1.2 ให้ไว้ (<a href="/reads/prompt-engineering-in-practice/chapter-8-1/">ตอนที่ 20</a>)
+  ผมอ่านว่าตารางคือค่าที่ใช้ทั่วไป ส่วนช่วงที่กว้างกว่าเผื่อไว้สำหรับข้อมูลที่กำกวม
+  สี่ครั้งเป็นเลขคู่ที่เสมอได้ แต่ตัวอย่างของเล่มเองก็ถามสี่ครั้ง เพราะมีทางออกตอนเสมอ (ถามเพิ่มหรือส่งคน) เตรียมไว้แล้ว
+</p>
+
+<h3>ลองทำเอง: ห้าโจทย์ท้ายบท</h3>
+<p class="pe-where">Section 8.6.1 · p.146</p>
+<p>เล่มให้โจทย์ห้าข้อจากงานวิศวกรรม ทุกข้อส่ง prompt ในแชตใหม่ทุกครั้ง แล้วรวมผลด้วยมือ (วิธีทำแต่ละข้อเรียบเรียงโดยผม)</p>
+<ol>
+  <li>เขียน prompt ให้ติดป้าย P1, P2, P3 กับ alert ถามสี่ครั้ง แล้วนับเสียง (mode)</li>
+  <li>เขียน prompt ให้คะแนน runbook ถามสี่ครั้ง แล้วเฉลี่ยเป็นคะแนนเดียวไว้ตัดสินว่าปล่อยของได้ไหม (mean)</li>
+  <li>ให้เขียนร่าง root cause สองถึงสี่ฉบับจากบันทึกเหตุชุดเดียว ย่อลงช่อง แล้วหาข้อสรุปร่วม (self-consistency)</li>
+  <li>ตั้งเกณฑ์ก่อน แล้วให้เขียนรายงานสถานะสามฉบับ เลือกหนึ่งฉบับ (best-of-N)</li>
+  <li>เลือกงานของทีมเองสามงาน (ตัวเลข ป้าย และข้อความเปิดกว้าง) บอกว่าแต่ละงานจะใช้วิธีไหน เพราะอะไร</li>
+</ol>
+<p>
+  สมมุติข้อ 5 เป็นงานของทีมเรา ประเมิน story point คือตัวเลขบอกขนาดงานของ ticket (ตัวเลข ใช้ mean) ติดป้าย approve หรือ request changes ให้ pull request (ป้าย ใช้ mode)
+  และเขียน release note ส่งลูกค้า (ข้อความชิ้นเดียว ใช้ best-of-N) งานไหนผิดแล้วไม่เสียอะไร ก็ถามครั้งเดียวพอ
+</p>
+<p>
+  บทที่ 9 ขยับจากการรวมคำตอบ ไปออกแบบกลยุทธ์ของ prompt เอง เช่น chain of thought (ให้โมเดลคิดเป็นขั้นก่อนตอบ ที่เกริ่นไว้ใน<a href="/reads/prompt-engineering-in-practice/chapter-4-2/">ตอนที่ 10</a>) และ meta prompting ที่บทหน้าเล่าต่อ
+</p>
+
+<Quiz
+  questions={[
+    {
+      q: 'ร่าง root cause สามฉบับเขียนไม่เหมือนกัน แต่ทุกฉบับบอกว่าเรื่องเริ่มหลัง deploy เวอร์ชันใหม่ และแก้ด้วย rollback ตามแนวของ self-consistency สรุปว่าอะไร',
+      choices: [
+        'ยังเชื่อไม่ได้ เพราะ self-consistency ต้องการให้ทั้งสามฉบับใช้ถ้อยคำเดียวกัน',
+        'ต้องเลือกฉบับที่ยาวที่สุดเป็นคำตอบ เพราะมีรายละเอียดครบที่สุด',
+        'ข้อสรุปเรื่องจุดชนวนกับการแก้มาบรรจบกัน เชื่อได้ค่อนข้างมาก',
+      ],
+      answer: 2,
+      why: 'เล่มบอกว่า self-consistency ไม่ได้หาถ้อยคำที่เหมือนกัน แต่ดูว่าข้อสรุปหลักตรงกันไหม ตัวอย่างของเล่มได้ความมั่นใจ high เพราะจุดชนวน ผลกระทบ และการแก้ตรงกัน การเลือกฉบับเดียวตามเกณฑ์เป็นงานของ best-of-N ไม่ใช่การเลือกฉบับที่ยาวที่สุด',
+    },
+    {
+      q: 'ก่อนเทียบร่างหลายฉบับ เล่มให้ทำอะไรก่อน',
+      choices: [
+        'ย่อแต่ละฉบับลงช่องเดียวกัน เช่นจุดชนวน ผลกระทบ แก้ทันที',
+        'ตัดฉบับที่ใช้คำว่า "suggests" หรือคำที่ไม่ฟันธงออกไปก่อน',
+        'ให้โมเดลรวมทุกฉบับเป็นร่างเดียวที่ยาวขึ้น แล้วค่อยอ่าน',
+      ],
+      answer: 0,
+      why: 'การย่อลงช่องเดียวกันทำให้เห็นจุดที่ตรงกันกับจุดที่ต่างได้ทันที ก่อนส่งเข้า prompt เทียบ ฉบับที่พูดเผื่อไว้ไม่ได้ผิด ร่าง 3 ของเล่มเป็นฉบับที่ระมัดระวังที่สุดและให้เวลาละเอียดที่สุดด้วย',
+    },
+    {
+      q: 'ทำไมเล่มให้ตั้งเกณฑ์ของ best-of-N ก่อนอ่านฉบับไหนเลย',
+      choices: [
+        'เพราะโมเดลต้องเห็นเกณฑ์ใน prompt ถึงจะเขียนได้ตรงเกณฑ์ทุกฉบับ',
+        'ถ้าอ่านก่อน ฉบับแรกที่อ่านจะกลายเป็นมาตรฐานที่เอาฉบับอื่นมาเทียบ',
+        'เพราะเกณฑ์ต้องเหมือนกันทุกฉบับ ซึ่งทำได้ก็ต่อเมื่อให้โมเดลเขียนเกณฑ์เองก่อน',
+      ],
+      answer: 1,
+      why: 'เล่มเตือนว่าถ้าอ่านก่อน การให้คะแนนจะยึดติดกับฉบับที่เห็นเป็นอันดับแรก prompt ที่สร้างรายงานบอกว่าต้องมีอะไร ส่วนเกณฑ์เลือกฉบับเป็นอีกชุดที่เขียนแยกไว้ก่อนอ่าน แม้บางข้อจะซ้อนกัน',
+    },
+    {
+      q: 'สมมุติงานสามอย่าง งานไหนที่ตามแนวของเล่มแล้วไม่ค่อยคุ้มที่จะถามหลายครั้ง',
+      choices: [
+        'ติดป้ายว่า alert ไหนต้องปลุกคนเข้าเวรกลางดึก',
+        'ร่างโพสต์ประกาศภายในทีมที่หัวหน้าจะแก้เองอยู่แล้วก่อนส่ง',
+        'ให้คะแนนความเสี่ยงของ pull request ที่ใช้ตัดสินว่าต้องมีคนรีวิวสองคนไหม',
+      ],
+      answer: 1,
+      why: 'เล่มบอกว่าร่างความเสี่ยงต่ำที่มีคนแก้อยู่แล้วไม่คุ้มที่จะ sampling อีกสองข้อคือการจัดประเภทที่ผลกระทบสูง และคะแนนที่ไปตัดสินขั้นต่อไป ซึ่งเข้าเกณฑ์ว่าคำตอบผิดแพงกว่าค่าถามเพิ่ม',
+    },
+  ]}
+/>
+
+<style>
+  .pe-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .pe-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+  li strong{
+    color:var(--rd-strong);
+  }
+</style>

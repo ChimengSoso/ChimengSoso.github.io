@@ -1,0 +1,509 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 13 ของ Prompt Engineering in Practice · บทที่ 5 "Templates" ช่วงแรก
+// เปิดบท + 5.1 Prompt templates as reusable frameworks + 5.2 Practical example 1 หน้า 83-89 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม ไม่ใช่เลขหน้า PDF)
+// บทนี้ไม่มีการรัน (เจ้าของตัดสิน 2026-12-04) เราไม่ได้ส่ง prompt ไปถามโมเดล คำตอบของโมเดลที่พูดถึงเป็นของเล่มทั้งหมด
+// เทมเพลตของเล่มย่อเป็นโครงสั้น: หัวข้อ (# Role Assignment ฯลฯ) และชื่อช่องคงไว้ ใต้แต่ละหัวเป็นป้ายไม่กี่คำ ยกต้นฉบับหนึ่งบรรทัดพร้อมเลขหน้า
+// ค่าที่เติมและคำตอบของโมเดลเล่าเป็นโครงย่อ หัวละไม่กี่คำ ไม่เล่าทีละประโยค
+// แกน (core logic) ตามเล่ม p.84, p.95 = คำสั่ง ข้อจำกัด รูปแบบคำตอบ ใช้นิยามนี้ทั้งสองตอน
+// ticket ชุดที่สอง (ส่งออกรายงานเป็น CSV) เราแต่งเอง ขึ้นต้นว่าสมมุติ ไม่ได้รัน ไม่อ้างผล
+// ศัพท์ที่แกะไปแล้ว (template, placeholder, acceptance criteria, Jinja2, structural elements, linguistic elements, schema, refactor, sprint ฯลฯ) ไม่แกะซ้ำ
+
+const bookTemplate = `# Role Assignment
+[บทบาท: วิศวกรอาวุโส]
+# Instructions
+[งาน: แผนที่ลงมือได้]
+"Use only the facts provided in the Feature Request block." (p.87)
+# Constraints
+[ห้ามแต่งเพิ่ม · อยู่ในขอบเขตของ ticket]
+# Feature Request
+Feature name: "{{feature_name}}"
+Business Goal: "{{business_goal}}"
+Acceptance criteria: "{{acceptance_criteria}}"
+Constraints: "{{constraints}}"
+Target Release: "{{target_release}}"
+# Output Format
+## Scope                 [สองประโยคพอดี]
+## Implementation Steps  [ช่อง 1] [ช่อง 2] [ช่อง 3]
+## Risks                 [ช่อง] [ช่อง]
+## Delivery Checkpoint   [หนึ่งประโยคพอดี]`;
+
+const ourTicket = `Feature name:        "ส่งออกรายงานรายเดือนเป็นไฟล์ CSV"
+Business Goal:       "ลดเวลาที่ทีมบัญชีนั่งคัดลอกตัวเลขด้วยมือ"
+Acceptance criteria: "เลือกเดือนแล้วดาวน์โหลดได้ ตัวเลขตรงกับหน้ารายงาน"
+Constraints:         "ห้ามเพิ่มภาระฐานข้อมูลหลักในเวลาทำการ"
+Target Release:      "2026.09"`;
+
+const TERMS = {
+  dynamic: {
+    term: 'Dynamic input parameter',
+    say: 'ไดนามิก อินพุต พารามิเตอร์',
+    meaning: 'ช่องตัวแปรในเทมเพลตที่ได้ค่าใหม่ทุกครั้งที่ใช้ เล่มบอกว่าบางคนเรียกว่า input variable',
+    root: '<i>dynamic</i> มาจากกรีก <i>dynamis</i> แปลว่าพลัง ในงานซอฟต์แวร์ใช้กับสิ่งที่เปลี่ยนไปตอนทำงาน ตรงข้ามกับ <i>static</i> ที่ตายตัว',
+  },
+  runtime: {
+    term: 'Runtime',
+    say: 'รันไทม์',
+    meaning: 'ตอนที่โปรแกรมทำงานจริง ในบทนี้คือตอนที่เติมค่าลงเทมเพลตแล้วส่งให้โมเดล ไม่ใช่ตอนที่นั่งเขียนเทมเพลต',
+    root: '<i>run</i> (ทำงาน) กับ <i>time</i> (เวลา)',
+  },
+  apiKey: {
+    term: 'API key',
+    say: 'เอพีไอ คีย์',
+    meaning: 'รหัสลับที่โปรแกรมแนบไปกับคำขอ เพื่อบอก API ว่าเป็นใครและมีสิทธิ์ใช้ เหมือนกุญแจที่โปรแกรมพกไว้',
+  },
+  rotation: {
+    term: 'Key rotation',
+    say: 'คีย์ โรเทชัน',
+    meaning: 'การเปลี่ยน key ใหม่ตามรอบ แล้วเลิกใช้ตัวเก่า ถ้า key รั่วไป คนที่ได้ไปจะใช้ได้แค่ไม่นาน',
+    root: 'ละติน <i>rota</i> แปลว่าล้อ หมุนครบรอบแล้วเริ่มใหม่',
+  },
+  credential: {
+    term: 'Credential',
+    say: 'เครเดนเชียล',
+    meaning: 'ข้อมูลที่ใช้พิสูจน์ตัวตนหรือสิทธิ์ เช่นรหัสผ่าน API key หรือ token เข้าระบบ',
+    root: 'ละติน <i>credere</i> แปลว่าเชื่อ คือของที่ทำให้ระบบเชื่อว่าเราเป็นคนนั้นจริง',
+  },
+  grace: {
+    term: 'Grace period',
+    say: 'เกรซ พีเรียด',
+    meaning: 'ช่วงผ่อนผันหลังครบกำหนด ระบบยังยอมให้ใช้ต่ออีกพักหนึ่งก่อนตัดจริง',
+    root: '<i>grace</i> แปลว่าความกรุณา คือช่วงที่ได้รับความกรุณาให้ต่อเวลา',
+  },
+  backward: {
+    term: 'Backward compatibility',
+    say: 'แบ็กเวิร์ด คอมแพทิบิลิตี',
+    meaning: 'การแก้ระบบโดยที่ของเดิมซึ่งเรียกใช้ระบบอยู่ยังทำงานได้เหมือนเดิม ไม่ต้องตามแก้',
+    root: '<i>backward</i> แปลว่าย้อนหลัง <i>compatible</i> แปลว่าเข้ากันได้ คือเข้ากันได้กับของรุ่นก่อน',
+  },
+  migration: {
+    term: 'Migration',
+    say: 'ไมเกรชัน',
+    meaning: 'การย้ายข้อมูลหรือระบบจากแบบเดิมไปแบบใหม่ เช่นเติมค่าให้ข้อมูลเก่าจนเข้ากับโครงใหม่',
+    root: 'ละติน <i>migrare</i> แปลว่าย้ายที่ คำเดียวกับการอพยพของนก',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  สมมุติทุกวันจันทร์มี ticket ฟีเจอร์ใหม่เข้ามา และเราให้โมเดลช่วยร่างแผนลงมือ ทุกครั้งเริ่มจากหน้าว่าง
+  สัปดาห์แรกจำได้ว่าต้องบอกบทบาท สัปดาห์ที่สองลืมขอความเสี่ยง สัปดาห์ที่สามได้แผนยาวสองหน้าเพราะไม่ได้บอกว่าอยากได้กี่หัวข้อ
+  แผนสามฉบับจึงหน้าตาไม่เหมือนกันเลย ทั้งที่งานแบบเดียวกัน
+</p>
+<p>
+  สามบทที่ผ่านมาให้ของมาครบแล้ว โครงของ prompt ถ้อยคำ และแพตเทิร์น ที่ยังขาดคือวิธีเก็บ prompt ที่ดีที่สุดไว้ใช้ซ้ำทุกสัปดาห์ โดยเปลี่ยนแค่ข้อมูลของ ticket
+  บทที่ 5 ของเล่มตอบเรื่องนี้
+</p>
+<p class="pe-tone">
+  ช่วงที่ขึ้นต้นว่า "สมมุติ" ผมแต่งเองให้เห็นภาพ ที่เหลือเล่าตามเล่ม
+  เราไม่ได้ส่ง prompt ไปถามโมเดลเอง คำตอบของโมเดลที่พูดถึงเป็นของเล่มทั้งหมด เทมเพลตยาว ๆ ของเล่มเราย่อเหลือแค่โครง
+</p>
+
+<h2>prompt template: prompt ตัวเดียวสำหรับปัญหาที่วนกลับมา</h2>
+<p class="pe-where">Chapter 5 · Section 5.1 · p.83-84</p>
+<p>
+  เล่มนิยาม <strong>prompt template</strong> ว่าเป็น prompt ที่ใช้ซ้ำได้สำหรับปัญหาเดียวที่เกิดซ้ำ ๆ เช่นแปลง ticket เป็นแผน
+  คำสั่ง ข้อจำกัด และรูปแบบคำตอบคงที่ ส่วนที่เปลี่ยนในแต่ละครั้งคือบริบทและรายละเอียดของงาน ซึ่งไหลเข้ามาทางช่องตัวแปร
+</p>
+<p>
+  ช่องตัวแปรนี้เล่มเรียกว่า <ReadsTerm t={TERMS.dynamic} text="dynamic input parameter" /> เราเรียกสั้น ๆ ว่าพารามิเตอร์ เหมือนในบทที่ 2 หน้าตาเช่น <code>{'{{feature_name}}'}</code> หรือ <code>{'{{constraints}}'}</code>
+  ค่าที่เติมลงไปเข้ามาตอน<ReadsTerm t={TERMS.runtime} text="รันไทม์ (runtime)" /> คือตอนจะส่งให้โมเดลจริง
+</p>
+<p>
+  ส่วนที่คงที่ เล่มเรียกว่า core logic เราเรียกว่า<strong>แกน</strong> แกนมีสามอย่าง คือคำสั่ง ข้อจำกัด และรูปแบบคำตอบ (p.84)
+  ช่องเปลี่ยนไปตามงาน แต่แกนไม่เปลี่ยน เล่มบอกว่านี่คือสิ่งที่ทำให้ทีมใช้เทมเพลตเดียวกับงานหลายชิ้น แล้วเอาผลมาเทียบกันได้
+</p>
+<p>
+  ต่างจากบทที่ 2 ตรงไหน ตอนนั้นพารามิเตอร์เป็นชิ้นส่วนหนึ่งในหกชิ้น บทนี้มองทั้ง prompt เป็นของชิ้นเดียวที่ประกอบจากทุกอย่างที่เรียนมา
+  ชิ้นส่วนเชิงโครงจากบทที่ 2 ถ้อยคำจากบทที่ 3 และแพตเทิร์นจากบทที่ 4 แล้วเก็บไว้ใช้ซ้ำทั้งก้อน
+</p>
+<p>
+  ระวังชื่อซ้อนแบบที่เจอในตอนที่ 10 เล่มเตือนไว้เองตั้งแต่หน้าแรกของบท prompt template คือ prompt ทั้งตัวที่ใช้ซ้ำได้ ส่วน template pattern ในบทที่ 4 คือแพตเทิร์นที่คุมโครงของคำตอบ
+  template pattern จึงเป็นชิ้นหนึ่งที่อยู่ข้างใน prompt template ได้ อย่างที่ตัวอย่างข้างล่างจะใช้
+</p>
+<p>
+  เล่มมีหมายเหตุว่าให้เก็บ prompt template เป็นไฟล์แยก เช่นไฟล์ Jinja2 หรือ Markdown (ไฟล์ข้อความที่มีช่อง <code>{'{{...}}'}</code> แบบที่เห็นในบทนี้) ไม่เขียนเป็นข้อความฝังไว้ในโค้ด แล้วชี้ไปที่บทที่ 11 ซึ่งว่าด้วยการจัดการ prompt
+  ทำไมต้องแยก เล่มไม่ได้อธิบายตรงนี้ เหตุผลที่เราพอเห็นคือแก้ prompt ได้โดยไม่ต้องแตะโค้ด และเวลารีวิวก็เห็นชัดว่าบรรทัดไหนของ prompt เปลี่ยน
+</p>
+
+<h3>เทมเพลตต้องผ่านการทดสอบก่อนใช้จริง</h3>
+<p class="pe-where">Chapter 5 · p.84-85 · รูป 5.1</p>
+<p>
+  สมมุติเทมเพลตวางแผนของเราใช้ได้ดีกับ ticket ห้าใบแรก ใบที่หกช่อง constraints ว่างเปล่า เพราะคนเขียน ticket ไม่ได้ใส่ แผนที่ได้จะเป็นยังไง เราไม่รู้จนกว่าจะลอง
+</p>
+<p>
+  เล่มจึงย้ำว่าต้องประเมิน prompt ก่อนใช้งานจริงเสมอ เทมเพลตที่ดีแค่ไหนก็ต้องลองกับค่าที่เติมหลายแบบ เพื่อดูคุณภาพ ดูว่าผลสม่ำเสมอไหม และดูว่าพอพังแล้วพังแบบไหน
+  รูป 5.1 ของเล่มวาดเส้นทางของเทมเพลตตอนใช้งานไว้ห้าขั้น ขั้นที่ 5 คือขั้นตรวจผล ผ่านก็ใช้ซ้ำได้ ไม่ผ่านก็แก้แล้ววนกลับมาทดสอบใหม่
+  เล่มบอกว่าเทมเพลตโตขึ้นจากการวนรอบแบบนี้ ส่วนจะตรวจด้วยคนหรือด้วยโปรแกรม บทนี้ยังไม่ได้บอก
+</p>
+<p>
+  กล่อง 1 ในรูปมีบทบาทอยู่ด้วย เพราะบทบาทก็เขียนไว้ในเทมเพลต แต่เวลาเล่มพูดถึงแกน เล่มนับแค่สามอย่าง คือคำสั่ง ข้อจำกัด และรูปแบบคำตอบ
+</p>
+
+<ZoomableDiagram caption="เทมเพลตคงที่ เปลี่ยนแค่ค่าที่เติม แล้วตรวจผลก่อนใช้ซ้ำ (ปรับจากรูป 5.1)">
+  <svg viewBox="0 0 700 436" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="แถวบนสามกล่องจากซ้ายไปขวา 1 เทมเพลต คงที่ทุกครั้ง มีบทบาท คำสั่ง ข้อจำกัด รูปแบบคำตอบ ไปที่ 2 ค่าที่เติม เปลี่ยนทุกครั้ง เช่นรายละเอียดฟีเจอร์ ข้อจำกัด เป้าหมาย ไปที่ 3 โมเดล รวมเทมเพลตกับค่าแล้วสร้างคำตอบ ลงมาที่ 4 คำตอบ ตามรูปแบบที่เทมเพลตกำหนด ไปทางซ้ายที่ 5 ตรวจผล โครงตรงไหม ถูกต้องไหม ครบไหม สม่ำเสมอไหม อยู่ในข้อจำกัดและปลอดภัยไหม ถ้าผ่านลงไปที่ ใช้ซ้ำในงานจริงได้ ถ้าไม่ผ่านไปทางซ้ายที่ แก้เทมเพลต ค่าที่เติม หรือทั้งคู่ แล้วทดสอบใหม่ เส้นประวนกลับขึ้นไปที่กล่อง 1 และกล่อง 2" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="pe51a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+      <marker id="pe51a-back" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent-text)" />
+      </marker>
+    </defs>
+
+    <rect x="20" y="20" width="180" height="110" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="110" y="46" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">1 · เทมเพลต</text>
+    <text x="110" y="70" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">คงที่ทุกครั้ง</text>
+    <text x="110" y="94" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">บทบาท · คำสั่ง</text>
+    <text x="110" y="116" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ข้อจำกัด · รูปแบบคำตอบ</text>
+
+    <rect x="260" y="20" width="180" height="110" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="350" y="46" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">2 · ค่าที่เติม</text>
+    <text x="350" y="70" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">เปลี่ยนทุกครั้ง</text>
+    <text x="350" y="94" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">รายละเอียดฟีเจอร์</text>
+    <text x="350" y="116" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ข้อจำกัด · เป้าหมาย</text>
+
+    <rect x="500" y="20" width="180" height="110" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="590" y="46" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">3 · โมเดล</text>
+    <text x="590" y="82" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">รวมเทมเพลตกับค่า</text>
+    <text x="590" y="104" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">แล้วสร้างคำตอบ</text>
+
+    <line x1="200" y1="75" x2="257" y2="75" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe51a-arr)" />
+    <line x1="440" y1="75" x2="497" y2="75" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe51a-arr)" />
+    <line x1="590" y1="130" x2="590" y2="167" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe51a-arr)" />
+
+    <rect x="500" y="170" width="180" height="120" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="590" y="200" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">4 · คำตอบ</text>
+    <text x="590" y="236" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ตามรูปแบบ</text>
+    <text x="590" y="258" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ที่เทมเพลตกำหนด</text>
+
+    <rect x="260" y="170" width="180" height="120" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="350" y="198" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">5 · ตรวจผล</text>
+    <text x="350" y="224" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">โครงตรงไหม · ถูกต้องไหม</text>
+    <text x="350" y="248" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ครบไหม · สม่ำเสมอไหม</text>
+    <text x="350" y="272" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">อยู่ในข้อจำกัด ปลอดภัยไหม</text>
+
+    <line x1="500" y1="230" x2="443" y2="230" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe51a-arr)" />
+
+    <rect x="20" y="170" width="180" height="120" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="110" y="214" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">แก้เทมเพลต</text>
+    <text x="110" y="238" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ค่าที่เติม หรือทั้งคู่</text>
+    <text x="110" y="262" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">แล้วทดสอบใหม่</text>
+
+    <line x1="260" y1="230" x2="203" y2="230" style="stroke:var(--rd-accent-text)" stroke-width="2" marker-end="url(#pe51a-back)" />
+    <text x="230" y="220" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">ไม่ผ่าน</text>
+    <line x1="110" y1="170" x2="110" y2="133" style="stroke:var(--rd-accent-text)" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#pe51a-back)" />
+    <path d="M190 170 L190 150 L350 150 L350 133" style="fill:none;stroke:var(--rd-accent-text)" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#pe51a-back)" />
+    <text x="118" y="164" font-size="14" style="fill:var(--rd-accent-text)">วนกลับ</text>
+
+    <line x1="350" y1="290" x2="350" y2="327" style="stroke:var(--rd-good)" stroke-width="2" marker-end="url(#pe51a-arr)" />
+    <text x="362" y="314" font-size="14" style="fill:var(--rd-good)">ผ่าน</text>
+    <rect x="260" y="330" width="180" height="60" rx="10" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="350" y="366" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ใช้ซ้ำในงานจริงได้</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>ตัวอย่างที่ 1: เทมเพลตแปลง ticket เป็นแผนลงมือ</h2>
+<p class="pe-where">Section 5.2 · p.84</p>
+<p>
+  ปัญหาตั้งต้นของเล่มคล้ายวันจันทร์ข้างบน ทีมวิศวกรเสียเวลาแปลง ticket ของฝ่าย product ที่เขียนไว้หลวม ๆ ให้เป็นแผนลงมือ
+  พอแต่ละคนร่างแผนคนละสไตล์ ตัวเลขประมาณงานก็คลาดกันไปเรื่อย ๆ dependency (ในที่นี้คืองานหรือระบบอื่นที่ต้องพร้อมก่อน) ตกหล่น และการรีวิวแผนก็ได้คุณภาพไม่เท่ากัน
+  เล่มใช้ prompt template ตัวเดียวให้แผนออกมาในโครงเดียวกัน ไม่ว่า ticket จะเขียนมายังไง
+</p>
+
+<h3>สามชั้นที่ประกอบเป็นเทมเพลต</h3>
+<p class="pe-where">Section 5.2.1 · p.84-87 · รูป 5.2</p>
+<p>
+  ลำดับในเทมเพลตเริ่มจากบทบาท ต่อด้วยคำสั่งและข้อจำกัด แล้วจึงวางข้อมูลของ ticket ปิดท้ายด้วยรูปแบบคำตอบ
+  เล่มแบ่งของที่ใช้เป็นสามชั้นตามบทที่มา ชิ้นส่วนเชิงโครงจากบทที่ 2 ชิ้นส่วนเชิงภาษา (ถ้อยคำ) จากบทที่ 3 และแพตเทิร์นจากบทที่ 4 ดูรูป
+</p>
+
+<ZoomableDiagram caption="สามชั้นที่ประกอบกันเป็น prompt template (ปรับจากรูป 5.2)">
+  <svg viewBox="0 0 700 456" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="สามแถว แถวแรก 1 ชิ้นส่วนเชิงโครง กำหนดโครงและขอบเขต ตัวอย่างคือ คำสั่ง พารามิเตอร์ ข้อจำกัด รูปแบบคำตอบ แถวสอง 2 ชิ้นส่วนเชิงภาษา ถ้อยคำที่โมเดลตีความถูก ตัวอย่างคือ ความแม่น ความตรง ความกระชับ แถวสาม 3 แพตเทิร์น วิธีคิดที่ใช้ซ้ำได้ ตัวอย่างคือ role assignment, template pattern และตัวอื่นเช่น inversion แถวล่างสุดคือผลรวม prompt template ที่ใช้ได้กับค่าที่เติมหลายชุด คุณภาพสม่ำเสมอ ขยายและดูแลง่าย" font-family="Sarabun, sans-serif">
+    <rect x="20" y="20" width="180" height="90" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="110" y="58" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">1 · ชิ้นส่วนเชิงโครง</text>
+    <text x="110" y="82" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">กำหนดโครงและขอบเขต</text>
+    <g font-size="14" text-anchor="middle">
+      <rect x="216" y="44" width="84" height="42" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+      <text x="258" y="70" style="fill:var(--rd-ink)">คำสั่ง</text>
+      <rect x="310" y="44" width="148" height="42" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+      <text x="384" y="70" style="fill:var(--rd-ink)">พารามิเตอร์</text>
+      <rect x="468" y="44" width="90" height="42" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+      <text x="513" y="70" style="fill:var(--rd-ink)">ข้อจำกัด</text>
+      <rect x="568" y="44" width="112" height="42" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+      <text x="624" y="70" style="fill:var(--rd-ink)">รูปแบบคำตอบ</text>
+    </g>
+
+    <rect x="20" y="126" width="180" height="90" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="110" y="164" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">2 · ชิ้นส่วนเชิงภาษา</text>
+    <text x="110" y="188" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ถ้อยคำที่โมเดลตีความถูก</text>
+    <g font-size="14" text-anchor="middle">
+      <rect x="216" y="150" width="148" height="42" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+      <text x="290" y="176" style="fill:var(--rd-ink)">ความแม่น</text>
+      <rect x="374" y="150" width="148" height="42" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+      <text x="448" y="176" style="fill:var(--rd-ink)">ความตรง</text>
+      <rect x="532" y="150" width="148" height="42" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+      <text x="606" y="176" style="fill:var(--rd-ink)">ความกระชับ</text>
+    </g>
+
+    <rect x="20" y="232" width="180" height="90" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="110" y="270" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">3 · แพตเทิร์น</text>
+    <text x="110" y="294" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">วิธีคิดที่ใช้ซ้ำได้</text>
+    <g font-size="14" text-anchor="middle">
+      <rect x="216" y="256" width="148" height="42" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+      <text x="290" y="282" style="fill:var(--rd-ink)">role assignment</text>
+      <rect x="374" y="256" width="148" height="42" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+      <text x="448" y="282" style="fill:var(--rd-ink)">template pattern</text>
+      <rect x="532" y="256" width="148" height="42" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.2" stroke-dasharray="5 4" />
+      <text x="606" y="282" style="fill:var(--rd-muted)">ตัวอื่น เช่น inversion</text>
+    </g>
+
+    <rect x="20" y="342" width="660" height="66" rx="10" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="350" y="368" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ได้ prompt template</text>
+    <text x="350" y="394" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ใช้ได้กับค่าที่เติมหลายชุด · คุณภาพสม่ำเสมอ · ขยายและดูแลง่าย</text>
+  </svg>
+</ZoomableDiagram>
+
+<h3>หน้าตาของเทมเพลต</h3>
+<p class="pe-where">Section 5.2.2 · p.87-88</p>
+<p>
+  หัวข้อของเทมเพลตเป็นหัวข้อแบบ Markdown ห้าหัว ใต้หัว Feature Request มีห้าช่องที่เปลี่ยนทุกครั้ง ส่วนหัวอื่นเหมือนเดิมทุก ticket
+  เราคงหัวข้อกับชื่อช่องไว้ตามเล่ม ใต้หัวอื่นย่อเหลือป้ายสั้น ๆ ว่าหัวนั้นขออะไร
+</p>
+
+<CodeBlock lang="markdown" title="เทมเพลตแผนลงมือ · โครงย่อจากเล่ม p.87-88 (ไม่ใช่คำแปล)" code={bookTemplate} />
+
+<p>
+  ช่อง Target Release คือ release (รุ่นที่ปล่อยให้ผู้ใช้) ที่งานนี้ต้องเสร็จ ส่วน Delivery Checkpoint คือจุดตรวจว่าส่งงานได้ตามรุ่นนั้นจริงไหม
+</p>
+<p>
+  สังเกตสองจุด ข้อแรก เทมเพลตห้ามโมเดลแต่งข้อมูลเพิ่ม ข้อเท็จจริงทุกข้อต้องมาจากห้าช่องที่เติม
+  ข้อสอง หัว Output Format บอกจำนวนไว้สองแบบ Scope กับ Delivery Checkpoint เขียนว่า "พอดี" (Exactly ในต้นฉบับ) ส่วน Steps กับ Risks บอกด้วยจำนวนช่องที่เว้นไว้
+</p>
+<p>ส่วนต่าง ๆ ในโครงนี้ทำหน้าที่อะไร เล่มเล่าไว้ทีละข้อ เราย่อเป็นตาราง</p>
+<div class="pe-table-wrap">
+  <table class="pe-table">
+    <thead>
+      <tr><th scope="col">ส่วน</th><th scope="col">หน้าที่ (ย่อ)</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>คำสั่ง</td><td>บอกงานและขอบเขต</td></tr>
+      <tr><td>พารามิเตอร์</td><td>ห้าช่อง รับ ticket ได้ทุกใบ</td></tr>
+      <tr><td>รูปแบบคำตอบ</td><td>template pattern คุมหัวข้อและลำดับ</td></tr>
+      <tr><td>Markdown</td><td>วางลงเอกสารหรือระบบ ticket ได้เลย</td></tr>
+      <tr><td>ความแม่น</td><td>ขอบเขตชัด ใช้แค่ข้อเท็จจริงที่ให้</td></tr>
+      <tr><td>ความตรง</td><td>สั่งให้ลงมือ ไม่ใช่ขอคำแนะนำ</td></tr>
+      <tr><td>ความกระชับ</td><td>คำสั่งสั้น ประหยัด token</td></tr>
+      <tr><td>role assignment</td><td>คิดแบบคนลงมือสร้าง</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>เติมค่าแล้วส่ง: นโยบายหมุนเวียน API key</h3>
+<p class="pe-where">Section 5.2.3 · p.88-89</p>
+<p>
+  ticket ที่เล่มเติมลงไปคือฟีเจอร์ "Team-level API Key Rotation Policy" นโยบาย<ReadsTerm t={TERMS.rotation} text="หมุนเวียน key" />ระดับทีม
+  (<ReadsTerm t={TERMS.apiKey} text="API key" /> คือรหัสลับที่โปรแกรมแนบไปกับคำขอ)
+  ค่าในช่องย่อได้แบบนี้
+</p>
+<ul>
+  <li><strong>เป้าหมาย</strong> ลดความเสี่ยงจาก<ReadsTerm t={TERMS.credential} text="credential" />ที่ใช้มานานไม่เคยเปลี่ยน</li>
+  <li><strong>เกณฑ์ผ่าน</strong> ทีมตั้งรอบเองได้ · เตือนก่อนหมดอายุ · บล็อกหลัง<ReadsTerm t={TERMS.grace} text="ช่วงผ่อนผัน (grace period)" /></li>
+  <li><strong>ข้อจำกัด</strong> ไม่ทำให้ schema เดิมพัง · key เดิมใช้ได้จนย้ายเสร็จ</li>
+  <li><strong>release</strong> 2026.07</li>
+</ul>
+<p>
+  คำตอบในเล่มออกมาครบสี่หัวข้อ และจำนวนตรงกับที่สั่งทุกหัว (เรานับดู) โครงย่อของคำตอบเป็นแบบนี้
+</p>
+<ul>
+  <li><strong>Scope</strong> (สองประโยค) สิ่งที่ทำ กับสิ่งที่ไม่ทำ</li>
+  <li><strong>Implementation Steps</strong> (สามขั้น) ขยายข้อมูลแบบเพิ่มอย่างเดียว · service ไล่อายุ key และแจ้งเตือน · ทยอย<ReadsTerm t={TERMS.migration} text="ย้ายระบบ (migration)" />ทีละทีม</li>
+  <li><strong>Risks</strong> (สองข้อ) ช่วงย้ายบังคับใช้ไม่สม่ำเสมอ · แจ้งเตือนพลาด</li>
+  <li><strong>Delivery Checkpoint</strong> (หนึ่งประโยค) ครบตามเกณฑ์ใน 2026.07 โดย key เดิมไม่สะดุด</li>
+</ul>
+<p>
+  เล่มชี้ว่าคำตอบเอาข้อจำกัดของ ticket ไปใช้ตรง ๆ คือรักษา<ReadsTerm t={TERMS.backward} text="backward compatibility" /> และไม่แตะ schema เดิม
+</p>
+
+<h3>ทำไมแยกข้อจำกัดออกจากรูปแบบคำตอบ</h3>
+<p class="pe-where">Section 5.2.3 · p.89</p>
+<p>
+  สมมุติเดือนหน้าหัวหน้าทีมอยากให้ทุกแผนมีหัวข้อที่ห้า บอกว่าต้องทดสอบอะไรบ้าง และอีกเดือนทีมความปลอดภัยออกกฎว่าห้ามแผนไหนเสนอให้ปิดการตรวจสิทธิ์ชั่วคราว
+  เรื่องแรกแก้แค่หัว Output Format เรื่องที่สองแก้แค่หัว Constraints สองหัวไม่ต้องรู้จักกัน
+</p>
+<p>
+  เล่มบอกว่าการแยกสองหัวนี้ทำให้ดูแลเทมเพลตง่ายขึ้น
+</p>
+<p class="pe-rule">
+  ข้อจำกัดบอกว่าคำตอบห้ามละเมิดอะไร รูปแบบคำตอบบอกว่าคำตอบต้องมีหน้าตาแบบไหน
+</p>
+<p>
+  ถ้าเอา ticket ใบอื่นมาใส่ เทมเพลตก็ไม่ต้องแก้สักบรรทัด สมมุติ ticket ใบต่อไปเป็นงานส่งออกรายงาน เราเปลี่ยนแค่ห้าช่องนี้
+</p>
+
+<CodeBlock lang="markdown" title="ค่าชุดที่ 2 · สมมุติ (ยังไม่ได้รัน)" code={ourTicket} />
+
+<p>
+  เราไม่ได้ส่งชุดนี้ให้โมเดล จึงบอกไม่ได้ว่าแผนจะออกมาเป็นยังไง ที่บอกได้คือเทมเพลตขอหัวข้อสี่หัวเดิม เรียงแบบเดิม เหมือนตอนเติมค่าของ API key
+  ส่วนแผนจะออกมาตามที่ขอจริงไหม ต้องเอาไปผ่านขั้นตรวจผลในรูป 5.1 อย่างที่เล่มสั่ง
+</p>
+
+<ZoomableDiagram caption="เทมเพลตเดียว ค่าสองชุด เทมเพลตขอหัวข้อชุดเดียวกัน (วาดเอง)">
+  <svg viewBox="0 0 700 460" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="บนสุดคือเทมเพลตตัวเดียว คงที่ บทบาท คำสั่ง ข้อจำกัด รูปแบบคำตอบ แยกลงสองทาง ซ้ายคือค่าชุดที่ 1 ตามเล่ม นโยบายหมุนเวียน API key release 2026.07 ได้แผนตามเล่ม Scope สองประโยค Steps สามขั้น Risks สองข้อ Checkpoint หนึ่งประโยค ขวาคือค่าชุดที่ 2 สมมุติ ส่งออกรายงานรายเดือนเป็น CSV release 2026.09 ยังไม่ได้รัน เทมเพลตขอหัวข้อชุดเดียวกัน" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="pe51c-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="170" y="20" width="360" height="74" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="350" y="50" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">เทมเพลตตัวเดียว (คงที่)</text>
+    <text x="350" y="76" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">บทบาท · คำสั่ง · ข้อจำกัด · รูปแบบคำตอบ</text>
+
+    <path d="M290 94 L290 112 L175 112 L175 128" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe51c-arr)" />
+    <path d="M410 94 L410 112 L525 112 L525 128" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe51c-arr)" />
+
+    <rect x="30" y="130" width="290" height="84" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="175" y="156" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ค่าชุดที่ 1 (ตามเล่ม)</text>
+    <text x="175" y="180" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">นโยบายหมุนเวียน API key</text>
+    <text x="175" y="202" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">release 2026.07</text>
+
+    <rect x="380" y="130" width="290" height="84" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="525" y="156" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ค่าชุดที่ 2 (สมมุติ)</text>
+    <text x="525" y="180" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ส่งออกรายงานรายเดือนเป็น CSV</text>
+    <text x="525" y="202" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">release 2026.09</text>
+
+    <line x1="175" y1="214" x2="175" y2="244" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe51c-arr)" />
+    <line x1="525" y1="214" x2="525" y2="244" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe51c-arr)" />
+
+    <rect x="30" y="246" width="290" height="140" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="175" y="272" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">แผนในเล่ม</text>
+    <g font-size="14" style="fill:var(--rd-ink)">
+      <text x="56" y="300">Scope · สองประโยค</text>
+      <text x="56" y="322">Implementation Steps · สามขั้น</text>
+      <text x="56" y="344">Risks · สองข้อ</text>
+      <text x="56" y="366">Delivery Checkpoint · หนึ่งประโยค</text>
+    </g>
+
+    <rect x="380" y="246" width="290" height="140" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="525" y="272" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">หัวข้อที่เทมเพลตขอ</text>
+    <g font-size="14" style="fill:var(--rd-ink)">
+      <text x="406" y="300">Scope</text>
+      <text x="406" y="322">Implementation Steps</text>
+      <text x="406" y="344">Risks</text>
+      <text x="406" y="366">Delivery Checkpoint</text>
+    </g>
+    <text x="525" y="410" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ยังไม่ได้รัน</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มปิดตัวอย่างนี้ด้วยหมายเหตุสองข้อ ข้อแรก เทมเพลตที่จะใช้ในระบบจริงต้องลองกับค่าที่เติมหลายแบบ ดูว่าผลยังสม่ำเสมอไหมเมื่อความต้องการเปลี่ยน
+  ข้อสอง เรื่องความพร้อมขึ้นระบบจริง การทำเวอร์ชันของ prompt การคุมการเปลี่ยนแปลง การตรวจว่าของเดิมไม่พัง (regression) และการดูแลตลอดอายุ อยู่ในบทที่ 11
+</p>
+<p>
+  ตัวอย่างนี้เป็นเทมเพลตชั้นเดียว ส่งครั้งเดียวได้คำตอบ แต่งานบางงานเสี่ยงเกินกว่าจะวางแผนจาก prompt เดียว ตัวอย่างที่ 2 ในตอนหน้าจึงต่อเทมเพลตสองตัวเป็นงานสองขั้น ให้โมเดลถามก่อน แล้วค่อยวางแผน
+</p>
+
+<Quiz
+  questions={[
+    {
+      q: 'เทมเพลตแผนลงมือมีห้าช่องใต้หัว Feature Request ส่วนไหนที่เล่มเรียกว่าแกน คือคงที่ไม่ว่าจะเติม ticket ใบไหน',
+      choices: [
+        'ห้าช่องใต้ Feature Request เพราะเป็นข้อมูลหลักของงาน',
+        'คำสั่ง ข้อจำกัด และรูปแบบคำตอบ',
+        'รูปแบบคำตอบอย่างเดียว คำสั่งกับข้อจำกัดปรับตาม ticket',
+      ],
+      answer: 1,
+      why: 'เล่มนับสามอย่างนี้เป็นแกน (p.84) ห้าช่องคือพารามิเตอร์ ได้ค่าใหม่ตาม ticket ทุกใบ ข้อจำกัดเฉพาะของ ticket แต่ละใบก็เข้ามาทางช่อง {{constraints}} ไม่ต้องแก้หัว Constraints ของเทมเพลต',
+    },
+    {
+      q: 'เพื่อนในทีมบอกว่า "เทมเพลตนี้ใช้ template pattern อยู่แล้ว ก็คือ prompt template นั่นแหละ" ข้อไหนตรงกับเล่มที่สุด',
+      choices: [
+        'ถูก สองคำนี้ใช้แทนกันได้',
+        'ผิด template pattern จัดค่าที่เติม ส่วน prompt template คุมหน้าตาของคำตอบ',
+        'template pattern คุมโครงคำตอบ และเป็นชิ้นหนึ่งใน prompt template',
+      ],
+      answer: 2,
+      why: 'เล่มแยกสองคำนี้ไว้ตั้งแต่หน้าแรกของบท template pattern เป็นแพตเทิร์นจากบทที่ 4 ที่กำหนดโครงคำตอบ ส่วน prompt template คือกรอบของ prompt ทั้งตัว ซึ่งรวมบทบาท คำสั่ง ข้อจำกัด และ template pattern ไว้ข้างใน',
+    },
+    {
+      q: 'ทีมความปลอดภัยออกกฎใหม่ว่าแผนห้ามเสนอให้ปิดการตรวจสิทธิ์ชั่วคราว ควรแก้เทมเพลตตรงไหน',
+      choices: [
+        'เพิ่มบรรทัดใต้หัว Constraints',
+        'เพิ่มหัวข้อใหม่ใน Output Format ชื่อ Security',
+        'เพิ่มช่องใหม่ใต้ Feature Request ให้คนเขียน ticket ใส่เอง',
+      ],
+      answer: 0,
+      why: 'กฎนี้บอกว่าคำตอบห้ามละเมิดอะไร จึงเป็นงานของหัว Constraints ส่วน Output Format บอกแค่หน้าตาของคำตอบ ถ้าย้ายไปเป็นช่องให้คนเขียน ticket ใส่ กฎก็จะหายไปทุกครั้งที่มีคนลืม',
+    },
+    {
+      q: 'เทมเพลตได้ผลดีกับ ticket สามใบที่ลองแล้ว ตามรูป 5.1 ขั้นต่อไปที่ควรทำก่อนให้ทั้งทีมใช้คืออะไร',
+      choices: [
+        'ใช้ได้เลย เพราะได้ผลดีมาสามใบติดกัน ถือว่าพิสูจน์พอแล้ว',
+        'ลองกับค่าที่เติมหลายแบบ เช่น ticket ที่มีช่องว่าง แล้วตรวจผล',
+        'เพิ่มคำว่า "ละเอียด" กับ "ครบถ้วน" ในคำสั่งให้มากขึ้น',
+      ],
+      answer: 1,
+      why: 'เล่มย้ำว่าต้องประเมินเทมเพลตกับค่าที่เติมหลายแบบก่อนใช้จริง เพื่อดูคุณภาพ ความสม่ำเสมอ และดูว่าพังแบบไหน ไม่ผ่านก็แก้เทมเพลต ค่าที่เติม หรือทั้งคู่ แล้ววนกลับมาทดสอบ',
+    },
+  ]}
+/>
+
+<style>
+  .pe-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .pe-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  .pe-rule{
+    margin:1rem 0;
+    padding:0.7rem 1rem;
+    border-left:3px solid var(--rd-accent);
+    border-radius:0 10px 10px 0;
+    background:var(--rd-surface-2);
+    color:var(--rd-strong);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+  li strong{
+    color:var(--rd-strong);
+  }
+  .pe-table-wrap{
+    overflow-x:auto;
+    margin:0.8rem 0 1rem;
+  }
+  .pe-table{
+    width:100%;
+    border-collapse:collapse;
+    font-size:0.92rem;
+    line-height:1.55;
+  }
+  .pe-table th,
+  .pe-table td{
+    padding:0.45rem 0.6rem;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+    color:var(--rd-ink);
+  }
+  .pe-table th{
+    color:var(--rd-strong);
+    border-bottom:2px solid var(--rd-line-strong);
+    background:var(--rd-surface-2);
+  }
+</style>

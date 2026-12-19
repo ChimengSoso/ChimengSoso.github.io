@@ -1,0 +1,496 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 15.2 ของ Akka in Action (2nd ed.) · บทที่ 15 หัวข้อ 15.1.2-15.1.3 หน้า 312-317 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 + akka-stream-kafka 3.0.1 + akka-projection 1.2.5 + akka-management 1.1.4 (Scala 2.13.16)
+//   และ Pekko 1.7.1 + pekko-connectors-kafka 1.1.0 + pekko-projection 1.1.0 + pekko-management 1.1.0 (Scala 2.13.18), Java 22, Windows 11
+//   Kafka 3.7.0 (apache/kafka) กับ Postgres 18.6 ใน Docker · บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch15-run.md
+
+const sendProducerApi = `// ใน akka.kafka.scaladsl (p.312 ย่อ)
+final class SendProducer[K, V] private (val settings: ProducerSettings[K, V], system: ActorSystem)
+
+object SendProducer {
+  def apply[K, V](settings: ProducerSettings[K, V])
+                 (implicit system: ClassicActorSystemProvider): SendProducer[K, V] = ...
+}
+
+val sendProducer = SendProducer(producerSettings)(system)    // เรียกแบบสองวงเล็บ`;
+
+const listing155 = `object MarketProjection {
+
+  def createProducer(system: ActorSystem[_]): SendProducer[String, Array[Byte]] = {
+    val producerSettings =
+      ProducerSettings(system, new StringSerializer, new ByteArraySerializer)  // ที่เหลืออ่านจาก akka.kafka.producer
+
+    val sendProducer = SendProducer(producerSettings)(system)
+
+    CoordinatedShutdown(system).addTask(
+      CoordinatedShutdown.PhaseBeforeActorSystemTerminate,      // ก่อน ActorSystem ปิด
+      "closing send producer") { () =>
+      sendProducer.close()
+    }
+
+    sendProducer
+  }
+
+  private def createProjection(system: ActorSystem[_], topic: String,
+      producer: SendProducer[String, Array[Byte]], index: Int)
+      : AtLeastOnceProjection[Offset, EventEnvelope[Market.Event]] = ...
+}`;
+
+const registryRun = `# ลองรันจริง: SendProducer สองตัว client.id = "same-id" ตัวแรกยังไม่ปิด แล้วให้ทั้งสองตัวส่ง
+# Akka (kafka-clients 3.0.1)
+RESULT first send: registry-check-0@0
+WARN  AppInfoParser - Error registering AppInfo mbean
+javax.management.InstanceAlreadyExistsException: kafka.producer:type=app-info,id=same-id
+RESULT second send (first not closed): Success(registry-check-0@1)
+# Pekko (kafka-clients 3.8.0): ส่งได้ทั้งสองตัว ไม่มี WARN เลย`;
+
+const handlerCode = `class MarketProjectionHandler(system: ActorSystem[_], topic: String,
+    producer: SendProducer[String, Array[Byte]])
+    extends Handler[EventEnvelope[Market.Event]] {                    // Handler ธรรมดา ไม่ใช่ JdbcHandler
+
+  val log = LoggerFactory.getLogger(classOf[MarketProjectionHandler])
+  implicit val ec = ExecutionContext.global
+
+  override def process(envelope: EventEnvelope[Market.Event]): Future[Done] = {
+    log.debug(s"processing market event [$envelope] to topic [$topic]")
+    val event = envelope.event
+    val serializedEvent = serialize(event)
+    if (!serializedEvent.isEmpty) {
+      val record = new ProducerRecord(topic, event.marketId, serializedEvent)  // key = id ของ market
+      producer.send(record).map { _ =>
+        log.debug(s"published event [$event] to topic [$topic]")
+        Done
+      }
+    } else {
+      Future.successful(Done)                                           // ไม่ส่งก็ตอบ Done
+    }
+  }
+
+  def serialize(event: Market.Event): Array[Byte] = {
+    val proto = event match {
+      case Market.Closed(marketId, result, _) => projection.proto.MarketClosed(marketId, result)
+      case Market.Opened(marketId, _, _)      => projection.proto.MarketOpened(marketId)
+      case Market.Cancelled(marketId, reason) => projection.proto.MarketCancelled(marketId, reason)
+      case x =>
+        log.info(s"ignoring event $x in projection")
+        Empty.defaultInstance
+    }
+    PbAny.pack(proto, "market-projection").toByteArray
+  }
+}`;
+
+const protoCode = `syntax = "proto3";
+option java_package = "betting.house.projection.proto";
+
+message MarketClosed    { string marketId = 1; int32 result = 2; }
+message MarketOpened    { string marketId = 1; }
+message MarketCancelled { string marketId = 1; string reason = 2; }`;
+
+const updatedLog = `16:43:30.005 INFO  MarketProjectionHandler - ignoring event Updated(m1,Some(Odds(2.1,3.1,4.1)),None) in projection
+16:43:30.017 INFO  MarketProjectionHandler - published event [Updated(m1,Some(Odds(2.1,3.1,4.1)),None)] to topic [market-projection]`;
+
+const topicRun = `# อ่าน topic market-projection ตั้งแต่ต้น หลังรอบแรก (Akka)
+offset 0  key=m1  market-projection/MarketOpened           38 bytes  MarketOpened(m1)
+offset 1  key=m2  market-projection/MarketOpened           38 bytes  MarketOpened(m2)
+offset 2  key=m2  market-projection/MarketCancelled        47 bytes  MarketCancelled(m2,rain)
+offset 3  key=m1  market-projection/google.protobuf.Empty  41 bytes
+offset 4  key=m1  market-projection/MarketClosed           38 bytes  MarketClosed(m1,0)
+
+# รอบสอง (เปิดใหม่ แล้วเปิด market m3) มีเพิ่มแค่ตัวเดียว
+offset 5  key=m3  market-projection/MarketOpened           38 bytes`;
+
+const fixCode = `// ทางแก้ที่ผมเสนอ (ยังไม่ได้รัน): ให้ event ที่ไม่สนใจคืนอาร์เรย์ว่าง isEmpty จะเป็นจริง
+def pack(m: GeneratedMessage): Array[Byte] = PbAny.pack(m, "market-projection").toByteArray
+
+def serialize(event: Market.Event): Array[Byte] = event match {
+  case Market.Closed(marketId, result, _) => pack(projection.proto.MarketClosed(marketId, result))
+  case Market.Opened(marketId, _, _)      => pack(projection.proto.MarketOpened(marketId))
+  case Market.Cancelled(marketId, reason) => pack(projection.proto.MarketCancelled(marketId, reason))
+  case _                                  => Array.emptyByteArray
+}`;
+
+const initCode = `object MarketProjection {
+  def init(system: ActorSystem[_]): Unit = {
+    val producer = createProducer(system)
+    val topic = system.settings.config.getString("kafka.market-projection.topic")
+
+    ShardedDaemonProcess(system).init(
+      name = "MarketProjection",
+      Market.tags.size,                                    // หนึ่งตัวต่อหนึ่งป้าย
+      index => ProjectionBehavior(createProjection(system, topic, producer, index)),
+      ShardedDaemonProcessSettings(system),
+      Some(ProjectionBehavior.Stop))                       // ข้อความที่ใช้หยุดเมื่อต้องย้ายหรือปิด
+  }
+}
+// BetProjection.init เหมือนกัน แค่ชื่อ "bet-projection", Bet.tags.size และ createProjection ของ bet`;
+
+const startLog = `# ลองรันจริง (Akka log ตัดเวลาออก)
+Starting projection [ProjectionId(BetProjection, bet-tag-0)]
+Starting projection [ProjectionId(BetProjection, bet-tag-1)]
+Starting projection [ProjectionId(BetProjection, bet-tag-2)]
+Starting projection [ProjectionId(MarketProjection, market-tag-0)]
+Starting projection [ProjectionId(MarketProjection, market-tag-1)]
+Starting projection [ProjectionId(MarketProjection, market-tag-2)]`;
+
+const listing157 = `object Main {
+  val log = LoggerFactory.getLogger(Main + "")
+  def main(args: Array[String]): Unit = {
+    implicit val system = ActorSystem[Nothing](Behaviors.empty, "betting-house")
+    try {
+      val sharding = ClusterSharding(system)
+      implicit val ec: ExecutionContext = system.executionContext
+
+      AkkaManagement(system).start()                     // HTTP ไว้ดูแลโหนด
+      ClusterBootstrap(system).start()                   // หาโหนดอื่นแล้วตั้งคลัสเตอร์
+      ScalikeJdbcSetup.init(system)                      // connection pool ของฐานข้อมูล
+
+      BetServiceServer.init(system, sharding, ec)        // ประตูของสาม entity
+      MarketServiceServer.init(system, sharding, ec)
+      WalletServiceServer.init(system, sharding, ec)
+
+      val betRepository = new BetRepositoryImpl()
+      BetProjectionServer.init(betRepository)            // ประตูถามยอด (ตอนที่ 15.1)
+
+      BetProjection.init(system, betRepository)
+      MarketProjection.init(system)
+    } catch {
+      case NonFatal(ex) =>
+        log.error(s"Terminating Betting App. Reason [\${ex.getMessage}]")
+        system.terminate
+    }
+  }
+}`;
+
+const clashLog = `# ลองรันจริง: เปิดครั้งแรก (Akka) ตัดข้อความให้สั้น
+ERROR Main - Terminating Betting App. Reason [You are using version 10.2.9 of Akka HTTP, but it appears
+  you (perhaps indirectly) also depend on older versions of related artifacts. You can solve this by
+  adding an explicit dependency on version 10.2.9 of the [akka-http-spray-json] artifacts ...]`;
+
+const clashFix = `// build.sbt บรรทัดที่ผมเติม แล้วเปิดได้
+"com.typesafe.akka" %% "akka-http-spray-json" % "10.2.9",`;
+
+const bailLog = `# ลองรันจริง (ค่าตั้งแบบเครื่องเดียวที่มี seed-nodes)
+WARN  ClusterBootstrap - Application is configured with specific \`akka.cluster.seed-nodes\`:
+  [akka://betting-house@127.0.0.1:35525], bailing out of the bootstrap process! ...`;
+
+const pekkoDiff = `-import akka.kafka.scaladsl.SendProducer
++import org.apache.pekko.kafka.scaladsl.SendProducer
+-import akka.management.scaladsl.AkkaManagement
++import org.apache.pekko.management.scaladsl.PekkoManagement
+-AkkaManagement(system).start()
++PekkoManagement(system).start()
+-akka.kafka.producer { kafka-clients = \${kafka-connection-settings} }
++pekko.kafka.producer { kafka-clients = \${kafka-connection-settings} }
+-"com.typesafe.akka" %% "akka-http-spray-json" % "10.2.9"
++"org.apache.pekko" %% "pekko-http-spray-json" % "1.1.0"`;
+
+const TERMS = {
+  pbAny: {
+    term: 'Any (Protocol Buffers)',
+    say: 'เอนี',
+    meaning: 'message สำเร็จรูปของ Protocol Buffers ที่ห่อ message ชนิดใดก็ได้ไว้ข้างใน เก็บสองอย่าง คือชื่อชนิด (type URL) กับไบต์ของ message ฝั่งรับอ่านชื่อแล้วจึงรู้ว่าต้องแกะเป็นชนิดไหน',
+    root: 'แปลว่า อะไรก็ได้',
+  },
+  jmx: {
+    term: 'JMX',
+    say: 'เจ เอ็ม เอ็กซ์',
+    meaning: 'ระบบของ Java ที่ให้โปรแกรมลงทะเบียนตัวเลขและสถานะของตัวเอง (เรียกว่า MBean) ไว้ให้เครื่องมือภายนอกเปิดดูได้ แต่ละตัวต้องมีชื่อไม่ซ้ำ',
+    root: 'ย่อจาก <i>Java Management Extensions</i>',
+  },
+} satisfies Record<string, ReadTerm>;
+
+// ภาพลำดับการปิดของ CoordinatedShutdown (พิมพ์จากค่าตั้งของ Akka 2.6.20 ในการรัน)
+const phases = [
+  'before-service-unbind',
+  'service-unbind',
+  'service-requests-done',
+  'service-stop',
+  'before-cluster-shutdown',
+  'cluster-sharding-shutdown-region',
+  'cluster-leave',
+  'cluster-exiting',
+  'cluster-exiting-done',
+  'cluster-shutdown',
+  'before-actor-system-terminate',
+  'actor-system-terminate',
+];
+const py = (i: number) => 20 + i * 32;
+const groups = [
+  { label: 'ปิด service', from: 0, to: 3 },
+  { label: 'ออกจากคลัสเตอร์', from: 4, to: 9 },
+  { label: 'ปิด ActorSystem', from: 10, to: 11 },
+];
+---
+<p>
+  ใน<a href="/reads/akka-in-action/chapter-12-3/">ตอนที่ 12.3</a> คำถามหนึ่งค้างไว้ ตอน market m1 ปิด ใครจะบอก bet ทั้งสี่ใบให้ตัดสินผล bet ไม่ได้คอยถาม market และ market ก็ไม่รู้ว่ามี bet ใบไหนบ้าง
+  ทางที่เล่มชี้คือประกาศออกไปข้างนอก ทุกครั้งที่ market เปิด ปิด หรือยกเลิก ให้ส่งข่าวเข้า topic ของ Kafka แล้วใครสนใจก็มาอ่านเอง บอกไว้ก่อนว่าบทนี้ทำแค่ฝั่งส่งข่าว ตัวที่อ่านข่าวแล้วสั่งตัดสินผล เล่มไม่ได้เขียน ระบบจึงยังไม่ครบวงจร
+  ตอนนี้คือ projection ที่ส่งข่าวนั้น และ Main ที่รวมทุกชิ้นของบ้านพนันเข้าด้วยกัน
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่มที่ผมแก้ให้คอมไพล์ผ่าน ส่วนที่เล่มย่อด้วยจุดสามจุด (...) ผมเขียนเติมเอง การทดลอง producer สองตัวชื่อซ้ำ และทางแก้ของ serialize ก็เป็นของผม ผลรันทั้งหมดรันจริง ภาพวาดเอง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>projection ที่เขียนลง Kafka</h2>
+<p class="ak-where">Section 15.1.2 · p.312</p>
+<p>
+  เล่มยกตัวอย่างว่า topic นี้เอาไปใช้ได้สองแบบ แบบแรก คอยฟัง event ปิดของ market แล้วตัดสินผลทุก bet ของ market นั้นและจ่ายเงินคนชนะ แบบที่สอง แจ้งเตือนลูกค้าในแอปว่ามี market ใหม่ให้แทงแล้ว ทั้งสองแบบเล่มแค่ชี้ทาง ไม่ได้เขียนตัวที่มาอ่าน
+  คำตอบของคำถามต้นตอนจึงมีแค่ครึ่งเดียว ใครสักคนต้องอ่าน topic นี้ แล้วส่งคำสั่งตัดสินผล (Settle ของ<a href="/reads/akka-in-action/chapter-12-3/">ตอนที่ 12.3</a>) ให้ทุก bet ของ market ที่ปิด แต่คนคนนั้นยังไม่มีในบทนี้
+</p>
+<p>
+  โครงเหมือน projection ของตอนที่แล้ว ต่างกันแค่ handler ที่เขียนลง Kafka แทนฐานข้อมูล เล่มแบ่งข้อต่างเป็นสองส่วน คือค่าตั้งของ <a href="/reads/akka-in-action/chapter-14-3/">producer</a> กับการแปลง event ใน handler
+</p>
+
+<h3>SendProducer: producer ที่ไม่ต้องอยู่ใน stream</h3>
+<p>
+  handler ต้องส่ง record เข้า Kafka แต่ใน<a href="/reads/akka-in-action/chapter-14-3/">ตอนที่ 14.3</a> producer เป็น Sink ต่อท้าย stream ส่วน handler ของ projection เป็นเมธอดที่ถูกเรียกทีละ event ไม่มี stream ให้ต่อ เล่มจึงแนะนำของใหม่ชื่อ <code>SendProducer</code>
+  producer ตัวนี้ใช้ key เป็น String และ value เป็น Array[Byte] ค่าที่เหลืออ่านจากไฟล์ค่าตั้ง
+</p>
+<CodeBlock lang="scala" title="SendProducer (p.312)" code={sendProducerApi} />
+<p>
+  มันเป็น object ธรรมดาที่ถือ producer ของ Kafka ไว้ เรียก <code>send(record)</code> แล้วได้ Future กลับมา ตอนสร้างเรียกแบบสองวงเล็บ ค่าตั้งในวงเล็บแรก ActorSystem ในวงเล็บที่สอง ตามตัวอย่าง
+</p>
+
+<h2>ปิด producer ก่อนปิดระบบ</h2>
+<p class="ak-where">Section 15.1.2 · p.312-313 · Listing 15.5</p>
+<p>
+  producer เปิดการเชื่อมต่อกับ broker ค้างไว้ ต้องปิดให้เรียบร้อย เล่มบอกว่าถ้าไม่ปิด "the attempt to restart the application will fail due to a conflicting registry" (p.312) และอธิบายว่าเพราะ Kafka ไม่ยอมให้ลงทะเบียน producer ตัวเดิมซ้ำ (ผมลองดูในหัวข้อถัดไป)
+  ทางที่เล่มใช้คือฝากงานปิดไว้กับ <code>CoordinatedShutdown</code> ตัว<a href="/reads/akka-in-action/chapter-8-2/">ปิดระบบตามลำดับ</a>ที่รับงานทั้งของ Akka เองและของเรา แล้วรันเป็นช่วง ๆ ตอนระบบปิด
+</p>
+<p>
+  เล่มบอกว่ามีหลายช่วง แต่ที่ตั้งใจให้คนใช้ Akka ใส่งานมีสามช่วง
+</p>
+<ul>
+  <li><code>before-service-unbind</code> ช่วงแรกสุด ก่อนเลิกฟังพอร์ต (unbind) ของ HTTP แบบใน<a href="/reads/akka-in-action/chapter-11-1/">บทที่ 11</a></li>
+  <li><code>before-cluster-shutdown</code> หลังปิด service แล้ว ก่อนออกจากคลัสเตอร์</li>
+  <li><code>before-actor-system-terminate</code> หลังออกจากคลัสเตอร์แล้ว ก่อน ActorSystem ปิด</li>
+</ul>
+<p>
+  ผมพิมพ์รายชื่อช่วงทั้งหมดจากค่าตั้งออกมาดู
+</p>
+<ZoomableDiagram caption="ลำดับปิดระบบ 12 ช่วง ช่วง before- ไว้ใส่งานของเรา (ลองรันจริง)">
+  <svg viewBox="-14 0 690 444" role="img" aria-label="กล่องสิบสองกล่องเรียงจากบนลงล่าง before-service-unbind, service-unbind, service-requests-done, service-stop อยู่ในกลุ่มปิด service ต่อด้วย before-cluster-shutdown, cluster-sharding-shutdown-region, cluster-leave, cluster-exiting, cluster-exiting-done, cluster-shutdown ในกลุ่มออกจากคลัสเตอร์ และ before-actor-system-terminate กับ actor-system-terminate ในกลุ่มปิด ActorSystem สามกล่องที่ขึ้นต้นด้วย before เน้นสี กล่อง before-actor-system-terminate มีป้ายบอกว่าปิด SendProducer ที่นี่" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:828px">
+    <defs>
+      <marker id="ak152-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    {groups.map((g) => (
+      <g>
+        <line x1="150" y1={py(g.from) + 2} x2="150" y2={py(g.to) + 24} style="stroke:var(--rd-line-strong)" stroke-width="2" />
+        <text x="140" y={(py(g.from) + py(g.to) + 26) / 2 + 5} text-anchor="end" font-size="14" style="fill:var(--rd-muted)">{g.label}</text>
+      </g>
+    ))}
+    {phases.map((p, i) => {
+      const mine = p.startsWith('before-');
+      return (
+        <g>
+          <rect x="160" y={py(i)} width="310" height="26" rx="6" style={mine ? 'fill:var(--rd-surface-3);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line)'} stroke-width={mine ? 2 : 1} />
+          <text x="175" y={py(i) + 18} font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" font-weight={mine ? 700 : 400} style={mine ? 'fill:var(--rd-accent-text)' : 'fill:var(--rd-ink)'}>{p}</text>
+        </g>
+      );
+    })}
+    <line x1="490" y1={py(10) + 13} x2="474" y2={py(10) + 13} style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak152-arr)" />
+    <text x="496" y={py(10) + 18} font-size="14" style="fill:var(--rd-accent-text)">ปิด SendProducer ที่นี่</text>
+  </svg>
+</ZoomableDiagram>
+<p>
+  ช่วงที่เหลือ Akka ใช้เอง เช่นย้าย shard ออกและแจ้งคลัสเตอร์ว่าโหนดนี้กำลังออก (Pekko ได้รายชื่อเดียวกันทั้งสิบสองช่วง) งานปิด producer อยู่ช่วงท้าย หลังโหนดออกจากคลัสเตอร์แล้ว ก่อน ActorSystem ปิด
+</p>
+<CodeBlock lang="scala" title="Listing 15.5 createProducer (p.313)" code={listing155} />
+<p>
+  <code>addTask</code> รับชื่อช่วง ชื่องาน และฟังก์ชันที่คืน Future (ที่นี่คือ <code>sendProducer.close()</code>) ระบบรอให้งานในช่วงหนึ่งเสร็จก่อนไปช่วงถัดไป ลองรันจริง: ตั้งแต่สั่งปิดจนปิดเสร็จ 1.2 ถึง 1.3 วินาที ทั้ง Akka และ Pekko
+</p>
+<p>
+  ชนิดที่ <code>createProjection</code> คืนคือ <code>AtLeastOnceProjection</code> คือ projection ที่รับประกันว่าทุก event ถูกส่งอย่างน้อยหนึ่งครั้ง แต่อาจซ้ำได้ เหตุผลที่เลือกแบบนี้อยู่ใต้ผลรันข้างล่าง
+</p>
+
+<h3>ถ้าไม่ปิด จะเปิดใหม่ไม่ได้จริงไหม</h3>
+<p>
+  ผมลองให้ประโยคของเล่มเกิดขึ้น สร้าง SendProducer สองตัวใน JVM เดียวกันด้วย <code>client.id</code> (ชื่อที่ producer ใช้แนะนำตัวกับ broker) เดียวกัน ตัวแรกไม่ปิด แล้วให้ทั้งสองตัวส่ง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Kafka 3.7.0)" code={registryRun} />
+<p>
+  ไม่มีอะไรล้ม ทั้งสองตัวส่งได้ ฝั่ง Akka มีแค่ WARN ว่าลงทะเบียนชื่อใน <ReadsTerm t={TERMS.jmx} text="JMX" /> ซ้ำ ส่วน Pekko ที่ใช้ kafka-clients ใหม่กว่าไม่บ่นเลย และถ้าไม่ตั้ง client.id เอง Kafka ตั้งชื่อให้เป็น producer-1, producer-2 ก็ไม่ซ้ำกันตั้งแต่ต้น
+</p>
+<p>
+  "registry" ที่เล่มบอกว่าชนกันจึงน่าจะคือทะเบียนชื่อใน JMX นี้ และในรุ่นที่ผมลอง ผลคือคำเตือน ไม่ใช่เปิดไม่ได้
+</p>
+<p>
+  สรุปสิ่งที่ต้องทำ: ปิด producer ก่อน ActorSystem ปิดตาม Listing 15.5 อยู่ดี เหตุผลที่หนักกว่าชื่อซ้ำคือ close รอส่งข้อความที่ค้างอยู่ก่อนปิด (ตามเอกสารของ Kafka) ของจะได้ไม่ตกหล่น
+</p>
+
+<h2>handler: แปลง event เป็น record</h2>
+<p class="ak-where">Section 15.1.2 · p.313-315 · Listing 15.6</p>
+<p>
+  handler นี้ไม่ได้แตะฐานข้อมูล จึง extends <code>Handler</code> ธรรมดาแทน JdbcHandler และคืน <code>Future[Done]</code> (Done คือค่าที่บอกแค่ว่างานเสร็จ ไม่มีผลลัพธ์อื่น) เพราะการส่งเข้า Kafka ต้องรอคำตอบจาก broker ข้างในสร้าง <code>ProducerRecord</code> ที่มีชื่อ topic, key เป็น id ของ market และ value เป็นไบต์ของ event แล้วส่งด้วย SendProducer
+</p>
+<CodeBlock lang="scala" title="Listing 15.6 กับ process และ serialize (p.314-315 รวมกัน)" code={handlerCode} />
+<p>
+  การแปลง event เป็นไบต์ เล่มใช้ Protocol Buffers ซึ่งติดมากับ akka-projection-eventsourced อยู่แล้ว event ของ market ถูกแปลงเป็น message ของ .proto สามตัว
+</p>
+<CodeBlock lang="proto" title="projection.proto (p.314-315 จัดให้สั้น)" code={protoCode} />
+<p>
+  message ที่ได้ถูกห่อด้วย <ReadsTerm t={TERMS.pbAny} text="Any" /> อีกชั้นผ่าน <code>PbAny.pack(proto, "market-projection")</code> ทำให้ topic เดียวใส่ message ได้หลายชนิด ฝั่งที่อ่านดูชื่อชนิดก่อนแล้วจึงแกะ
+</p>
+
+<h3>event ที่บอกว่าทิ้ง แต่ก็ส่งไป</h3>
+<p>
+  เล่มบอกว่า handler ตอบ Done ทั้งตอนที่ส่งเข้า Kafka และตอนที่ไม่ส่ง และ event อื่นนอกจากสามตัวนั้นจะถูกทิ้ง แต่ตอนผมปรับราคาของ m1 (event <code>Updated</code>) log ออกมาแบบนี้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka Pekko เหมือนกัน ผมเปลี่ยน debug เป็น info ให้เห็นใน log)" code={updatedLog} />
+<p>
+  บรรทัดแรกบอกว่าทิ้ง บรรทัดถัดมาบอกว่าส่งแล้ว ดูโค้ดอีกที <code>case x</code> คืน <code>Empty.defaultInstance</code> ซึ่งเป็น message ว่าง แล้ว <code>PbAny.pack</code> ท้ายเมธอดก็ห่อมันเหมือนตัวอื่น ได้ไบต์ 41 ตัว (ห่อด้วยชื่อชนิด google.protobuf.Empty)
+  อาร์เรย์จึงไม่เคยว่าง <code>if (!serializedEvent.isEmpty)</code> จริงทุกครั้ง และ Updated ทุกตัวถูกส่งเข้า topic เป็น record ว่างที่ไม่มีใครใช้
+</p>
+<CodeBlock lang="scala" title="ทางแก้ของผม (ยังไม่ได้รัน)" code={fixCode} />
+
+<h2>ลองรัน: ห้า record ใน topic</h2>
+<p class="ak-where">ลองรันจริง · Kafka 3.7.0 ใน Docker · โหนดเดียว</p>
+<p>
+  ใช้ข้อมูลชุดเดียวกับตอนที่แล้ว m1 เปิด ถูกปรับราคา แล้วปิด ส่วน m2 เปิดแล้วถูกยกเลิกเพราะฝนตก (rain) อ่าน topic กลับมาได้แบบนี้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka ฝั่ง Pekko ได้ห้า record เดียวกัน)" code={topicRun} />
+<p>
+  offset 3 คือ Updated ที่เพิ่งเล่า กลายเป็น record ว่าง
+  ชื่อชนิดของ record อื่น เช่น <code>market-projection/MarketClosed</code> คือคำนำหน้าที่ส่งให้ pack ต่อด้วยชื่อ message ไม่มีชื่อ package เพราะ projection.proto ของเล่มมีแค่ option ของ Java ไม่มีบรรทัด package ฝั่งที่อ่านต้องแกะด้วยชื่อนี้
+  ส่วน <code>MarketClosed(m1,0)</code> ได้ผล 0 เพราะ close ของ Market ใช้ผลที่ market ถืออยู่ และตอนปรับราคาผมไม่ได้ส่งผลไปด้วย ผลที่ถือจึงเป็น 0 ซึ่งตามรหัสของ market แปลว่าเสมอ แยกไม่ออกจาก "ยังไม่มีผล" อย่างที่<a href="/reads/akka-in-action/chapter-12-1/">ตอนที่ 12.1</a> เตือนไว้ ใครที่อ่าน topic นี้ไปตัดสินผลต้องระวังจุดนี้
+</p>
+<p>
+  รอบสองผมปิดแล้วเปิดใหม่ แล้วเปิด m3 topic มีเพิ่มแค่ m3 ไม่มี record ของรอบแรกซ้ำ เพราะ offset ของ projection นี้เก็บใน Postgres ตัวเดียวกับตอนที่แล้ว เปิดใหม่จึงอ่านต่อจากที่จด
+</p>
+<p>
+  แต่ projection นี้เป็นแบบ <a href="/reads/akka-in-action/chapter-14-2/">at-least-once</a> (อย่างน้อยหนึ่งครั้ง อาจซ้ำ) ไม่ใช่ exactlyOnce แบบตอนที่แล้ว เพราะการส่งเข้า Kafka อยู่ใน transaction เดียวกับการจด offset ใน Postgres ไม่ได้ ถ้าล้มหลังส่งเข้า Kafka แต่ก่อนจด offset ตัวนั้นจะถูกส่งซ้ำ ข้อนี้ผมไม่ได้ทำให้ล้มดู
+</p>
+<p>
+  อีกเรื่องที่เห็นจากการรันสองฝั่ง ฝั่ง Pekko ได้ห้า record เดียวกันแต่ลำดับต่างไป (m2 เปิดมาก่อน m1 เปิด) เพราะ m1 กับ m2 อยู่คนละป้าย และแต่ละป้ายมี projection ของตัวเองที่อ่านไม่พร้อมกัน
+</p>
+<p>
+  ลำดับที่คงที่คือภายใน market เดียวกัน m1 ออกมาเป็นเปิด ปรับ ปิด เสมอ key ของ record คือ id ของ market ซึ่ง Kafka ใช้เลือก <a href="/reads/akka-in-action/chapter-14-1/">partition</a> (ช่องย่อยของ topic) key เดียวกันจึงลงช่องเดียวกันและเรียงตามลำดับที่ส่ง แม้ topic จะมีหลาย partition (ของผมมี partition เดียว) ใครอ่าน topic นี้จึงพึ่งลำดับได้แค่ภายใน market เดียว
+</p>
+
+<h2>หนึ่ง projection ต่อหนึ่งป้าย</h2>
+<p class="ak-where">Section 15.1.2 · p.315-316</p>
+<p>
+  ตอนคลัสเตอร์เริ่ม projection ทั้งสองต้องถูกเปิด เล่มใช้ <a href="/reads/akka-in-action/chapter-10-4/">ShardedDaemonProcess</a> แบบเดียวกับตอนที่ 10.4 ทวนสั้น ๆ: มันเปิดแอคเตอร์ N ตัวที่มีเลขประจำตัว 0 ถึง N-1 กระจายไปตามโหนดแบบ sharding และคอยเปิดใหม่ถ้าตัวไหนหายไป
+  ต่างจาก <a href="/reads/akka-in-action/chapter-13-4/">cluster singleton</a> ที่มีตัวเดียวทั้งคลัสเตอร์ ที่นี่ N คือจำนวนป้าย และแต่ละตัวคือ projection ที่ห่อด้วย <code>ProjectionBehavior</code> (แอคเตอร์ที่รัน projection หนึ่งตัวให้)
+</p>
+<CodeBlock lang="scala" title="init ของ MarketProjection (p.316)" code={initCode} />
+<CodeBlock lang="text" title="ลองรันจริง (หกบรรทัดนี้ขึ้นทุกครั้งที่เปิด)" code={startLog} />
+<p>
+  ป้ายของ bet สามชื่อกับป้ายของ market สามชื่อ ได้หก projection ทั้งหมดรันบนโหนดเดียวของผม ถ้ามีหลายโหนดจะกระจายกันไป ที่ต้องเป็นหนึ่งตัวต่อหนึ่งป้าย เพราะแต่ละตัวอ่านป้ายของตัวเองตามลำดับ ป้ายต่างกันอ่านขนานกันได้ และถ้าโหนดล้ม ตัวนั้นย้ายไปโหนดอื่นแล้วอ่านต่อจาก offset ของป้ายนั้น
+  เล่มย้ำว่า sharding ใช้ทั้งกับ entity และกับ projection ที่มีป้ายเป็นตัวแบ่ง <code>ProjectionBehavior.Stop</code> คือข้อความที่ระบบส่งให้ projection หยุดตอนต้องย้ายไปโหนดอื่นหรือตอนปิดระบบ
+</p>
+<p>
+  ตาราง offset ของ projection (akka_projection_offset_store จาก<a href="/reads/akka-in-action/chapter-15-1/">ตอนที่ 15.1</a>) มีแถวละหนึ่งป้าย รอบแรกไม่มี market ไหนได้ป้าย market-tag-1 จึงไม่มีแถวของมัน รอบสอง m3 ได้ป้ายนี้ แถวของมันจึงโผล่มา (offset 28)
+</p>
+
+<h2>Main: ประกอบบ้านพนันทั้งหลัง</h2>
+<p class="ak-where">Section 15.1.3 · p.316-317 · Listing 15.7</p>
+<p>
+  Main รวมทุกอย่างที่เรียนมาตั้งแต่บทที่ 12 sharding, cluster bootstrap, management, connection pool ของฐานข้อมูล ประตูของ entity และ projection
+</p>
+<CodeBlock lang="scala" title="Listing 15.7 Main (p.316-317)" code={listing157} />
+<p>
+  <a href="/reads/akka-in-action/chapter-8-3/">Akka Management</a> เปิด HTTP ไว้ดูแลโหนด <a href="/reads/akka-in-action/chapter-13-1/">ClusterBootstrap</a> ใช้มันหาโหนดอื่นแล้วตั้งคลัสเตอร์ ScalikeJdbcSetup สร้าง pool ก่อนเปิด server และ projection ตามที่ตอนที่แล้วบอกไว้ ถ้าบรรทัดไหนโยน error ทั่วไป (<code>NonFatal</code> คือ error ที่ไม่ร้ายแรงถึงขั้น JVM ไปต่อไม่ได้) ก็ log แล้วปิด ActorSystem
+</p>
+<p>
+  ในการรันของผม แอคเตอร์สามตัวลงทะเบียนกับ sharding ตรง ๆ แทนสามบรรทัด ServiceServer เพราะเล่มไม่ได้พิมพ์ server ของ bet และ wallet
+</p>
+
+<h3>เปิดครั้งแรกแล้วปิดตัวเองทันที</h3>
+<CodeBlock lang="text" title="ลองรันจริง (Akka)" code={clashLog} />
+<p>
+  catch ของ Main ทำงานตามที่เขียน ต้นเหตุคือ akka-management 1.1.4 พา akka-http-spray-json รุ่น 10.2.7 มาเป็น <a href="/reads/akka-in-action/chapter-13-1/">transitive dependency</a> (dependency ที่ library อื่นพามาให้โดยเราไม่ได้เขียนเอง) ขณะที่ plugin ของ gRPC พา akka-http 10.2.9 มา Akka HTTP ตรวจเจอว่ารุ่นไม่ตรงกันจึงไม่ยอมเปิด ข้อความบอกทางแก้ไว้แล้ว ใส่ dependency รุ่นที่ตรงลงไปเอง
+</p>
+<CodeBlock lang="scala" title="แก้ด้วยหนึ่งบรรทัด (ของผม)" code={clashFix} />
+<p>
+  ฝั่ง Pekko ผมใส่ pekko-http-spray-json 1.1.0 ไว้ตั้งแต่แรก จึงไม่เจอ (ไม่ได้ลองเอาออก)
+</p>
+
+<h3>ค่าตั้งมี seed node แล้ว Bootstrap ทำอะไร</h3>
+<CodeBlock lang="text" title="ลองรันจริง (Pekko ขึ้นข้อความเดียวกัน)" code={bailLog} />
+<p>
+  บนเครื่องเดียวผมใช้ค่าตั้งที่มี <a href="/reads/akka-in-action/chapter-8-1/">seed node</a> เมื่อ ClusterBootstrap เห็นว่ามี seed node อยู่แล้ว มันเตือนแล้วถอยออก ให้โหนดไป join seed node ตามปกติ คลัสเตอร์จึงขึ้นได้ บน Kubernetes ที่ไม่มี seed node มันจะเป็นตัวหาโหนดเอง
+</p>
+<p>
+  ถ้าสงสัยว่าบนเครื่องเดียวลบบรรทัด <code>ClusterBootstrap(system).start()</code> ทิ้งได้ไหม ได้ แต่จะต้องมี Main สองตัว การปล่อยไว้แล้วให้มันถอยเองทำให้ Main ตัวเดียวใช้ได้ทั้งสองที่ ต่างกันแค่ไฟล์ค่าตั้ง ซึ่งอยู่ใน<a href="/reads/akka-in-action/chapter-15-3/">ตอนถัดไป</a>
+</p>
+
+<h3>ฝั่ง Pekko</h3>
+<p>
+  SendProducer, CoordinatedShutdown, Handler และ ShardedDaemonProcess มีครบชื่อเดิม ผลรันเหมือนกัน รวมทั้ง Updated ที่หลุดเข้า topic ข้อต่างนอกจาก package คือ AkkaManagement เปลี่ยนชื่อเป็น PekkoManagement และคีย์ค่าตั้งของ producer ขึ้นต้นด้วย pekko
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>เนื้อของ createProjection เล่มซ่อนด้วย ... ของผมใช้ <code>JdbcProjection.atLeastOnceAsync</code> เก็บ offset ใน Postgres ตัวเดียวกัน ชนิดที่คืนตรงกับที่เล่มพิมพ์</li>
+    <li>serialize ที่พิมพ์ใน p.315 (match เป็น val เดียวแล้ว pack ทีเดียว) ผมไม่ได้คอมไพล์ตามรูปนั้น ของผม pack ในแต่ละ case แต่ยังคงพฤติกรรมเดิม คือห่อ Empty แล้วส่ง</li>
+    <li><code>projection.proto.MarketClosed</code> ต้องเขียนชื่อเต็ม <code>betting.house.projection.proto.MarketClosed</code> ตาม java_package ของไฟล์</li>
+    <li>log สองบรรทัดใน handler ของเล่มมี <code>{'}'}</code> เกินท้าย ผมตัดออกในโค้ดที่แสดง ส่วน <code>implicit val ec = ExecutionContext.global</code> (ตัวจัดเธรดให้ Future ที่มากับ Scala เล่มบอกว่ามีเธรดเท่าจำนวนหน่วยประมวลผลของเครื่อง ผมไม่ได้วัด) คอมไพล์ได้แต่มีคำเตือนว่า implicit ไม่ได้บอกชนิด</li>
+    <li>ฝั่ง Pekko ส่งเข้า topic ชื่อ market-projection-pekko ของผมเอง สองฝั่งจึงไม่ปนกัน</li>
+    <li>Listing 15.7: <code>getLogger(Main + "")</code> ผมเปลี่ยนเป็น <code>getLogger("Main")</code> และใช้ sharding.init แทน ServiceServer สามตัว</li>
+    <li>topic ถูกสร้างเองตอนส่งครั้งแรก (มี WARN UNKNOWN_TOPIC_OR_PARTITION หนึ่งครั้ง) ผมไม่ได้สร้างไว้ก่อน</li>
+    <li>ไม่ได้รัน: ตัวที่ฟัง MarketClosed แล้วตัดสินผล (เล่มไม่ได้เขียน), การล้มหลังส่งก่อนจด offset, Kafka ล่ม, ทางแก้ของ serialize</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'ทำไม handler ของ market ใช้ SendProducer แทน Producer.committableSink แบบบทที่ 14',
+      choices: ['committableSink ส่ง Array[Byte] ไม่ได้', 'handler ไม่มี stream ให้ต่อ Sink', 'SendProducer เร็วกว่า Sink เสมอ'],
+      answer: 1,
+      why: 'Sink ต้องอยู่ปลาย stream ส่วน process ของ handler เป็นเมธอดที่ถูกเรียกทีละ event SendProducer เป็น object ที่เรียก send แล้วได้ Future',
+    },
+    {
+      q: 'ปรับราคา m1 แล้ว log บอก ignoring event Updated ตามด้วย published event Updated เกิดอะไรขึ้น',
+      choices: ['Kafka ส่ง record ของ Updated ซ้ำสองรอบ', 'Empty ที่ห่อด้วย PbAny ไม่ว่าง จึงถูกส่งเข้า topic', 'projection อ่าน Updated สองครั้งจากคนละป้าย'],
+      answer: 1,
+      why: 'case x คืน Empty.defaultInstance แล้ว pack ท้ายเมธอดห่อมันได้ 41 ไบต์ isEmpty จึงเป็นเท็จ topic มี record google.protobuf.Empty ที่ offset 3',
+    },
+    {
+      q: 'ฝั่ง Pekko ได้ห้า record เดียวกันแต่ m2 เปิดมาก่อน m1 เปิด ลำดับแบบไหนที่พึ่งได้',
+      choices: ['ลำดับทั้ง topic ตามเวลาที่ event เกิด', 'ไม่มีลำดับไหนพึ่งได้เลย', 'ลำดับภายใน market เดียวกัน'],
+      answer: 2,
+      why: 'm1 กับ m2 อยู่คนละป้าย projection แต่ละป้ายอ่านไม่พร้อมกัน แต่ภายใน market เดียวลำดับคงที่ และ key เป็น id ของ market',
+    },
+    {
+      q: 'สร้าง SendProducer สองตัว client.id เดียวกันโดยไม่ปิดตัวแรก ผลรันจริงเป็นอย่างไร',
+      choices: ['ตัวที่สองเปิดไม่ได้ แอปล้ม', 'ตัวแรกถูกปิดให้อัตโนมัติ', 'ส่งได้ทั้งคู่ มีแค่คำเตือน'],
+      answer: 2,
+      why: 'ผลจริงไม่เป็นอย่างที่เล่มเขียน ทั้งสองตัวส่งได้ Akka เตือนว่าลงทะเบียน MBean ซ้ำ Pekko ไม่เตือนเลย แต่การปิดก่อน ActorSystem ปิดก็ยังควรทำ',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

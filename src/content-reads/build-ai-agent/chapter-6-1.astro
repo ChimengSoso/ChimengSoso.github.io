@@ -1,0 +1,278 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 22 ของ Build an AI Agent (From Scratch) · บทที่ 6 "Adding memory to your agent" ช่วงแรก
+// หัวข้อเปิดบทกับ 6.1-6.1.3 หน้า 149-154 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// ตอนนี้ยังไม่มีโค้ด ตัวอย่างงานรีวิวโค้ดที่เลื่อน deadline เป็นของผม (เล่มใช้โปรเจกต์ชื่อ Alpha)
+// ภาพคุยต่อไม่ติดปรับจากรูป 6.2 ภาพความจำข้าม session ปรับจากรูป 6.3 ภาพสามรูปแบบปรับจากตาราง 6.1-6.2
+
+const TERMS = {
+  session: {
+    term: 'Session',
+    say: 'เซสชัน',
+    meaning: 'บทสนทนาต่อเนื่องหนึ่งครั้งระหว่างผู้ใช้กับ agent เปิดหน้าแชตใหม่ก็คือเริ่ม session ใหม่',
+    root: 'คำเดียวกับ session ที่แปลว่ารอบหรือช่วงเวลาหนึ่ง เช่นรอบประชุม',
+  },
+  stm: {
+    term: 'Short-term memory',
+    say: 'ชอร์ต เทอม เมมโมรี',
+    meaning: 'ความจำระยะสั้น ในเล่มคือทุกอย่างที่เกิดใน session เดียว ทั้งข้อความ ผลของ tool และขั้นคิดระหว่างทาง',
+  },
+  ltm: {
+    term: 'Long-term memory',
+    say: 'ลอง เทอม เมมโมรี',
+    meaning: 'ความจำระยะยาว ข้อมูลที่ยังอยู่หลัง session จบ เพื่อให้ session ถัดไปเรียกกลับมาใช้ได้',
+  },
+  explosion: {
+    term: 'Context explosion',
+    say: 'คอนเท็กซ์ เอ็กซ์โพลชัน',
+    meaning: 'อาการที่ context โตจนกินพื้นที่ส่วนใหญ่ของ context window หรือล้นเกินไป',
+    root: '<i>explosion</i> แปลว่าการระเบิด ในที่นี้หมายถึงโตเร็วจนคุมไม่อยู่',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  สมมุติวันจันทร์เราบอก agent ผู้ช่วยงานว่า "ตั้ง deadline งานรีวิวโค้ดเป็นวันศุกร์" มันตอบว่าตั้งแล้ว สักพักเราพิมพ์ต่อว่า "เลื่อนออกไปอีกสองวัน" agent ถามกลับว่า "งานไหนครับ"
+  agent ที่เราสร้างมาตลอดสี่บทจะตอบแบบนี้จริง ๆ เพราะมันไม่มีความจำเลย
+</p>
+<p>
+  บทที่ 6 ของเล่มเติมความจำให้ agent ตอนนี้ยังไม่มีโค้ด เราจะดูก่อนว่า agent ตอนนี้ลืมตรงไหน ความจำแบ่งเป็นกี่แบบ และแต่ละแบบแก้ปัญหาอะไร
+</p>
+<p class="ag-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" และโจทย์ท้ายตอน ผมแต่งเองให้เห็นภาพ ส่วนที่เหลือเล่าจากเล่ม ตอนนี้ยังไม่มีการรันโค้ด</p>
+
+<h2>agent ตอนนี้จำได้แค่ระหว่างรัน</h2>
+<p class="ag-where">บทที่ 6 หัวข้อเปิดบท · Section 6.1-6.1.1 · p.149-151 · รูป 6.1</p>
+<p>
+  ทุกครั้งที่เรียก <code>run()</code> agent สร้าง <code>ExecutionContext</code> ใหม่ (กล่องเก็บทุกอย่างของการรัน จาก<a href="/reads/build-ai-agent/chapter-4-2/">ตอนที่ 13</a>) ระหว่างรันมันต่อ event ลงกล่องไปเรื่อย ๆ พอรันจบ กล่องก็ถูกทิ้งทั้งใบ
+  งานถามตอบครั้งเดียวแบบข้อสอบ GAIA ใช้แค่นี้ก็พอ แต่เล่มชี้ว่าวิธีนี้มีปัญหาสองด้าน
+</p>
+<p>
+  ด้านแรกคือพื้นที่ ถ้าโจทย์ยากจน agent ต้องค้นเว็บและอ่านไฟล์หลายสิบรอบ ผลของ tool จะกองใน context เร็วมาก จนเกิน context window ของ LLM และ agent พังก่อนทำงานเสร็จ
+  ด้านที่สองคือเวลา ถ้าใช้ agent เป็นผู้ช่วยส่วนตัว เรื่องที่ผู้ใช้เล่าเมื่อวานจะหายไปหมด วันนี้ต้องเล่าใหม่ตั้งแต่ต้น
+</p>
+<p>
+  ในแผนทั้งเล่ม บทนี้อยู่ในช่วงที่สอง ต่อจากคลังความรู้ของบทที่ 5 ช่วงนี้เล่มตั้งชื่อว่าการเสริม agent ด้วยกลยุทธ์ของ context engineering ผมมองว่ามันไม่ได้เพิ่มความสามารถใหม่ให้ LLM แต่จัดการว่า LLM จะเห็นอะไรในแต่ละรอบ (context engineering มาจาก<a href="/reads/build-ai-agent/chapter-1-3/">ตอนที่ 3</a>)
+</p>
+
+<h2>session ความจำระยะสั้น และความจำระยะยาว</h2>
+<p class="ag-where">Section 6.1.2 · p.151</p>
+<p>
+  ก่อนแยกปัญหา เล่มวางคำสามคำที่ใช้ทั้งบท คำแรกคือ <ReadsTerm t={TERMS.session} text="session" /> นึกถึงหน้าแชตหนึ่งหน้า ทุกอย่างที่คุยในหน้านั้นอยู่ใน session เดียวกัน ปิดหน้าแล้วเปิดคุยเรื่องใหม่วันหลังก็คือ session ใหม่
+</p>
+<p>
+  คำที่สองคือ <ReadsTerm t={TERMS.stm} text="short-term memory" /> ซึ่งในโค้ดของเราก็คือ <code>ExecutionContext.events</code> นั่นเอง
+  คำที่สามคือ <ReadsTerm t={TERMS.ltm} text="long-term memory" /> ข้อมูลที่ยังอยู่หลัง session จบ เช่นผู้ใช้บอกวันนี้ว่าทำงานฝ่ายการตลาด สัปดาห์หน้าเปิดแชตใหม่ agent ก็ยังรู้
+</p>
+<p>
+  สองแบบนี้ต่างกันที่ทางเข้า short-term memory เก็บทุกอย่างที่ agent ทำโดยอัตโนมัติ ส่วน long-term memory เลือกเก็บ พอ <code>run()</code> แต่ละครั้งจบจะมีขั้นหนึ่งตัดสินว่าเรื่องไหนควรเก็บไว้ ในเล่มคนตัดสินคือ LLM อีกรอบหนึ่ง รายละเอียดอยู่ในหัวข้อ 6.4 ตอนท้ายของบท
+</p>
+
+<h2>ปัญหาที่ 1: context ล้นในงานเดียว</h2>
+<p class="ag-where">Section 6.1.2 Challenge 1 · p.151</p>
+<p>
+  เล่มเรียกอาการแรกว่า <ReadsTerm t={TERMS.explosion} text="context explosion" /> ตอนสอบ GAIA เราเรียก <code>run()</code> ครั้งเดียวแล้วจบ ถ้าโจทย์ไม่ยาก โค้ดตอนนี้รับได้ แต่โจทย์ที่ต้องเรียก tool หลายสิบครั้งจะทำให้ context บวมเร็ว
+  คำถามของปัญหานี้คือ ระหว่างที่ยังรันอยู่ จะบีบ context ให้เล็กลงยังไง
+</p>
+
+<h2>ปัญหาที่ 2: คุยต่อไม่ติด</h2>
+<p class="ag-where">Section 6.1.2 Challenge 2 · p.151-152 · รูป 6.2</p>
+<p>
+  อาการที่สองคืออาการของงานรีวิวโค้ดตอนต้นตอน แชตบอตได้ข้อความจากผู้ใช้ทีละข้อความ แต่ละข้อความคือ <code>run()</code> หนึ่งครั้ง ถ้าแต่ละครั้งแยกขาดจากกัน ข้อความที่สองก็ไม่รู้ว่า "งาน" หมายถึงอะไร
+  agent ที่ต้องหยุดรอคนอนุมัติแล้วค่อยทำต่อ ก็ติดปัญหาเดียวกัน (เราจะเจอในตอนที่ 26)
+</p>
+
+<ZoomableDiagram caption="ไม่มี session แต่ละ run() เริ่มจากกล่องว่าง มี session สอง run() ใช้บทสนทนาเดียวกัน (ปรับจากรูป 6.2)">
+  <svg viewBox="0 0 720 330" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ซ้าย ไม่มี session run ครั้งที่ 1 คนสั่งตั้ง deadline งานรีวิวโค้ดเป็นวันศุกร์ agent ตอบว่าตั้งแล้ว run ครั้งที่ 2 เป็น context ใหม่ คนบอกเลื่อนออกไปอีกสองวัน agent ถามว่างานไหน ขวา มี session สอง run อยู่ใน session เดียวกัน agent ตอบว่าเลื่อนเป็นวันอาทิตย์แล้ว" font-family="Sarabun, sans-serif">
+    <text x="185" y="30" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ไม่มี session</text>
+    <text x="535" y="30" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">มี session</text>
+
+    <rect x="20" y="48" width="330" height="104" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="36" y="72" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">run() ครั้งที่ 1 · context ใหม่</text>
+    <text x="36" y="100" font-size="14" style="fill:var(--rd-ink)">คน: ตั้ง deadline งานรีวิวโค้ดเป็นวันศุกร์</text>
+    <text x="36" y="128" font-size="14" style="fill:var(--rd-ink)">agent: ตั้งเป็นวันศุกร์แล้ว</text>
+
+    <rect x="20" y="172" width="330" height="104" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="36" y="196" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">run() ครั้งที่ 2 · context ใหม่</text>
+    <text x="36" y="224" font-size="14" style="fill:var(--rd-ink)">คน: เลื่อนออกไปอีกสองวัน</text>
+    <rect x="30" y="236" width="170" height="28" rx="6" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="40" y="255" font-size="14" font-weight="700" style="fill:var(--rd-strong)">agent: งานไหนครับ</text>
+
+    <rect x="370" y="44" width="330" height="240" rx="12" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" stroke-dasharray="7 4" />
+    <rect x="384" y="56" width="302" height="96" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="398" y="78" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">run() ครั้งที่ 1</text>
+    <text x="398" y="104" font-size="14" style="fill:var(--rd-ink)">คน: ตั้ง deadline งานรีวิวโค้ดเป็นวันศุกร์</text>
+    <text x="398" y="130" font-size="14" style="fill:var(--rd-ink)">agent: ตั้งเป็นวันศุกร์แล้ว</text>
+    <rect x="384" y="172" width="302" height="100" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="398" y="194" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">run() ครั้งที่ 2 · บทสนทนาเดิม</text>
+    <text x="398" y="220" font-size="14" style="fill:var(--rd-ink)">คน: เลื่อนออกไปอีกสองวัน</text>
+    <rect x="392" y="232" width="286" height="28" rx="6" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="400" y="251" font-size="14" font-weight="700" style="fill:var(--rd-strong)">agent: เลื่อนเป็นวันอาทิตย์แล้ว</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ทำไมต้องลงแรงเอง เพราะ agent ที่อยู่หลังเว็บก็ทำงานแบบเว็บ server ทั่วไป คือไม่จำอะไร (stateless แบบที่ API ของ LLM เป็นใน<a href="/reads/build-ai-agent/chapter-2-2/">ตอนที่ 5</a>) ข้อความ "เลื่อนออกไปอีกสองวัน" คือ HTTP request (คำขอหนึ่งครั้งที่เบราว์เซอร์ส่งไปหา server) ใบใหม่ ไม่เกี่ยวกับใบก่อน
+</p>
+<p>ถ้าอยากให้บทสนทนาต่อกัน ต้องทำสามอย่างเอง</p>
+<ul>
+  <li>ตั้ง <code>session_id</code> ไม่ซ้ำกันให้แต่ละบทสนทนา</li>
+  <li>เก็บสถานะของ session ลงที่เก็บข้างนอกตอน <code>run()</code> จบ</li>
+  <li>โหลดสถานะเดิมกลับมาตอน <code>run()</code> ครั้งถัดไปเริ่ม</li>
+</ul>
+
+<h2>ปัญหาที่ 3: ลืมเมื่อขึ้น session ใหม่</h2>
+<p class="ag-where">Section 6.1.2 Challenge 3 · p.152-153 · รูป 6.3</p>
+<p>
+  สมมุติสัปดาห์หน้าเราเปิดแชตใหม่แล้วถามว่า deadline งานรีวิวโค้ดคือวันไหน ถึงปัญหาที่ 2 จะแก้แล้ว agent ก็ยังตอบไม่ได้ เพราะนี่คือ session ใหม่ ปัญหาที่ 2 ต่อบทสนทนาภายใน <code>session_id</code> เดียวกัน ปิดหน้าแล้วกลับมาเปิดหน้าเดิมก็คุยต่อได้ ส่วนปัญหาที่ 3 ต้องส่งความรู้ข้าม <code>session_id</code> ที่ต่างกัน
+</p>
+<p>
+  วิธีของเล่มคือ พอ session แรกจบ ระบบดูว่ามีเรื่องไหนควรเก็บไหม ถ้ามีก็เก็บลง long-term memory พอ session ใหม่เริ่ม agent ค้นเรื่องที่เกี่ยวกลับมาใช้
+  เล่มหมายเหตุว่ารูปวาดการเก็บไว้ระดับ session ให้ดูง่าย แต่ของจริงทำทุกครั้งที่ <code>run()</code> จบ เก็บและค้นทีละน้อยจะคุมได้ละเอียดกว่า (ส่วนเรื่องเก็บซ้ำ ขั้นเก็บมีการเช็กกันซ้ำ เราจะเห็นในตอนที่ 27)
+</p>
+
+<ZoomableDiagram caption="ใน session เดียวกัน short-term memory ส่งต่อเอง ข้าม session ต้องเก็บลง long-term memory แล้วค้นคืน (ปรับจากรูป 6.3)">
+  <svg viewBox="0 0 720 341" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ด้านบนคือ long-term memory เก็บว่า deadline งานรีวิวโค้ดเป็นวันอาทิตย์ ด้านล่างซ้าย session 1 มี run ครั้งที่ 1 ตั้ง deadline วันศุกร์ และ run ครั้งที่ 2 เลื่อนไปอีกสองวัน ลูกศรจาก session 1 ขึ้นไปเก็บ เมื่อ session จบ ด้านล่างขวา session 2 สัปดาห์หน้า run ครั้งที่ 3 ถาม deadline ค้นคืนจาก long-term memory ตอบวันอาทิตย์" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag61b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="190" y="16" width="340" height="58" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="360" y="40" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">long-term memory (ที่เก็บถาวร)</text>
+    <text x="360" y="62" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">deadline งานรีวิวโค้ด = วันอาทิตย์</text>
+
+    <rect x="20" y="120" width="400" height="150" rx="12" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="1.5" stroke-dasharray="7 4" />
+    <text x="220" y="142" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">session 1</text>
+    <rect x="35" y="156" width="170" height="96" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="120" y="182" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">run() ครั้งที่ 1</text>
+    <text x="120" y="210" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ตั้ง deadline</text>
+    <text x="120" y="232" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">วันศุกร์</text>
+    <line x1="207" y1="204" x2="231" y2="204" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag61b-arr)" />
+    <rect x="235" y="156" width="170" height="96" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="320" y="182" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">run() ครั้งที่ 2</text>
+    <text x="320" y="210" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">เลื่อนไป</text>
+    <text x="320" y="232" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">อีกสองวัน</text>
+    <text x="220" y="292" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">short-term memory ส่งต่อให้เองใน session เดียวกัน</text>
+
+    <text x="460" y="200" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">session</text>
+    <text x="460" y="220" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">จบ</text>
+
+    <rect x="500" y="120" width="200" height="150" rx="12" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="1.5" stroke-dasharray="7 4" />
+    <text x="600" y="142" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">session 2 · สัปดาห์หน้า</text>
+    <rect x="515" y="156" width="170" height="96" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="600" y="182" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">run() ครั้งที่ 3</text>
+    <text x="600" y="210" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ถาม deadline</text>
+    <text x="600" y="232" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ตอบ: วันอาทิตย์</text>
+
+    <line x1="300" y1="118" x2="300" y2="80" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag61b-arr)" />
+    <text x="290" y="104" text-anchor="end" font-size="14" font-weight="700" style="fill:var(--rd-ink)">เก็บ</text>
+    <line x1="510" y1="76" x2="580" y2="116" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag61b-arr)" />
+    <text x="562" y="88" font-size="14" font-weight="700" style="fill:var(--rd-ink)">ค้นคืน</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>สามรูปแบบ กับกลยุทธ์ของ context engineering</h2>
+<p class="ag-where">Section 6.1.3 · p.153-154 · ตาราง 6.1-6.2</p>
+<p>
+  ใน<a href="/reads/build-ai-agent/chapter-1-3/">ตอนที่ 3</a> เราเจอห้ากลยุทธ์ของ context engineering คือ Generate, Retrieve, Write, Reduce และ Isolate เล่มบอกว่าบทนี้เป็นจุดที่สามกลยุทธ์มาเจอกัน Retrieve (ดึงข้อมูลข้างนอกเข้า context ซึ่งบทที่ 3 และ 5 ใช้มาแล้ว) Write (เก็บจาก context ออกไปไว้ข้างนอก) และ Reduce (บีบหรือลบ context)
+</p>
+<p>
+  สามปัญหาข้างบนกลายเป็นสามรูปแบบการใช้งานที่บทนี้แก้ทีละอย่าง รูปแบบที่ 1 คุม context ระหว่าง <code>run()</code> ครั้งเดียว รูปแบบที่ 2 รักษาบทสนทนาข้ามหลาย <code>run()</code> ใน session เดียวกัน รูปแบบที่ 3 เก็บและค้นข้อมูลหลัง session จบ
+</p>
+
+<ZoomableDiagram caption="รูปแบบ 1 กับ 2 ใช้ Reduce + Write ต่างกันแค่ที่อยู่ของข้อมูล รูปแบบ 3 ใช้ Write + Retrieve (ปรับจากตาราง 6.1-6.2)">
+  <svg viewBox="0 0 720 300" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ตารางสามแถว รูปแบบที่ 1 ใน run ครั้งเดียว ปัญหา context ล้น กลยุทธ์ Reduce และ Write ข้อมูลอยู่ใน ExecutionContext รูปแบบที่ 2 ข้ามหลาย run ใน session เดียว ปัญหาคุยต่อไม่ติด กลยุทธ์ Reduce และ Write ข้อมูลอยู่ใน Session รูปแบบที่ 3 ข้าม session ปัญหาลืมเรื่องสำคัญ กลยุทธ์ Write และ Retrieve" font-family="Sarabun, sans-serif">
+    <text x="135" y="34" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">รูปแบบ</text>
+    <text x="370" y="34" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">ปัญหา</text>
+    <text x="595" y="34" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-muted)">กลยุทธ์</text>
+
+    <rect x="20" y="48" width="230" height="56" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="135" y="72" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">1 · ใน run() ครั้งเดียว</text>
+    <text x="135" y="94" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ข้อมูลอยู่ใน ExecutionContext</text>
+    <rect x="270" y="48" width="200" height="56" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line)" stroke-width="1.5" />
+    <text x="370" y="82" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">context ล้น</text>
+    <rect x="490" y="48" width="210" height="56" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="595" y="82" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Reduce + Write</text>
+
+    <rect x="20" y="120" width="230" height="56" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="135" y="144" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">2 · หลาย run() ใน session</text>
+    <text x="135" y="166" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ข้อมูลอยู่ใน Session</text>
+    <rect x="270" y="120" width="200" height="56" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line)" stroke-width="1.5" />
+    <text x="370" y="154" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">คุยต่อไม่ติด</text>
+    <rect x="490" y="120" width="210" height="56" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="595" y="154" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Reduce + Write</text>
+
+    <rect x="20" y="192" width="230" height="56" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="135" y="216" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">3 · ข้าม session</text>
+    <text x="135" y="238" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ข้อมูลอยู่ใน long-term memory</text>
+    <rect x="270" y="192" width="200" height="56" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line)" stroke-width="1.5" />
+    <text x="370" y="226" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ลืมเรื่องสำคัญ</text>
+    <rect x="490" y="192" width="210" height="56" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="595" y="226" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Write + Retrieve</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มจับรูปแบบที่ 1 กับ 2 ไว้ด้วยกัน เพราะทั้งคู่คือปัญหาเดียวกัน context ที่จะส่งให้ LLM รอบนี้ใหญ่เกินไป รูปแบบที่ 1 บวมเพราะผลของ tool ในการรันครั้งเดียว รูปแบบที่ 2 บวมเพราะบทสนทนาสะสมข้ามหลายครั้ง
+  ทางแก้ก็ชุดเดียวกัน บางวิธีตัดหรือย่อของใน context (Reduce) บางวิธีย้ายผลก้อนใหญ่ออกไปไว้นอก context เหลือแค่ป้ายบอกว่าไปเอาคืนได้ที่ไหน (Write) เราจะลองทีละวิธีในสองตอนถัดไป
+</p>
+<p>
+  ต่างกันแค่ข้อมูลอยู่ที่ไหน รูปแบบที่ 1 ทำกับ event ใน <code>ExecutionContext</code> รูปแบบที่ 2 ให้ <code>SessionManager</code> โหลด event ที่เก็บใน <code>Session</code> ขึ้นมาแล้วจัดการแบบเดียวกัน ส่วนรูปแบบที่ 3 เก็บเรื่องสำคัญออกไปข้างนอก (Write) แล้วค้นกลับมาใน session หน้า (Retrieve)
+</p>
+<p>
+  สองตอนถัดไปเป็นรูปแบบที่ 1 เราจะเอาบทสนทนาจริงก้อนหนึ่งมาลองบีบทีละวิธี แล้วดูว่าเหลือกี่ token ตอนที่ 25 กับ 26 เป็นรูปแบบที่ 2 และตอนที่ 27 เป็นรูปแบบที่ 3
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ผู้ใช้ปิดหน้าแชตเมื่อวาน วันนี้เปิดหน้าเดิมแล้วพิมพ์ต่อ agent ควรต่อบทสนทนาได้ เรื่องนี้เป็นปัญหาแบบไหน',
+      choices: [
+        'ปัญหาที่ 3 เพราะข้ามวันแล้ว ต้องใช้ long-term memory',
+        'ปัญหาที่ 2 เพราะยังเป็น session_id เดิม',
+        'ปัญหาที่ 1 เพราะ context ยาวขึ้น',
+      ],
+      answer: 1,
+      why: 'เกณฑ์ของเล่มคือ session_id ไม่ใช่เวลา หน้าแชตเดิมคือ session เดิม การโหลดบทสนทนาเดิมกลับมาคือปัญหาที่ 2 ปัญหาที่ 3 คือส่งความรู้ข้ามไปยัง session_id อื่น',
+    },
+    {
+      q: 'short-term memory กับ long-term memory ต่างกันที่ทางเข้ายังไง',
+      choices: [
+        'short-term เก็บทุกอย่างเอง long-term มีขั้นเลือกเก็บ',
+        'ทั้งสองเก็บทุกอย่าง ต่างกันแค่ระยะเวลา',
+        'short-term ต้องสั่งเก็บเอง long-term เก็บเองอัตโนมัติ',
+      ],
+      answer: 0,
+      why: 'event ทุกตัวที่ agent ทำเข้า short-term memory เอง ส่วน long-term memory มีขั้นคัดความจำตอนจบแต่ละ run() ที่ตัดสินว่าอะไรคุ้มเก็บ',
+    },
+    {
+      q: 'สมมุติ agent อ่านไฟล์ log 30 ไฟล์ในการรันครั้งเดียวจนใกล้เต็ม context window ควรใช้กลยุทธ์กลุ่มไหน',
+      choices: [
+        'Isolate แยก agent ออกเป็นหลายตัว',
+        'Write + Retrieve เก็บลงความจำระยะยาว',
+        'Reduce บีบ context ระหว่างรัน',
+      ],
+      answer: 2,
+      why: 'นี่คือรูปแบบที่ 1 context บวมในการรันครั้งเดียว เล่มแก้ด้วย Reduce (sliding window, compaction, summarization) Write + Retrieve เป็นของรูปแบบที่ 3 ส่วน Isolate รอในบทที่ 8-9',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

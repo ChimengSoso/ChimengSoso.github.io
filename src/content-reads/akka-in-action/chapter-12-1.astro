@@ -1,0 +1,512 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 12.1 ของ Akka in Action (2nd ed.) · บทที่ 12 ตั้งแต่เปิดบทถึงหัวข้อ 12.1.2 หน้า 238-248 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 (Scala 2.13.16) และ Pekko 1.7.1 (Scala 2.13.18), Java 22, Windows 11, sbt 1.10.3
+//   journal และ snapshot ในหน่วยความจำของ persistence test kit คลัสเตอร์โหนดเดียวพอร์ต 32001-32002
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch12-run.md (หัวข้อ 12.1.1 และ 12.1.2)
+
+const walletCode = `object Wallet {
+  val typeKey = EntityTypeKey[Command]("wallet")
+
+  sealed trait Command extends CborSerializable
+  final case class ReserveFunds(amount: Int, replyTo: ActorRef[UpdatedResponse]) extends Command
+  final case class AddFunds(amount: Int, replyTo: ActorRef[UpdatedResponse]) extends Command
+  final case class CheckFunds(replyTo: ActorRef[Response]) extends Command
+
+  sealed trait Event extends CborSerializable
+  final case class FundsReserved(amount: Int) extends Event
+  final case class FundsAdded(amount: Int) extends Event
+  final case class FundsReservationDenied(amount: Int) extends Event
+
+  sealed trait Response extends CborSerializable
+  trait UpdatedResponse extends Response
+  final case object Accepted extends UpdatedResponse
+  final case object Rejected extends UpdatedResponse
+  final case class CurrentBalance(amount: Int) extends Response
+
+  final case class State(balance: Int) extends CborSerializable
+
+  def apply(walletId: String): Behavior[Command] =
+    EventSourcedBehavior[Command, Event, State](
+      PersistenceId(typeKey.name, walletId),
+      State(0),
+      commandHandler = handleCommands,
+      eventHandler = handleEvents)
+      .withRetention(RetentionCriteria.snapshotEvery(numberOfEvents = 100, keepNSnapshots = 2))
+      .onPersistFailure(SupervisorStrategy.restartWithBackoff(
+        minBackoff = 10.seconds, maxBackoff = 60.seconds, randomFactor = 0.1))
+
+  def handleCommands(state: State, command: Command): ReplyEffect[Event, State] =
+    command match {
+      case ReserveFunds(amount, replyTo) =>
+        if (amount <= state.balance)
+          Effect.persist(FundsReserved(amount)).thenReply(replyTo)(_ => Accepted)
+        else
+          Effect.persist(FundsReservationDenied(amount)).thenReply(replyTo)(_ => Rejected)
+      case AddFunds(amount, replyTo) =>
+        Effect.persist(FundsAdded(amount)).thenReply(replyTo)(_ => Accepted)
+      case CheckFunds(replyTo) =>
+        Effect.reply(replyTo)(CurrentBalance(state.balance))   // ไม่มีอะไรต้องเก็บ
+    }
+
+  def handleEvents(state: State, event: Event): State = event match {
+    case FundsReserved(amount)     => State(state.balance - amount)
+    case FundsAdded(amount)        => State(state.balance + amount)
+    case FundsReservationDenied(_) => state
+  }
+}`;
+
+const walletOut = `WALLET new balance = CurrentBalance(0)
+WALLET add 100 -> Accepted
+WALLET reserve 30 -> Accepted           balance = CurrentBalance(70)
+WALLET reserve 100 -> Rejected          balance = CurrentBalance(70)
+WALLET reserve exactly 70 -> Accepted   balance = CurrentBalance(0)
+WALLET journal = Vector(FundsAdded(100), FundsReserved(30), FundsReservationDenied(100), FundsReserved(70))
+WALLET after respawn = CurrentBalance(0)`;
+
+const walletMore = `WALLET three reservations of 60 on 100 -> Vector(Accepted, Rejected, Rejected)
+WALLET balance = CurrentBalance(40)
+
+WALLET w2 events in journal = 250
+WALLET w2 snapshots = Vector(State(100), State(200))`;
+
+const marketProtocol = `final case class Fixture(id: String, homeTeam: String, awayTeam: String)
+final case class Odds(winHome: Double, winAway: Double, draw: Double)
+
+// commands
+final case class Open(fixture: Fixture, odds: Odds, opensAt: OffsetDateTime, replyTo: ActorRef[Response])
+final case class Update(odds: Option[Odds], opensAt: Option[OffsetDateTime],
+                        result: Option[Int], replyTo: ActorRef[Response])  // 1 = winHome, 2 = winAway, 0 = draw
+final case class Close(replyTo: ActorRef[Response])
+final case class Cancel(reason: String, replyTo: ActorRef[Response])
+final case class GetState(replyTo: ActorRef[Response])
+
+// responses
+final case object Accepted extends Response
+final case class CurrentState(status: Status) extends Response
+final case class RequestUnaccepted(reason: String) extends Response
+
+// states: ชนิดบอกว่าอยู่ช่วงไหน ส่วน Status ถือตัวแปรทั้งหมด
+final case class UninitializedState(status: Status) extends State
+final case class OpenState(status: Status) extends State
+final case class ClosedState(status: Status) extends State
+final case class CancelledState(status: Status) extends State
+final case class Status(marketId: String, fixture: Fixture, odds: Odds, result: Int)  // เล่มพิมพ์สามช่อง ขาด result`;
+
+const marketHandler = `def handleCommands(state: State, command: Command): ReplyEffect[Event, State] =
+  (state, command) match {
+    case (state: UninitializedState, command: Open) => open(state, command)
+    case (state: OpenState, command: Update)        => update(state, command)
+    case (state: OpenState, command: Close)         => close(state, command)
+    case (_, command: Cancel)                       => cancel(state, command)
+    case (_, command: GetState)                     => tell(state, command)
+    case _                                          => invalid(state, command)
+  }
+
+def open(state: State, command: Open): ReplyEffect[Event, State] =
+  Effect
+    .persist(Opened(state.status.marketId, command.fixture, command.odds))
+    .thenReply(command.replyTo)(_ => Accepted)
+
+def tell(state: State, command: GetState): ReplyEffect[Event, State] =
+  Effect.none.thenReply(command.replyTo)(_ => CurrentState(state.status))
+
+def invalid(state: State, command: Command): ReplyEffect[Event, State] =
+  Effect.none.thenReply(command.replyTo)(
+    _ => RequestUnaccepted(s"[$command] is not allowed upon state [$state]"))`;
+
+const marketEvents = `final case class Opened(marketId: String, fixture: Fixture, odds: Odds) extends Event
+final case class Updated(marketId: String, odds: Option[Odds], result: Option[Int]) extends Event
+final case class Closed(marketId: String, result: Int, at: OffsetDateTime) extends Event
+final case class Cancelled(marketId: String, reason: String) extends Event
+
+def handleEvents(state: State, event: Event): State =
+  (state, event) match {
+    case (_, Opened(marketId, fixture, odds)) =>
+      OpenState(Status(marketId, fixture, odds, 0))
+    case (state: OpenState, Updated(_, odds, result)) =>
+      state.copy(status = Status(
+        state.status.marketId,
+        state.status.fixture,
+        odds.getOrElse(state.status.odds),
+        result.getOrElse(state.status.result)))
+    case (state: OpenState, Closed(_, result, _)) =>
+      ClosedState(state.status.copy(result = result))
+    case (_, Cancelled(_, _)) =>
+      CancelledState(state.status)
+    case (state, _) => state        // ของผม เล่มไม่มีบรรทัดนี้
+  }`;
+
+const marketOut = `new market GetState  -> CurrentState(Status(m1,Fixture(,,),Odds(-1.0,-1.0,-1.0),0))
+Update before Open   -> RequestUnaccepted([Update(...)] is not allowed upon state [UninitializedState(...)])
+Close before Open    -> RequestUnaccepted(... UninitializedState ...)
+Open                 -> Accepted
+Open again           -> RequestUnaccepted(... OpenState(Status(m1,Fixture(f1,Liverpool,Real Madrid),Odds(1.8,4.2,3.1),0)))
+Update odds          -> Accepted
+Update result 1      -> Accepted
+GetState             -> Status(...,Odds(1.5,5.0,3.5),1)
+Close                -> Accepted
+Update after Close   -> RequestUnaccepted(... ClosedState ...)
+Cancel after Close   -> Accepted       (สถานะเป็น CancelledState)
+
+journal = Opened(..), Updated(m1,Some(Odds(1.5,5.0,3.5)),None), Updated(m1,None,Some(1)),
+          Closed(m1,1,<เวลา UTC>), Cancelled(m1,rain)
+after respawn -> สถานะเดิมทุกช่อง (ฟื้นจาก journal)
+
+Cancel on a never-opened market -> Accepted
+Open after that                 -> RequestUnaccepted(... CancelledState ...)`;
+
+const pekkoDiff = `-import akka.persistence.typed.scaladsl.{ Effect, EventSourcedBehavior, ReplyEffect, RetentionCriteria }
++import org.apache.pekko.persistence.typed.scaladsl.{ Effect, EventSourcedBehavior, ReplyEffect, RetentionCriteria }
+-"com.typesafe.akka" %% "akka-persistence-typed" % "2.6.20"
++"org.apache.pekko" %% "pekko-persistence-typed" % "1.7.1"
+-akka.actor.serialization-bindings { "betting.CborSerializable" = jackson-cbor }
++pekko.actor.serialization-bindings { "betting.CborSerializable" = jackson-cbor }`;
+
+const TERMS = {
+  odds: {
+    term: 'Odds',
+    say: 'อ็อดส์',
+    meaning: 'อัตราจ่าย ตัวเลขที่บอกว่าถ้าทายถูกจะได้เงินคืนกี่เท่าของเงินที่วาง แบบทศนิยมอย่าง 1.8 แปลว่าวาง 100 ทายถูกได้คืนรวม 180 (ทุน 100 กับกำไร 80) คนแทงบอลเรียกตัวเลขนี้ว่า "ราคา" ด้วย บทนี้ใช้สองคำแทนกัน',
+    root: 'แปลตรงตัวว่าโอกาส ยิ่งผลไหนมีโอกาสเกิดน้อย อัตราจ่ายของผลนั้นยิ่งสูง',
+  },
+  market: {
+    term: 'Market',
+    say: 'มาร์เก็ต',
+    meaning: 'ในวงการพนันคือเรื่องหนึ่งที่เปิดให้แทง พร้อมอัตราจ่ายของแต่ละผล เช่นผลแพ้ชนะของบอลหนึ่งนัด',
+    root: 'แปลว่าตลาด คือที่ที่คนมาซื้อขายกันที่ราคาหนึ่ง',
+  },
+  wallet: {
+    term: 'Wallet',
+    say: 'วอลเล็ต',
+    meaning: 'กระเป๋าเงินในแอป บัญชีที่เก็บยอดเงินของผู้ใช้หนึ่งคน',
+  },
+  fixture: {
+    term: 'Fixture',
+    say: 'ฟิกซ์เจอร์',
+    meaning: 'นัดแข่งที่ลงตารางไว้แล้ว ว่าทีมไหนพบทีมไหน ทีมไหนเป็นเจ้าบ้าน',
+    root: 'มาจาก <i>fix</i> ที่แปลว่ากำหนดให้แน่นอน นัดที่วันและคู่ถูกกำหนดแล้ว',
+  },
+  race: {
+    term: 'Race condition',
+    say: 'เรซ คอนดิชัน',
+    meaning: 'บั๊กที่ผลลัพธ์ขึ้นกับว่างานไหนไปถึงก่อน เช่นสองคำขอถอนเงินอ่านยอดพร้อมกัน ต่างคนต่างเห็นว่าเงินพอ แล้วถอนไปทั้งคู่',
+    root: '<i>race</i> แปลว่าการแข่งวิ่ง งานสองชิ้นแข่งกันไปถึงข้อมูลก่อน',
+  },
+  replyEffect: {
+    term: 'ReplyEffect',
+    say: 'รีพลาย เอฟเฟกต์',
+    meaning: 'effect ที่มีการตอบกลับติดมาด้วย ได้จาก thenReply หรือ Effect.reply ถ้าประกาศว่า handler คืน ReplyEffect ทุกทางในโค้ดต้องตอบ ไม่อย่างนั้นคอมไพล์ไม่ผ่าน',
+  },
+  option: {
+    term: 'Option',
+    say: 'ออปชัน',
+    meaning: 'ชนิดของ Scala ที่บอกว่าอาจมีค่าหรือไม่มีก็ได้ มีค่าเขียน Some(ค่า) ไม่มีเขียน None',
+    root: 'แปลว่าทางเลือก ใส่หรือไม่ใส่ก็ได้',
+  },
+  offsetDateTime: {
+    term: 'OffsetDateTime',
+    say: 'ออฟเซ็ต เดตไทม์',
+    meaning: 'ชนิดวันเวลาของ Java ที่บอกด้วยว่าห่างจากเวลามาตรฐาน UTC กี่ชั่วโมง เช่น 2026-12-03T20:00+07:00',
+    root: '<i>offset</i> แปลว่าระยะที่เลื่อนไปจากจุดอ้างอิง',
+  },
+} satisfies Record<string, ReadTerm>;
+
+// ภาพรวมของแอป (ปรับจากรูป 12.1)
+const ports = [
+  { y: 66, label: 'gRPC · market' },
+  { y: 156, label: 'gRPC · bet' },
+  { y: 246, label: 'Akka HTTP · wallet' },
+];
+const ents = [
+  { y: 66, label: 'Market' },
+  { y: 156, label: 'Bet' },
+  { y: 246, label: 'Wallet' },
+];
+---
+<p>
+  บทนี้เล่มเอาทุกชิ้นที่เรียนมา (แอคเตอร์ sharding การเก็บ event และ port) ประกอบเป็นแอปเดียว เป็นส่วนหนึ่งของระบบรับพนันผลบอล ลองดูว่าตอนชิ้นส่วนต้องทำงานด้วยกันจริง โค้ดหน้าตาเป็นยังไง และมีอะไรหลุดบ้าง
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่มที่ผมแก้ให้คอมไพล์ผ่าน ช่วงที่ขึ้นต้นว่า "สมมุติ" และการส่งคำสั่งผิดลำดับเพื่อดูว่าแอคเตอร์ตอบยังไงเป็นของผม ผลรันทั้งหมดรันจริง ภาพวาดใหม่ ที่เหลือเล่าตามเล่ม</p>
+
+<h2>แอปรับพนันมีสามแอคเตอร์</h2>
+<p class="ak-where">Chapter 12 opening · p.238-239 · Figure 12.1</p>
+<p>
+  สมมุติคืนนี้ Liverpool เตะกับ Real Madrid ระบบเปิดให้แทงได้สามแบบ เจ้าบ้านชนะ ทีมเยือนชนะ หรือเสมอ แต่ละแบบมี<ReadsTerm t={TERMS.odds} text="อัตราจ่าย" /> (<i>odds</i>) ของตัวเอง ในการรันของผมใช้ 1.8, 4.2 และ 3.1
+  เจ้าบ้านถูกมองว่ามีโอกาสชนะสูงกว่า อัตราจ่ายจึงต่ำกว่า
+</p>
+<p>เล่มแบ่งงานนี้เป็นสามแอคเตอร์</p>
+<ul>
+  <li><ReadsTerm t={TERMS.market} text="market" />: นัดแข่งหนึ่งนัดกับอัตราจ่ายของแต่ละผล ในตัวอย่างคือนัด Liverpool พบ Real Madrid</li>
+  <li><ReadsTerm t={TERMS.wallet} text="wallet" />: บัญชีเงินของผู้ใช้หนึ่งคน ถือยอดเงินคงเหลือ</li>
+  <li>bet: เงินก้อนหนึ่งที่วางไว้กับผลหนึ่งของ market โดยดึงเงินจาก wallet</li>
+</ul>
+<p>
+  ทั้งสามเป็น entity ของ <a href="/reads/akka-in-action/chapter-9-1/">sharding</a> อยู่ในคลัสเตอร์เดียวกัน จึงส่งข้อความหากันตรง ๆ ได้ ส่วนโปรแกรมข้างนอกเข้ามาทาง <a href="/reads/akka-in-action/chapter-11-1/">port</a> สามตัว เป็น gRPC สองตัวกับ Akka HTTP หนึ่งตัว
+  ในคลัสเตอร์ bet เป็นฝ่ายติดต่ออีกสองตัว ส่งไปถาม market ว่าราคายังได้ไหม และส่งไปขอให้ wallet กันเงินไว้ให้ (ลูกศรสองเส้นทางขวาของรูป)
+</p>
+
+<ZoomableDiagram caption="port รับจากข้างนอก ส่วนสามแอคเตอร์คุยกันเองในคลัสเตอร์ (ปรับจากรูป 12.1)">
+  <svg viewBox="0 0 760 380" role="img" aria-label="ทางซ้ายคือโปรแกรมข้างนอก ลูกศรสามเส้นชี้ไปที่ port สามตัวในกรอบคลัสเตอร์ คือ gRPC ของ market, gRPC ของ bet และ Akka HTTP ของ wallet แต่ละ port มีลูกศรชี้ไปที่ entity ของตัวเองทางขวา คือ Market, Bet และ Wallet จาก Bet มีลูกศรขึ้นไปที่ Market เขียนว่าเช็กราคา และลูกศรลงไปที่ Wallet เขียนว่าขอกันเงิน" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:912px">
+    <defs>
+      <marker id="r121a-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+      <marker id="r121a-acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="20" y="164" width="130" height="56" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="85" y="197" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">โปรแกรมข้างนอก</text>
+
+    <rect x="190" y="20" width="550" height="314" rx="14" style="fill:none;stroke:var(--rd-line)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="724" y="44" text-anchor="end" font-size="14" style="fill:var(--rd-muted)">คลัสเตอร์</text>
+
+    {ports.map((p) => (
+      <g>
+        <line x1="150" y1="192" x2="206" y2={p.y + 26} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#r121a-arrow)" />
+        <rect x="210" y={p.y} width="180" height="52" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x="300" y={p.y + 31} text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">{p.label}</text>
+        <line x1="390" y1={p.y + 26} x2="536" y2={p.y + 26} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#r121a-arrow)" />
+      </g>
+    ))}
+    {ents.map((e) => (
+      <g>
+        <rect x="540" y={e.y} width="150" height="52" rx="10" style="fill:var(--rd-accent)" />
+        <text x="615" y={e.y + 32} text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-surface)">{e.label}</text>
+      </g>
+    ))}
+    <line x1="615" y1="156" x2="615" y2="122" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#r121a-acc)" />
+    <text x="627" y="144" font-size="14" style="fill:var(--rd-accent-text)">เช็กราคา</text>
+    <line x1="615" y1="208" x2="615" y2="242" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#r121a-acc)" />
+    <text x="627" y="230" font-size="14" style="fill:var(--rd-accent-text)">ขอกันเงิน</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มบอกว่านี่เป็นแค่ก้าวแรกของโปรเจกต์จริง พอระบบโตขึ้น เส้นแบ่งบางเส้นจะถูกแยกเพิ่ม บางเส้นจะถูกรวม แอคเตอร์ก็จะเปลี่ยนตาม
+  ซอร์สโค้ดเต็มอยู่ในโฟลเดอร์ betting-house ของ repository ของเล่ม (p.239) ในตอนนี้และสามตอนถัดไป ผมรันแอคเตอร์ทั้งสามตัวด้วยเทสต์บนคลัสเตอร์โหนดเดียว เก็บ event ใน journal ในหน่วยความจำแบบ<a href="/reads/akka-in-action/chapter-9-3/">ตอนที่ 9.3</a> ส่วน repository ของเล่มเก็บลง Postgres
+</p>
+
+<h2>wallet: กันเงินได้ก็ต่อเมื่อเงินพอ</h2>
+<p class="ak-where">Section 12.1.1 · p.239-243 · Listings 12.1-12.3</p>
+<p>
+  wallet ง่ายที่สุดในสามตัว เล่มจึงเริ่มที่นี่ ก่อน bet จะนับว่าแทงได้ มันต้องขอให้ wallet <i>reserve</i> หรือกันเงินก้อนนั้นไว้ก่อน เหมือนจองเงินไว้ไม่ให้เอาไปแทงใบอื่นซ้ำ เงินไม่พอก็จองไม่ได้
+  ผมเติมเงิน 100 แล้วลองขอกันเงินสามครั้ง ได้แบบนี้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 Pekko ได้เหมือนกันทุกบรรทัด)" code={walletOut} />
+<p>
+  ขอกัน 30 ผ่าน เหลือ 70 ขอ 100 ไม่ผ่าน ยอดยังเป็น 70 ขอ 70 พอดีก็ผ่าน เหลือ 0 กฎมีข้อเดียว จำนวนที่ขอต้องไม่เกินยอดคงเหลือ (<code>amount &lt;= balance</code>)
+  สังเกตบรรทัด journal ครั้งที่ไม่ผ่านก็เป็น event ชื่อ <code>FundsReservationDenied</code> ด้วย ยอดเงินไม่เปลี่ยน แต่ประวัติจดไว้ว่ามีคนเคยขอแล้วไม่ได้
+</p>
+<p>
+  บรรทัดสุดท้ายผมสร้าง wallet ใหม่ด้วย id เดิมแล้วถามยอด ได้ 0 ซึ่งบังเอิญเท่ากับ wallet ใหม่เอี่ยมพอดี บรรทัดนี้จึงยังบอกไม่ได้ว่าฟื้นจาก journal การฟื้นที่เห็นชัดอยู่ใน market ข้างล่าง ที่สร้างใหม่แล้วได้ราคาและผลเดิมครบ
+</p>
+<p>
+  คำสั่งของ wallet มีสามตัว <code>ReserveFunds</code> ขอกันเงิน <code>AddFunds</code> เติมเงิน และ <code>CheckFunds</code> ถามยอด คำตอบแบ่งเป็นสองกลุ่ม
+  <code>Accepted</code> กับ <code>Rejected</code> อยู่ใต้ <code>UpdatedResponse</code> ส่วนยอดเงินตอบเป็น <code>CurrentBalance</code> ที่อยู่ใต้ <code>Response</code> ตัวใหญ่
+  เล่มแยกแบบนี้เพราะคนที่ขอกันเงินหรือเติมเงินจะได้คำตอบแค่สองแบบ ตอนแยกคำตอบด้วย <a href="/reads/akka-in-action/chapter-2-2/">pattern matching</a> ก็เขียนแค่สอง case พอ
+</p>
+<CodeBlock lang="scala" title="Wallet (Listings 12.1-12.3 กับ event handler p.240-243 ตัด import)" code={walletCode} />
+<p>
+  ข้อความและ event ต้องแปลงเป็นไบต์ได้เมื่อข้ามโหนดหรือลง journal ทุกคลาสจึงต่อท้ายด้วย <code>CborSerializable</code> ซึ่งเป็น trait ว่าง ๆ ที่ค่าตั้งผูกไว้กับ <a href="/reads/akka-in-action/chapter-8-5/">CBOR</a> ของ Jackson (Command, Event และ Response เป็น <a href="/reads/akka-in-action/chapter-2-2/">sealed trait</a> แบบตอนที่ 2.2)
+</p>
+<p>
+  <code>typeKey</code> ทำให้ wallet เป็น entity ของ sharding เล่มบอกว่าเวลามีนัดใหญ่ อาจมี wallet ถูกเรียกเป็นล้านตัว sharding กระจายมันไปหลายโหนดตาม id และเพิ่มโหนดได้เมื่อไม่พอ
+</p>
+<p>
+  constructor เป็น <code>EventSourcedBehavior</code> แบบ<a href="/reads/akka-in-action/chapter-9-3/">ตอนที่ 9.3</a> ยอดเริ่มที่ <code>State(0)</code> ส่วนสองบรรทัดท้ายเป็นท่าจาก<a href="/reads/akka-in-action/chapter-9-4/">ตอนที่ 9.4</a>
+  ถ่าย snapshot ทุก 100 event เก็บไว้สองชุด และถ้าเขียน journal ไม่สำเร็จให้เริ่มใหม่แบบเว้นระยะ 10 ถึง 60 วินาที (<a href="/reads/akka-in-action/chapter-5-3/">back-off</a>) เล่มบอกว่าตัวเลขพวกนี้ปรับตามงานจริงได้ ตอนนี้พอใช้
+</p>
+<p>
+  handler คืน <ReadsTerm t={TERMS.replyEffect} text="ReplyEffect" /> ทุกทางจึงต้องตอบคนส่ง ขอกันเงินกับเติมเงินใช้ <code>persist(...).thenReply</code> แบบ<a href="/reads/akka-in-action/chapter-9-3/">ตอนที่ 9.3</a> คือเก็บ event ก่อนแล้วค่อยตอบ (<code>_</code> ใน <code>_ =&gt; Accepted</code> คือสถานะหลังเก็บ ซึ่งตรงนี้ไม่ได้ใช้)
+  ส่วนถามยอดไม่มีอะไรต้องเก็บ ใช้ <code>Effect.reply</code> ซึ่งตอบอย่างเดียว ได้ผลเท่ากับ <code>Effect.none.thenReply</code> ที่ market ข้างล่างใช้
+</p>
+<p>
+  ฝั่ง event handler ทำแค่บวกหรือลบยอด และปล่อยสถานะไว้เหมือนเดิมเมื่อเจอ <code>FundsReservationDenied</code>
+</p>
+
+<h3>ขอกันเงินพร้อมกันสามครั้ง ใครได้บ้าง</h3>
+<p>
+  เล่มบอกว่าเพราะแอคเตอร์ทำข้อความทีละข้อความ การกันเงินจึงไม่มี<ReadsTerm t={TERMS.race} text="race condition" /> ผมลองส่ง <code>ReserveFunds(60)</code> สามครั้งติดกันโดยไม่รอคำตอบ ให้ wallet ที่มี 100 และลองเติมเงิน 250 ครั้งเพื่อดู snapshot
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20)" code={walletMore} />
+<p>
+  ครั้งแรกผ่าน อีกสองครั้งเห็นยอด 40 แล้วจึงถูกปฏิเสธ สมมุติเป็นโค้ดธรรมดาที่สามเธรดอ่านยอดจากฐานข้อมูลพร้อมกัน ทั้งสามอาจเห็นยอด 100 แล้วผ่านทั้งหมดจนยอดติดลบ
+  ส่วนเติมเงิน 250 ครั้ง journal เก็บครบ 250 event และเหลือ snapshot สองชุดที่ยอด 100 กับ 200 ตามที่ตั้งไว้
+</p>
+<p>
+  มีจุดหนึ่งที่ชื่อหลอกตา <code>FundsReserved</code> แค่หักยอดออกไป ไม่มีช่องเก็บว่าเงินก้อนนี้ถูกกันไว้ให้ bet ไหน และไม่มีคำสั่งคืนเงินที่กันไว้ ถ้า bet ล้มทีหลัง เงินก็ไม่กลับมา ผลของข้อนี้จะเห็นจริงในตอนที่ 12.3
+</p>
+<p>
+  เล่มจบส่วนนี้ว่าจะต่อยอดก็ได้ เช่นถามบริการภายนอกว่าการแทงนี้ถูกกฎหมายการพนันไหม หรือผูก wallet กับ entity ของลูกค้า แต่ขอหยุดแค่นี้
+</p>
+
+<h2>market: แอคเตอร์ที่ตอบตามสถานะ</h2>
+<p class="ak-where">Section 12.1.2 · p.243-245 · Listing 12.4</p>
+<p>
+  เล่มบอกว่า market ในโลกจริงมีหลายแบบ ใครชนะ นักเตะคนนี้ยิงกี่ลูก ม้าตัวไหนเข้าท้าย แต่แอปนี้ทำแค่ผลแพ้ชนะของบอล นัดแข่งเก็บเป็น <ReadsTerm t={TERMS.fixture} text="Fixture" /> (id ทีมเจ้าบ้าน ทีมเยือน) และอัตราจ่ายของสามผลเก็บเป็น <code>Odds</code>
+</p>
+<p>
+  คำสั่งมีห้าตัว เปิด (<code>Open</code>) ปรับ (<code>Update</code>) ปิด (<code>Close</code>) ยกเลิก (<code>Cancel</code>) และถามสถานะ (<code>GetState</code>)
+  ปิดคือนัดแข่งจบตามปกติ ยกเลิกคือนัดไม่ได้จบแบบปกติ (สมมุติฝนตกหนักจนเตะไม่ได้) Cancel จึงมีช่อง reason ไว้บอกเหตุผล ส่วน Close ไม่ต้องมี
+</p>
+<p>
+  ช่องของ Update เป็น <ReadsTerm t={TERMS.option} text="Option" /> ทั้งหมด ส่งมาแค่ช่องที่อยากเปลี่ยน ช่องที่เป็น None แปลว่าคงค่าเดิม ส่วนเวลาเปิด (<code>opensAt</code>) เป็น <ReadsTerm t={TERMS.offsetDateTime} text="OffsetDateTime" />
+</p>
+<CodeBlock lang="scala" title="protocol และสถานะของ Market (p.243-244 ตัด extends)" code={marketProtocol} />
+<p>
+  สถานะแยกเป็นสองชั้นแบบที่จะเจออีกใน bet ชนิดของ State บอกว่าตอนนี้อยู่ช่วงไหน (ยังไม่เปิด เปิดอยู่ ปิดแล้ว ยกเลิกแล้ว) ส่วน <code>Status</code> ข้างในถือตัวแปรทั้งหมด id นัดแข่ง อัตราจ่าย และผลการแข่ง
+  market ใหม่เริ่มที่ <code>UninitializedState</code> ด้วย <code>Status.empty</code> ที่อัตราจ่ายเป็น -1 ทั้งสามช่อง ไว้บอกว่ายังไม่มีราคา
+</p>
+
+<h2>ห้าคำสั่ง สี่สถานะ: ใครทำอะไรได้ตอนไหน</h2>
+<p class="ak-where">Section 12.1.2 · p.245-248 · Listings 12.5, 12.6 · Figure 12.2</p>
+<p>
+  ผมส่งคำสั่งให้ market หนึ่งตัวแบบตั้งใจให้ผิดลำดับบ้าง ปรับราคาก่อนเปิด ปิดก่อนเปิด เปิดซ้ำ ปรับหลังปิด ได้ผลแบบนี้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 ตัด ActorRef ในข้อความ Pekko ได้เหมือนกัน)" code={marketOut} />
+<p>
+  market ตอบไม่เหมือนกันทั้งที่ได้คำสั่งเดียวกัน Update ก่อนเปิดถูกปฏิเสธ Update หลังเปิดผ่าน แบบนี้คือ <a href="/reads/akka-in-action/chapter-2-3/">finite state machine</a> สิ่งที่ทำได้ขึ้นกับว่าตอนนี้อยู่สถานะไหน
+  เล่มเขียนกฎทั้งหมดเป็น match ของคู่ (สถานะ, คำสั่ง) ซึ่งเล่มบอกว่าไม่มีทางไหนสั้นกว่านี้แล้ว
+</p>
+<CodeBlock lang="scala" title="command handler ของ Market (p.245 และบางส่วนของ Listing 12.6 p.247-248)" code={marketHandler} />
+<p>
+  อ่านทีละบรรทัด ยังไม่เปิดรับได้แค่ Open เปิดอยู่รับ Update กับ Close สองบรรทัดที่ขึ้นต้นด้วย <code>_</code> แปลว่าสถานะไหนก็ได้ Cancel กับ GetState จึงรับทุกสถานะ
+  บรรทัดสุดท้ายรับทุกอย่างที่เหลือ ส่งไปที่ <code>invalid</code> ซึ่งตอบ <code>RequestUnaccepted</code> พร้อมข้อความที่บอกทั้งคำสั่งและสถานะ เห็นในผลรันข้างบน
+  ทั้ง <code>tell</code> (ตอบ GetState) และ invalid ใช้ <code>Effect.none</code> ไม่มี event เกิด สถานะไม่เปลี่ยนทั้งเนื้อหาและชนิด
+</p>
+
+<ZoomableDiagram caption="ทางเดินของ market ตามโค้ดของเล่ม Cancel ไปได้จากทุกสถานะ (ลองรันจริง)">
+  <svg viewBox="0 0 750 380" role="img" aria-label="กล่องสี่กล่อง UninitializedState ลูกศร Open ไป OpenState ซึ่งมีลูกศรวนกลับเข้าตัวเองชื่อ Update และลูกศร Close ไป ClosedState ด้านล่างคือ CancelledState มีลูกศร Cancel เข้ามาจากทั้งสามกล่องบน ใต้ภาพเขียนว่า GetState ตอบได้ทุกสถานะ คู่ที่ไม่มีเส้นได้ RequestUnaccepted" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:900px">
+    <defs>
+      <marker id="r121b-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+      <marker id="r121b-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-bad)" />
+      </marker>
+    </defs>
+    <rect x="20" y="90" width="170" height="54" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="105" y="122" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">UninitializedState</text>
+    <rect x="290" y="90" width="170" height="54" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2.5" />
+    <text x="375" y="122" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">OpenState</text>
+    <rect x="560" y="90" width="170" height="54" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="645" y="122" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">ClosedState</text>
+    <rect x="290" y="236" width="170" height="54" rx="10" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="2" />
+    <text x="375" y="268" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">CancelledState</text>
+
+    <line x1="190" y1="117" x2="286" y2="117" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#r121b-arrow)" />
+    <text x="238" y="106" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">Open</text>
+    <line x1="460" y1="117" x2="556" y2="117" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#r121b-arrow)" />
+    <text x="508" y="106" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">Close</text>
+    <path d="M350 90 C350 40, 400 40, 400 86" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#r121b-arrow)" />
+    <text x="375" y="34" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">Update</text>
+
+    <line x1="105" y1="144" x2="286" y2="256" style="stroke:var(--rd-bad)" stroke-width="2" marker-end="url(#r121b-bad)" />
+    <line x1="375" y1="144" x2="375" y2="232" style="stroke:var(--rd-bad)" stroke-width="2" marker-end="url(#r121b-bad)" />
+    <line x1="645" y1="144" x2="464" y2="256" style="stroke:var(--rd-bad)" stroke-width="2" marker-end="url(#r121b-bad)" />
+    <text x="385" y="194" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-bad)">Cancel</text>
+
+    <text x="375" y="326" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">GetState ตอบได้ทุกสถานะ · คู่ที่ไม่มีเส้นได้ RequestUnaccepted</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มสรุปวงจรนี้ในรูป 12.2 command เข้ามาเจอสถานะปัจจุบัน ได้ event ออกมา event พาไปสถานะถัดไป ซึ่งจะเป็นตัวรับ command ถัดไป วนแบบนี้ทุกข้อความ
+  เมธอดอย่าง <code>open</code> มีรูปเดียวกันหมด สร้าง event ตามชื่อคำสั่ง (Open ได้ Opened, Close ได้ Closed) persist แล้วตอบ Accepted
+</p>
+<CodeBlock lang="scala" title="event และ event handler ของ Market (p.246-247 Listing 12.5)" code={marketEvents} />
+<p>
+  เล่มเรียก event handler ว่าชิ้นสุดท้ายของภาพ ฝั่งนี้อ่านง่ายเพราะชื่อ event บอกเกือบหมดแล้วว่าจะไปสถานะไหน Opened ไป OpenState, Closed ไป ClosedState
+  Updated ไม่เปลี่ยนชนิดของสถานะ ใช้ <code>state.copy</code> (<a href="/reads/akka-in-action/chapter-9-3/">ตอนที่ 9.3</a>) สร้างสถานะใหม่ที่แทนแค่อัตราจ่ายหรือผล ช่องที่เป็น None ใช้ค่าเดิม (<code>getOrElse</code> แปลว่าถ้าไม่มีค่าก็เอาค่าที่ให้ไว้แทน)
+</p>
+<p>
+  ในผลรันของ market ข้างบน journal จึงมี <code>Updated(m1,Some(Odds(1.5,5.0,3.5)),None)</code> ที่เปลี่ยนแค่ราคา กับ <code>Updated(m1,None,Some(1))</code> ที่เปลี่ยนแค่ผล และพอสร้าง market ใหม่ด้วย id เดิม สถานะก็กลับมาครบจาก journal
+</p>
+
+<h3>สิ่งที่โค้ดยอมให้ทำ แต่เล่มไม่ได้พูดถึง</h3>
+<ul>
+  <li>market ที่ปิดแล้วยังยกเลิกได้ และ market ที่ไม่เคยเปิดก็ยกเลิกได้ (สองบรรทัดท้ายของผลรัน) เพราะ <code>case (_, command: Cancel)</code> รับทุกสถานะ ถ้าจ่ายเงินคนชนะไปแล้วค่อยยกเลิก ระบบก็ไม่ห้าม ถ้าอยากห้าม ก็แยกบรรทัดนี้เป็นสองบรรทัดที่รับแค่ UninitializedState กับ OpenState</li>
+  <li>Open รับเวลาเปิด (<code>opensAt</code>) มาด้วย แต่ event Opened ไม่มีช่องนี้ เวลาที่ส่งมาจึงหายไปเฉย ๆ Update ก็รับ opensAt แล้วไม่ได้ใช้เช่นกัน</li>
+  <li>Opened ตั้งผลไว้ที่ 0 ซึ่งตามรหัสของ Update แปลว่าเสมอ market ที่ปิดโดยไม่เคยใส่ผลจึงดูเหมือนจบเสมอ แยกไม่ออกจาก "ยังไม่มีผล" (ข้อนี้อ่านจากโค้ด ไม่ได้รัน)</li>
+  <li>ข้อความของ RequestUnaccepted มี <code>command.toString</code> ซึ่งรวม path ของ replyTo ด้วย ใครที่ส่งข้อความนี้ต่อออกไปนอกระบบจะเผยชื่อและโครงสร้างแอคเตอร์ข้างในให้คนนอกเห็น ซึ่งเป็นข้อมูลที่ไม่ควรหลุด เห็นจริงใน port ของตอนที่ 12.4</li>
+</ul>
+
+<h3>ฝั่ง Pekko</h3>
+<p>
+  โค้ดของ wallet และ market บน <a href="/reads/akka-in-action/chapter-1-1/">Pekko</a> 1.7.1 เปลี่ยนแค่ชื่อ package กับคำนำหน้าในค่าตั้ง ผลรันเทียบกันแล้วเหมือนกันทุกบรรทัด ยกเว้น path ของแอคเตอร์ที่ขึ้นต้นด้วย <code>pekko://</code> แทน <code>akka://</code>
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม</summary>
+  <ul>
+    <li><code>Status</code> ของ market พิมพ์ไว้สามช่อง (id, fixture, odds) แต่ <code>Status.empty</code> และ event handler ส่งค่าที่สี่ (ผลการแข่ง) ผมเพิ่มช่อง <code>result: Int</code></li>
+    <li>Listing 12.6 เรียก <code>Opened(state.status.marketId)</code>, <code>Updated(marketId, command.odds)</code> และ <code>Closed(marketId, time)</code> ด้วยค่าไม่ครบช่อง ผมเติมจากคำสั่ง ส่วน close ใช้ผลที่ market ถืออยู่</li>
+    <li>event handler ไม่มี case สุดท้าย ถ้าเจอคู่ (สถานะ, event) ที่ไม่ได้เขียนไว้ Scala จะโยน MatchError (exception เมื่อ match ไม่เจอ case ไหน แบบ<a href="/reads/akka-in-action/chapter-9-3/">ตอนที่ 9.3</a>) ผมเติม <code>case (state, _) =&gt; state</code></li>
+    <li><code>tell</code> ของเล่มตอบ <code>CurrentState(state)</code> แต่ CurrentState ประกาศช่องเป็น Status (p.244, p.248) ผมส่ง <code>state.status</code></li>
+    <li>เล่มพิมพ์ <code>open</code> สองแบบ (p.246 กับ Listing 12.6) ผมใช้แบบแรกที่ส่งค่าครบ</li>
+    <li>ไม่ได้รัน: back-off ของ <code>onPersistFailure</code> (เคยลองแล้วใน<a href="/reads/akka-in-action/chapter-9-4/">ตอนที่ 9.4</a>), journal บน Postgres ของ repository เล่ม</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'wallet มียอด 100 ได้ ReserveFunds(60) สามข้อความติดกัน ผลเป็นยังไง',
+      choices: ['ผ่านทั้งสามข้อ ยอดติดลบ 80', 'ถูกปฏิเสธทั้งหมดเพราะส่งพร้อมกัน', 'ผ่านข้อแรก อีกสองข้อถูกปฏิเสธ เหลือ 40'],
+      answer: 2,
+      why: 'แอคเตอร์ทำข้อความทีละข้อความ ข้อที่สองกับสามเห็นยอด 40 ซึ่งน้อยกว่า 60 จึงได้ Rejected ผลรันจริงตรงตามนี้',
+    },
+    {
+      q: 'ขอกันเงินแล้วไม่ผ่าน journal ของ wallet มีอะไรเพิ่ม',
+      choices: ['event FundsReservationDenied หนึ่งแถว', 'ไม่มีอะไรเพิ่ม เพราะยอดไม่เปลี่ยน', 'snapshot ของยอดปัจจุบัน'],
+      answer: 0,
+      why: 'command handler persist FundsReservationDenied ในทางที่เงินไม่พอ event handler ปล่อยยอดไว้เท่าเดิม แต่ประวัติจดไว้ว่ามีคนขอ',
+    },
+    {
+      q: 'market อยู่ใน UninitializedState แล้วได้ Update ผลคืออะไร',
+      choices: ['เปิด market ให้อัตโนมัติแล้วปรับราคา', 'แอคเตอร์พังเพราะไม่มี case รองรับ', 'ได้ RequestUnaccepted ที่บอกคำสั่งกับสถานะ'],
+      answer: 2,
+      why: 'คู่ (UninitializedState, Update) ไม่มีในรายการ จึงตกไปที่ case _ ซึ่งเรียก invalid และตอบ RequestUnaccepted โดยไม่เกิด event',
+    },
+    {
+      q: 'ตามโค้ดของเล่ม market ที่ปิดแล้ว (ClosedState) ได้ Cancel จะเป็นยังไง',
+      choices: ['ถูกปฏิเสธเพราะปิดไปแล้ว', 'รับ และเปลี่ยนเป็น CancelledState', 'รับ แต่สถานะยังเป็น ClosedState'],
+      answer: 1,
+      why: 'case (_, command: Cancel) รับทุกสถานะ ผลรันจริงได้ Accepted แล้วสถานะเป็น CancelledState เล่มไม่ได้พูดถึงกรณีนี้',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

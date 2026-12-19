@@ -1,0 +1,320 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 23 ของ Build an AI Agent (From Scratch) · บทที่ 6 "Adding memory to your agent"
+// หัวข้อ 6.2-6.2.3 หน้า 154-159 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// ฟังก์ชันที่รันเป็นของ repo ของเล่ม (scratch_agents/memory/context_optimizer.py) ไม่ได้แก้
+// รันจริงบน Windows 11, Python 3.13, tiktoken ใน venv ของ repo เมื่อ 10 ธ.ค. 2026 ตัวนับใช้ o200k_base
+//   บทสนทนาทดลอง 31 ชิ้นผมประกอบขึ้นด้วยสคริปต์ ไม่ได้มาจาก agent ที่รันจริง: ผลค้นเป็นบทนำ Wikipedia จริง (ค้นละ 3 หน้า)
+//   ผลอ่านไฟล์เป็นไฟล์จริงใน repo ของเล่ม (ตัดที่ 6,000 ตัวอักษร) ข้อความโน้ตของ assistant ผมเขียนสั้น ๆ
+//   การส่ง request ที่ตัดแล้วให้โมเดลใช้ Ollama กับ llama3.2:3b (context 4,096)
+// ภาพแยกของจริงกับของที่ส่งวาดเอง ภาพ sliding window วาดเองจากผลรัน
+
+const TERMS = {
+  threshold: {
+    term: 'Threshold',
+    say: 'เธรชโฮลด์',
+    meaning: 'ค่าขีดที่ตั้งไว้ เกินขีดเมื่อไรจึงลงมือทำ ในที่นี้คือจำนวน token ที่เกินแล้วจึงเริ่มบีบ context',
+  },
+  sliding: {
+    term: 'Sliding window',
+    say: 'สไลดิ้ง วินโดว์',
+    meaning: 'การเก็บไว้แค่ n ชิ้นล่าสุด ชิ้นใหม่เข้ามา ชิ้นเก่าสุดก็หลุดออกไป',
+    root: 'นึกถึงหน้าต่างบานเลื่อนที่เลื่อนไปข้างหน้าเรื่อย ๆ มองเห็นแค่ช่วงที่อยู่ในกรอบ',
+  },
+  ttft: {
+    term: 'Time to first token',
+    say: 'ไทม์ ทู เฟิสต์ โทเค็น',
+    meaning: 'เวลาตั้งแต่ส่ง request จนได้ token แรกของคำตอบ context ยิ่งยาว ยิ่งรอนาน',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const listing61 = `def create_optimizer_callback(apply_optimization, threshold: int = 50000):
+    async def callback(context: ExecutionContext,
+                       request: LlmRequest) -> Optional[LlmResponse]:
+        if count_tokens(request) < threshold:
+            return None                        # ยังไม่ถึงขีด ไม่ต้องทำอะไร
+        result = apply_optimization(context, request)
+        if inspect.isawaitable(result):        # กลยุทธ์จะ sync หรือ async ก็ได้
+            await result
+        return None                            # ส่ง request ที่แก้แล้วต่อให้ LLM
+    return callback`;
+
+const listing64 = `def count_tokens(request: LlmRequest) -> int:
+    try:
+        encoding = tiktoken.encoding_for_model(request.model_id or "gpt-5")
+    except KeyError:
+        encoding = tiktoken.get_encoding("o200k_base")   # ไม่รู้จักชื่อโมเดลก็ใช้ชุดนี้
+    total = 0
+    for message in build_messages(request):    # แปลงเป็นรูปที่ส่งให้ API ก่อน
+        total += 4                             # ค่าส่วนหัวของแต่ละข้อความ
+        # + token ของ content และของชื่อกับอาร์กิวเมนต์ใน tool_calls
+    for tool in request.tools or []:
+        total += len(encoding.encode(json.dumps(tool.tool_definition)))
+    return total`;
+
+const runCount = `บทสนทนาทดลอง 31 ชิ้น: ข้อความ 11 · tool call 10 · ผลของ tool 10
+tiktoken.encoding_for_model("gpt-5.5") -> KeyError  ใช้ o200k_base แทนตามโค้ดของเล่ม
+
+count_tokens ทั้งก้อน           9305 token
+  definition ของ search_web       73
+ขนาดทีละชิ้น (ช่วงต้นของบทสนทนา)
+  โจทย์ของ user                   24
+  tool call search_web            10
+  ผลของ search_web (3 หน้า)      505
+  โน้ตของ assistant               12
+  tool call read_file              8
+  ผลของ read_file (README.md)   1415
+  โน้ตของ assistant                4`;
+
+const listing62 = `def apply_sliding_window(context, request, window_size: int = 20) -> None:
+    contents = request.contents
+    user_message_idx = None
+    for i, item in enumerate(contents):        # 1. หาข้อความแรกของ user
+        if isinstance(item, Message) and item.role == "user":
+            user_message_idx = i
+            break
+    if user_message_idx is None:
+        return
+    preserved = contents[:user_message_idx + 1]   # 2. ถึงโจทย์ เก็บไว้เสมอ
+    remaining = contents[user_message_idx + 1:]
+    if len(remaining) > window_size:              # 3. ที่เหลือเก็บแค่ n ชิ้นท้าย
+        remaining = remaining[-window_size:]
+    request.contents = preserved + remaining`;
+
+const runWindow = `apply_sliding_window (listing 6.2) กับบทสนทนาเดียวกัน
+                 ชิ้น   token   ชิ้นแรกหลังโจทย์
+  ไม่ตัด          31    9305
+  window=20      21    6691    ผลของ read_file   ไม่มี tool call คู่
+  window=10      11    2840    โน้ตของ assistant
+  window=5        6    1563    ผลของ search_web  ไม่มี tool call คู่
+
+ส่ง request ของ window=20 ให้ llama3.2:3b
+  คำตอบ: ว่างเปล่า ([None])   7.7 วินาที   ไม่มี error`;
+
+// ลำดับชิ้นในบทสนทนาทดลอง: u = โจทย์, c = tool call, r = ผลของ tool, n = โน้ตของ assistant
+const SEQ: string[] = ['u'];
+for (let i = 0; i < 6; i++) {
+  SEQ.push('c', 'r', 'n');
+  if (i < 4) SEQ.push('c', 'r', 'n');
+}
+const CELL_STYLE: Record<string, string> = {
+  u: 'fill:var(--rd-accent);stroke:var(--rd-accent)',
+  c: 'fill:var(--rd-surface-3);stroke:var(--rd-line-strong)',
+  r: 'fill:var(--rd-note-soft);stroke:var(--rd-note)',
+  n: 'fill:var(--rd-surface);stroke:var(--rd-line-strong)',
+};
+const cellX = (i: number) => 20 + i * 22;
+const WINDOWS = [
+  { n: 20, y: 118, label: 'window=20 · 6,691 token', orphan: true },
+  { n: 10, y: 158, label: 'window=10 · 2,840 token', orphan: false },
+  { n: 5, y: 198, label: 'window=5 · 1,563 token', orphan: true },
+];
+---
+<p>
+  ตอนที่แล้วเราเห็นว่า context ล้นได้ทั้งในการรันครั้งเดียว และในบทสนทนาที่ยาวข้ามหลายครั้ง ตอนนี้เริ่มลงมือกับแบบแรก แต่ก่อนจะตัดอะไรทิ้ง ต้องตกลงกันก่อนว่าตัดตรงไหน
+</p>
+<p>
+  สมมุติ agent สรุปผลวิจัยผิด แล้วเราอยากรู้ว่ามันเข้าใจผิดจากผลค้นชิ้นไหน ถ้าตอนบีบ context เราลบผลค้นตัวจริงทิ้งไปแล้ว เราก็หาสาเหตุไม่ได้เลย
+</p>
+<p class="ag-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" และโจทย์ท้ายตอน ผมแต่งเองให้เห็นภาพ โค้ดที่ติดเลข listing เป็นของเล่ม ส่วนกล่องที่เขียนว่า "ลองรันจริง" ผมรันฟังก์ชันของ repo ของเล่มในเครื่องตัวเอง กับบทสนทนาทดลองที่ผมประกอบขึ้นเอง</p>
+
+<h2>เก็บของจริงไว้ ตัดแต่งเฉพาะที่ส่ง</h2>
+<p class="ag-where">Section 6.2-6.2.1 · p.154-156 · listing 6.1</p>
+<p>
+  หลักข้อแรกของเล่มคือแยกที่เก็บออกจากสิ่งที่ส่งให้ LLM event ทั้งหมดใน <code>ExecutionContext.events</code> ห้ามแก้ เป็นบันทึกตัวจริงว่าเกิดอะไรขึ้นบ้าง ที่เราตัดแต่งได้คือ <code>LlmRequest.contents</code> ซึ่งสร้างใหม่จาก event ทุกครั้งก่อนเรียก LLM
+</p>
+<p>
+  เหตุผลมีสองข้อ ข้อแรกคือกรณีสรุปผิดข้างบน ต้องมีผลค้นตัวจริงของจังหวะนั้นถึงจะไล่หาสาเหตุได้ ข้อที่สองคือ tool บางตัวอ่านผลของงานก่อนหน้า ลบของจริงทิ้งไป tool พวกนั้นก็ทำงานผิด
+  เหมือนเก็บรูปต้นฉบับไว้ แล้วแต่งแค่ตอนโพสต์
+</p>
+
+<ZoomableDiagram caption="event ทุกตัวอยู่ครบใน ExecutionContext ส่วนที่ส่งให้ LLM ตัดแต่งใหม่ได้ทุกรอบ (วาดเอง)">
+  <svg viewBox="0 0 720 260" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ซ้ายคือ ExecutionContext.events เก็บครบ 31 ชิ้น ห้ามแก้ ลูกศรผ่าน before_llm_callback ที่ตัดแต่ง ไปเป็น LlmRequest.contents ที่เหลือ 6 ชิ้น แล้วส่งให้ LLM" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag62a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="20" y="30" width="200" height="176" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="120" y="54" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ExecutionContext.events</text>
+    {Array.from({ length: 31 }, (_, i) => (
+      <rect x={36 + (i % 8) * 21} y={68 + Math.floor(i / 8) * 21} width="17" height="17" rx="3" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1" />
+    ))}
+    <text x="120" y="172" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ครบ 31 ชิ้น</text>
+    <text x="120" y="194" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-bad)">ห้ามแก้</text>
+
+    <line x1="224" y1="118" x2="276" y2="118" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag62a-arr)" />
+    <rect x="280" y="84" width="170" height="68" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="365" y="112" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">before_llm_callback</text>
+    <text x="365" y="136" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ตัดแต่งตรงนี้</text>
+    <line x1="454" y1="118" x2="496" y2="118" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag62a-arr)" />
+
+    <rect x="500" y="62" width="120" height="112" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="560" y="86" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">LlmRequest</text>
+    <text x="560" y="104" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">.contents</text>
+    {Array.from({ length: 6 }, (_, i) => (
+      <rect x={518 + (i % 3) * 30} y={116 + Math.floor(i / 3) * 24} width="22" height="18" rx="3" style="fill:var(--rd-surface-3);stroke:var(--rd-accent)" stroke-width="1" />
+    ))}
+    <line x1="624" y1="118" x2="652" y2="118" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag62a-arr)" />
+    <text x="660" y="124" font-size="16" font-weight="700" style="fill:var(--rd-strong)">LLM</text>
+    <text x="560" y="196" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">สร้างใหม่ทุกรอบ</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  จุดตัดแต่งคือ <code>before_llm_callback</code> หนึ่งในจุดเสียบที่เราเจอใน<a href="/reads/build-ai-agent/chapter-5-5/">ตอนที่ 21</a> มันได้ทั้ง <code>context</code> และ <code>request</code> อ่านสถานะจากอันแรก แก้อันที่สอง ถ้าคืน <code>None</code> การเรียก LLM เดินต่อด้วย request ที่แก้แล้ว ถ้าคืน <code>LlmResponse</code> การเรียก LLM ถูกข้าม แล้วใช้คำตอบนั้นแทน (เช่นตอบจาก cache ที่เคยถามไปแล้ว) กลยุทธ์ทั้งบทนี้ใช้แค่แบบแรก คือคืน <code>None</code>
+</p>
+<p>
+  เล่มไม่อยากให้บีบทุกครั้ง จึงห่อกลยุทธ์ด้วยฟังก์ชันที่สร้าง callback พร้อมค่า <ReadsTerm t={TERMS.threshold} text="threshold" /> ใช้ท่า closure จาก<a href="/reads/build-ai-agent/chapter-4-5/">ตอนที่ 16</a> callback ที่ได้จะนับ token ก่อน ต่ำกว่าขีดก็ปล่อยผ่าน เกินขีดจึงเรียกกลยุทธ์
+</p>
+<CodeBlock lang="python" title="callback ที่บีบ context เมื่อเกินขีด (listing 6.1)" code={listing61} />
+<p>
+  กลยุทธ์ทุกตัวรับ <code>(context, request)</code> แล้วไม่คืนอะไร ที่ต้องรับ <code>context</code> ด้วย เพราะบางกลยุทธ์ต้องจดว่าบีบไปถึงไหนแล้วไว้ใน <code>context.state</code> เราจะเห็นตอนย่อบทสนทนาในตอนหน้า
+</p>
+
+<h2>นับ token ของ request</h2>
+<p class="ag-where">Section 6.2.3 · p.157-158 · listing 6.4</p>
+<p>
+  จะบีบเมื่อเกินขีด ก็ต้องรู้ก่อนว่าตอนนี้ใหญ่เท่าไร เล่มนับด้วย tiktoken (ตัวนับ token ของ OpenAI ที่เราใช้ใน<a href="/reads/build-ai-agent/chapter-5-3/">ตอนที่ 19</a>) เล่มบอกว่ามันนับได้ตรงกับโมเดล GPT และพอใช้ประมาณสำหรับโมเดลเจ้าอื่น
+  ตัว <code>count_tokens</code> แปลง request เป็นรูปที่จะส่งให้ API ด้วย <code>build_messages</code> (ตัวแปลงจาก<a href="/reads/build-ai-agent/chapter-4-3/">ตอนที่ 14</a>) ก่อน ตัวเลขจึงรวม instructions, contents และ definition ของ tool ครบ
+</p>
+<CodeBlock lang="python" title="นับ token ทั้ง request (listing 6.4 ย่อส่วนนับ content)" code={listing64} />
+<p>
+  ผมอยากเห็นตัวเลขจริง จึงประกอบบทสนทนาทดลองขึ้นมาก้อนหนึ่ง โจทย์คือให้ค้นว่า agent เก็บบทสนทนายาว ๆ ไว้ใน context window ยังไง แล้วอ่านไฟล์ใน repo ประกอบ ข้างในมี tool call ค้นเว็บ 6 ครั้ง (ผลเป็นบทนำ Wikipedia จริงครั้งละ 3 หน้า) อ่านไฟล์จริงของ repo 4 ครั้ง และโน้ตสั้น ๆ ของ assistant คั่น รวม 31 ชิ้น
+  บทสนทนานี้สร้างด้วยสคริปต์ ไม่ได้มาจาก agent ที่คิดเอง แต่ข้อความข้างในเป็นของจริงทั้งหมด
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · count_tokens ของเล่ม · tiktoken o200k_base" code={runCount} />
+<p>
+  เรื่องแรกที่เจอคือ tiktoken ในเครื่องไม่รู้จักชื่อ <code>gpt-5.5</code> จึงตกไปที่ <code>except</code> แล้วใช้ชุด <code>o200k_base</code> บรรทัดสำรองในโค้ดของเล่มมีไว้สำหรับกรณีแบบนี้จริง ๆ
+</p>
+<p>
+  ตัวเลขที่ต้องจำคือ ผลของ <code>read_file</code> ชิ้นเดียวใหญ่ 1,415 token แต่โน้ตของ assistant แค่ 4 ถึง 12 token ชิ้นต่อชิ้นต่างกันเป็นร้อยเท่า
+</p>
+
+<h2>Sliding window: เก็บแค่ n ชิ้นล่าสุด</h2>
+<p class="ag-where">Section 6.2.2 · p.156-157 · listing 6.2-6.3</p>
+<p>
+  กลยุทธ์ที่ง่ายที่สุดคือ <ReadsTerm t={TERMS.sliding} text="sliding window" /> ทำสามขั้น หาข้อความแรกของ user เก็บทุกอย่างจนถึงข้อความนั้นไว้เสมอ agent จะได้ไม่ลืมโจทย์ ของที่เหลือ (ข้อความ assistant, tool call, ผลของ tool) เก็บแค่ <code>window_size</code> ชิ้นท้าย
+  ใช้งานก็แค่ส่ง <code>apply_sliding_window</code> เข้า <code>create_optimizer_callback</code> โค้ดตัวอย่างตรงนี้ของเล่มตั้งขีดไว้ 30,000 token (ค่าตั้งต้นใน listing 6.1 คือ 50,000)
+  บทสนทนาทดลองของผมมีแค่ 9,305 token ต่ำกว่าขีดทั้งสองค่า callback จึงไม่ทำอะไร ผมเลยเรียก <code>apply_sliding_window</code> ตรง ๆ เพื่อดูผล
+</p>
+<CodeBlock lang="python" title="sliding window (listing 6.2)" code={listing62} />
+<CodeBlock lang="text" title="ลองรันจริง · apply_sliding_window ของเล่ม + llama3.2:3b ผ่าน Ollama" code={runWindow} />
+
+<ZoomableDiagram caption="ตัดตามจำนวนชิ้น บางขนาดจึงเริ่มที่ผลของ tool ที่ tool call คู่ของมันถูกตัดไปแล้ว (วาดเองจากผลรัน)">
+  <svg viewBox="0 0 720 300" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="บทสนทนาทดลอง 31 ชิ้นเรียงซ้ายไปขวา ชิ้นแรกคือโจทย์ของ user ตามด้วย tool call ผลของ tool และโน้ตของ assistant สลับกัน แถบด้านล่างแสดงชิ้นที่เหลือ window 20 เหลือ 6691 token และเริ่มที่ผลของ tool ที่ไม่มี tool call คู่ window 10 เหลือ 2840 token เริ่มที่โน้ต window 5 เหลือ 1563 token เริ่มที่ผลของ tool ที่ไม่มีคู่ ทุกแบบเก็บโจทย์ไว้" font-family="Sarabun, sans-serif">
+    <text x="20" y="34" font-size="15" font-weight="700" style="fill:var(--rd-strong)">บทสนทนาทดลอง 31 ชิ้น · 9,305 token</text>
+    {SEQ.map((k, i) => (
+      <rect x={cellX(i)} y="50" width="20" height="30" rx="3" style={CELL_STYLE[k]} stroke-width="1.5" />
+    ))}
+    {WINDOWS.map((w) => (
+      <g>
+        <rect x={cellX(0)} y={w.y - 14} width="20" height="12" rx="2" style="fill:var(--rd-accent)" />
+        <rect x={cellX(31 - w.n)} y={w.y - 14} width={w.n * 22 - 2} height="12" rx="2" style="fill:var(--rd-accent)" />
+        {w.orphan && (
+          <rect x={cellX(31 - w.n) - 3} y={w.y - 17} width="26" height="18" rx="4" style="fill:none;stroke:var(--rd-bad)" stroke-width="2.5" />
+        )}
+        <text x="50" y={w.y} font-size="14" font-weight="700" style="fill:var(--rd-ink)">{w.label}</text>
+      </g>
+    ))}
+    <rect x="20" y="226" width="16" height="16" rx="3" style="fill:var(--rd-accent)" />
+    <text x="42" y="239" font-size="14" style="fill:var(--rd-ink)">โจทย์ของ user</text>
+    <rect x="150" y="226" width="16" height="16" rx="3" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="172" y="239" font-size="14" style="fill:var(--rd-ink)">tool call</text>
+    <rect x="250" y="226" width="16" height="16" rx="3" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="272" y="239" font-size="14" style="fill:var(--rd-ink)">ผลของ tool</text>
+    <rect x="370" y="226" width="16" height="16" rx="3" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="392" y="239" font-size="14" style="fill:var(--rd-ink)">โน้ตของ assistant</text>
+    <rect x="530" y="225" width="20" height="18" rx="4" style="fill:none;stroke:var(--rd-bad)" stroke-width="2.5" />
+    <text x="556" y="239" font-size="14" style="fill:var(--rd-ink)">ไม่มี tool call คู่</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ตัวเลขลดลงตามคาด แต่ผมเจอเรื่องที่เล่มไม่ได้พูดถึง ฟังก์ชันนับเป็นชิ้น ไม่ได้ดูว่าชิ้นไหนเป็นคู่กัน ถ้าตั้ง 20 หรือ 5 ชิ้นแรกหลังโจทย์จะเป็นผลของ tool ที่ tool call ของมันถูกตัดทิ้งไปแล้ว ถ้าตั้ง 10 บังเอิญเริ่มที่โน้ตพอดี
+  ผมลองส่ง request ของ window 20 ให้ llama3.2:3b ได้คำตอบว่างเปล่ากลับมาใน 7.7 วินาที ไม่มี error สักบรรทัด แต่ผมแยกสาเหตุไม่ได้ request นี้มี 6,691 token เกิน context 4,096 ของโมเดลตัวนี้ (เรื่องนี้อยู่หัวข้อถัดไป) จึงมีทั้งผลของ tool ที่ไม่มีคู่ และ input ที่ถูกตัดทิ้งปนกัน
+  ที่แน่ ๆ คือมันเงียบ ไม่บอกเลยว่าเกิดอะไรขึ้น บริการบางเจ้าอาจปฏิเสธ request ที่ผลของ tool ไม่มีคู่ไปเลยก็ได้ (ส่วนนี้ผมไม่ได้ลอง)
+</p>
+<p>
+  เล่มสรุปข้อจำกัดของวิธีนี้ไว้สองข้อ ถ้า n เล็ก ของสำคัญก็หลุด ถ้า n ใหญ่ ก็ไม่ได้แก้ปัญหาล้น และลึกกว่านั้น จำนวนชิ้นไม่ได้บอกขนาด ผล <code>read_file</code> ชิ้นเดียวอาจกินหลายหมื่น token
+  ตัวเลขข้างบนยืนยันเรื่องนี้ window 10 กับ window 5 ต่างกันแค่ 5 ชิ้น แต่ต่างกันเกือบ 1,300 token เพราะช่วงนั้นมีผลอ่านไฟล์อยู่ ถ้าจะคุมให้แม่น ต้องดูที่ token ไม่ใช่จำนวนข้อความ
+</p>
+
+<h2>ไม่ต้องรอให้ window เต็ม</h2>
+<p class="ag-where">Section 6.2.3 · p.158-159</p>
+<p>
+  โมเดลรุ่นใหม่รับ context ได้ตั้งแต่ 128,000 ถึงเกินล้าน token ฟังแล้วเหมือนไม่ต้องบีบจนกว่าจะใกล้เต็ม เล่มแย้งว่า context ที่บวมสร้างปัญหาตั้งแต่ก่อนถึงขีดนั้นนาน
+</p>
+<p>
+  ข้อแรกคือเงินกับเวลา ค่าใช้งานคิดตาม token และ <ReadsTerm t={TERMS.ttft} text="time to first token" /> ยาวขึ้นตาม context ข้อที่สองคือของที่ไม่เกี่ยวดึงความสนใจของโมเดล ข้อมูลที่จมอยู่ตรงกลาง context ยาว ๆ มักถูกมองข้าม (lost in the middle จาก<a href="/reads/build-ai-agent/chapter-1-3/">ตอนที่ 3</a>)
+  ข้อที่สามคือต้องเหลือที่ให้คำตอบ ถ้า prompt กินเกือบเต็ม context window โมเดลอาจตอบไม่จบ
+</p>
+<p>
+  เล่มยกงานวิจัย Context Rot ของ Chroma (บริษัทที่ทำ vector database ตัวที่เราลองในตอนที่ 18, 2025) ที่ลองป้อน input ยาวขึ้นเรื่อย ๆ ให้โมเดลทำงานง่าย ๆ แล้วพบว่าผลแกว่งขึ้นตามความยาว และยกทีมวิศวกรของ Manus (บริษัทที่ทำ agent ใช้งานจริงและเขียนบล็อกเรื่อง context) ที่บอกว่าเกินความยาวระดับหนึ่งผลก็แย่ลง ถึงโมเดลจะรับได้ก็ตาม
+  ขีดที่ดีจึงขึ้นกับโมเดลและงาน หลักทั่วไปคือใส่เท่าที่งานต้องใช้
+</p>
+<p>
+  ตรงนี้เล่มบอกว่าตัวอย่างในบทใช้ขีดต่ำราว 20,000 token เพื่อให้เห็นการบีบทำงาน แต่ตัวเลขในโค้ดตัวอย่างจริงคือ 30,000 (sliding window) และ 50,000 (หัวข้อถัดไป) ผมจึงยึดตัวเลขในโค้ด ไม่ว่าค่าไหนก็สูงกว่าบทสนทนาทดลองของผม
+</p>
+<p>
+  เรื่องใกล้กันที่เครื่องผมเจอคือกรณีที่ input เกิน window ไปเลย Ollama รัน llama3.2:3b ด้วย context 4,096 token พอส่งบทสนทนาทดลองทั้งก้อนเข้าไป Ollama รายงานว่ารับ input 3,441 token (นับด้วยตัวนับของ llama ไม่ใช่ของ OpenAI) ส่วนที่เหลือไม่ถึงโมเดล โดยไม่มีคำเตือน
+</p>
+<p>
+  ผมไม่ได้เช็กว่าส่วนไหนถูกตัด ที่รู้คือตัวเลข 9,305 ของ tiktoken ไม่ใช่จำนวนที่โมเดลเล็กตัวนี้เห็นจริง ใช้เทียบกันระหว่างกลยุทธ์ได้ แต่อย่าเอาไปเทียบกับขีดของโมเดลอื่นตรง ๆ
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'before_llm_callback ตัดผลค้นเก่าออกจาก LlmRequest.contents แล้ว event ใน ExecutionContext.events เป็นยังไง',
+      choices: [
+        'ยังอยู่ครบ เล่มแก้แค่ request ที่ส่งรอบนั้น',
+        'ถูกตัดตามไปด้วย จะได้ไม่ต้องตัดซ้ำรอบหน้า',
+        'ถูกย้ายไปเก็บในไฟล์ แล้วลบออกจาก context',
+      ],
+      answer: 0,
+      why: 'หลักแยกที่เก็บกับสิ่งที่ส่ง event คือบันทึกตัวจริงที่ห้ามแก้ request ถูกสร้างใหม่จาก event ทุกรอบแล้วค่อยตัดแต่ง ของจริงจึงยังอยู่ไว้ไล่หาสาเหตุหรือให้ tool อื่นอ่าน',
+    },
+    {
+      q: 'ในการรันของผม window=10 เหลือ 2,840 token แต่ window=5 เหลือ 1,563 ทั้งที่ต่างกันแค่ 5 ชิ้น เพราะอะไร',
+      choices: [
+        'tiktoken นับผิดเมื่อ window เล็กกว่า 10 ชิ้น',
+        'window=5 ตัดโจทย์ของ user ทิ้งไปด้วย',
+        'ห้าชิ้นที่หายไปมีผลอ่านไฟล์ที่ใหญ่เป็นพัน token',
+      ],
+      answer: 2,
+      why: 'ชิ้นแต่ละชิ้นใหญ่ไม่เท่ากัน ผล read_file หนึ่งชิ้นใหญ่ได้เป็นพัน token ส่วนโน้ตไม่กี่ token ทุก window เก็บโจทย์ไว้เสมอ นี่คือเหตุผลที่เล่มบอกว่าต้องนับ token ไม่ใช่นับข้อความ',
+    },
+    {
+      q: 'callback จาก create_optimizer_callback ตั้งขีดไว้ 30,000 แต่ request ตอนนี้มี 9,305 token มันทำอะไร',
+      choices: [
+        'เรียกกลยุทธ์แต่บีบน้อยลง',
+        'คืน None ทันที request ผ่านไปเหมือนเดิม',
+        'คืน LlmResponse ว่างเพื่อข้ามการเรียก LLM',
+      ],
+      answer: 1,
+      why: 'บรรทัดแรกของ callback นับ token ถ้าน้อยกว่าขีดก็คืน None โดยไม่แตะ request ผมรันแล้วได้ 9,305 เท่าเดิม',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

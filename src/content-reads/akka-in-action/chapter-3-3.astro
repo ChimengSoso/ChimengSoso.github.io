@@ -1,0 +1,509 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 3.3 ของ Akka in Action (2nd ed.) · บทที่ 3 หัวข้อ 3.2-3.2.5 หน้า 52-59 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// โค้ดเป็นของเล่ม (แพ็กเกจ simplequestion, Listing 3.4-3.5) ปรับตามกล่อง "ผมแก้อะไรจากเล่ม"
+//   รันจริงเมื่อ 2026-12-02 บน Akka 2.6.20 และ Pekko 1.7.1
+//   บันทึกการรัน ตัวเลข 30 ครั้ง และ error ของคอมไพเลอร์อยู่ใน .reads-src/akka-in-action/ch03-run-3-3.md
+
+const managerCode = `object Manager {
+  sealed trait Command
+  final case class Delegate(texts: List[String]) extends Command
+  private final case class Report(description: String) extends Command
+
+  def apply(): Behavior[Command] =
+    Behaviors.setup { context =>
+      implicit val timeout: Timeout = Timeout(3, SECONDS)
+      Behaviors.receiveMessage {
+        case Delegate(texts) =>
+          texts.foreach { text =>
+            val worker: ActorRef[Worker.Command] =
+              context.spawn(Worker(text), s"worker-$text")
+            context.ask(worker, Worker.Parse) {
+              case Success(Worker.Done) =>
+                Report(s"$text parsed by \${worker.path.name}")
+              case Failure(ex) =>
+                Report(s"parsing '$text' has failed with [\${ex.getMessage()}")
+            }
+          }
+          Behaviors.same
+        case Report(description) =>
+          context.log.info(description)
+          Behaviors.same
+      }
+    }
+}`;
+
+const workerCode = `object Worker {
+  sealed trait Command
+  final case class Parse(replyTo: ActorRef[Worker.Response]) extends Command
+  sealed trait Response
+  final case object Done extends Response
+
+  def apply(text: String): Behavior[Command] =
+    Behaviors.receive { (context, message) =>
+      message match {
+        case Parse(replyTo) =>
+          context.log.info(s"replyTo is \${replyTo.path}")
+          fakeLengthyParsing(text)
+          context.log.info(s"\${context.self.path.name}: done")
+          replyTo ! Worker.Done
+          Behaviors.same
+      }
+    }
+
+  private def fakeLengthyParsing(text: String): Unit = {
+    val endTime = System.currentTimeMillis + Random.between(2000, 4000)
+    while (endTime > System.currentTimeMillis) {}
+  }
+}`;
+
+const fullCode = `package simplequestion
+
+import akka.actor.typed.scaladsl.Behaviors
+import akka.actor.typed.{ ActorRef, ActorSystem, Behavior }
+import akka.util.Timeout
+
+import scala.concurrent.duration.SECONDS
+import scala.util.{ Failure, Random, Success }
+
+object SimpleQuestionApp extends App {
+  val guardian: ActorSystem[Guardian.Command] =
+    ActorSystem(Guardian(), "example-ask-without-content")
+  guardian ! Guardian.Start(List("text-a", "text-b", "text-c"))
+  Thread.sleep(6000)
+  guardian.terminate()
+}
+
+object Guardian {
+  sealed trait Command
+  final case class Start(texts: List[String]) extends Command
+
+  def apply(): Behavior[Command] =
+    Behaviors.setup { context =>
+      val manager: ActorRef[Manager.Command] =
+        context.spawn(Manager(), "manager-1")
+      Behaviors.receiveMessage {
+        case Start(texts) =>
+          manager ! Manager.Delegate(texts)
+          Behaviors.same
+      }
+    }
+}
+
+${managerCode}
+
+${workerCode}`;
+
+// ผลรันจริง ตัดเฉพาะบรรทัด log ของ sbt/Akka/SLF4J ออก (ch03-logs/pekko-run1.log รอบแรก, akka-run1.log รอบแรก)
+const happyOutput = `INFO  [Worker$] - replyTo is pekko://example-ask-without-content/temp/worker-text-c$a
+INFO  [Worker$] - replyTo is pekko://example-ask-without-content/temp/worker-text-b$b
+INFO  [Worker$] - replyTo is pekko://example-ask-without-content/temp/worker-text-a$c
+INFO  [Worker$] - worker-text-a: done
+INFO  [Manager$] - text-a parsed by worker-text-a
+INFO  [Worker$] - worker-text-b: done
+INFO  [Manager$] - text-b parsed by worker-text-b
+INFO  [Worker$] - worker-text-c: done
+INFO  [Manager$] - text-c parsed by worker-text-c`;
+
+const unhappyOutput = `INFO  [Worker$] - replyTo is akka://example-ask-without-content/temp/worker-text-a$a
+INFO  [Worker$] - replyTo is akka://example-ask-without-content/temp/worker-text-b$b
+INFO  [Worker$] - replyTo is akka://example-ask-without-content/temp/worker-text-c$c
+INFO  [Worker$] - worker-text-b: done
+INFO  [Manager$] - text-b parsed by worker-text-b
+INFO  [Worker$] - worker-text-c: done
+INFO  [Manager$] - text-c parsed by worker-text-c
+INFO  [Manager$] - parsing 'text-a' has failed with [Ask timed out on [Actor[akka://example-ask-without-content/user/manager-1/worker-text-a#1106227643]] after [3000 ms]. Message of type [simplequestion.Worker$Parse]. A typical reason for \`AskTimeoutException\` is that the recipient actor didn't send a reply.
+INFO  [Worker$] - worker-text-a: done
+INFO  [DeadLetterActorRef] - Message [simplequestion.Worker$Done$] to Actor[akka://example-ask-without-content/deadLetters] was not delivered. [1] dead letters encountered. If this is not an expected behavior then Actor[akka://example-ask-without-content/deadLetters] may have terminated unexpectedly. This logging can be turned off or adjusted with configuration settings 'akka.log-dead-letters' and 'akka.log-dead-letters-during-shutdown'.`;
+
+const pekkoDead = `INFO  [PromiseActorRef] - Message [simplequestion.Worker$Done$] to Actor[pekko://example-ask-without-content/temp/worker-text-c$c] was not delivered. [1] dead letters encountered. ... configuration settings 'pekko.log-dead-letters' and 'pekko.log-dead-letters-during-shutdown'.`;
+
+const err34 = `type mismatch;
+ found   : akka.util.Timeout
+ required: scala.util.Try[simplequestion.Worker.Response] => bad.BookListing34.Command
+      context.ask(worker, Worker.Parse)(timeout) {
+                                        ^`;
+
+const pekkoImports = `import org.apache.pekko.actor.typed.scaladsl.Behaviors
+import org.apache.pekko.actor.typed.{ ActorRef, ActorSystem, Behavior }
+import org.apache.pekko.util.Timeout`;
+
+const TERMS = {
+  ask: {
+    term: 'Ask',
+    say: 'อาสก์',
+    meaning: 'การส่งข้อความแล้วรอคำตอบภายในเวลาที่กำหนด ถ้าคำตอบมาทันได้ Success ถ้าไม่ทันได้ Failure',
+  },
+  timeout: {
+    term: 'Timeout',
+    say: 'ไทม์เอาต์',
+    meaning: 'เวลารอสูงสุด เลยจากนี้ถือว่าไม่ได้คำตอบ ใน Akka เป็นคลาสชื่อ Timeout ที่ถือระยะเวลาไว้',
+  },
+  exception: {
+    term: 'Exception',
+    say: 'เอ็กเซปชัน',
+    meaning: 'วัตถุที่โปรแกรมโยนออกมาเมื่อเกิดเรื่องผิดปกติ ถือคำอธิบายว่าผิดอะไร เช่นหมดเวลารอ',
+  },
+  tryType: {
+    term: 'Try',
+    say: 'ทราย',
+    meaning: 'ชนิดของ Scala ที่ห่อผลของงานที่อาจพลาด มีสองหน้าคือ Success ที่ถือค่า กับ Failure ที่ถือ exception',
+  },
+  callback: {
+    term: 'Callback',
+    say: 'คอลแบ็ก',
+    meaning: 'ฟังก์ชันที่เราฝากไว้ให้ระบบเรียกทีหลัง เมื่อสิ่งที่รออยู่มีผลแล้ว',
+  },
+  ephemeral: {
+    term: 'Ephemeral',
+    say: 'อิเฟเมอรัล',
+    meaning: 'อยู่ได้ชั่วคราว เกิดมาทำงานเดียวแล้วหายไป',
+    root: 'มาจากภาษากรีก <i>ephemeros</i> แปลว่าอยู่ได้วันเดียว คำเดียวกับชื่อแมลงชีปะขาว (<i>Ephemeroptera</i>) ที่ตัวเต็มวัยมีชีวิตสั้นมาก',
+  },
+  atMostOnce: {
+    term: 'At-most-once',
+    say: 'แอท โมสต์ วันซ์',
+    meaning: 'ส่งได้มากสุดหนึ่งครั้ง ข้อความถูกส่งออกไปครั้งเดียว ไม่ส่งซ้ำ และไม่รับประกันว่าถึง',
+    note: 'คู่ของมันคือ at-least-once (ส่งซ้ำจนกว่าจะมีคนยืนยันว่าได้รับ ซึ่งอาจได้รับซ้ำ)',
+  },
+  implicit: {
+    term: 'Implicit',
+    say: 'อิมพลิซิท',
+    meaning: 'ในภาษา Scala คือค่าที่คอมไพเลอร์หยิบมาเติมให้เองในช่องพารามิเตอร์ที่ประกาศว่าเป็น implicit เราไม่ต้องพิมพ์ส่งเอง',
+    root: 'แปลว่าโดยนัย คู่ตรงข้ามคือ <i>explicit</i> ที่แปลว่าพูดออกมาตรง ๆ',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  สองตอนที่แล้ว ทุกข้อความส่งด้วย tell คือส่งแล้วไปทำอย่างอื่นต่อ ไม่สนว่าปลายทางจะตอบเมื่อไร
+  ตอนนี้ดูอีกแบบที่เรียกว่า ask: ส่งไปแล้วรอคำตอบ แต่รอไม่เกินเวลาที่ตั้งไว้ และดูว่าคำตอบที่มาช้าหายไปไหน
+</p>
+<p class="ak-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" กับการทดลองที่บอกว่าผมทำเองเป็นของผม โค้ดหลักกับผลรันเป็นตัวอย่างของเล่มที่ผมรันจริง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>ถาม คือส่งไปแล้วรอคำตอบภายในเวลาที่ตั้งไว้</h2>
+<p class="ak-where">Section 3.2 · p.52-53 · Figure 3.5</p>
+<p>
+  เล่มเปรียบกับการส่งอีเมลที่เราต้องการคำตอบ ถ้าไม่มีใครตอบ เราจะรอนานแค่ไหนก่อนลงมือทำอะไรสักอย่าง
+  ใน Akka การ<ReadsTerm t={TERMS.ask} text="ถาม" /> (<i>ask</i>) ตอบคำถามนี้ด้วยสองอย่าง คือเวลา กับผลที่เป็นไปได้สองแบบ
+</p>
+<p>
+  เวลารอกำหนดด้วยคลาส <ReadsTerm t={TERMS.timeout} text="Timeout" /> ส่วนผลห่อมาในชนิด <ReadsTerm t={TERMS.tryType} text="Try" /> ซึ่งมีสองหน้า
+  ถ้าคำตอบมาทัน เราได้ <code>Success</code> ที่ถือคำตอบไว้ ถ้าไม่ทันเราได้ <code>Failure</code> ที่ถือ <ReadsTerm t={TERMS.exception} text="exception" /> บอกว่าหมดเวลา
+  Failure จึงไม่มีคำตอบอยู่ข้างในเลย เพราะปลายทางไม่ได้ตอบอะไรมา
+</p>
+<p>
+  ตัวอย่างของเล่มใช้โครงเดิม มีแอป guardian manager และ worker ต่างกันตรงที่คราวนี้ manager ถาม worker และให้เวลา 3 วินาที
+  ส่วน worker แกล้งทำเป็นแยกข้อความนานราว 3 วินาที เพื่อให้บางครั้งตอบทัน บางครั้งไม่ทัน แอปกับ guardian เหมือนตัวอย่างที่แล้ว (แพ็กเกจ <code>simplequestion</code>)
+</p>
+
+<h2>โค้ดฝั่ง manager</h2>
+<p class="ak-where">Sections 3.2.2-3.2.4 · p.55-58 · Listing 3.4</p>
+<p>
+  manager ทำสามอย่าง
+</p>
+<ol>
+  <li>สร้าง worker หนึ่งตัวต่อข้อความหนึ่งชิ้น แล้วถามให้มัน Parse</li>
+  <li>บอก ask ไว้ล่วงหน้าว่าได้ผลแล้วทำอะไร: ถ้า Success ส่งข้อความ <code>Report</code> ที่มีชื่อ worker ให้ตัวเอง ถ้า Failure ก็ห่อข้อความของ exception เป็น Report ส่งให้ตัวเองเหมือนกัน</li>
+  <li>พอได้ Report ไม่ว่าสำเร็จหรือล้มเหลว ก็พิมพ์ออกมา</li>
+</ol>
+<p>
+  protocol ของ manager มี <code>Report</code> แทน adapter และปิดเป็น private ด้วยเหตุผลเดียวกับตอนที่แล้ว ส่วน protocol ของ worker เปลี่ยนไปนิดหนึ่ง
+  ข้อความที่จะแยกถูกส่งให้ worker ตอนสร้าง (<code>Worker(text)</code>) Parse จึงเหลือแค่ replyTo และ Done กลายเป็น <code>case object</code> ที่ไม่ถือข้อมูล เพราะฝั่ง manager รู้อยู่แล้วว่าถามเรื่องข้อความไหน
+</p>
+<CodeBlock lang="scala" title="protocol ของทั้งสองฝั่ง" code={`object Manager {
+  sealed trait Command
+  final case class Delegate(texts: List[String]) extends Command
+  private final case class Report(description: String) extends Command
+  ...
+}
+
+object Worker {
+  sealed trait Command
+  final case class Parse(replyTo: ActorRef[Worker.Response]) extends Command
+  sealed trait Response
+  final case object Done extends Response
+  ...
+}`} />
+<p>
+  ก่อนดูบรรทัด ask มีสองเรื่องที่ต้องรู้ เรื่องแรก ask ไม่ได้คืนคำตอบกลับมาทันทีในบรรทัดนั้น เราจึงฝาก<ReadsTerm t={TERMS.callback} text="callback" /> ไว้ให้มัน
+  คือก้อนในวงเล็บปีกกาหลัง <code>context.ask(...)</code> เป็นฟังก์ชันที่ Akka จะเรียกทีหลังเมื่อรู้ผลแล้ว โดยส่ง Success หรือ Failure เข้ามา
+  ผลของฟังก์ชันนี้ต้องเป็นข้อความของ manager เอง (ในที่นี้คือ Report) เพราะ Akka จะเอามันใส่ถาดของ manager เป็นจดหมายฉบับหนึ่ง แล้ว manager ก็จัดการทีละฉบับเหมือนข้อความอื่น
+</p>
+<p>
+  เรื่องที่สอง เราส่ง <code>Worker.Parse</code> ไปเฉย ๆ ไม่ได้ใส่ replyTo ทั้งที่ Parse ต้องมี replyTo
+  เพราะ Akka เป็นคนเติม replyTo ให้เอง (ทำได้ยังไงอยู่ในตอนถัดไป) ตอนนี้รู้แค่ว่าคำตอบของ worker จะวิ่งกลับมาหา ask แล้วกลายเป็น Success
+</p>
+<CodeBlock lang="scala" title="ถาม worker แล้วแปลงผลเป็น Report" code={`context.ask(worker, Worker.Parse) {
+  case Success(Worker.Done) =>
+    Report(s"$text parsed by \${worker.path.name}")
+  case Failure(ex) =>
+    Report(s"parsing '$text' has failed with [\${ex.getMessage()}")
+}`} />
+<p>
+  อ่านว่า ถาม worker ด้วยข้อความ Parse ถ้าได้ Done ทันเวลา ให้สร้าง Report ว่าแยกเสร็จโดย worker ตัวไหน ถ้าพลาด ให้สร้าง Report ที่มีคำอธิบายจาก exception (<code>ex.getMessage()</code>)
+</p>
+
+<h3>ตั้งเวลารอด้วย implicit</h3>
+<p>
+  ask ต้องรู้ว่ารอได้นานแค่ไหน แต่ในบรรทัด ask ไม่มีเวลาโผล่มาเลย เวลามาจากบรรทัดนี้ใน setup
+</p>
+<CodeBlock lang="scala" title="เวลารอ 3 วินาที" code={`implicit val timeout: Timeout = Timeout(3, SECONDS)`} />
+<p>
+  ใน Scala ฟังก์ชันประกาศพารามิเตอร์บางช่องเป็น <ReadsTerm t={TERMS.implicit} text="implicit" /> ได้ กติกามีสองข้อ
+</p>
+<ul>
+  <li>ถ้าเราเรียกโดยไม่ส่งค่าให้ช่อง implicit คอมไพเลอร์จะหาค่าที่ประกาศด้วยคำว่า <code>implicit</code> และมีชนิดตรงกับช่องนั้น จากที่ที่มองเห็นได้ ณ จุดที่เรียก เช่นตัวแปรใน block เดียวกัน แล้วเติมให้เอง</li>
+  <li>ถ้าหาไม่เจอ คอมไพล์ไม่ผ่าน</li>
+</ul>
+<p>
+  ask ของ ActorContext มีช่อง <code>responseTimeout: Timeout</code> ที่เป็น implicit พอเราวาง <code>implicit val timeout</code> ไว้ใน setup ซึ่งครอบบรรทัด ask อยู่ คอมไพเลอร์ก็เติมให้ทุกครั้งที่เรียก
+  สมมุติว่าแบบฟอร์มคำร้องทุกใบมีช่อง "รอได้ถึงเมื่อไร" ถ้าเราแปะกระดาษไว้หน้าโต๊ะว่า "รอได้ 3 วินาที" เจ้าหน้าที่ก็เติมช่องนั้นให้เองทุกใบ implicit คือกระดาษแผ่นนั้น
+</p>
+<p>
+  ประกอบทุกอย่างแล้วได้ manager ทั้งตัว ให้มองหาสามจุด: implicit timeout ใน setup, ask ในกิ่ง Delegate และกิ่ง Report ที่พิมพ์ผล
+</p>
+<CodeBlock lang="scala" title="Manager ที่ถาม (Listing 3.4)" code={managerCode} />
+
+<h3>อ่าน Manager ทีละบรรทัด</h3>
+<ul>
+  <li><code>implicit val timeout: Timeout = Timeout(3, SECONDS)</code> เวลารอสามวินาที ใช้กับทุก ask ในตัวนี้</li>
+  <li><code>texts.foreach {'{'} text =&gt;</code> วนทีละข้อความ</li>
+  <li><code>context.spawn(Worker(text), s"worker-$text")</code> สร้าง worker โดยส่งข้อความให้มันตั้งแต่ตอนสร้าง</li>
+  <li><code>context.ask(worker, Worker.Parse) {'{'} ... {'}'}</code> ถาม แล้วฝาก callback ที่แปลงผลเป็น Report</li>
+  <li><code>worker.path.name</code> ชื่อท้ายสุดของ path คือ worker-text-a</li>
+  <li><code>case Report(description) =&gt; context.log.info(description)</code> พอ Report มาถึงถาด ก็พิมพ์ออกมา</li>
+</ul>
+<details class="expander">
+  <summary>ผมแก้อะไรจาก Listing 3.4</summary>
+  <ul>
+    <li>Listing ประกาศ <code>val timeout</code> แบบธรรมดาแล้วส่งเองเป็น <code>context.ask(worker, Worker.Parse)(timeout) {'{'}...{'}'}</code> ผมลองคอมไพล์แบบนั้นทั้งบน Akka และ Pekko แล้วไม่ผ่าน (error ข้างล่าง) จึงใช้ <code>implicit val</code> ตามที่เล่มอธิบายในหน้า 57</li>
+    <li>ที่มาของพลาดนี้น่าจะเป็น signature แบบย่อที่เล่มพิมพ์ในหน้า 57 ซึ่งไม่มีวงเล็บของ callback เลยดูเหมือน timeout ต่อท้ายได้ทันที ของจริงมีวงเล็บของ callback คั่นอยู่ (ตอนถัดไปจะแกะให้ดู)</li>
+    <li>ชื่อตัวแปรในเล่มปนกัน (<code>files</code>, <code>file</code>, <code>text</code>) ผมใช้ <code>texts</code> กับ <code>text</code> และ <code>map</code> เป็น <code>foreach</code></li>
+  </ul>
+  <CodeBlock lang="text" title="error เมื่อส่ง timeout แบบ Listing 3.4 (ลองจริง บน Akka 2.6.20)" code={err34} />
+</details>
+
+<h2>ฝั่ง worker</h2>
+<p class="ak-where">Section 3.2.5 · p.58-59 · Listing 3.5</p>
+<p>
+  worker ได้ข้อความที่ต้องแยกตอนถูกสร้าง พอได้ Parse พร้อม replyTo ก็เริ่ม "แยก" ซึ่งเป็นการแยกปลอมที่มีไว้กินเวลาอย่างเดียว เสร็จแล้วตอบ Done
+  การแยกปลอมสุ่มเวลา 2 ถึง 4 วินาที เทียบกับเวลารอของ manager 3 วินาที โดยเฉลี่ยครึ่งหนึ่งจึงหมดเวลา
+  ในโค้ด ให้มองหาบรรทัดที่กินเวลากับบรรทัดตอบกลับ
+</p>
+<CodeBlock lang="scala" title="Worker (Listing 3.5)" code={workerCode} />
+
+<h3>อ่าน Worker ทีละบรรทัด</h3>
+<ul>
+  <li><code>def apply(text: String)</code> worker รับข้อความที่จะแยกตอนสร้าง</li>
+  <li><code>context.log.info(s"replyTo is ...")</code> บรรทัดที่ผมเพิ่มเอง พิมพ์ว่า replyTo ที่ได้รับคือที่อยู่อะไร เดี๋ยวมันจะเฉลยเรื่องสำคัญ</li>
+  <li><code>fakeLengthyParsing(text)</code> แกล้งทำงานนาน ๆ</li>
+  <li><code>replyTo ! Worker.Done</code> ตอบกลับ และคราวนี้จบด้วย <code>Behaviors.same</code> worker ไม่หยุดตัวเอง</li>
+  <li><code>private def fakeLengthyParsing</code> ฟังก์ชันที่ใช้ได้เฉพาะใน Worker</li>
+  <li><code>Random.between(2000, 4000)</code> สุ่มจำนวนเต็มตั้งแต่ 2000 ถึงไม่เกิน 4000 ใช้เป็นมิลลิวินาที บวกกับเวลาปัจจุบันได้เวลาที่จะเลิก</li>
+  <li><code>while (endTime &gt; System.currentTimeMillis) {'{'}{'}'}</code> วนเช็กนาฬิกาไปเรื่อย ๆ โดยไม่ทำอะไร จนเลยเวลาเลิก ระหว่างนั้น worker นั่งเก้าอี้ (thread) ค้างไว้ทั้งตัว ใช้ทำตัวอย่างได้ แต่ในงานจริงไม่ควรให้แอคเตอร์รอแบบนี้ เพราะเก้าอี้มีจำกัด (ข้อสังเกตนี้เป็นของผม)</li>
+</ul>
+
+<h2>รันดู: ทางราบรื่นกับทางสะดุด</h2>
+<p class="ak-where">Section 3.2.1 · p.53-54</p>
+<p>
+  รวมทั้งหมดเป็นไฟล์เดียวแล้วสั่ง <code>sbt "runMain simplequestion.SimpleQuestionApp"</code> โปรแกรมรอหกวินาทีแล้วปิดเอง (บรรทัดรอกับปิดระบบผมเพิ่มเหมือนตอนก่อน)
+  รันแต่ละครั้งลำดับไม่เหมือนกัน ผลก็ไม่เหมือนกัน แต่มีแค่สองแบบ
+</p>
+<details class="expander">
+  <summary>ไฟล์ SimpleQuestionApp.scala ทั้งไฟล์</summary>
+  <CodeBlock lang="scala" title="src/main/scala/simplequestion/SimpleQuestionApp.scala" code={fullCode} />
+</details>
+<p>
+  แบบแรกคือทางราบรื่น (<i>happy path</i>) ที่ worker ทุกตัวทำเสร็จทันเวลา รอบนี้ผมได้จาก Pekko ให้ดูว่าทุกข้อความมีคู่ "done" ของ worker ตามด้วย "parsed by" ของ manager (ตัด log ของ sbt/Akka/SLF4J ออก)
+</p>
+<CodeBlock lang="text" title="ผลรันจริง: ทันทุกข้อความ (Pekko 1.7.1)" code={happyOutput} />
+<p>
+  แบบที่สองคือทางสะดุด (<i>unhappy path</i>) รอบนี้มาจาก Akka 2.6.20 ซึ่ง text-a ใช้เวลาเกิน 3 วินาที ให้ดูสามบรรทัดท้ายที่เกี่ยวกับ text-a: บรรทัด failed, บรรทัด done ที่มาทีหลัง และบรรทัด DeadLetterActorRef
+</p>
+<CodeBlock lang="text" title="ผลรันจริง: text-a ไม่ทัน (Akka 2.6.20)" code={unhappyOutput} />
+
+<h2>คำตอบที่มาช้าหายไปไหน</h2>
+<p class="ak-where">Section 3.2.1 · p.54-55 · Figure 3.6</p>
+<p>
+  ดูที่ text-a จะเห็นสามเรื่องเกิดต่อกัน
+</p>
+<ol>
+  <li>manager เลิกรอ บันทึกว่าล้มเหลว และบอกว่างานนี้ไม่เสร็จ (บรรทัด <code>parsing 'text-a' has failed</code>)</li>
+  <li>ฝั่ง worker ยังทำงานจนเสร็จและพิมพ์ <code>worker-text-a: done</code> ทั้งที่ช้ากว่าที่ manager ยอมรอ</li>
+  <li>คำตอบของ worker ไปไม่ถึง manager แต่ไปโผล่ที่ <code>deadLetters</code> ตู้รับข้อความที่ส่งไม่ถึงจากบทที่ 2</li>
+</ol>
+<p>
+  ข้อสามเกิดเพราะ ask ส่งผ่านตัวกลาง แบบเดียวกับ adapter ในตอนที่แล้ว ตอนเราถาม Akka สร้างแอคเตอร์<ReadsTerm t={TERMS.ephemeral} text="ชั่วคราว" /> (<i>ephemeral</i>) ขึ้นมาหนึ่งตัว
+  คั่นอยู่ระหว่าง manager กับ worker และเป็นตัวที่จับเวลา ถ้าหมดเวลา ตัวกลางส่ง error ให้ manager แล้วหยุดตัวเอง
+  พอ worker ส่งคำตอบมาทีหลัง ก็ส่งไปหาตัวกลางที่ไม่อยู่แล้ว ActorSystem จึงรับช่วงไปส่งต่อให้ deadLetters
+  (เล่มพิมพ์ตรงนี้ว่าเพราะ manager หยุดไปแล้ว แต่จากรูป 3.6 และประโยครอบ ๆ ตัวที่หยุดคือตัวกลาง manager ยังทำงานอยู่ และ log บรรทัดถัดมาได้ด้วย)
+</p>
+<p>
+  log ที่ผมเพิ่มยืนยันเรื่องตัวกลาง: worker ได้ replyTo เป็น <code>akka://example-ask-without-content/temp/worker-text-a$a</code>
+  ที่อยู่นี้อยู่ใต้ <code>/temp</code> ไม่ได้อยู่ใต้ manager-1 คือ worker ตอบหาแอคเตอร์ชั่วคราวที่ ask สร้างขึ้น แล้วตัวนั้นค่อยส่งผลต่อให้ manager
+  ในภาพพนักงาน เหมือน manager ฝากคนส่งเอกสารให้ไปยืนรอหน้าโต๊ะ worker สามวินาที ครบเวลาแล้วคนส่งเอกสารกลับไปบอก manager ว่าไม่ได้ของ แล้วก็เลิกงานไป worker เดินออกมายื่นของทีหลังก็ไม่เจอใคร
+</p>
+
+<ZoomableDiagram caption="ask ส่งผ่านแอคเตอร์ชั่วคราวที่จับเวลา ตอบทันได้ Success ตอบช้าได้ Failure และคำตอบที่มาช้าไปตกที่ dead letters (ปรับจากรูป 3.5 และ 3.6)">
+  <svg viewBox="0 0 720 444" role="img" aria-label="แผนภาพตามเวลาจากบนลงล่าง มีสี่เส้นคือ manager ตัวกลางชั่วคราว worker และ dead letters ครึ่งบนคือกรณีตอบทัน manager ถาม ตัวกลางส่ง Parse ที่มี replyTo เป็นตัวกลางไปให้ worker worker ตอบ Done ตัวกลางส่ง Success กลับให้ manager ครึ่งล่างคือกรณีตอบช้า หลังส่ง Parse ไปแล้วครบสามวินาที ตัวกลางส่ง Failure ให้ manager แล้วหยุด worker ตอบ Done มาทีหลัง ส่งไม่ถึงตัวกลาง ระบบจึงส่งต่อไปที่ dead letters" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <defs>
+      <marker id="ak33-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+      <marker id="ak33-good" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-good)" />
+      </marker>
+      <marker id="ak33-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-bad)" />
+      </marker>
+      <marker id="ak33-mut" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-muted)" />
+      </marker>
+    </defs>
+    {[
+      { x: 80, label: 'manager' },
+      { x: 270, label: 'ตัวกลาง (ชั่วคราว)' },
+      { x: 460, label: 'worker' },
+      { x: 640, label: 'dead letters' },
+    ].map((l) => (
+      <g>
+        <rect x={l.x - 65} y="18" width="130" height="36" rx="8" style={l.x === 270 ? 'fill:var(--rd-note-soft);stroke:var(--rd-note)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width="1.5" />
+        <text x={l.x} y="42" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">{l.label}</text>
+        {l.x !== 270 && <line x1={l.x} y1="54" x2={l.x} y2="396" style="stroke:var(--rd-line)" stroke-width="1.2" stroke-dasharray="4 4" />}
+      </g>
+    ))}
+
+    <text x="360" y="80" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-muted)">ตอบทัน (งานใช้ไม่ถึง 3 วินาที)</text>
+    <line x1="270" y1="100" x2="270" y2="180" style="stroke:var(--rd-note)" stroke-width="4" />
+    <line x1="80" y1="100" x2="266" y2="100" style="stroke:var(--rd-accent)" stroke-width="1.8" marker-end="url(#ak33-arr)" />
+    <text x="173" y="93" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">ask (เริ่มจับเวลา)</text>
+    <line x1="270" y1="124" x2="456" y2="124" style="stroke:var(--rd-accent)" stroke-width="1.8" marker-end="url(#ak33-arr)" />
+    <text x="363" y="117" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">Parse(replyTo = ตัวกลาง)</text>
+    <line x1="460" y1="154" x2="274" y2="154" style="stroke:var(--rd-good)" stroke-width="1.8" marker-end="url(#ak33-good)" />
+    <text x="367" y="147" text-anchor="middle" font-size="14" style="fill:var(--rd-good)">Done</text>
+    <line x1="270" y1="180" x2="84" y2="180" style="stroke:var(--rd-good)" stroke-width="1.8" marker-end="url(#ak33-good)" />
+    <text x="177" y="173" text-anchor="middle" font-size="14" style="fill:var(--rd-good)">Success(Done)</text>
+
+    <line x1="20" y1="204" x2="700" y2="204" style="stroke:var(--rd-line)" stroke-width="1" />
+
+    <text x="360" y="230" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-muted)">ตอบช้า (งานใช้เกิน 3 วินาที)</text>
+    <line x1="270" y1="250" x2="270" y2="318" style="stroke:var(--rd-note)" stroke-width="4" />
+    <line x1="80" y1="250" x2="266" y2="250" style="stroke:var(--rd-accent)" stroke-width="1.8" marker-end="url(#ak33-arr)" />
+    <text x="173" y="243" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">ask (เริ่มจับเวลา)</text>
+    <line x1="270" y1="274" x2="456" y2="274" style="stroke:var(--rd-accent)" stroke-width="1.8" marker-end="url(#ak33-arr)" />
+    <text x="363" y="267" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">Parse(replyTo = ตัวกลาง)</text>
+    <line x1="270" y1="318" x2="84" y2="318" style="stroke:var(--rd-bad)" stroke-width="1.8" marker-end="url(#ak33-bad)" />
+    <text x="177" y="293" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ครบ 3 วิ</text>
+    <text x="177" y="311" text-anchor="middle" font-size="14" style="fill:var(--rd-bad)">Failure(timeout)</text>
+    <text x="284" y="336" font-size="14" style="fill:var(--rd-muted)">ตัวกลางหยุดตัวเอง</text>
+    <line x1="460" y1="362" x2="282" y2="362" style="stroke:var(--rd-muted)" stroke-width="1.6" stroke-dasharray="5 4" />
+    <text x="371" y="356" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">Done (มาช้า)</text>
+    <path d="M262 354 L278 370 M278 354 L262 370" style="stroke:var(--rd-bad)" stroke-width="2.4" />
+    <path d="M270 372 V392 H634" style="fill:none;stroke:var(--rd-muted)" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#ak33-mut)" />
+    <text x="552" y="385" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ระบบส่งต่อให้</text>
+  </svg>
+</ZoomableDiagram>
+
+<h3>ส่งครั้งเดียว ไม่รับประกันว่าถึง</h3>
+<p>
+  ข้อความที่ไปถึง deadLetters อย่างน้อยก็บอกเราว่ามีอะไรส่งไม่ถึง แต่เล่มเตือนว่าอย่าเชื่อมันเต็มร้อย การส่งไป deadLetters เป็นแบบพยายามเต็มที่แต่ไม่รับประกัน (<i>best effort</i>)
+</p>
+<p>
+  การส่งข้อความของ Akka เป็นแบบ <ReadsTerm t={TERMS.atMostOnce} text="at-most-once" /> คือแต่ละข้อความถูกส่งออกไปครั้งเดียว ผู้ส่งไม่รอการยืนยัน และไม่สนว่าจะถึงหรือไม่
+</p>
+<p>
+  อีกกรณีในเล่มคือ worker พังกลางทาง (โยน exception) manager จะเห็นแค่ว่าหมดเวลา และไม่มีอะไรไปตกที่ deadLetters เพราะ worker ไม่ได้ส่งคำตอบออกมาเลย
+</p>
+<aside class="ak-box">
+  <p>
+    ผมลองเอง: ให้ worker โยน exception ทันทีที่ได้ Parse แล้วตั้งเวลารอ 1 วินาที ทั้ง Akka และ Pekko ได้ log ของ exception หนึ่งก้อน ตามด้วย manager ได้ Failure ที่เป็น <code>TimeoutException</code> และไม่มีบรรทัด dead letter เลย ตรงกับที่เล่มว่า
+  </p>
+</aside>
+<p>
+  ผมอยากรู้ด้วยว่า "ครึ่งหนึ่ง" จริงไหม เลยเขียนตัวทดลองแยกให้ถามรอบละสามข้อความ สิบรอบ แล้วให้ worker พิมพ์เวลาที่สุ่มได้
+  ถาม 30 ครั้ง ทัน 18 ครั้ง หมดเวลา 12 ครั้ง และ 12 ครั้งที่หมดเวลาตรงกับ worker ที่สุ่มได้เกิน 3,000 มิลลิวินาทีพอดีทุกตัว
+  ส่วนสามรอบที่ผมรัน SimpleQuestionApp บน Akka รอบแรกได้ผลแบบที่เห็นข้างบน อีกสองรอบหมดเวลาทั้งสามข้อความ
+</p>
+
+<h3>ฝั่ง Pekko</h3>
+<p>
+  Pekko 1.7.1 ต่างแค่ import (build.sbt ต่างแบบเดียวกับตอนที่แล้ว) <code>Timeout</code> ย้ายไปอยู่ที่ <code>org.apache.pekko.util</code>
+</p>
+<CodeBlock lang="scala" title="import ฝั่ง Pekko" code={pekkoImports} />
+<p>
+  จุดต่างที่เจอตอนรันคือคำตอบที่มาช้าถูก log โดย <code>PromiseActorRef</code> พร้อมที่อยู่ของตัวกลางตรง ๆ แทน <code>/deadLetters</code> และคีย์ตั้งค่าขึ้นต้นด้วย <code>pekko.</code> แต่ยังนับเป็น dead letter เหมือนกัน
+</p>
+<CodeBlock lang="text" title="คำตอบที่มาช้าในรอบ Pekko 1.7.1 (ผลรันจริง ตัดกลางบรรทัด)" code={pekkoDead} />
+
+<Quiz
+  questions={[
+    {
+      q: 'manager ถาม worker โดยให้เวลา 3 วินาที แต่ worker ใช้ 3.6 วินาที จะเกิดอะไรขึ้นบ้าง',
+      choices: ['manager รอต่อจนได้คำตอบ', 'manager ได้ Failure ตอนครบ 3 วินาที worker ยังทำจนเสร็จ และคำตอบไปตกที่ dead letters', 'worker ถูกหยุดทันทีที่ครบ 3 วินาที'],
+      answer: 1,
+      why: 'ตัวกลางชั่วคราวจับเวลา ครบแล้วส่ง Failure ให้ manager และหยุดตัวเอง worker ไม่รู้เรื่องเลยจึงทำต่อจนเสร็จ คำตอบที่ส่งไปหาตัวกลางที่หยุดแล้วจึงไปจบที่ dead letters ตรงกับผลรันของ text-a',
+    },
+    {
+      q: 'ก้อนในวงเล็บปีกกาหลัง context.ask(worker, Worker.Parse) คืออะไร',
+      choices: ['โค้ดที่ทำงานทันทีก่อนส่งคำถาม', 'callback ที่ Akka เรียกทีหลังพร้อม Success หรือ Failure แล้วผลของมันกลายเป็นข้อความเข้าถาดของ manager', 'โค้ดที่ worker เอาไปรัน'],
+      answer: 1,
+      why: 'ask ไม่ได้คำตอบทันที เราจึงฝากฟังก์ชันไว้ให้ Akka เรียกเมื่อรู้ผล ผลของฟังก์ชันต้องเป็น Manager.Command (ในที่นี้คือ Report) ซึ่ง Akka ส่งเข้าถาดของ manager',
+    },
+    {
+      q: 'ทำไมในบรรทัด context.ask(...) ไม่มีเวลารอโผล่มา แต่โปรแกรมก็รู้ว่าต้องรอ 3 วินาที',
+      choices: ['เพราะ Akka รอ 3 วินาทีเป็นค่าตั้งต้นเสมอ', 'เพราะช่องเวลาของ ask เป็น implicit และคอมไพเลอร์เติม implicit val timeout ที่มองเห็นได้จากจุดเรียกให้', 'เพราะ worker เป็นคนกำหนดเวลา'],
+      answer: 1,
+      why: 'ask มีช่อง responseTimeout ที่เป็น implicit คอมไพเลอร์หาค่า implicit ชนิด Timeout ที่มองเห็นได้ ณ จุดเรียก แล้วเติมให้เอง ถ้าหาไม่เจอจะคอมไพล์ไม่ผ่าน',
+    },
+    {
+      q: 'ถ้า worker โยน exception แทนที่จะตอบ manager จะเห็นอะไร',
+      choices: ['Failure ที่บอกว่าหมดเวลา และไม่มีอะไรตกที่ dead letters', 'Success ที่มี exception อยู่ข้างใน', 'dead letter หนึ่งฉบับ'],
+      answer: 0,
+      why: 'worker ไม่ได้ส่งอะไรออกมาเลย ตัวกลางจึงรอจนครบเวลาแล้วส่ง Failure ผลที่ผมรันทั้งสองแบบได้ TimeoutException และไม่มีบรรทัด dead letter',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+  .ak-box{
+    max-width:34rem;
+    margin:1rem 0;
+    padding:0.6rem 0.9rem;
+    border-left:3px solid var(--rd-note);
+    border-radius:0 8px 8px 0;
+    background:var(--rd-note-soft);
+  }
+  .ak-box p{
+    margin:0;
+    font-size:0.86rem;
+    color:var(--rd-ink);
+  }
+</style>

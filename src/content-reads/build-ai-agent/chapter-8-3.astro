@@ -1,0 +1,315 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 34 ของ Build an AI Agent (From Scratch) · บทที่ 8 "Empowering agents with code execution"
+// หัวข้อ 8.2.3-8.2.4 หน้า 227-230 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// Agent, ExecutionContext, execute_python เป็นของ repo ของเล่ม (scratch_agents) ส่วนที่สร้าง sandbox เปลี่ยนเป็น sandbox Docker ของผม
+//   (LocalAgent ของผมแก้แค่ _setup_code_env ค่า code_execution ยังเป็น "e2b" เพราะโค้ดของ repo เช็กคำนี้)
+// รันจริงบน Windows 11, Python 3.13, Ollama กับ llama3.2:3b (temperature 0, seed 7) เมื่อ 12 ธ.ค. 2026 เล่มใช้ gpt-5
+//   F1/F2 = listing 8.14 สองรอบ, C1a = คำถามสิบไฟล์ที่บอก path เต็ม, C1b = C1a + คำสั่งให้ลองใหม่เมื่อ error (ของผม)
+// จำนวนครั้งที่ recursion แบบตรง ๆ เรียกตัวเอง (2F(101) - 1) ผมคำนวณเอง
+// ภาพวงชีวิตของ sandbox กับภาพลูปเทียบ recursion วาดเอง
+
+const TERMS = {
+  fibonacci: {
+    term: 'Fibonacci',
+    say: 'ฟีโบนัชชี',
+    meaning: 'ลำดับตัวเลขที่เริ่มด้วย 0 กับ 1 แล้วตัวถัดไปเท่ากับผลบวกของสองตัวก่อนหน้า 0, 1, 1, 2, 3, 5, 8, ...',
+    root: 'ตั้งตามชื่อเล่นของ Leonardo of Pisa นักคณิตศาสตร์อิตาลีที่ใส่ลำดับนี้ไว้ในหนังสือปี 1202',
+  },
+  recursion: {
+    term: 'Recursion',
+    say: 'รีเคอร์ชัน',
+    meaning: 'ฟังก์ชันที่เรียกตัวเองซ้ำกับโจทย์ที่เล็กลง จนถึงกรณีที่ตอบได้ทันที',
+    root: 'ละติน <i>recurrere</i> แปลว่าวิ่งกลับมา',
+  },
+  developerExperience: {
+    term: 'Developer experience',
+    say: 'ดีเวลอปเปอร์ เอ็กซ์พีเรียนซ์',
+    meaning: 'ความสะดวกของนักพัฒนาที่ต้องใช้โค้ดชุดนั้น ต้องจำน้อย ตั้งค่าน้อย ทำผิดยาก',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const listingWire = `# รวมสามจุดที่แก้ ตามโครง listing 8.9-8.13 (ตัดส่วนที่ไม่เกี่ยว)
+@dataclass
+class ExecutionContext:
+    ...
+    code_env: Optional["Sandbox"] = None          # 1. ที่เก็บ sandbox
+
+class Agent:
+    def __init__(self, ..., code_execution: Optional[str] = None):
+        self.code_execution = code_execution       # 2. รับตัวเลือก "e2b"
+        self.tools = self._setup_tools(tools or [])
+
+    def _setup_tools(self, tools):
+        tools = list(tools)
+        if self.code_execution == "e2b":
+            tools.append(execute_python)           #    ใส่ tool รันโค้ดให้เอง
+        return tools
+
+    async def run(self, user_input, context=None):
+        ...
+        if self.code_execution == "e2b" and context.code_env is None:
+            context.code_env = Sandbox.create(timeout=300)   # 3. สร้างตอนเริ่ม
+        try:
+            ...                                    #    วงของ agent เดิม
+        finally:
+            if context.code_env is not None:
+                context.code_env.kill()            #    ปิดเสมอ ไม่ว่าจบดีหรือพัง
+
+@tool(name="execute_python", description="Execute Python code in a sandboxed environment. ...")
+def execute_python(context: ExecutionContext, code: str) -> str:
+    execution = context.code_env.run_code(code)
+    return json.dumps(execution.to_json(), indent=2, ensure_ascii=False)`;
+
+const bookFib = `# โค้ดที่เล่มบอกว่าโมเดลอาจเขียน (p.230)
+def fibonacci(n):
+    if n <= 1:
+        return n
+    a, b = 0, 1
+    for _ in range(2, n + 1):
+        a, b = b, a + b
+    return b
+
+print(fibonacci(100))   # 354224848179261915075`;
+
+const runFib = `agent = Agent(model=llama3.2:3b, tools=[],
+              instructions="You can execute Python code to solve problems.",
+              code_execution="e2b")      # ชื่อยังเป็น "e2b" เพราะโค้ดของ repo เช็กคำนี้ แต่ข้างหลังคือ sandbox Docker ของผม
+คำถาม: What is the 100th Fibonacci number?
+
+F1  รอบ 1  [call] execute_python
+              def fibonacci(n):
+                  if n <= 1:
+                      return n
+                  else:
+                      return fibonacci(n-1) + fibonacci(n-2)
+              print(fibonacci(100))
+           [result] error TimeoutError: code ran longer than 60 s;
+                    the kernel was restarted and all variables are lost
+    รอบ 2  [ตอบ] "The 100th Fibonacci number cannot be calculated exactly using a
+           recursive or iterative approach with a fixed amount of memory, because
+           the number is too large to fit into memory."
+           แล้วแนบโค้ดอีกแบบ (matrix exponentiation) มาเป็นข้อความ ไม่ได้รัน ไม่มีตัวเลข
+    LLM 2 รอบ · 147 วินาที
+
+F2  โค้ดรอบ 1 เหมือน F1 ทุกบรรทัด · TimeoutError · รอบ 2 ตอบแบบเดียวกัน · 126 วินาที`;
+
+const runRetry = `คำถามสิบไฟล์จากตอนที่ 32 แต่บอก path เต็ม /workspace/data/file_1.txt ...
+
+C1a  [call] execute_python
+       for file in files:
+           with open(file, "r") as f:
+               total_chars += len(f.read()) + len(f.read())
+       print(f"Number of files: {len(files)}
+       Total characters: {total_chars}")        <- f-string ขึ้นบรรทัดใหม่กลางทาง
+     [result] SyntaxError: unterminated f-string literal (detected at line 7)
+     [ตอบ] "The files were not read because the code had a syntax error.
+            Here is the correct code: ..."        <- โค้ดที่แก้แล้วอยู่ในข้อความ ไม่ได้เรียก tool
+     LLM 2 รอบ · 58 วินาที
+
+C1b  เหมือน C1a + instructions ของผมต่อท้าย:
+     "If the result contains an error, fix the code and call execute_python again;
+      only answer in text when a run succeeded."
+     โค้ดพังด้วย SyntaxError ที่บรรทัดเดิม
+     [ตอบ] อธิบายว่าต้องปิดเครื่องหมายคำพูด แล้วจบ ไม่ได้รันซ้ำ
+     LLM 2 รอบ · 68 วินาที`;
+---
+<p>
+  ตอนที่แล้วเรามี sandbox แล้ว แต่ยังเรียกมันด้วยมือ ตอนนี้จะให้ agent เรียกเอง แล้วถามคำถามที่ LLM ตอบจากความจำได้ยาก คือ <ReadsTerm t={TERMS.fibonacci} text="Fibonacci" /> ตัวที่ 100 มีกี่หลัก ค่าเท่าไร
+  ตัวเลขนี้ยาว 21 หลัก ยาวเกินกว่าจะจำได้ ถ้าโมเดลเดาเอาก็ผิดง่าย ถ้ามันเขียนโค้ดแล้วรัน ก็ได้ค่าที่ถูกทุกหลัก
+</p>
+<p class="ag-tone">โค้ด Agent กับโจทย์ Fibonacci เป็นของเล่ม โจทย์ท้ายตอนกับกล่อง "ลองรันจริง" เป็นของผม รันด้วย llama3.2:3b กับ sandbox Docker ของผมจากตอนที่แล้ว</p>
+
+<h2>เปิดใช้ด้วยคำเดียว: code_execution="e2b"</h2>
+<p class="ag-where">Section 8.2.3 · p.227-230 · Listing 8.9-8.13</p>
+<p>
+  เป้าของเล่มคือแก้ <code>Agent</code> ให้น้อยที่สุด นักพัฒนาแค่ใส่ <code>code_execution="e2b"</code> ที่เหลือ agent จัดการเอง ทั้งสร้าง sandbox รันโค้ด และเก็บกวาดตอนจบ งานนี้แก้สามจุด
+</p>
+<ol>
+  <li><strong>ที่เก็บ sandbox</strong> เพิ่มช่อง <code>code_env</code> ใน <code>ExecutionContext</code> กล่องรวม state ของการรันที่เราสร้างใน<a href="/reads/build-ai-agent/chapter-4-2/">ตอนที่ 13</a> agent ที่ไม่ได้เปิดรันโค้ดก็ปล่อยเป็น <code>None</code></li>
+  <li><strong>ตัวเลือกใน constructor</strong> รับ <code>code_execution</code> เป็นข้อความ ตอนนี้มีแค่ <code>"e2b"</code> แต่เผื่อเพิ่มบริการอื่นทีหลัง และถ้าเปิดไว้ <code>_setup_tools()</code> จะเติม <code>execute_python</code> เข้ารายชื่อ tool ให้เอง</li>
+  <li><strong>วงชีวิตของ sandbox</strong> ใน <code>run()</code> สร้าง sandbox ตอนเริ่ม แล้วห่องานทั้งหมดด้วย <code>try</code> ... <code>finally</code> ให้ <code>kill()</code> ทุกครั้ง ไม่ว่างานจบดีหรือพังกลางทาง sandbox จึงไม่ค้างอยู่บนคลาวด์</li>
+</ol>
+<p>
+  <code>try</code> ... <code>finally</code> คือโครงของ Python ที่รันบล็อก <code>finally</code> เสมอ ต่อให้ข้างบนเกิด error กลางทาง ในโค้ดข้างล่างไม่ต้องอ่านทุกบรรทัด ดูแค่สามจุดที่มีเลข 1 2 3 กำกับ
+</p>
+<CodeBlock lang="python" title="scratch_agents · สามจุดที่แก้กับ execute_python (โครงตาม listing 8.9-8.13)" code={listingWire} />
+<p>
+  <code>execute_python</code> หยิบ sandbox จาก context รันโค้ด แล้วคืนผลเป็นข้อความ JSON ที่แยกช่อง stdout ค่าผลลัพธ์ และ error ไว้ ให้ LLM แยกออกว่าส่วนไหนเป็นอะไร
+</p>
+<p>
+  เล่มอธิบายสองการตัดสินใจไว้ด้วย ที่ใส่ <code>execute_python</code> ให้เองก็เพื่อ <ReadsTerm t={TERMS.developerExperience} text="developer experience" /> เปิดตัวเลือกเดียวแล้วใช้ได้เลย ไม่ต้อง import หรือลงทะเบียน tool เพิ่ม
+  ส่วนที่ส่ง sandbox ผ่าน <code>ExecutionContext</code> ก็เพื่อใช้แบบแผนเดิมของบทที่ 4 ที่ tool เข้าถึง state ผ่าน context และผลพลอยได้คือ ในการรันหนึ่งครั้ง เรียก <code>execute_python</code> กี่ครั้งก็ได้ sandbox ตัวเดิม ตัวแปรจึงอยู่ข้ามรอบ
+</p>
+
+<ZoomableDiagram caption="sandbox เกิดตอนเริ่ม run() ทุกการเรียกในรอบนั้นใช้ตัวเดียวกัน และถูกปิดใน finally เสมอ (วาดเอง)">
+  <svg viewBox="0 0 720 306" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="แถวบนคือขั้นของ run เริ่ม run สร้าง sandbox ด้วย Sandbox.create เก็บไว้ใน context.code_env วงของ agent LLM เรียก execute_python ซ้ำหลายครั้ง จบดีหรือพังก็ไปที่ finally kill ใต้วงมีกล่อง sandbox ตัวเดียว ทุกครั้งที่เรียก execute_python ชี้มาที่กล่องนี้ ตัวแปรอยู่ข้ามรอบ" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag83a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="20" y="30" width="130" height="64" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="85" y="58" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">เริ่ม run()</text>
+    <text x="85" y="80" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">Sandbox.create</text>
+    <line x1="152" y1="62" x2="186" y2="62" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag83a-arr)" />
+    <rect x="190" y="18" width="362" height="88" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="206" y="42" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">วงของ agent (ใน try)</text>
+    {[0, 1, 2].map((i) => (
+      <g>
+        <rect x={[206, 304, 442][i]} y="54" width={[90, 130, 90][i]} height="38" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={[251, 369, 487][i]} y="78" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">{['LLM', 'execute_python', 'LLM ...'][i]}</text>
+      </g>
+    ))}
+    <line x1="554" y1="62" x2="588" y2="62" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag83a-arr)" />
+    <rect x="592" y="30" width="108" height="64" rx="10" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="646" y="58" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">finally</text>
+    <text x="646" y="80" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">kill()</text>
+
+    <rect x="190" y="180" width="362" height="80" rx="12" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="2" />
+    <text x="371" y="212" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">sandbox ตัวเดียว (context.code_env)</text>
+    <text x="371" y="240" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ตัวแปรจากครั้งก่อนยังอยู่</text>
+    <line x1="85" y1="96" x2="85" y2="220" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+    <line x1="85" y1="220" x2="186" y2="220" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag83a-arr)" />
+    <line x1="369" y1="94" x2="369" y2="176" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag83a-arr)" />
+    <line x1="646" y1="96" x2="646" y2="220" style="stroke:var(--rd-bad)" stroke-width="2" />
+    <line x1="646" y1="220" x2="556" y2="220" style="stroke:var(--rd-bad)" stroke-width="2" marker-end="url(#ag83a-arr)" />
+    <text x="377" y="140" font-size="14" style="fill:var(--rd-muted)">ทุกครั้งที่เรียก</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>Fibonacci ตัวที่ 100 ตามเล่ม</h2>
+<p class="ag-where">Section 8.2.4 · p.230 · Listing 8.14</p>
+<p>
+  เล่มสร้าง agent ที่ไม่มี tool อื่นเลย มีแต่ <code>code_execution="e2b"</code> กับ instructions บรรทัดเดียวว่ารันโค้ด Python แก้โจทย์ได้ แล้วถามหา Fibonacci ตัวที่ 100 เล่มบอกว่าโมเดลอาจเขียนโค้ดแบบลูปข้างล่าง ซึ่งรันแล้วได้ 354224848179261915075 ตรงทุกหลัก (ผมคำนวณค่านี้แยกเองแล้วตรงกับเล่ม แต่ไม่ได้รันลูปนี้ใน sandbox)
+</p>
+<CodeBlock lang="python" title="โค้ดตัวอย่างในเล่ม (p.230)" code={bookFib} />
+<p>
+  เล่มสรุปว่า LLM ทำส่วนที่ต้องคิด คือเลือกว่าจะเขียนโค้ดอะไร โค้ดทำส่วนที่ต้องแม่น คือบวกเลขยาว 21 หลักโดยไม่พลาด
+</p>
+
+<h2>ลองรันจริง: โค้ดที่ไม่มีวันรันจบ</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 8.2.4</p>
+<p>
+  ผมรัน listing 8.14 สองรอบ (F1 กับ F2) โมเดล 3B เขียนโค้ดเหมือนกันทั้งสองรอบ เป็นโค้ดแบบ <ReadsTerm t={TERMS.recursion} text="recursion" /> ที่ให้ <code>fibonacci(n)</code> เรียกตัวเองสองครั้งกับ n-1 และ n-2
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · listing 8.14 + llama3.2:3b + sandbox ของผม (ตัดให้สั้น)" code={runFib} />
+<p>
+  โค้ดนี้ถูกตามนิยาม แต่ไม่มีทางรันจบ เพราะการเรียกแต่ละครั้งแตกเป็นสองครั้ง ซ้ำงานเดิมไปเรื่อย ๆ ผมคำนวณดูว่ากว่าจะได้ตัวที่ 100 ต้องเรียกฟังก์ชันราว 1.1 × 10<sup>21</sup> ครั้ง (ราวพันล้านล้านล้านครั้ง) สมมุติเครื่องเรียกได้สิบล้านครั้งต่อวินาที ซึ่งเร็วมากสำหรับ Python ก็ยังใช้เวลาราว 3.6 ล้านปี ส่วนลูปของเล่มบวกเลขแค่ 99 ครั้ง
+</p>
+
+<ZoomableDiagram caption="ลูปบวก 99 ครั้ง ส่วน recursion แบบตรง ๆ ราว 1.1 × 10²¹ ครั้ง (วาดเอง)">
+  <svg viewBox="0 0 720 290" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ซ้ายคือลูปของเล่ม a b เดินหน้าทีละตัว บวก 99 ครั้งได้ตัวที่ 100 ขวาคือ recursion ของโมเดล fibonacci 100 แตกเป็น 99 กับ 98 แต่ละตัวแตกต่อเป็นสอง เรียกซ้ำราว 1.1 คูณ 10 ยกกำลัง 21 ครั้ง sandbox ตัดที่ 60 วินาที" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag83b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="30" y="30" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">ลูปของเล่ม</text>
+    {[0, 1, 2, 3].map((i) => (
+      <g>
+        <rect x={30 + i * 72} y="50" width="56" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-good)" stroke-width="1.5" />
+        <text x={58 + i * 72} y="76" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">{['F0', 'F1', 'F2', 'F3'][i]}</text>
+        {i < 3 && <line x1={88 + i * 72} y1="70" x2={100 + i * 72} y2="70" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag83b-arr)" />}
+      </g>
+    ))}
+    <text x="330" y="76" font-size="15" style="fill:var(--rd-muted)">...</text>
+    <rect x="30" y="110" width="300" height="44" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="180" y="138" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">บวก 99 ครั้ง ได้ F100</text>
+
+    <line x1="370" y1="20" x2="370" y2="240" style="stroke:var(--rd-line)" stroke-width="1.5" stroke-dasharray="6 5" />
+
+    <text x="400" y="30" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">recursion ของโมเดล</text>
+    <rect x="510" y="44" width="90" height="34" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="555" y="66" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">fib(100)</text>
+    <line x1="535" y1="80" x2="472" y2="104" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#ag83b-arr)" />
+    <line x1="575" y1="80" x2="638" y2="104" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#ag83b-arr)" />
+    <rect x="420" y="106" width="90" height="34" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="465" y="128" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">fib(99)</text>
+    <rect x="600" y="106" width="90" height="34" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="645" y="128" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">fib(98)</text>
+    <line x1="455" y1="142" x2="438" y2="164" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <line x1="475" y1="142" x2="492" y2="164" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <line x1="635" y1="142" x2="618" y2="164" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <line x1="655" y1="142" x2="672" y2="164" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="555" y="184" text-anchor="middle" font-size="15" style="fill:var(--rd-muted)">แตกเป็นสองทุกชั้น ...</text>
+    <rect x="400" y="200" width="300" height="44" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="550" y="228" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ราว 1.1 × 10²¹ ครั้ง · โดนตัดที่ 60 วิ</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ที่ช่วยไว้คือเพดานเวลาของ sandbox ของผม ครบ 60 วินาทีก็ตัดทิ้ง แล้วส่ง <code>TimeoutError</code> กลับให้โมเดล ถ้าโค้ดนี้รันบนเครื่องจริงโดยไม่มีเพดาน มันจะกิน CPU ไปเรื่อย ๆ จนมีคนมาปิด นี่คือเหตุผลเรื่องคุมทรัพยากรจากตอนที่แล้ว เห็นกับตา (E2B ก็มี timeout ของมันเอง ตาม listing 8.6)
+</p>
+<p>
+  ส่วนรอบที่สองโมเดลตอบผิดอีกชั้น มันอ้างว่าตัวเลขใหญ่เกินกว่าจะเก็บในหน่วยความจำได้ ซึ่งไม่จริงสำหรับ Python เพราะจำนวนเต็มของ Python ยาวได้ไม่จำกัด ตัวเลข 21 หลักใช้หน่วยความจำไม่กี่สิบไบต์ ปัญหาจริงคือเวลา ไม่ใช่ขนาด (ข้อนี้ผมเติม) จากนั้นมันแนบโปรแกรมวิธีอื่นมาเป็นข้อความ แต่ไม่ได้ส่งไปรัน จึงไม่มีตัวเลขสักตัว
+</p>
+
+<h2>ลองรันจริง: error กลับมาแล้ว แต่ไม่ได้แก้</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 8.2.2 (error handling)</p>
+<p>
+  ตอนที่แล้วเล่มบอกว่า error ที่ส่งกลับไปคือสิ่งที่ทำให้โมเดลแก้โค้ดได้ ผมเลยเอาคำถามสิบไฟล์จาก<a href="/reads/build-ai-agent/chapter-8-1/">ตอนที่ 32</a> มาถามใหม่ บอก path เต็มให้ด้วย (C1a) และอีกรอบเติม instructions ว่าถ้า error ให้แก้แล้วเรียก <code>execute_python</code> ใหม่ (C1b ข้อความจริงอยู่ในกล่อง)
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · C1a กับ C1b · llama3.2:3b (ตัดให้สั้น)" code={runRetry} />
+<p>
+  error มาถึงโมเดลครบ มันอ่านออกด้วยว่าผิดที่ f-string (ข้อความที่มีตัวแปรแทรก ขึ้นต้นด้วย f) ไม่ปิด แต่สิ่งที่มันทำคือตอบเป็นข้อความ แล้ว <code>run()</code> ก็ถือว่างานจบ เหมือนที่เห็นใน<a href="/reads/build-ai-agent/chapter-7-4/">ตอนที่ 31</a> วงสังเกตผลแล้วลองใหม่จะเกิดได้ก็ต่อเมื่อโมเดลเรียก <code>execute_python</code> อีกครั้ง ทั้งสองรอบมันไม่เรียก ต่อให้สั่งไว้ใน instructions ตรง ๆ
+</p>
+<p>
+  ตอนถัดไปจะเอา tool ที่เราเขียนในบทก่อน ๆ เข้าไปให้โค้ดใน sandbox เรียกได้ด้วย
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ทำไมเล่มให้ run() ปิด sandbox ใน finally',
+      choices: [
+        'เพื่อให้ sandbox ถูกปิดแม้งานพังกลางทาง ไม่ค้างอยู่',
+        'เพื่อให้ตัวแปรอยู่ข้าม run() หลายครั้ง',
+        'เพื่อให้ execute_python ถูกเติมเข้ารายชื่อ tool',
+      ],
+      answer: 0,
+      why: 'finally ทำงานทั้งตอนจบดีและตอนมี exception sandbox จึงไม่รั่ว การเติม execute_python เป็นงานของ _setup_tools() และการปิดใน finally ทำให้ตัวแปรหายเมื่อจบ run() ไม่ได้ทำให้อยู่ต่อ',
+    },
+    {
+      q: 'สมมุติ agent เรียก execute_python สามครั้งในการรันเดียว ครั้งที่สามใช้ตัวแปรที่ครั้งแรกประกาศไว้ได้ เพราะอะไร',
+      choices: [
+        'เพราะ execute_python ส่งโค้ดทุกครั้งก่อนหน้าไปรันซ้ำ',
+        'เพราะ LLM จำค่าตัวแปรไว้ใน context',
+        'เพราะทุกครั้งใช้ sandbox ตัวเดียวกันที่จำ state',
+      ],
+      answer: 2,
+      why: 'sandbox ถูกสร้างครั้งเดียวต่อ run() แล้วเก็บใน ExecutionContext ตัวแปรอยู่ในโปรเซส Python ของ sandbox ไม่ได้อยู่ใน context ของ LLM และไม่มีการรันโค้ดเก่าซ้ำ',
+    },
+    {
+      q: 'ในรอบ F1 ของผม อะไรคือเหตุที่ไม่ได้คำตอบ',
+      choices: [
+        'ตัวเลข 21 หลักใหญ่เกินกว่าที่ Python จะเก็บในหน่วยความจำได้',
+        'recursion ช้าจนโดนตัดที่ 60 วินาที และไม่ได้รันโค้ดใหม่',
+        'sandbox ต่อเน็ตไม่ได้ จึงหาค่าจากเว็บไม่ได้',
+      ],
+      answer: 1,
+      why: 'Python เก็บจำนวนเต็มยาวเท่าไรก็ได้ ข้ออ้างของโมเดลจึงผิด และโจทย์นี้ไม่ต้องใช้เน็ต ที่พังคือเวลา กับการที่โมเดลแนบโค้ดใหม่มาเป็นข้อความแทนการรัน',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

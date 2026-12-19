@@ -1,0 +1,387 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 10.4 ของ Akka in Action (2nd ed.) · บทที่ 10 ท้ายหัวข้อ 10.3.3 ถึง 10.3.6, ครึ่งหลังของ 10.4 และ Summary หน้า 208-216 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 และ Pekko 1.7.1, Java 22, Windows 11 สองโหนดบนเครื่องเดียว
+//   MiniCluster พอร์ต 25251/25252, projection พอร์ต 25525/25526, Postgres 18.6 ใน Docker
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch10-run.md (หัวข้อ 10.3 และ 10.3.4)
+// เวลาในภาพ hand-off: WARN ที่ 5 วินาทีและเพดาน 60 วินาทีมาจากข้อความใน log, การ spawn บนโหนด B ราว 70 วินาทีหลังเข้าร่วม (รันรอบ 85 วินาที)
+
+const conf109 = `akka {
+  actor {
+    provider = cluster
+  }
+  remote {
+    artery {
+      canonical.hostname = "127.0.0.1"
+    }
+  }
+  cluster {
+    seed-nodes = [
+      "akka://MiniCluster@127.0.0.1:25251",
+      "akka://MiniCluster@127.0.0.1:25252"]
+  }
+}`;
+
+const loggerCode = `object LoggerBehavior {
+  def apply(tag: String): Behavior[Unit] = {
+    Behaviors.setup { context =>
+      context.log.info("spawned LoggerBehavior {}", tag)
+      Behaviors.ignore
+    }
+  }
+}`;
+
+const listing1010 = `object MiniCluster {
+  def main(args: Array[String]): Unit = startup(args(0).toInt)
+
+  def startup(port: Int): Unit = {
+    val config = ConfigFactory
+      .parseString(s"""akka.remote.artery.canonical.port=$port""")
+      .withFallback(ConfigFactory.load("shardeddeamon"))
+
+    val system = ActorSystem[Nothing](Behaviors.empty, "MiniCluster", config)
+
+    val tags = Vector("container-tag-1", "container-tag-2", "container-tag-3")
+
+    ShardedDaemonProcess(system).init(
+      "loggers",
+      tags.size,
+      index => LoggerBehavior(tags(index)))
+  }
+}`;
+
+const miniOut = `# โหนด A (พอร์ต 25251) เปิดตัวเดียว
+spawned LoggerBehavior container-tag-2
+spawned LoggerBehavior container-tag-1
+spawned LoggerBehavior container-tag-3
+
+# เปิดโหนด B (พอร์ต 25252) แล้วดู log ของ A
+sharded-daemon-process-loggers: Starting rebalance for shards [0]. Current shards rebalancing: []
+[WARN] ShardRegion$HandOffStopper - sharded-daemon-process-loggers: [1] of the entities in shard [0]
+  not stopped after [5 seconds]. Maybe the handOffStopMessage [akka.actor.typed.internal.PoisonPill$]
+  is not handled? Waiting additional [55 seconds] before stopping the remaining entities.
+
+# log ของ B ราว 70 วินาทีหลังเข้าร่วม
+spawned LoggerBehavior container-tag-1`;
+
+const stopCode = `object StoppableLogger {
+  sealed trait Msg
+  case object Stop extends Msg
+  def apply(tag: String): Behavior[Msg] =
+    Behaviors.setup { context =>
+      context.log.info("spawned StoppableLogger {}", tag)
+      Behaviors.receiveMessage { case Stop =>
+        context.log.info("stopping {}", tag)
+        Behaviors.stopped
+      }
+    }
+}
+
+ShardedDaemonProcess(system).init("loggers", tags.size, index => StoppableLogger(tags(index)),
+  ShardedDaemonProcessSettings(system), Some(StoppableLogger.Stop))`;
+
+const stopOut = `# A: Starting rebalance for shards [0] ... แล้วทันที
+stopping container-tag-1
+# B: ภายในช่วง 25 วินาทีที่ดู
+spawned StoppableLogger container-tag-1`;
+
+const listing1011 = `def initProjection(system: ActorSystem[_]): Unit = {
+  ShardedDaemonProcess(system).init(
+    name = "cargos-per-container-projection",
+    3,
+    index =>
+      ProjectionBehavior(
+        CargosPerContainerProjection.createProjectionFor(
+          system,
+          new CargosPerContainerRepositoryImpl(),
+          index)),
+    ShardedDaemonProcessSettings(system),
+    Some(ProjectionBehavior.Stop))
+}`;
+
+const listing1012 = `object Main {
+  val logger = LoggerFactory.getLogger("Main")
+
+  def main(args: Array[String]): Unit = {
+    logger.info("initializing system")
+    val system = if (args.isEmpty) initActorSystem(0) else initActorSystem(args(0).toInt)
+    try {
+      ScalikeJdbcSetup.init(system)    // เปิด connection ฐานข้อมูล
+      initProjection(system)           // สร้าง projection ผ่าน ShardedDaemonProcess
+    } catch {
+      case NonFatal(ex) =>
+        logger.error("terminating by NonFatal Exception", ex)
+        system.terminate()
+    }
+  }
+
+  def initActorSystem(port: Int): ActorSystem[_] = {
+    val config = ConfigFactory
+      .parseString(s"""akka.remote.artery.canonical.port=$port""")
+      .withFallback(ConfigFactory.load())
+    ActorSystem[Nothing](Behaviors.empty, "containersprojection", config)
+  }
+}`;
+
+const twoNodeOut = `# โหนด A (25525) เมื่อ B เข้าร่วม
+sharded-daemon-process-cargos-per-container-projection: Starting rebalance for shards [0]. Current shards rebalancing: []
+# โหนด B (25526)
+Starting projection [ProjectionId(CargosPerContainerProjection, container-tag-0)]`;
+
+const pekkoDiff = `-import akka.cluster.sharding.typed.scaladsl.ShardedDaemonProcess
+-import akka.projection.ProjectionBehavior
++import org.apache.pekko.cluster.sharding.typed.scaladsl.ShardedDaemonProcess
++import org.apache.pekko.projection.ProjectionBehavior
+-"akka://MiniCluster@127.0.0.1:25251"
++"pekko://MiniCluster@127.0.0.1:25251"
+-Maybe the handOffStopMessage [akka.actor.typed.internal.PoisonPill$] is not handled?
++Maybe the HandOffStopMessage [...] is not handled?`;
+
+// เส้นเวลา hand-off (วินาทีหลังโหนด B เข้าร่วม)
+const sx = (t: number) => 70 + t * 7.5;
+const axis = [0, 10, 20, 30, 40, 50, 60, 70, 80];
+
+const TERMS = {
+  daemon: {
+    term: 'Daemon',
+    say: 'ดีมอน',
+    meaning: 'โปรแกรมที่ทำงานอยู่เบื้องหลังตลอดเวลา ไม่มีใครต้องเรียกใช้หรือส่งงานให้',
+    root: 'กรีก <i>daimon</i> วิญญาณผู้ช่วยที่คอยทำงานอยู่เบื้องหลัง ไม่ใช่ปีศาจ (demon)',
+  },
+  sdp: {
+    term: 'ShardedDaemonProcess',
+    say: 'ชาร์ดเด็ด ดีมอน โพรเซส',
+    meaning: 'เครื่องมือของ Akka ที่รัน behavior จำนวนคงที่ให้ทำงานตลอด กระจายไปทั่วคลัสเตอร์ และย้ายให้เองเมื่อโหนดเข้าออก',
+  },
+  handoff: {
+    term: 'Hand-off',
+    say: 'แฮนด์ออฟ',
+    meaning: 'ช่วงส่งต่อ shard จากโหนดเดิมให้โหนดใหม่ โหนดเดิมต้องหยุด entity ใน shard นั้นให้หมดก่อน',
+    root: 'ส่งต่อจากมือสู่มือ แบบส่งไม้ในวิ่งผลัด',
+  },
+  keepAlive: {
+    term: 'Keep-alive',
+    say: 'คีป อะไลฟ์',
+    meaning: 'การเช็กเป็นระยะว่ายังมีชีวิตอยู่ ถ้าไม่อยู่ก็เริ่มให้ใหม่',
+    root: 'แปลตรงตัวว่าทำให้ยังมีชีวิต',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  <a href="/reads/akka-in-action/chapter-10-3/">ตอนที่ 10.3</a> ได้ projection สามตัว ตัวละป้าย ทั้งหมดรันบนโหนดเดียว ถ้าคลัสเตอร์มีสามโหนด ก็อยากให้อยู่โหนดละตัว และถ้าโหนดหนึ่งตาย ตัวที่อยู่บนนั้นต้องไปเกิดใหม่ที่อื่นเอง โดยไม่มีใครต้องนั่งเฝ้า
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่มที่ผมแก้ให้คอมไพล์ผ่าน แอคเตอร์ที่รับคำสั่งหยุดเป็นของผม ผลรันทั้งหมดรันจริง ภาพวาดเป็นของใหม่ ส่วนที่เหลือเล่าตามเล่ม</p>
+
+<h2>คล้าย sharding แต่ไม่มีใครส่งข้อความหา</h2>
+<p class="ak-where">Section 10.3.3 · p.208-209</p>
+<p>
+  งานแบบนี้ฟังเหมือน<a href="/reads/akka-in-action/chapter-9-1/">sharding</a> ในบทที่ 9 ซึ่งกระจาย behavior ไปทั่วคลัสเตอร์ให้เท่า ๆ กัน แต่เล่มเลือกเครื่องมืออีกตัวคือ<ReadsTerm t={TERMS.sdp} text="ShardedDaemonProcess" /> (คำว่า<ReadsTerm t={TERMS.daemon} text="daemon" />คือโปรแกรมที่ทำงานอยู่เบื้องหลังตลอด)
+</p>
+<p>
+  ฝั่งการสร้าง สองตัวนี้คล้ายกัน คือกระจาย behavior ไปตามโหนด แต่ ShardedDaemonProcess ต้องรู้จำนวนตั้งแต่ตอนเริ่มว่าจะมีกี่ตัว และสร้างครบทุกตัวเองตั้งแต่ตอนนั้น ส่วน sharding สร้าง entity เพิ่มได้เรื่อย ๆ เมื่อมีข้อความถึง id ใหม่
+</p>
+<p>
+  ฝั่งการคุย sharding มี shard region เป็นตัวกลางให้ส่งข้อความหา entity ด้วย id แต่ ShardedDaemonProcess ไม่มี จึงส่งข้อความหามันตรง ๆ ไม่ได้ ใน projection ของที่รันอยู่ข้างในคือ stream ที่อ่าน journal เอง ไม่ได้รองานจากใคร
+  ถ้าจำเป็นต้องคุยก็ใช้ <a href="/reads/akka-in-action/chapter-6-1/">receptionist</a> จากบทที่ 6 ได้ แต่เล่มบอกว่าเป็นเรื่องรอง
+</p>
+<p>
+  projection เข้ากับเงื่อนไขนี้พอดี จำนวนตัวเท่ากับจำนวนป้ายซึ่งรู้ล่วงหน้า และไม่มีใครต้องส่งงานให้
+</p>
+
+<h2>ตัวอย่างเล็ก LoggerBehavior สามตัว</h2>
+<p class="ak-where">Section 10.3.4 · p.209-211 · Listings 10.9, 10.10</p>
+<p>
+  ก่อนกลับไปที่ตู้ เล่มให้ดูตัวอย่างเล็กที่ไม่มีฐานข้อมูล behavior ตัวเดียวชื่อ LoggerBehavior พอถูกสร้างก็จด log ว่าตัวเองได้ป้ายอะไร แล้วเป็น <code>Behaviors.ignore</code> (รับทุกข้อความแล้วไม่ทำอะไร แบบที่<a href="/reads/akka-in-action/chapter-4-1/">ตอนที่ 4.1</a> ใช้)
+</p>
+<CodeBlock lang="scala" title="LoggerBehavior (p.210)" code={loggerCode} />
+<p>
+  คำสั่งที่เริ่ม ShardedDaemonProcess คือ <code>init</code> รับชื่อ จำนวน และฟังก์ชันที่รับเลขลำดับ 0, 1, 2 แล้วคืน behavior เลขลำดับ 0 ได้ <code>tags(0)</code> คือ container-tag-1 เพราะตัวอย่างนี้ตั้งป้ายเป็น 1 ถึง 3 (ไม่ใช่ 0 ถึง 2 แบบป้ายของตู้)
+  ป้ายเขียนตายตัวในโค้ด เล่มบอกว่าปกติอ่านจากค่าตั้ง จำนวนป้ายกำหนดจำนวน behavior และแต่ละตัวใช้ป้ายของตัวเองอ่าน journal ได้ ซึ่งคือสิ่งที่ projection ของตู้ต้องการ
+</p>
+<CodeBlock lang="scala" title="Listing 10.10 (p.210-211)" code={listing1010} />
+<p>
+  ShardedDaemonProcess ทำงานบนคลัสเตอร์ จึงต้องมีค่าตั้ง<a href="/reads/akka-in-action/chapter-8-1/">คลัสเตอร์</a>แบบที่เห็นในบทที่ 8 seed node สองตัวบนเครื่องเดียว
+</p>
+<CodeBlock lang="hcl" title="Listing 10.9 shardeddeamon.conf (p.209-210)" code={conf109} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 สองโหนดบนเครื่องเดียว ตัดหัว log)" code={miniOut} />
+<p>
+  โหนด A ตัวเดียวสร้างครบสามตัว ลำดับไม่แน่นอน (เล่มก็พิมพ์ไว้ไม่เรียง tag-2, tag-1, tag-3) เพราะขึ้นกับว่าเธรดไหนได้ทำก่อน
+  พอเปิดโหนด B, A เริ่ม<a href="/reads/akka-in-action/chapter-9-2/">rebalance</a> shard 0 ไปให้ B ตรงกับบรรทัดในเล่ม จากผลรัน shard 0 ถือตัวลำดับ 0 ตัวเดียว คือตัวของ container-tag-1
+</p>
+
+<h3>ย้ายตัวเดียว ใช้เวลาเกินหนึ่งนาที</h3>
+<p>
+  เล่มบอกว่าสุดท้ายโหนดใหม่จะ spawn tag-1 ผมรอ 22 วินาทีแล้วไม่เห็น รอ 60 วินาทีก็ยังไม่เห็น ต้องรันนาน 85 วินาที B ถึงขึ้น <code>spawned LoggerBehavior container-tag-1</code> ราว 70 วินาทีหลังเข้าร่วม
+  คำใบ้อยู่ในบรรทัด WARN ของ A ระหว่าง<ReadsTerm t={TERMS.handoff} text="hand-off" /> โหนดเดิมต้องหยุด entity ใน shard ก่อน มันส่งข้อความหยุดไปแล้ว 5 วินาทีแต่ entity ไม่หยุด จึงรออีก 55 วินาทีก่อนบังคับหยุด
+</p>
+<p>
+  สาเหตุคือ LoggerBehavior เป็น <code>Behaviors.ignore</code> ไม่สนทุกข้อความ และ <code>init</code> ไม่ได้บอกว่าข้อความหยุดคืออะไร Akka จึงส่ง PoisonPill (ข้อความสั่งหยุดสำเร็จรูปที่ Akka ใช้ภายใน) ซึ่ง behavior นี้ไม่จัดการ (log ถามเองว่า "Maybe ... is not handled?")
+  ผมลองอีกแบบที่ behavior รู้จักข้อความ Stop และบอก <code>init</code> ว่าใช้ Stop เป็นข้อความหยุด
+</p>
+<CodeBlock lang="scala" title="แบบที่หยุดได้ (ของผม ไม่มีในเล่ม)" code={stopCode} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20)" code={stopOut} />
+
+<ZoomableDiagram caption="ย้าย shard ราว 70 วินาทีเมื่อไม่มีข้อความหยุด และภายใน 25 วินาทีที่ดูเมื่อมี (ลองรันจริง Akka 2.6.20)">
+  <svg viewBox="-10 0 720 347" role="img" aria-label="เส้นเวลาสองแถวนับวินาทีหลังโหนด B เข้าร่วม แถวบนคือแบบในเล่มที่ไม่มีข้อความหยุด เริ่ม rebalance ที่ 0 วินาที ขึ้น WARN ที่ 5 วินาที เพดานรอที่ 60 วินาที และ B spawn tag-1 ราว 70 วินาที แถวล่างคือแบบมีข้อความ Stop เริ่ม rebalance และ stopping tag-1 ทันทีที่ 0 วินาที และ B spawn tag-1 ภายในช่วงที่ดู 25 วินาที" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <text x="30" y="40" font-size="15" font-weight="700" style="fill:var(--rd-strong)">แบบในเล่ม: ไม่มีข้อความหยุด</text>
+    <line x1={sx(0)} y1="90" x2={sx(80)} y2="90" style="stroke:var(--rd-line)" stroke-width="1.5" />
+    <rect x={sx(0)} y="80" width={sx(60) - sx(0)} height="20" rx="4" style="fill:var(--rd-surface-3);stroke:var(--rd-line)" stroke-width="1" />
+    <text x={(sx(5) + sx(60)) / 2} y="95" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">shard 0 ค้างรอ</text>
+    <circle cx={sx(0)} cy="90" r="7" style="fill:var(--rd-accent)" />
+    <text x={sx(0)} y="70" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">rebalance</text>
+    <circle cx={sx(5)} cy="90" r="7" style="fill:var(--rd-bad)" />
+    <text x={sx(5) + 4} y="124" font-size="14" style="fill:var(--rd-ink)">WARN ที่ 5 วินาที</text>
+    <line x1={sx(60)} y1="74" x2={sx(60)} y2="106" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x={sx(60)} y="124" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">เพดาน 60</text>
+    <circle cx={sx(70)} cy="90" r="7" style="fill:var(--rd-good)" />
+    <text x={sx(70)} y="70" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">B spawn ราว 70</text>
+
+    <text x="30" y="170" font-size="15" font-weight="700" style="fill:var(--rd-strong)">แบบของผม: มีข้อความ Stop</text>
+    <line x1={sx(0)} y1="220" x2={sx(80)} y2="220" style="stroke:var(--rd-line)" stroke-width="1.5" />
+    <rect x={sx(0)} y="212" width={sx(25) - sx(0)} height="16" rx="4" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1" />
+    <circle cx={sx(0)} cy="220" r="7" style="fill:var(--rd-accent)" />
+    <text x={sx(0)} y="200" font-size="14" style="fill:var(--rd-ink)">rebalance + stopping ทันที</text>
+    <text x={sx(0)} y="254" font-size="14" style="fill:var(--rd-ink)">B spawn ภายในช่วงที่ดู 25 วินาที</text>
+
+    <line x1={sx(0)} y1="276" x2={sx(80)} y2="276" style="stroke:var(--rd-line-strong)" stroke-width="1" />
+    {axis.map((t) => (
+      <g>
+        <line x1={sx(t)} y1="272" x2={sx(t)} y2="280" style="stroke:var(--rd-line-strong)" stroke-width="1" />
+        <text x={sx(t)} y="298" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{t}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  A จด rebalance แล้วตามด้วย <code>stopping container-tag-1</code> ทันที B ขึ้น tag-1 ภายในช่วง 25 วินาทีที่ผมดู (ผมไม่ได้จับเวลาละเอียดกว่านั้น) ฝั่ง Pekko แบบของเล่มรอนานแบบเดียวกัน ส่วนแบบมี Stop ผมรันแค่ฝั่ง Akka
+  เรื่องนี้เล่มไม่ได้พูดถึงในตัวอย่างเล็ก แต่มันอธิบายพารามิเตอร์ตัวสุดท้ายของโค้ดถัดไป
+</p>
+
+<h2>กลับมาที่ projection ของตู้</h2>
+<p class="ak-where">Section 10.3.5 · p.211-212 · Listing 10.11</p>
+<p>
+  ShardedDaemonProcess spawn ได้แค่ behavior แต่ <code>createProjectionFor</code> คืน projection จึงต้องห่อด้วย <code>ProjectionBehavior</code> ก่อน
+</p>
+<CodeBlock lang="scala" title="Listing 10.11 (p.211)" code={listing1011} />
+<p>
+  ชื่อ จำนวน 3 และฟังก์ชันที่รับเลขลำดับ เหมือนตัวอย่างเล็ก เลขลำดับ 0, 1, 2 กลายเป็นป้าย container-tag-0, 1, 2 ใน createProjectionFor พอดี มีพารามิเตอร์ใหม่สองตัว
+</p>
+<ul>
+  <li><code>ShardedDaemonProcessSettings(system)</code> อ่านค่าตั้งจาก config เช่น <code>akka.cluster.sharded-daemon-process.keep-alive-interval</code> เล่มบอกว่าทุก 10 วินาที คลัสเตอร์เช็กว่า ProjectionBehavior ทุกตัวยังรันอยู่ (<ReadsTerm t={TERMS.keepAlive} text="keep-alive" />) ตัวที่ถูกหยุดตอน rebalance จึงถูกเริ่มขึ้นใหม่ (ผมไม่ได้วัดช่วงนี้)</li>
+  <li><code>Some(ProjectionBehavior.Stop)</code> คือข้อความที่ส่งให้ projection ตอนถูก rebalance หรือคลัสเตอร์ปิดตัว ให้มันได้ทำงานเก็บกวาดก่อนหยุด เช่นปิด connection ฐานข้อมูล นี่คือสิ่งที่ LoggerBehavior ขาด</li>
+</ul>
+
+<h2>main ของแอป</h2>
+<p class="ak-where">Section 10.3.6 · p.212-213 · Listing 10.12</p>
+<p>
+  main ทำสามอย่าง สร้าง ActorSystem สร้าง projection และเปิดการเชื่อมต่อฐานข้อมูล ActorSystem รับพอร์ตจาก argument เพื่อเปิดหลายโหนดบนเครื่องเดียวได้ไม่ชนกัน (ไม่ส่งก็ได้พอร์ตสุ่ม)
+  ส่วน <code>ScalikeJdbcSetup.init</code> เล่มไม่อธิบาย บอกว่าไม่ค่อยเกี่ยวกับ Akka และให้ไปดูใน repository
+</p>
+<CodeBlock lang="scala" title="Listing 10.12 (p.212-213 แก้ getLogger)" code={listing1012} />
+<p>
+  ถ้าเปิดฐานข้อมูลหรือสร้าง projection ไม่สำเร็จ <code>NonFatal</code> (จับเฉพาะ exception ธรรมดา ไม่จับ error ร้ายแรงอย่างหน่วยความจำหมด) จับ exception ไว้ จด log แล้วปิด ActorSystem แทนที่จะปล่อยให้โหนดค้างอยู่ครึ่ง ๆ
+</p>
+
+<h2>เพิ่มโหนดที่สอง</h2>
+<p class="ak-where">Section 10.4 · p.215</p>
+<p>
+  ตอนที่ 10.3 รันโหนดเดียว ซึ่งยังไม่ได้ใช้ประโยชน์ของ ShardedDaemonProcess เล่มให้เปิดอีก sbt หนึ่งแล้วรัน main ที่พอร์ต 25526 ผมเปิดสองโหนดบนเครื่องเดียวกับฐานข้อมูลเดิม
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 Pekko ได้บรรทัดเดียวกัน)" code={twoNodeOut} />
+<p>
+  พอ B เข้าร่วม A ย้าย shard 0 ไปให้ และ B เริ่ม projection ของ container-tag-0 ภายใน 25 วินาทีที่ผมดู ตรงกับบรรทัดที่เล่มพิมพ์ ไม่ต้องรอนาที เพราะคราวนี้มี ProjectionBehavior.Stop
+</p>
+<p>
+  projection ที่ย้ายมาอ่าน offset ของ tag-0 จาก offset store ในฐานข้อมูลกลาง จึงเริ่มต่อจากที่ตัวเก่าค้างไว้ได้ ไม่ว่าจะอยู่โหนดไหน
+  รอบนี้ไม่มี event ใหม่ให้อ่าน ผมจึงเห็นแค่ว่ามันเริ่ม ส่วนการอ่านต่อจาก offset เห็นแล้วใน<a href="/reads/akka-in-action/chapter-10-3/">ตอนที่ 10.3</a> ตอนปิดแล้วเปิดใหม่บนโหนดเดียว
+</p>
+<p>
+  ฝั่ง Pekko ทุกขั้นในตอนนี้ได้ผลเดียวกัน ทั้งลำดับ spawn ที่ไม่แน่นอน rebalance shard 0 และการรอ 60 วินาทีเมื่อไม่มีข้อความหยุด
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+<p>
+  เล่มปิดบทด้วยการบอกว่าที่ผ่านมาเราคุยกับแอป Akka ผ่าน console เพื่อความสะดวก งานจริงคุยผ่าน endpoint อย่าง HTTP และ gRPC ซึ่งบทที่ 11 สร้างเซิร์ฟเวอร์แบบนั้น
+</p>
+
+<details class="expander">
+  <summary>บทสรุปของเล่ม</summary>
+  <p>สรุปท้ายบท (p.216) ไม่มีเรื่องใหม่ นอกจากย้ำว่าปกติเราไม่ใช้ Persistence Query ตรง ๆ แต่ใช้ผ่าน projection และ projection อ่านจาก Kafka หรือฐานข้อมูล แล้วเขียนลง Kafka ฐานข้อมูล หรือเซอร์วิส gRPC ได้</p>
+  <p>ข้อหนึ่งในสรุปบอกว่า Persistence Query ให้ stream ไม่รู้จบ ซึ่งจริงแค่คำสั่งที่ไม่มี current นำหน้า (ดูผลรันใน<a href="/reads/akka-in-action/chapter-10-2/">ตอนที่ 10.2</a>)</p>
+</details>
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>ตัวอย่าง MiniCluster ของเล่มย้าย behavior ช้าราว 70 วินาที เพราะไม่มีข้อความหยุด เล่มไม่ได้บอก ผมแก้ด้วยข้อความ Stop (รันแค่ฝั่ง Akka)</li>
+    <li>เล่มพิมพ์ชื่อ process ใน log เป็น sharded-daemon-process-tagger แต่โค้ดตั้งชื่อ loggers ผลรันจึงเป็น sharded-daemon-process-loggers</li>
+    <li>Listing 10.12 ใช้ <code>LoggerFactory.getLogger(Main + "")</code> ผมเปลี่ยนเป็น <code>getLogger("Main")</code> (ไม่ได้ลองแบบที่พิมพ์) และ <code>#E</code> ใน listing เป็นเศษจากการพิมพ์</li>
+    <li>รันด้วย <code>java -cp</code> แทน <code>sbt chapter10c/runMain</code> และไม่ได้รันสามโหนดขึ้นไป ไม่ได้วัด keep-alive 10 วินาที และไม่ได้ลองใช้ receptionist กับ ShardedDaemonProcess</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'ข้อไหนเป็นข้อต่างของ ShardedDaemonProcess จาก sharding ตามที่เล่มบอก',
+      choices: ['ต้องบอกจำนวนตั้งแต่เริ่ม และส่งข้อความหาตรง ๆ ไม่ได้', 'กระจาย behavior ได้แค่บนโหนดเดียวของคลัสเตอร์', 'สร้างตัวใหม่ได้เรื่อย ๆ เมื่อมี id ใหม่'],
+      answer: 0,
+      why: 'ShardedDaemonProcess รู้จำนวนตั้งแต่ init และไม่มี shard region ให้ส่งข้อความ ส่วนการสร้างตามจำนวน id ที่ไม่จำกัดคือ sharding',
+    },
+    {
+      q: 'ตัวอย่าง MiniCluster ของเล่ม พอเปิดโหนด B ทำไม tag-1 ไปโผล่บน B ช้าราว 70 วินาที',
+      choices: ['B ต้องรอ seed node ตัวที่สองก่อน', 'LoggerBehavior ไม่ยอมหยุด จึงรอจนเพดาน 60 วินาที', 'rebalance ทำงานทุก 70 วินาทีเป็นค่าปกติ'],
+      answer: 1,
+      why: 'log ของ A บอกว่า entity ไม่หยุดหลัง 5 วินาทีแล้วรออีก 55 วินาที พอให้ข้อความ Stop ที่ behavior รู้จัก ก็ย้ายได้ทันที',
+    },
+    {
+      q: 'Some(ProjectionBehavior.Stop) ใน Listing 10.11 มีไว้ทำอะไร',
+      choices: ['ปิด projection ทุกตัวหลังอ่าน journal จบ', 'กำหนดว่า keep-alive เช็กทุก 10 วินาที', 'เป็นข้อความสั่ง projection ให้หยุดตอนถูกย้าย'],
+      answer: 2,
+      why: 'มันคือข้อความหยุดสำหรับ hand-off ช่วงของ keep-alive ตั้งที่ keep-alive-interval ใน ShardedDaemonProcessSettings',
+    },
+    {
+      q: 'โหนด B รับ projection ของ container-tag-0 ไป มันเริ่มอ่าน journal ตรงไหน',
+      choices: ['ต่อจาก offset ของ tag-0 ใน offset store', 'จากต้น journal ใหม่หมด', 'จาก event ล่าสุด ข้ามของเก่าไป'],
+      answer: 0,
+      why: 'offset เก็บในฐานข้อมูลกลางคู่กับชื่อ projection และป้าย ตัวที่ย้ายมาจึงอ่านต่อจากที่ตัวเก่าค้างไว้',
+    },
+    {
+      q: 'ทำไมต้องห่อ projection ด้วย ProjectionBehavior ก่อนส่งให้ ShardedDaemonProcess',
+      choices: ['เพื่อให้ projection อ่านได้หลายป้าย', 'เพราะ ShardedDaemonProcess spawn ได้แค่ behavior', 'เพื่อเปลี่ยน projection เป็นแบบ exactlyOnce'],
+      answer: 1,
+      why: 'createProjectionFor คืน projection ซึ่งไม่ใช่ behavior ProjectionBehavior ทำให้มันเป็นแอคเตอร์ที่ spawn ได้',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

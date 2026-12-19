@@ -1,0 +1,450 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 3 ของบทที่ 6 · หัวข้อ 6.5 หน้า 175-181 ของเล่ม
+// รันจริงบน Windows 11, Node 22.17.1, Next.js 16.5.0, axios 1.x กับ WireMock 3.13.2 (wiremock/wiremock:latest) ใน Docker compose project fin6
+// พอร์ตบนเครื่องผม 127.0.0.1:22081 (เล่ม 8081) และ next dev ที่ 22300 (SCRATCH fin6/run-notes/run.md ส่วน 0.4-0.6, 0.10-0.11 และ 1)
+// ข้อมูลไฟล์สามแถวใน ach_files_response.json เป็นของเรา แถวแรกตาม listing 6.23
+// ภาพ: ch6-s3-mismatch.png ตัดช่วง x 240-1280, y 150-300 วางกว้าง 760
+
+const dockerfile = `# listing 6.18 (p.176) ฉบับที่ผมรัน
+# เล่ม: FROM wiremock/wiremock:latest-alpine (เครื่องผมมีแต่ :latest)
+FROM wiremock/wiremock:latest
+ENTRYPOINT ["/docker-entrypoint.sh", \\
+ "--global-response-templating", "--disable-gzip", \\
+ "--verbose", "--enable-stub-cors"]
+# บรรทัดที่ผมเติม: เครื่องหมาย \\ ท้ายบรรทัด และ --enable-stub-cors (เรื่องหลังอยู่ท้ายตอน)`;
+
+const parseErr = `failed to solve: dockerfile parse error on line 4: unknown instruction: "--global-response-templating",`;
+
+const compose = `# listing 6.19 (p.176) ส่วนของ WireMock ใน docker-compose.yml
+wiremock:
+  build:
+    context: ./wiremock
+    dockerfile: Dockerfile
+  volumes:
+    - ./wiremock/__files:/home/wiremock/__files
+    - ./wiremock/mappings:/home/wiremock/mappings
+  ports:
+    - 8081:8080`;
+
+const hello = `// listing 6.21 (p.177) ไฟล์ wiremock/mappings/hello_world.json
+{
+  "request":  { "method": "GET", "url": "/api/v1/hello/world" },
+  "response": { "status": 200, "body": "Hello World!",
+                "headers": { "Content-Type": "text/plain" } }
+}`;
+
+const resetRun = `เพิ่ม mapping ใหม่ลงโฟลเดอร์ ขณะที่ WireMock รันอยู่
+ก่อน reset: 404
+POST /__admin/mappings/reset: 200
+หลัง reset: 200
+
+GET /api/v1/hello/world
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Matched-Stub-Id: 210d9cc0-68f6-4922-a0fe-d683183704a6
+
+Hello World!`;
+
+const filesMapping = `// listing 6.24 (p.179) ไฟล์ wiremock/mappings/ach_files.json
+{
+  "request":  { "method": "GET", "url": "/api/v1/files" },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "bodyFileName": "ach_files_response.json"
+  }
+}
+
+// listing 6.23 (p.178) ไฟล์ wiremock/__files/ach_files_response.json (ย่อเหลือแถวแรก)
+[
+  {
+    "id": "45bc2000-0a14-4c0a-ae7f-938b3fdab575",
+    "date": "03/01/2024",
+    "filename": "sample.ach",
+    "creditTotal": 312.40,
+    "debitTotal": 100.20
+  },
+  ...
+]`;
+
+const filesRun = `HTTP/1.1 200 OK
+Content-Type: application/json
+Matched-Stub-Id: cb0c7756-029e-4b76-b4a1-6c2e078bb9f8
+
+[
+    {
+        "id": "45bc2000-0a14-4c0a-ae7f-938b3fdab575",
+        "date": "03/01/2024",
+        "filename": "sample.ach",
+        ...`;
+
+const axiosCode = `// listing 6.25 (p.180 ย่อ) โครงข้อมูลตามที่เล่มพิมพ์
+interface AchUpload {
+    id: number;
+    date: string;
+    name: string;
+    creditAmount: number;
+    debitAmount: number;
+}
+
+export default function RecentAchUploads() {
+    const [rows, setRows] = useState<AchUpload[]>([]);
+
+    // listing 6.26 + 6.28 (p.180-181)
+    useEffect(() => {
+        const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? '';
+        axios.get(\`\${apiUrl}/files\`)
+            .then(response => {
+                console.log(\`Response data \${JSON.stringify(response.data)}\`);
+                setRows(response.data);
+            })
+            .catch(error => {
+                console.log(error);
+            });
+    }, []);
+    ...
+}`;
+
+const envFile = `# listing 6.27 (p.181) ไฟล์ .env.local
+NEXT_PUBLIC_API_URL=http://localhost:8081/api/v1`;
+
+const corsRun = `Access to XMLHttpRequest at 'http://127.0.0.1:22081/api/v1/files'
+from origin 'http://127.0.0.1:22300' has been blocked by CORS policy:
+No 'Access-Control-Allow-Origin' header is present on the requested resource.
+AxiosError: Network Error`;
+
+const corsFixed = `เติม --enable-stub-cors แล้ว ยิงคำขอเดิมพร้อมบอก Origin
+HTTP/1.1 200 OK
+Vary: Origin
+Access-Control-Allow-Origin: http://127.0.0.1:22300
+Access-Control-Allow-Credentials: true`;
+
+const fixedIface = `// ของผม: ตั้งชื่อตาม JSON ที่ WireMock ส่งมาจริง
+interface AchUpload {
+    id: string;          // JSON เป็น UUID ไม่ใช่ตัวเลข
+    date: string;
+    filename: string;
+    creditTotal: number;
+    debitTotal: number;
+}
+// และในตาราง: row.filename, formatCurrency(row.creditTotal), formatCurrency(row.debitTotal)`;
+
+const TERMS = {
+  wiremock: {
+    term: 'WireMock',
+    say: 'ไวร์ม็อก',
+    meaning: 'โปรแกรมที่ทำตัวเป็น HTTP server ปลอม เราเขียนไว้ว่าคำขอแบบไหนให้ตอบอะไร แล้วโปรแกรมของเรายิงคำขอจริงไปหามันได้เหมือนยิง API จริง',
+  },
+  thirdParty: {
+    term: 'Third-party API',
+    say: 'เธิร์ด ปาร์ตี้ เอ-พี-ไอ',
+    meaning: 'API ของบริษัทอื่นที่ระบบเราต้องเรียกใช้ เช่นบริการตรวจบัญชี ต้องตกลงสัญญาและได้สิทธิ์เข้าใช้ก่อนจึงจะเรียกได้',
+    root: '<i>third party</i> แปลว่าบุคคลที่สาม',
+  },
+  stubMapping: {
+    term: 'Stub mapping',
+    say: 'สตับ แมปปิง',
+    meaning: 'กฎหนึ่งข้อของ WireMock เขียนเป็นไฟล์ JSON ส่วน request บอกว่าคำขอแบบไหนเข้าข่าย ส่วน response บอกว่าจะตอบสถานะอะไร header อะไร เนื้อหาอะไร',
+    root: '<i>stub</i> แปลว่าตอที่เหลือ ของที่ทำไว้แค่พอใช้แทนของจริง',
+  },
+  adminApi: {
+    term: 'Admin API (/__admin)',
+    say: 'แอดมิน เอ-พี-ไอ',
+    meaning: 'ชุด endpoint ของ WireMock เองที่ขึ้นต้นด้วย /__admin ใช้ดู mapping ที่โหลดอยู่ เพิ่ม ลบ หรือสั่งโหลดใหม่จากโฟลเดอร์ โดยไม่ต้องรีสตาร์ต',
+  },
+  axios: {
+    term: 'axios',
+    say: 'แอกซิออส',
+    meaning: 'ไลบรารี JavaScript สำหรับส่งคำขอ HTTP ใช้ได้ทั้งในเบราว์เซอร์และใน Node.js แปลงคำตอบ JSON เป็น object ให้เอง',
+  },
+  promise: {
+    term: 'Promise (.then / .catch)',
+    say: 'พรอมิส',
+    meaning: 'ค่าที่ยังไม่มาตอนนี้แต่จะมาทีหลัง เช่นคำตอบของ API .then บอกว่าเมื่อได้ผลแล้วให้ทำอะไร .catch บอกว่าถ้าพลาดให้ทำอะไร',
+    root: '<i>promise</i> แปลว่าคำสัญญา สัญญาว่าจะมีผลกลับมา',
+  },
+  depArray: {
+    term: 'Dependency array ([])',
+    say: 'ดีเพนเดนซี อาร์เรย์',
+    meaning: 'array ตัวที่สองที่ส่งให้ useEffect บอกว่าให้รันงานนี้ใหม่เมื่อค่าไหนเปลี่ยน ถ้าเป็น [] ว่าง ๆ งานจะรันครั้งเดียวหลังวาด component ครั้งแรก',
+  },
+  nextPublic: {
+    term: 'NEXT_PUBLIC_ / .env.local',
+    say: 'เน็กซ์ พับลิก / ดอต เอ็นฟ์ โลคอล',
+    meaning: 'ไฟล์ .env.local เก็บ environment variable ของโปรเจกต์ Next.js ในเครื่องนักพัฒนา ตัวแปรที่ชื่อขึ้นต้นด้วย NEXT_PUBLIC_ จะถูกฝังลงใน JavaScript ที่ส่งไปเบราว์เซอร์ตอน build โค้ดที่รันในเบราว์เซอร์จึงอ่านค่าได้',
+  },
+  nullish: {
+    term: '?? (nullish coalescing)',
+    say: 'นัลลิช โคอะเลสซิง',
+    meaning: 'เครื่องหมายของ JavaScript ถ้าค่าทางซ้ายเป็น null หรือ undefined ให้ใช้ค่าทางขวาแทน',
+  },
+  nan: {
+    term: 'NaN',
+    say: 'แนน',
+    meaning: 'ค่าพิเศษของตัวเลขใน JavaScript แปลว่าไม่ใช่ตัวเลขที่ใช้ได้ เกิดเมื่อเอาสิ่งที่ไม่ใช่ตัวเลข เช่น undefined ไปคิดเป็นตัวเลข',
+    root: 'ย่อจาก <i>Not a Number</i>',
+  },
+  anyType: {
+    term: 'any (TypeScript)',
+    say: 'เอนี',
+    meaning: 'ชนิดพิเศษของ TypeScript ที่แปลว่าเป็นอะไรก็ได้ ตัวตรวจจะหยุดเช็กค่านั้นทั้งหมด ส่งไปที่ไหนก็ผ่าน',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ทีมหน้าจอพร้อมเริ่มแล้ว แต่ API ที่ส่งรายการไฟล์ยังไม่เสร็จ จะรอให้ทีม backend ทำเสร็จก่อน หรือเริ่มเลยด้วยข้อมูลที่เขียนตายตัวในโค้ดต่อไป ทางแรกเสียเวลา ทางหลังทำให้หน้าจอยังไม่ได้เรียก API จริงสักครั้ง
+  หัวข้อ 6.5 เลือกทางที่สาม ให้หน้าจอเรียก API จริง แต่คนตอบเป็นของปลอม
+</p>
+<p class="fs-tone">
+  ช่วงที่บอกว่า "ลองรันจริง" คือผลที่รันเองบน Windows 11 กับ Node 22, Next.js 16.5 และ WireMock 3.13.2 ใน Docker พอร์ตบนเครื่องผมไม่ตรงกับเล่ม (WireMock อยู่ที่ 22081 แทน 8081)
+  ข้อมูลไฟล์สามแถวเป็นของผม (แถวแรกตามเล่ม) ภาพหน้าจอถ่ายจากเครื่องผม ภาพที่บอกว่าวาดเองเป็นของผม ที่เหลือเล่าตามเล่ม
+</p>
+
+<h2>API ปลอมที่ตอบเหมือนของจริง</h2>
+<p class="fs-where">Section 6.5 · p.175-176</p>
+<p>
+  ฐานข้อมูลมีแล้ว แต่ API ที่ดึงรายการไฟล์ยังไม่ได้สร้าง ขั้นกลางที่เล่มเลือกคือเขียนโค้ดเรียก API ไว้เลย แล้วให้ปลายทางตอบข้อมูลที่เตรียมไว้ คำว่า <ReadsTerm t={TERMS.wiremock} text="WireMock" /> ก็คือ <a href="/reads/financial-software-genai/chapter-5-2/">mock</a> แบบเดียวกับที่ใช้ในเทสต์ แต่คราวนี้ปลอมทั้ง server
+</p>
+<p>
+  ทำไมต้องลำบากขนาดนี้ เพราะงานจริงมักแบ่งกันทำหลายคน หลายทีม หลายแผนก บางทีข้ามบริษัท เรากับทีม backend อาจทำงานไปพร้อมกัน โดยเฉพาะตอนที่ต้องรีบออกสินค้า ไม่มีใครรอใคร
+  หรือหน้าจอต้องเรียก <ReadsTerm t={TERMS.thirdParty} text="API ของบริษัทอื่น" /> ที่สัญญายังเจรจาไม่จบ เรายังไม่ได้สิทธิ์เข้าใช้
+</p>
+<p>
+  ของปลอมแบบนี้ยังมีประโยชน์ต่อหลังจากนั้น อยากเห็นหน้าจอตอนได้ error หรือข้อมูลแปลก ๆ ที่หาจากระบบจริงยาก ก็เขียนให้มันตอบแบบนั้นได้
+</p>
+
+<h2>WireMock ใน Docker</h2>
+<p class="fs-where">Section 6.5.1 · p.176-177 · Listings 6.18-6.20</p>
+<p>
+  WireMock เข้าโปรเจกต์ด้วยวิธีเดียวกับ PostgreSQL คือมี Dockerfile แล้วอ้างจาก docker-compose.yml (<a href="/reads/financial-software-genai/chapter-3-1/">ตอนที่ 9</a>) Dockerfile สั้นจนเขียนรวมใน compose ได้ แต่ผู้เขียนชอบให้ compose สั้นไว้
+</p>
+<CodeBlock lang="dockerfile" title="listing 6.18 (p.176) ฉบับที่ผมแก้ให้ build ผ่าน" code={dockerfile} />
+<p>
+  สามตัวเลือกท้ายคำสั่งคือ เปิดการแทนค่าในคำตอบ (ใช้ในตอนหน้า) ปิดการบีบอัดคำตอบ และให้พิมพ์ log ละเอียด
+  ลองรันจริงด้วยบรรทัดตามที่พิมพ์ในเล่ม build ไม่ผ่าน เพราะ ENTRYPOINT (คำสั่งที่ container รันเมื่อเริ่ม) ขึ้นบรรทัดใหม่โดยไม่มี <code>\</code> ต่อท้าย Docker จึงอ่านบรรทัดถัดไปเป็นคำสั่งใหม่ อาจเป็นแค่การตัดบรรทัดตอนจัดหน้าหนังสือ เติม <code>\</code> แล้วผ่าน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (ENTRYPOINT ตามบรรทัดในเล่ม)" code={parseErr} />
+<CodeBlock lang="yaml" title="listing 6.19 (p.176)" code={compose} />
+<p>
+  ส่วนใหม่คือ <code>volumes</code> สองบรรทัด (<a href="/reads/financial-software-genai/chapter-3-1/">volume</a> เคยใช้กับฐานข้อมูลในตอนที่ 9) เขียนแบบเดียวกับพอร์ต ซ้ายคือโฟลเดอร์บนเครื่องเรา ขวาคือโฟลเดอร์ใน container
+  <code>mappings/</code> เก็บกฎว่าคำขอไหนตอบอะไร <code>__files/</code> เก็บเนื้อคำตอบ แก้ไฟล์บนเครื่องแล้ว container เห็นทันที ไม่ต้อง build ใหม่
+</p>
+<p>
+  Dockerfile ก็ประกาศ volume ได้ด้วยคำสั่ง VOLUME แต่เล่มแนะนำให้ประกาศใน compose เพื่อแยกหน้าที่ Dockerfile ดูแลการ build ส่วน compose ดูแลตอนรัน
+  อีกทางคือ COPY ไฟล์พวกนี้เข้าไปใน image เหมาะเมื่ออยากแจก image ที่มีคำตอบสำเร็จรูปให้ทั้งทีม รอบนี้ใช้กันในเครื่องเดียวจึงไม่ต้อง
+</p>
+<p>
+  สั่ง compose ขึ้นแล้วเปิด <code>/__admin/</code> ได้ JSON ที่บอกว่ายังไม่มี mapping สักตัว (<code>"mappings" : [ ]</code>, <code>"total" : 0</code>) แปลว่า WireMock ขึ้นแล้ว
+</p>
+
+<h2>กฎตัวแรกของ WireMock และการสั่งโหลดใหม่</h2>
+<p class="fs-where">Section 6.5.2 · p.177-178 · Listings 6.21-6.22</p>
+<p>
+  WireMock ทำได้อีกมาก แต่บทนี้ใช้แค่พอให้หน้าจอได้ข้อมูลที่มีความหมาย ที่เหลือค่อยศึกษาเมื่อจำเป็น ตามหลัก <a href="/reads/financial-software-genai/chapter-3-2/">YAGNI</a>
+  หน่วยงานของมันคือ <ReadsTerm t={TERMS.stubMapping} text="stub mapping" /> ไฟล์ละหนึ่งกฎ วางในโฟลเดอร์ mappings ชื่อไฟล์ตั้งอะไรก็ได้
+</p>
+<CodeBlock lang="json" title="listing 6.21 (p.177)" code={hello} />
+<p>
+  ถ้าวางไฟล์นี้ตอน WireMock รันอยู่แล้วยิงไปทันที จะได้ 404 พร้อมข้อความว่าไม่มี stub mapping เพราะมันโหลด mapping ตอนเริ่มเท่านั้น เล่มให้ยิง POST เปล่า ๆ ไปที่ <code>/__admin/mappings/reset</code> ของ <ReadsTerm t={TERMS.adminApi} text="Admin API" /> ให้มันโหลดใหม่
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (curl ไปที่ 127.0.0.1:22081)" code={resetRun} />
+<p>
+  ตรงตามที่เล่มบอก ส่วน mapping ที่อยู่ในโฟลเดอร์ตั้งแต่ก่อน container เริ่ม ใช้ได้เลยโดยไม่ต้อง reset หลัง reset ถ้าเปิด <code>/__admin/</code> อีกครั้งจะเห็นกฎของเรา พร้อม id ที่ WireMock ตั้งให้ ซึ่งก็คือค่า <code>Matched-Stub-Id</code> ใน header ของคำตอบข้างบน
+</p>
+
+<h2>เนื้อคำตอบแยกไว้ใน __files</h2>
+<p class="fs-where">Section 6.5.2 · p.178-180 · Listings 6.23-6.24 · Figure 6.4</p>
+<p>
+  ต่อไปคือคำตอบของ <code>GET /api/v1/files</code> ช่องที่ต้องมีเรารู้แล้วจากตารางของตอนที่แล้ว คราวนี้ไม่เขียนเนื้อคำตอบลงใน mapping แต่แยกเป็นไฟล์ ach_files_response.json ในโฟลเดอร์ __files แล้วให้ mapping ชี้ไปด้วย <code>bodyFileName</code>
+  mapping จึงสั้นเท่าเดิมไม่ว่าข้อมูลจะยาวแค่ไหน และ API อื่นที่ตอบเหมือนกันก็ชี้ไฟล์เดียวกันได้
+</p>
+<CodeBlock lang="json" title="listing 6.23-6.24 (p.178-179)" code={filesMapping} />
+<p>
+  เพิ่ม mapping แล้วต้องให้ WireMock โหลดใหม่ เล่มเรียงวิธีจากกระทบระบบน้อยไปมาก สั่งผ่าน Admin API, รีสตาร์ต container, และรีสตาร์ตทั้ง compose ผมลองแค่วิธีแรก
+  เล่มเปิดผลด้วย <a href="/reads/financial-software-genai/chapter-4-4/">Postman</a> ซึ่งจัดสีจัดหน้าให้และดู header ได้สะดวก ผมใช้ curl แทน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (curl -i ตัดบางบรรทัด)" code={filesRun} />
+
+<h2>หน้าจอเรียกด้วย axios</h2>
+<p class="fs-where">Section 6.5.3 · p.179-181 · Listings 6.25-6.28</p>
+<p>
+  ฝั่งหน้าจอเปิด RecentAchUploads.tsx (component ตารางไฟล์) ลบ createData กับข้อมูลตายตัวทิ้ง แล้วให้ <ReadsTerm t={TERMS.axios} text="axios" /> ไปขอข้อมูลจาก WireMock แทน
+  ขั้นแรกประกาศ interface AchUpload บอกรูปร่างของหนึ่งแถว แล้วเก็บแถวทั้งหมดไว้ใน state ที่เป็น array ของ AchUpload (<code>useState&lt;AchUpload[]&gt;([])</code> อ่านว่า state ชนิด array ของ AchUpload เริ่มจาก array ว่าง)
+</p>
+<CodeBlock lang="tsx" title="listing 6.25-6.28 (p.180-181)" code={axiosCode} />
+<p>
+  การเรียก API วางใน useEffect เพราะเป็นงานที่ต้องทำหลังวาดหน้าจอ ส่วน <ReadsTerm t={TERMS.depArray} text="[]" /> ท้ายสุดบอกให้ทำครั้งเดียว
+  <code>axios.get</code> คืน <ReadsTerm t={TERMS.promise} text="Promise" /> ได้คำตอบเมื่อไร <code>.then</code> พิมพ์ข้อมูลลง console แล้วใส่ลง rows ตารางก็วาดใหม่ ถ้าพลาด <code>.catch</code> พิมพ์ error ไว้
+</p>
+<p>
+  ผู้เขียนบอกว่าปกติเขาจะย้ายการเรียก API ไปรวมไว้ที่เดียว เช่นโฟลเดอร์ api ที่ component ไหนก็ import ไปใช้ได้ แต่ตอนนี้วางไว้ใน component ไปก่อน
+</p>
+<p>
+  ที่ต้องแก้ทันทีคือ URL <code>http://localhost:8081</code> ที่เขียนฝังไว้ (listing 6.26) ซึ่งต้องเปลี่ยนแน่เมื่อย้าย dashboard ไปรันใน Docker เล่มย้ายไปเป็น <a href="/reads/financial-software-genai/chapter-3-5/">environment variable</a> ในไฟล์ <ReadsTerm t={TERMS.nextPublic} text=".env.local" /> แล้วโค้ดอ่านจาก <code>process.env.NEXT_PUBLIC_API_URL</code> ถ้าไม่มีค่าก็ใช้ข้อความว่างแทนด้วย <ReadsTerm t={TERMS.nullish} text="??" />
+</p>
+<CodeBlock lang="properties" title="listing 6.27 (p.181)" code={envFile} />
+<p>
+  ผมส่งค่าเดียวกันผ่านบรรทัดคำสั่งแทนการเขียนไฟล์ .env.local กลไกเดียวกัน ตอน build ใน Docker (<a href="/reads/financial-software-genai/chapter-6-5/">ตอนที่ 28</a>) เราจะส่งค่านี้เข้าไปแทนไฟล์ .env.local และเมื่อ API จริงเสร็จในบทที่ 7 URL ก็เปลี่ยนที่นี่ที่เดียว
+</p>
+<p>
+  ข้อควรระวัง ค่าที่ขึ้นต้นด้วย NEXT_PUBLIC_ ถูกฝังลงใน JavaScript ที่ผู้เข้าชมทุกคนดาวน์โหลดไป ใครเปิดดูไฟล์ก็เห็น จึงห้ามใส่ความลับ เช่น API key หรือรหัสผ่าน ไว้ในตัวแปรกลุ่มนี้ URL ของ API ไม่ใช่ความลับจึงใส่ได้
+</p>
+
+<ZoomableDiagram caption="เบราว์เซอร์เป็นตัวยิงคำขอ วันนี้ไปหา WireMock วันหน้าเปลี่ยนแค่ URL ไปหา API จริง (วาดเอง)">
+  <svg viewBox="0 0 760 356" role="img" aria-label="กล่องซ้าย เบราว์เซอร์ ข้างในมีกล่องหน้า Next.js RecentAchUploads ลูกศรออกจากหน้าไปทางขวาป้าย axios.get NEXT_PUBLIC_API_URL ต่อด้วย /files ชนกล่อง WireMock พอร์ต 8081 ที่มีโฟลเดอร์ mappings ach_files.json และ __files ach_files_response.json ลูกศรเส้นประจากหน้าเดียวกันลงไปกล่องเส้นประ API จริง บทที่ 7" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:900px">
+    <defs>
+      <marker id="fs63-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+      <marker id="fs63-arr-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-muted)" />
+      </marker>
+    </defs>
+    <rect x="10" y="10" width="260" height="190" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="140" y="38" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">เบราว์เซอร์</text>
+    <rect x="34" y="60" width="212" height="110" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="140" y="90" text-anchor="middle" font-size="16" style="fill:var(--rd-strong)">หน้า Next.js</text>
+    <text x="140" y="116" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">RecentAchUploads</text>
+    <text x="140" y="146" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">rows = response.data</text>
+
+    <rect x="490" y="10" width="260" height="190" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="620" y="38" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">WireMock :8081</text>
+    <text x="510" y="76" font-size="14" font-family="monospace" style="fill:var(--rd-accent-text)">mappings/</text>
+    <text x="526" y="98" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">ach_files.json</text>
+    <text x="510" y="134" font-size="14" font-family="monospace" style="fill:var(--rd-accent-text)">__files/</text>
+    <text x="526" y="156" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">ach_files_response.json</text>
+
+    <line x1="250" y1="100" x2="484" y2="100" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs63-arr)" />
+    <text x="380" y="74" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">axios.get(</text>
+    <text x="380" y="92" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">NEXT_PUBLIC_API_URL/files)</text>
+    <line x1="486" y1="140" x2="254" y2="140" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs63-arr)" />
+    <text x="368" y="164" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">JSON ของไฟล์</text>
+
+    <rect x="490" y="236" width="260" height="64" rx="10" style="fill:none;stroke:var(--rd-muted)" stroke-width="2" stroke-dasharray="7 5" />
+    <text x="620" y="264" text-anchor="middle" font-size="16" style="fill:var(--rd-muted)">API จริง</text>
+    <text x="620" y="286" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">บทที่ 7</text>
+    <path d="M 200 170 L 200 268 L 484 268" style="fill:none;stroke:var(--rd-muted)" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#fs63-arr-m)" />
+    <text x="342" y="258" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">วันหน้า เปลี่ยนแค่ URL</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เส้นที่ควรจำในภาพนี้คือคนยิงคำขอไม่ใช่ server ของ Next.js แต่เป็นเบราว์เซอร์ของผู้ใช้ เพราะ RecentAchUploads รันในเบราว์เซอร์ (useEffect ทำงานหลังหน้าถูกวาดในเบราว์เซอร์แล้ว)
+</p>
+
+<h2>สองเรื่องที่เจอตอนรันจริง</h2>
+<p class="fs-where">ผลจากการรันของผม · Listings 6.18, 6.23, 6.25</p>
+<h3>เบราว์เซอร์ไม่ยอมให้อ่านคำตอบ</h3>
+<p>
+  ตามขั้นในเล่มทุกอย่าง แล้วเปิดหน้า dashboard ตารางว่าง มีแต่หัวตาราง console ของเบราว์เซอร์ฟ้องว่า
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (console ของ Edge ตัด stack trace ออก)" code={corsRun} />
+<p>
+  เป็นเรื่องเดียวกับ <a href="/reads/financial-software-genai/chapter-3-3/">CORS ในตอนที่ 11</a> origin คือโปรโตคอล โฮสต์ และพอร์ตรวมกัน หน้าเว็บมาจากพอร์ต 22300 แต่ขอข้อมูลจากพอร์ต 22081 จึงคนละ origin กัน WireMock ตอบ 200 มาแล้ว แต่ไม่มี header <code>Access-Control-Allow-Origin</code> เบราว์เซอร์จึงไม่ยอมให้หน้าเว็บอ่าน axios เห็นเป็นแค่ Network Error
+  ตอนลองด้วย curl ไม่เจอปัญหานี้ เพราะกติกา CORS เป็นของเบราว์เซอร์ curl กับ Postman ไม่ได้ตรวจ ภาพ Postman ในเล่ม (รูป 6.4) จึงดูปกติดี
+</p>
+<p>
+  WireMock มีตัวเลือก <code>--enable-stub-cors</code> ให้แนบ header นี้ไปกับคำตอบของ stub ผมเติมลงใน ENTRYPOINT แล้ว build ใหม่ คำตอบมี header ที่อนุญาต origin ของหน้าเว็บ ตารางก็มีข้อมูล
+  คำขอ GET แบบนี้เป็นคำขอธรรมดา เบราว์เซอร์จึงไม่ส่ง preflight (คำขอ OPTIONS ที่เบราว์เซอร์ส่งไปถามก่อนสำหรับคำขอบางแบบ) แค่ header ในคำตอบก็พอ
+  เล่มตั้งหน้าเว็บที่พอร์ต 3000 กับ WireMock ที่ 8081 ซึ่งก็คนละ origin เหมือนกัน แต่ไม่ได้พิมพ์ตัวเลือกนี้ไว้ ใครทำตามเล่มแล้วตารางว่าง ให้เปิด console ของเบราว์เซอร์ดูก่อน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={corsFixed} />
+
+<h3>ตารางมีวันที่ แต่ชื่อไฟล์ว่างและเงินเป็น $NaN</h3>
+<p>
+  ผ่าน CORS แล้ว ตารางขึ้นสามแถว คอลัมน์วันที่ถูก แต่ชื่อไฟล์ว่าง และยอดเงินทุกช่องเป็น <code>$NaN</code>
+</p>
+
+<ZoomableDiagram caption="ผลของ interface ที่ชื่อช่องไม่ตรงกับ JSON (ภาพจากเครื่องผม)">
+  <svg viewBox="0 0 780 210" role="img" aria-label="ภาพหน้าจอตาราง Recent ACH Uploads สามแถว คอลัมน์ Date มีวันที่ ป้าย 1 ชี้คอลัมน์ Filename ที่ว่างทั้งคอลัมน์ ป้าย 2 ชี้คอลัมน์ Credit Total และ Debit Total ที่เป็น $NaN ทุกช่อง" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:900px">
+    <svg x="0" y="0" width="760" height="110" viewBox="240 150 1040 150">
+      <image href="/reads/financial-software-genai/ch6-s3-mismatch.png" x="0" y="0" width="1280" height="420" />
+    </svg>
+    <rect x="0" y="0" width="760" height="110" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1" />
+    <rect x="215" y="27" width="125" height="74" rx="4" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <rect x="504" y="27" width="50" height="74" rx="4" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <rect x="680" y="27" width="50" height="74" rx="4" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <circle cx="198" cy="64" r="12" style="fill:var(--rd-accent)" />
+    <text x="198" y="69" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">1</text>
+    <circle cx="486" cy="64" r="12" style="fill:var(--rd-accent)" />
+    <text x="486" y="69" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">2</text>
+    <text x="10" y="138" font-size="16" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-accent-text)">1</tspan> ชื่อไฟล์ว่าง: ตารางอ่าน row.name แต่ JSON ส่ง filename</text>
+    <text x="10" y="162" font-size="16" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-accent-text)">2</tspan> $NaN: ตารางอ่าน creditAmount แต่ JSON ส่ง creditTotal</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ต้นเหตุคือชื่อช่องสองชุดในเล่มไม่ตรงกัน JSON ใน listing 6.23 ใช้ <code>filename</code>, <code>creditTotal</code>, <code>debitTotal</code> ส่วน interface ใน listing 6.25 และตารางของตอนที่แล้วยังใช้ <code>name</code>, <code>creditAmount</code>, <code>debitAmount</code> จากข้อมูลตายตัว
+  ช่องที่หาไม่เจอได้ค่า undefined (ค่าของ JavaScript ที่แปลว่าไม่มีค่านี้) ชื่อไฟล์จึงว่าง ส่วน <code>formatCurrency(undefined)</code> ได้ <ReadsTerm t={TERMS.nan} text="NaN" /> ที่ถูกจัดรูปแบบเป็น $NaN วันที่รอดเพราะชื่อ date ตรงกันทั้งสองฝั่ง
+</p>
+<p>
+  ทำไม TypeScript ไม่เตือน ทั้งที่เราประกาศ interface ไว้แล้ว เพราะ <code>response.data</code> ของ <code>axios.get</code> ที่ไม่ได้บอกชนิดเป็น <ReadsTerm t={TERMS.anyType} text="any" /> ส่งเข้า setRows ได้เสมอ interface จึงเป็นแค่คำสัญญาที่ไม่มีใครตรวจกับข้อมูลจริง
+  ผมแก้ให้ชื่อตามข้อมูลจริงทุกที่ (listing 6.31 ในตอนหน้าของเล่มเองก็ใช้ <code>row.filename</code> แล้ว)
+</p>
+<CodeBlock lang="tsx" title="ของผม" code={fixedIface} />
+<p>
+  ชื่อช่องไม่ตรงแบบนี้เจอได้ตั้งแต่วันนี้ เพราะมี API ปลอมให้เรียกจริง ไม่ต้องรอไปเจอตอนต่อ API จริง
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'วางไฟล์ mapping ใหม่ตอน WireMock รันอยู่ แล้วยิงไปได้ 404 ควรทำอะไรก่อน',
+      choices: [
+        'build image ของ WireMock ใหม่',
+        'ยิง POST ไปที่ /__admin/mappings/reset ให้มันโหลด mapping ใหม่',
+        'รีสตาร์ตทั้ง compose',
+      ],
+      answer: 1,
+      why: 'WireMock โหลด mapping ตอนเริ่ม การสั่งผ่าน Admin API กระทบระบบน้อยที่สุดในสามวิธีที่เล่มให้ และไม่ต้อง build ใหม่เพราะโฟลเดอร์ต่อเป็น volume อยู่แล้ว',
+    },
+    {
+      q: 'curl ไปที่ WireMock ได้ข้อมูลครบ แต่หน้า dashboard ในเบราว์เซอร์ตารางว่าง เพราะอะไร',
+      choices: [
+        'คำตอบไม่มี Access-Control-Allow-Origin เบราว์เซอร์จึงไม่ให้หน้าเว็บอ่าน แต่ curl ไม่ตรวจกติกานี้',
+        'WireMock ตอบเบราว์เซอร์ช้ากว่า curl จน axios หมดเวลา',
+        'เบราว์เซอร์อ่าน JSON ที่มาจากโฟลเดอร์ __files ไม่ได้',
+      ],
+      answer: 0,
+      why: 'หน้าเว็บกับ WireMock อยู่คนละพอร์ตจึงเป็นคนละ origin CORS เป็นกติกาของเบราว์เซอร์ ผมเติม --enable-stub-cors แล้วตารางมีข้อมูล',
+    },
+    {
+      q: 'ตารางขึ้น $NaN ทุกช่องเงิน แต่ TypeScript ไม่เตือนเลย เพราะอะไร',
+      choices: [
+        'เพราะ formatCurrency รับได้ทุกชนิด',
+        'เพราะ WireMock ส่งตัวเลขมาเป็นข้อความ',
+        'เพราะ response.data เป็น any จึงส่งเข้า setRows ได้โดยไม่มีการเช็กชื่อช่อง',
+      ],
+      answer: 2,
+      why: 'interface บอกว่ามี creditAmount แต่ข้อมูลจริงมี creditTotal ค่าที่อ่านได้เป็น undefined และ any ทำให้ตัวตรวจไม่เห็นความไม่ตรงนี้',
+    },
+  ]}
+/>
+
+<style>
+  .fs-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .fs-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

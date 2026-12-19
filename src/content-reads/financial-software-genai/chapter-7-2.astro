@@ -1,0 +1,364 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 2 ของบทที่ 7 · หัวข้อ 7.3 (listing 7.5-7.10) และ 7.3.1 หน้า 199-207 ของเล่ม
+// รันจริงบน Windows 11, Python 3.13.9, FastAPI 0.166.0, Pydantic 2.14.4, pytest 9.2.0, pytest-bdd 9.0.1, PostgreSQL ใน Docker, Next.js 16.5.0
+// (SCRATCH fin7/run-notes/run.md ส่วน 0.2 และ 1, run-logs d1, e1) ตัวเลขใน feature เป็นของไฟล์ 7 บรรทัดของเรา
+// then step สามตัวที่เล่มไม่ได้พิมพ์ (single file, total debit, no exceptions) และ SqlUtils เป็นของเรา
+// ภาพ: ch7-swagger.png (1100x820) ตัดช่วง y 30-660 วางกว้าง 700, ch7-dashboard.png (1100x380) ตัดช่วง x 200-1100, y 60-380 วางกว้าง 720
+
+const tree = `# listing 7.5 (p.200)
+schemas/
+  api/
+  database/
+    ach_record/
+      ach_record_base_schema.py
+      ...
+    ach_file_schema.py
+    ...`;
+
+const response76 = `# listing 7.6 (p.200-201 ย่อ) schemas/api/ach_files_response.py
+class AchFilesResponse(BaseModel):
+    id: UUID4 = Field(..., title="ID",
+        description="Unique identifier for the ACH file")
+    date: datetime = Field(..., title="Date", ...)
+    filename: str = Field(..., title="Filename", max_length=255, ...)
+    credit_total: Decimal = Field(..., title="Credit Total", ge=0,
+        description="The total amount of credit transactions in the ACH file.")
+    debit_total: Decimal = Field(..., title="Debit Total", ge=0, ...)
+
+    class Config:
+        json_schema_extra = {"example": { ... }}`;
+
+const query77 = `# listing 7.7 (p.201 ย่อ) เมธอดใหม่ใน AchFileSql
+SELECT af.ach_files_id AS id,
+       af.file_name AS filename,
+       af.created_at AS date,
+       afcr.total_debit_entry_dollar_amount AS debit_total,
+       afcr.total_credit_entry_dollar_amount AS credit_total
+FROM ach_files AS af
+INNER JOIN ach_records_type_1 AS art1 USING (ach_files_id)
+INNER JOIN ach_records_type_9 AS art9 USING (ach_records_type_1_id)
+INNER JOIN ach_file_control_records AS afcr USING (ach_records_type_9_id)
+ORDER BY af.created_at DESC
+LIMIT %s
+OFFSET %s`;
+
+const route78 = `# listing 7.8 (p.202)
+@router.get(
+    "",
+    response_model=list[AchFilesResponse],
+    summary="Retrieve Uploaded ACH Files",
+    description="Retrieve the details of an ACH file including credit/debit totals.",
+    response_description="The details of the requested ACH file.",
+)
+async def read_files() -> list[AchFilesResponse]:
+    return AchFileSql().get_files_response()`;
+
+const filesRun = `GET /api/v1/files (ตัดเหลือแถวเดียว)
+[{"id":"4c921762-fe84-4ed8-b6c5-651d3eff9d09",
+  "date":"2026-12-10T07:26:42.799189",
+  "filename":"sample.ach",
+  "credit_total":"0.00",
+  "debit_total":"230.00"}]`;
+
+const ui710 = `// listing 7.9 (p.203) รูปร่างของคำตอบ ชื่อแบบ API
+interface AchFilesResponse {
+    id: number;
+    date: string;
+    filename: string;
+    credit_total: number;
+    debit_total: number;
+}
+
+// listing 7.10 (p.203 ย่อ) แปลงทุกแถวเป็น AchFiles ที่หน้าจอใช้
+axios.get<AchFilesResponse[]>(\`\${apiUrl}/files\`)
+    .then(response => {
+        const transformedData: AchFiles[] =
+            response.data.map((row: AchFilesResponse) => ({
+                id: row.id,
+                date: row.date,
+                filename: row.filename,
+                creditTotal: row.credit_total,
+                debitTotal: row.debit_total
+            }));
+        setRows(transformedData);
+    })`;
+
+const feature = `# listing 7.11 (p.204) ตัวเลขเปลี่ยนเป็นของไฟล์ผม
+Feature: The /files endpoint
+   Test the functionality of the /files endpoint
+
+   Scenario: I want to get a list that contains a single file
+       Given that I have a clean database
+       And that I have posted the file "sample.ach"
+       When I request a list of files
+       Then I should have a single file named "sample.ach"
+       And it should have a total credit amount of "0.00"
+       And it should have a total debit amount of "230.00"
+       And there should be no exceptions
+
+   Scenario: I want to get a list of files
+       Given that I have a clean database
+       And that I have posted the file "sample.ach"
+       And that I have posted the file "sample1.ach"
+       When I request a list of files
+       Then I should have a file that includes the file "sample.ach"
+       And I should have a file that includes the file "sample1.ach"
+       And there should be no exceptions`;
+
+const steps = `# listing 7.12-7.14 (p.205-206 ย่อ)
+scenarios("../features/ach_files_endpoint.feature")
+
+@given(parsers.re(r'that I have posted the file "(?P<ach_file>.*)"'))
+def parse_the_given_file(ach_file):
+    file_path = os.path.join(dir_path, "../data", ach_file)
+    ach_files_id = SqlUtils.create_ach_file_record(ach_file, str(randint(1, 99999999)))
+    AchFileProcessor().parse(ach_files_id, file_path)
+
+@when("I request a list of files")
+def request_files(api_response):
+    response = client.get("/api/v1/files")
+    assert response.status_code == 200, response.text
+    api_response["response"] = response.json()
+
+@then(parsers.parse('it should have a total credit amount of "{credit_amount}"'))
+def then_total_credit(credit_amount, api_response):
+    response = api_response["response"][0]["credit_total"]
+    assert credit_amount == response, f"Expected {credit_amount} in {response}"`;
+
+const pytestRun = `tests/test_files_bdd.py::test_i_want_to_get_a_list_that_contains_a_single_file PASSED
+tests/test_files_bdd.py::test_i_want_to_get_a_list_of_files PASSED
+...
+============================== 7 passed in 3.61s ==============================`;
+
+const TERMS = {
+  soc: {
+    term: 'Separation of concerns',
+    say: 'เซพเพอเรชัน ออฟ คอนเซิร์นส์',
+    meaning: 'หลักการแยกโค้ดตามหน้าที่ แต่ละส่วนดูแลเรื่องเดียว แก้ส่วนหนึ่งแล้วไม่ลามไปอีกส่วน',
+    root: '<i>concern</i> ในที่นี้แปลว่าเรื่องที่ต้องดูแล',
+  },
+  field: {
+    term: 'Field (Pydantic)',
+    say: 'ฟีลด์',
+    meaning: 'ฟังก์ชันของ Pydantic ที่ใช้ตั้งค่าให้ช่องหนึ่งของ model เช่น ข้อจำกัด (ge=0 แปลว่ามากกว่าหรือเท่ากับศูนย์, max_length) ชื่อที่แสดง (title) และคำอธิบาย (description) ส่วน ... ตัวแรกแปลว่าช่องนี้ต้องมีเสมอ',
+  },
+  orderLimit: {
+    term: 'ORDER BY ... DESC · LIMIT · OFFSET',
+    say: 'ออร์เดอร์ บาย เดสก์ · ลิมิต · ออฟเซ็ต',
+    meaning: 'ORDER BY เรียงผลลัพธ์ DESC คือจากมากไปน้อย (ไฟล์ใหม่สุดก่อน) LIMIT บอกว่าเอากี่แถว OFFSET บอกว่าข้ามกี่แถวแรก สองตัวหลังใช้ทำ paging',
+  },
+  abstraction: {
+    term: 'Abstraction layer',
+    say: 'แอบสแตรกชัน เลเยอร์',
+    meaning: 'ชั้นคั่นกลางที่ซ่อนรายละเอียดของอีกฝั่งไว้ ถ้าฝั่งนั้นเปลี่ยน แก้แค่ชั้นนี้ โค้ดส่วนที่เหลือไม่ต้องรู้',
+    root: '<i>abstract</i> แปลว่าดึงเอาแต่ใจความ ไม่สนรายละเอียด',
+  },
+  backward: {
+    term: 'Backward compatibility',
+    say: 'แบ็กเวิร์ด คอมแพทิบิลิตี',
+    meaning: 'การเปลี่ยนระบบโดยที่คนที่ใช้ของรุ่นเก่ายังใช้ต่อได้ เช่นไม่เปลี่ยนชื่อช่องที่เคยส่ง',
+  },
+  firstClass: {
+    term: 'First-class citizen',
+    say: 'เฟิร์สต์ คลาส ซิติเซน',
+    meaning: 'สำนวน พลเมืองชั้นหนึ่ง ในที่นี้แปลว่าโค้ดเทสต์ได้รับความสำคัญเท่าโค้ดที่ขึ้นใช้งานจริง คำขอเพิ่มเทสต์จึงเข้าคิวเหมือนบั๊กหรือฟีเจอร์',
+  },
+  sugar: {
+    term: 'Syntactic sugar',
+    say: 'ซินแท็กติก ชูการ์',
+    meaning: 'รูปแบบการเขียนที่มีไว้ให้อ่านง่ายขึ้นเฉย ๆ ไม่ได้เพิ่มความสามารถใหม่ เหมือนน้ำตาลที่ทำให้กินง่าย',
+  },
+  parsersRe: {
+    term: 'parsers.re',
+    say: 'พาร์เซอร์ส ดอต อาร์-อี',
+    meaning: 'ตัวจับค่าใน step ของ pytest-bdd ที่ใช้ regular expression ชื่อกลุ่ม (?P<ชื่อ>...) จะกลายเป็นพารามิเตอร์ของฟังก์ชัน ยืดหยุ่นกว่า parsers.parse แต่อ่านยากกว่า',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่แล้วยอดเงินเข้าฐานข้อมูลถูกแล้ว 230.00 แต่ /files ยังไม่ได้ส่งมันออกไป ตารางบนหน้าจอยังเป็น $NaN ตอนนี้ทำให้ API ส่งยอดเงินพร้อมเอกสารในตัว ให้หน้าจอรับไปใช้โดยไม่ต้องเดาชื่อช่อง แล้วเขียนเทสต์ที่ฝ่ายธุรกิจอ่านออก
+</p>
+<p class="fs-tone">
+  ช่วงที่บอกว่า "ลองรันจริง" คือผลที่รันเองบน Windows 11 กับ Python 3.13, FastAPI, Pydantic 2, pytest-bdd และ PostgreSQL ใน Docker ตัวเลขในเทสต์เป็นของไฟล์ตัวอย่างของผม step สามตัวที่เล่มไม่ได้พิมพ์ผมเขียนเอง
+  ภาพหน้าจอถ่ายจากเครื่องผม ที่เหลือเล่าตามเล่ม
+</p>
+
+<h2>แยก schema ของ API ออกจากของฐานข้อมูล</h2>
+<p class="fs-where">Section 7.3 · p.199-201 · Listings 7.5-7.6</p>
+<p>
+  ถึงตอนนี้ class ของ <a href="/reads/financial-software-genai/chapter-4-5/">Pydantic</a> ชุดเดียวถูกใช้สองงาน เป็นรูปร่างของแถวในฐานข้อมูล และเป็นรูปร่างของคำตอบ API แต่คำตอบใหม่ของ /files รวมช่องจากหลายตาราง (ชื่อไฟล์จาก ach_files ยอดเงินจากตารางของ type 9) ไม่ตรงกับตารางไหนตารางเดียว
+</p>
+<p>
+  เล่มจึงแยกเป็นสองโฟลเดอร์ <code>schemas/api</code> กับ <code>schemas/database</code> แล้วย้าย schema เดิมทั้งหมดไปไว้ฝั่ง database นี่คือ <ReadsTerm t={TERMS.soc} text="separation of concerns" /> เล่มให้เหตุผลสามข้อ ยืดหยุ่นกว่า ปลอดภัยกว่า และข้อมูลถูกต้องกว่า
+  ข้อปลอดภัยเห็นง่ายที่สุด ถ้าตารางวันหน้ามีช่องที่ไม่ควรออกไปนอกระบบ คำตอบ API ที่มี class ของตัวเองจะไม่เผลอส่งช่องนั้นออกไป เพราะไม่ได้ประกาศไว้
+</p>
+<CodeBlock lang="text" title="listing 7.5 (p.200)" code={tree} />
+<p>
+  คำตอบตัวแรกคือ AchFilesResponse เล่มใช้โอกาสนี้ใส่ <ReadsTerm t={TERMS.field} text="Field" /> ให้ทุกช่อง ช่องเดียวได้ทั้งการตรวจและเอกสาร
+  <code>ge=0</code> (ge ย่อจาก greater than or equal มากกว่าหรือเท่ากับ) ห้ามยอดติดลบ <code>max_length=255</code> ห้ามชื่อไฟล์ยาวเกิน ส่วน title กับ description ไปขึ้นในหน้าเอกสาร และ <code>json_schema_extra</code> ใน <code>class Config</code> (ที่ตั้งค่าเพิ่มของ model) ใส่ตัวอย่างคำตอบให้คนอ่านเอกสารเห็นหน้าตา
+  ชนิด <code>UUID4</code> คือ <a href="/reads/financial-software-genai/chapter-5-1/">UUID</a> รุ่น 4 ที่สร้างจากเลขสุ่ม ส่วน <code>...</code> ใน listing ที่ย่อคือส่วนที่ผมตัดออก
+</p>
+<CodeBlock lang="python" title="listing 7.6 (p.200-201 ย่อ)" code={response76} />
+
+<h2>ดึงยอดเงินจาก type 9 และเขียนเอกสารให้ route</h2>
+<p class="fs-where">Section 7.3 · p.201-202 · Listings 7.7-7.8 · Figure 7.4</p>
+<p>
+  ยอดรวมของไฟล์อยู่ไกลจากตาราง ach_files สามชั้น ไฟล์มี record type 1 ตัวเดียว type 1 โยงไปหา type 9 และค่าที่แกะแล้วของ type 9 อยู่ในตาราง ach_file_control_records เล่มบอกว่าลองเขียน query ใน <a href="/reads/financial-software-genai/chapter-3-1/">CloudBeaver</a> ให้ได้ผลถูกก่อน แล้วค่อยย้ายเข้าโค้ด
+</p>
+<CodeBlock lang="sql" title="listing 7.7 (p.201 ย่อ)" code={query77} />
+<p>
+  สามจุดในนี้ทำงานแทนเรา <code>AS</code> เปลี่ยนชื่อคอลัมน์ให้ตรงกับช่องของ AchFilesResponse ทันที <a href="/reads/financial-software-genai/chapter-5-5/">USING</a> ต่อตารางที่มีคอลัมน์ชื่อเดียวกัน และ <ReadsTerm t={TERMS.orderLimit} text="ORDER BY ... DESC กับ LIMIT/OFFSET" /> เรียงไฟล์ใหม่ไว้บนสุด พร้อมเตรียมแบ่งหน้าเมื่อไฟล์เยอะ (ตอนนี้ route ยังไม่ได้รับค่า limit กับ offset จากผู้เรียก)
+</p>
+<p>
+  INNER JOIN เก็บเฉพาะแถวที่ต่อได้ครบทุกตาราง ไฟล์ที่ไม่มี record type 9 (ไฟล์เสีย) จึงจะไม่ขึ้นในรายการเลย เรื่อง JOIN แบบนี้กลับมาอีกครั้งใน<a href="/reads/financial-software-genai/chapter-7-6/">ตอนที่ 34</a> และเจอจริงใน<a href="/reads/financial-software-genai/chapter-8-3/">ตอนที่ 37</a>
+</p>
+<CodeBlock lang="python" title="listing 7.8 (p.202)" code={route78} />
+<p>
+  route (คู่ของ path กับฟังก์ชันที่รับคำขอนั้น ตามที่ทำใน<a href="/reads/financial-software-genai/chapter-4-2/">ตอนที่ 15</a>) ได้ summary, description และ response_description เพิ่ม ส่วน <code>response_model</code> บอก FastAPI ว่าคำตอบมีรูปร่างตาม class ไหน เล่มบอกว่าเอกสารแบบนี้ช่วยคนที่ไม่ได้อ่านโค้ด เช่นฝ่าย <a href="/reads/financial-software-genai/chapter-1-1/">QA</a> (ทีมทดสอบ) ที่ช่วยเทสต์ API หรือคนเขียนคู่มือ และคนที่เรียก API จากนอกทีม
+</p>
+
+<ZoomableDiagram caption="หน้า /docs หลังเพิ่มเอกสาร (ภาพจากเครื่องผม)">
+  <svg viewBox="0 0 700 506" role="img" aria-label="ภาพหน้าจอ Swagger UI ชื่อ File API มี GET /api/v1/files ป้าย 1 ชี้ข้อความ Retrieve Uploaded ACH Files ด้านล่างมีกล่อง Schemas ป้าย 2 ชี้ AchFilesResponse" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:840px">
+    <svg x="0" y="0" width="700" height="401" viewBox="0 30 1100 630">
+      <image href="/reads/financial-software-genai/ch7-swagger.png" x="0" y="0" width="1100" height="820" />
+    </svg>
+    <rect x="0" y="0" width="700" height="401" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1" />
+    <rect x="152" y="124" width="122" height="24" rx="4" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <rect x="38" y="368" width="106" height="26" rx="4" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <circle cx="290" cy="136" r="12" style="fill:var(--rd-accent)" />
+    <text x="290" y="141" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">1</text>
+    <circle cx="38" cy="360" r="12" style="fill:var(--rd-accent)" />
+    <text x="38" y="365" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">2</text>
+    <text x="10" y="430" font-size="15" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-accent-text)">1</tspan> summary จาก listing 7.8</text>
+    <text x="10" y="456" font-size="15" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-accent-text)">2</tspan> AchFilesResponse ที่ FastAPI แปลงจาก class ของ Pydantic</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ลองรันจริง อัปโหลดสองไฟล์แล้วเรียก /files ได้ยอดเงินครบ สังเกตว่ายอดเงินมาเป็นข้อความในเครื่องหมายคำพูด <code>"230.00"</code> ไม่ใช่ตัวเลข Pydantic ส่ง Decimal ออกเป็นข้อความ ซึ่งกันทศนิยมเพี้ยนระหว่างทางได้
+</p>
+<CodeBlock lang="json" title="ลองรันจริง" code={filesRun} />
+
+<h2>หน้าจอรับคำตอบผ่านชั้นแปลงชื่อ</h2>
+<p class="fs-where">Section 7.3 · p.202-204 · Listings 7.9-7.10 · Figure 7.5</p>
+<p>
+  ฝั่งหน้าจอยังติดเรื่องชื่อ Python นิยม <a href="/reads/financial-software-genai/chapter-2-4/">snake_case</a> API จึงส่ง <code>credit_total</code> แต่ TypeScript นิยม camelCase (คำต่อกันโดยใช้ตัวใหญ่ขึ้นคำใหม่) ตารางจึงอ่าน <code>creditTotal</code>
+  เล่มไม่บังคับให้ฝั่งไหนยอม ตั้ง interface สองตัว AchFilesResponse มีชื่อตาม API ส่วน AchFiles (เปลี่ยนชื่อมาจาก AchUploads ให้ใกล้กับสิ่งที่ API ส่ง) มีชื่อตามที่หน้าจอใช้ แล้วแปลงทุกแถวตอนรับ
+</p>
+<CodeBlock lang="tsx" title="listing 7.9-7.10 (p.203)" code={ui710} />
+<p>
+  ได้ประโยชน์มากกว่าความสวยของชื่อ ฟังก์ชันแปลงตัวนี้เป็น <ReadsTerm t={TERMS.abstraction} text="abstraction layer" /> ระหว่างหน้าจอกับ API ถ้าวันหน้าเปลี่ยนผู้ให้บริการ API หรือ API เปลี่ยนชื่อช่องโดยไม่รักษา <ReadsTerm t={TERMS.backward} text="backward compatibility" /> หรือไม่บอกใคร ก็แก้แค่บรรทัดแปลงพวกนี้ ตารางไม่ต้องรู้เรื่อง
+</p>
+<p>
+  interface 7.9 บอกว่ายอดเงินเป็น number แต่ของที่มาจริงเป็นข้อความ <code>"230.00"</code> ตารางของผมยังแสดงถูก เพราะ formatCurrency (<a href="/reads/financial-software-genai/chapter-6-2/">ตอนที่ 25</a>) ส่งต่อให้ Intl.NumberFormat ซึ่งรับข้อความที่เป็นตัวเลขได้ แต่ถ้าวันไหนเอาค่านี้ไปบวกกันด้วย + จะได้ข้อความต่อกันแทนผลบวก TypeScript ไม่เตือน เพราะชนิดใน <code>axios.get&lt;...&gt;</code> เป็นแค่สิ่งที่เราบอก TypeScript ตอนเขียนโค้ด ไม่มีใครตรวจของที่มาจริงตอนรัน (ช่อง id ก็เหมือนกัน interface บอก number แต่ API ส่ง UUID ที่เป็นข้อความ)
+  ใน<a href="/reads/financial-software-genai/chapter-7-3/">ตอนที่ 31</a> หน้า batch ของเล่มเปลี่ยนไปใช้ Decimal ส่วน interface ของ /files เล่มคงเป็น number
+</p>
+
+<ZoomableDiagram caption="ตารางไฟล์บนข้อมูลจริงจากฐานข้อมูล (ภาพจากเครื่องผม)">
+  <svg viewBox="0 0 720 358" role="img" aria-label="ภาพหน้าจอ Recent ACH Uploads สี่แถว ppd-greenleaf.ach ccd-foodyum.ach sample1.ach sample.ach ป้าย 1 ชี้คอลัมน์ Debit Total ที่มียอด 1,313.00 11,467.00 4,791.00 230.00 ป้าย 2 ชี้คอลัมน์ Credit Total ที่เป็น 0.00 ทุกแถว" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:860px">
+    <svg x="0" y="0" width="720" height="256" viewBox="200 60 900 320">
+      <image href="/reads/financial-software-genai/ch7-dashboard.png" x="0" y="0" width="1100" height="380" />
+    </svg>
+    <rect x="0" y="0" width="720" height="256" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1" />
+    <rect x="626" y="104" width="68" height="148" rx="4" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <rect x="490" y="104" width="54" height="148" rx="4" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <circle cx="610" cy="118" r="12" style="fill:var(--rd-accent)" />
+    <text x="610" y="123" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">1</text>
+    <circle cx="474" cy="118" r="12" style="fill:var(--rd-accent)" />
+    <text x="474" y="123" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">2</text>
+    <text x="10" y="284" font-size="15" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-accent-text)">1</tspan> ยอดเดบิตจาก type 9 ที่แกะด้วย Decimal</text>
+    <text x="10" y="308" font-size="15" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-accent-text)">2</tspan> เครดิตเป็น $0.00 เพราะไฟล์ทดสอบของผมมีแต่รายการเดบิต</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>เทสต์ /files แบบ BDD</h2>
+<p class="fs-where">Section 7.3.1 · p.204-207 · Listings 7.11-7.14</p>
+<p>
+  API ใช้งานได้แล้ว เล่มจึงเลือก <a href="/reads/financial-software-genai/chapter-2-3/">BDD</a> ซึ่งได้ผลดีที่สุดเมื่อฝ่ายธุรกิจ QA และนักพัฒนาเขียนฉากทดสอบด้วยกัน ประโยชน์คือฝ่ายอื่นเปลี่ยนแค่ชื่อไฟล์กับยอดเงินในประโยค ก็เทสต์ไฟล์ใหม่ได้โดยไม่ต้องแตะ Python
+</p>
+<p>
+  ทวนสั้น ๆ BDD เขียนเทสต์เป็นประโยคที่คนอ่านออก Given คือสถานะเริ่มต้น When คือสิ่งที่ทำ Then คือผลที่คาด แต่ละชุดเรียกว่า scenario (ฉาก) ไฟล์ที่รวมฉากเรียกว่า feature และประโยคแต่ละบรรทัดมีฟังก์ชัน Python ผูกอยู่ เรียกว่า step
+</p>
+<CodeBlock lang="gherkin" title="listing 7.11 (p.204) ฉบับที่ผมรัน" code={feature} />
+<p>
+  เล่มของจริงใช้ไฟล์ที่ยอดเครดิต 1146114.80 เดบิต 78.25 ไฟล์ของผมมีเดบิต 230.00 อย่างเดียว ประโยคจึงต่างกันแค่ตัวเลข ส่วน <code>sample1.ach</code> คือสำเนาของไฟล์สาม batch ที่ตัวสร้างไฟล์ใน<a href="/reads/financial-software-genai/chapter-7-4/">ตอนที่ 32</a> ทำให้
+</p>
+<p>
+  ฝั่งโค้ด <code>scenarios(...)</code> ดึงทุกฉากในไฟล์ feature มาเป็นเทสต์ step ที่ขึ้นต้นด้วย And ใน feature ใช้ <a href="/reads/financial-software-genai/chapter-2-3/">decorator</a> (บรรทัด <code>@</code> เหนือฟังก์ชัน) เดียวกับ step ก่อนหน้า เช่น "And that I have posted the file" เขียนด้วย <code>@given</code> เพราะ And เป็นแค่ <ReadsTerm t={TERMS.sugar} text="syntactic sugar" /> ที่ต่อจาก Given
+</p>
+<CodeBlock lang="python" title="listing 7.12-7.14 (p.205-206 ย่อ)" code={steps} />
+<p>
+  step ที่โพสต์ไฟล์ไม่ได้เรียก POST ของ API แต่เรียกตัวแกะตรง ๆ เล่มให้เหตุผลว่ากำลังเทสต์ API ตัวเดียว ถ้าพึ่ง POST ด้วย พอเทสต์ล้มจะบอกไม่ได้ว่าพังที่ตัวไหน ส่วน POST มีเทสต์ของมันเองตั้งแต่<a href="/reads/financial-software-genai/chapter-5-4/">ตอนที่ 22</a>
+</p>
+<p>
+  ก่อนเรียกตัวแกะต้องมีแถวใน ach_files ก่อน เพราะ record ทุกตัวอ้างถึงมันด้วย <a href="/reads/financial-software-genai/chapter-5-1/">foreign key</a> step จึงเพิ่มแถวเองด้วย SqlUtils (ตัวช่วยเขียน SQL สำหรับเทสต์ เล่มเล่าไว้ในบทที่ 5 ส่วนที่ใช้ในบทนี้ผมเขียนเอง) ค่าแฮชเป็นเลขสุ่มจาก <code>randint</code> ใส่ไว้ให้ช่อง file_hash ที่ห้ามว่าง เทสต์ไม่ได้ใช้ค่านี้
+  <code>client</code> คือ <a href="/reads/financial-software-genai/chapter-4-2/">TestClient</a> ที่ยิงคำขอเข้าแอปโดยไม่ต้องเปิด server ส่วน <code>api_response</code> เป็น <a href="/reads/financial-software-genai/chapter-2-3/">fixture</a> ที่คืน dictionary เปล่า ใช้ฝากคำตอบจาก step When ไปให้ step Then ตรวจ
+</p>
+<p>
+  ตัวจับค่าในประโยคมีสองแบบ ยอดเงินใช้ <a href="/reads/financial-software-genai/chapter-4-2/">parsers.parse</a> ที่อ่านง่าย ชื่อไฟล์ใช้ <ReadsTerm t={TERMS.parsersRe} text="parsers.re" /> ที่ใช้ <a href="/reads/financial-software-genai/chapter-1-3/">regular expression</a> ได้ เล่มแนะนำให้เลือกแบบง่ายไว้ก่อน
+  ข้อที่ผมสังเกตตอนรัน step ยอดเงินเทียบข้อความกับข้อความ <code>"0.00" == "0.00"</code> ผ่านได้เพราะ API ส่งยอดเงินเป็นข้อความ ถ้าวันหน้า API เปลี่ยนไปส่งเป็นตัวเลข เทสต์นี้จะล้มทันที
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (pytest ทั้งโปรเจกต์ บรรทัดของ /files)" code={pytestRun} />
+<p>
+  เล่มบอกให้ถือเทสต์แบบนี้เป็น <ReadsTerm t={TERMS.firstClass} text="first-class citizen" /> สองฉากนี้ครอบคลุมแค่ส่วนน้อย ควรคาดว่าจะมีคำขอให้ตรวจจำนวน record จำนวน batch หรือ exception ตามมา และคำขอพวกนั้นต้องเข้าคิวเหมือนบั๊กหรือฟีเจอร์
+</p>
+<p>
+  ข้อดีของการเขียนเป็นประโยคคือคนที่ไม่รู้กลไกการเทสต์ก็ช่วยเขียนฉากได้
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ทำไมเล่มแยก schemas/api ออกจาก schemas/database',
+      choices: [
+        'คำตอบ API มีรูปของมันเอง และจะไม่เผลอส่งช่องที่ไม่ควรออกไป',
+        'FastAPI ไม่ยอมให้ class เดียวใช้ทั้งกับตารางและคำตอบ',
+        'ให้ฐานข้อมูลทำงานเร็วขึ้น เพราะ query แต่ละตัวเล็กลง',
+      ],
+      answer: 0,
+      why: 'เป็น separation of concerns คำตอบ API ประกาศเฉพาะช่องที่ตั้งใจส่ง ส่วน schema ของฐานข้อมูลตามตาราง เล่มให้เหตุผลเรื่องความยืดหยุ่น ความปลอดภัย และความถูกต้องของข้อมูล',
+    },
+    {
+      q: 'ฟังก์ชันที่แปลง credit_total เป็น creditTotal ตอนรับคำตอบ ช่วยอะไรเมื่อ API เปลี่ยนชื่อช่องโดยไม่บอก',
+      choices: [
+        'TypeScript แปลงชื่อช่องให้เองตามชนิดที่ใส่ใน axios.get',
+        'แก้ที่ฟังก์ชันแปลงจุดเดียว ส่วนอื่นใช้ชื่อเดิมต่อได้',
+        'ไม่ช่วยเลย ต้องตามแก้ชื่อช่องในทุก component',
+      ],
+      answer: 1,
+      why: 'การแปลงทำหน้าที่เป็น abstraction layer ระหว่างหน้าจอกับ API เล่มยกกรณีเปลี่ยนผู้ให้บริการ API หรือ API ที่ไม่รักษา backward compatibility',
+    },
+    {
+      q: 'ในเทสต์ BDD ของ /files ทำไม step ที่โพสต์ไฟล์เรียกตัวแกะตรง ๆ แทนการเรียก POST',
+      choices: [
+        'POST ยังไม่มีในระบบตอนที่เขียนเทสต์นี้',
+        'pytest-bdd ส่งไฟล์แบบ multipart ผ่าน TestClient ไม่ได้',
+        'กำลังเทสต์ GET ตัวเดียว ไม่อยากให้ผลขึ้นกับ POST',
+      ],
+      answer: 2,
+      why: 'เล่มไม่อยากให้ผลปนกัน ถ้าพึ่ง POST แล้วเทสต์ล้ม จะแยกไม่ได้ว่าพังที่ GET หรือ POST',
+    },
+  ]}
+/>
+
+<style>
+  .fs-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .fs-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

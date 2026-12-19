@@ -1,0 +1,254 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+
+// ตอนที่ 24 ของ Build a Large Language Model (From Scratch) · บทที่ 5 Section 5.1.3 (p.140-146)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0) ผลรันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU
+// จำนวนตัวอักษร token batch ตรงกับเล่ม loss ตอนยังไม่ฝึกต่างจากเล่มตั้งแต่ทศนิยมหลักที่ 6-7
+// ของผมเอง: จำนวนตัวอักษรของแต่ละส่วน (18,431 / 2,048), จำนวน token ต่อ epoch (4,608), การเทียบกับ loss ตอนเดาเท่ากันทุกคำ
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-5.md
+
+const loadCode = `with open("the-verdict.txt", "r", encoding="utf-8") as file:
+    text_data = file.read()
+print("Characters:", len(text_data))
+print("Tokens:", len(tokenizer.encode(text_data)))
+
+train_ratio = 0.90
+split_idx = int(train_ratio * len(text_data))
+train_data = text_data[:split_idx]     # 90% แรก
+val_data = text_data[split_idx:]       # 10% ท้าย`;
+
+const loadOut = `Characters: 20479
+Tokens: 5145`;
+
+const loaderCode = `torch.manual_seed(123)
+train_loader = create_dataloader_v1(
+    train_data, batch_size=2,
+    max_length=GPT_CONFIG_124M["context_length"],   # 256
+    stride=GPT_CONFIG_124M["context_length"],       # 256 แถวไม่ซ้อนกัน
+    drop_last=True, shuffle=True, num_workers=0
+)
+val_loader = create_dataloader_v1(
+    val_data, batch_size=2,
+    max_length=GPT_CONFIG_124M["context_length"],
+    stride=GPT_CONFIG_124M["context_length"],
+    drop_last=False, shuffle=False, num_workers=0
+)
+print("Train loader:")
+for x, y in train_loader:
+    print(x.shape, y.shape)
+print("\\nValidation loader:")
+for x, y in val_loader:
+    print(x.shape, y.shape)`;
+
+const loaderOut = `Train loader:
+torch.Size([2, 256]) torch.Size([2, 256])
+...  (บรรทัดเดียวกันซ้ำ รวม 9 บรรทัด)
+torch.Size([2, 256]) torch.Size([2, 256])
+
+Validation loader:
+torch.Size([2, 256]) torch.Size([2, 256])`;
+
+const calcCode = `def calc_loss_batch(input_batch, target_batch, model, device):
+    input_batch = input_batch.to(device)
+    target_batch = target_batch.to(device)
+    logits = model(input_batch)
+    loss = torch.nn.functional.cross_entropy(
+        logits.flatten(0, 1), target_batch.flatten()
+    )
+    return loss
+
+def calc_loss_loader(data_loader, model, device, num_batches=None):
+    total_loss = 0.
+    if len(data_loader) == 0:
+        return float("nan")
+    elif num_batches is None:
+        num_batches = len(data_loader)                     # ไม่บอกจำนวน ก็ใช้ทุก batch
+    else:
+        num_batches = min(num_batches, len(data_loader))   # ขอเกินจำนวนที่มี ก็ใช้เท่าที่มี
+    for i, (input_batch, target_batch) in enumerate(data_loader):
+        if i < num_batches:
+            loss = calc_loss_batch(input_batch, target_batch, model, device)
+            total_loss += loss.item()
+        else:
+            break
+    return total_loss / num_batches                        # เฉลี่ยทุก batch`;
+
+const runCode = `device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+model.to(device)
+with torch.no_grad():
+    train_loss = calc_loss_loader(train_loader, model, device)
+    val_loss = calc_loss_loader(val_loader, model, device)
+print("Training loss:", train_loss)
+print("Validation loss:", val_loss)`;
+
+const runOut = `Training loss: 10.987583584255642
+Validation loss: 10.981106758117676`;
+---
+<p>
+  ตอนที่แล้ววัด loss ได้กับข้อความสามคำสองแถว แต่ตอนฝึกจริงเราจะป้อนเรื่องสั้นทั้งเรื่อง แล้วจะรู้ได้ยังไงว่าโมเดลเก่งขึ้นจริง ไม่ได้แค่จำข้อความที่เห็นซ้ำ ๆ ได้
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) ที่ผมคิดหรือเติมเองจะมีคำว่า "ผม" นำหน้า ภาพผมวาดเอง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>ข้อมูลเล็กโดยตั้งใจ</h2>
+<p class="bl-where">Section 5.1.3 · p.140-141</p>
+<p>
+  ข้อมูลที่ใช้ฝึกคือ "The Verdict" เรื่องสั้นของ Edith Wharton ตัวเดียวกับบทที่ 2 (ตอนที่ 4) เป็น public domain จึงไม่มีปัญหาเรื่องสิทธิ์ และเล็กพอจะรันบนโน้ตบุ๊กที่ไม่มี GPU ได้ในไม่กี่นาที
+  มีแค่ 20,479 ตัวอักษร หรือ 5,145 token เล่มยอมรับว่าน้อยเกินจะฝึก LLM จริงจัง แต่ตั้งใจให้รันจบในหลักนาทีแทนหลักสัปดาห์ ท้ายบทเราจะโหลด weight ที่ OpenAI ฝึกไว้มาใช้อยู่แล้ว
+</p>
+
+<CodeBlock lang="python" title="อ่านเรื่องสั้น นับตัวอักษรกับ token แล้วแบ่ง 90 / 10" code={loadCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={loadOut} />
+
+<details class="expander">
+  <summary>ฝึก LLM ตัวจริงแพงแค่ไหน</summary>
+  <p>
+    เล่มยก Llama 2 ขนาด 7 พันล้านพารามิเตอร์มาเทียบ (p.141) ใช้เวลาฝึก 184,320 ชั่วโมง-GPU (ใช้ GPU หนึ่งใบหนึ่งชั่วโมงนับเป็นหนึ่ง) บนการ์ด A100 ซึ่งเป็น GPU สำหรับศูนย์ข้อมูล อ่านข้อความ 2 ล้านล้าน token
+    ตอนเล่มเขียน เครื่องเช่าบน AWS (บริการเช่าเครื่องบนคลาวด์ของ Amazon) ที่มี A100 8 ใบ ราวชั่วโมงละ 30 ดอลลาร์ เล่มคิดต่อให้ว่า หาร 184,320 ด้วย 8 แล้วคูณ 30 ได้ราว 690,000 ดอลลาร์
+    ผมเทียบดู เรื่องสั้นของเรามี 5,145 token น้อยกว่า 2 ล้านล้านราวสี่ร้อยล้านเท่า
+  </p>
+  <p>
+    ใครอยากลองข้อมูลใหญ่ขึ้น เล่มมีโค้ดเสริมสำหรับเตรียมหนังสือ public domain กว่า 60,000 เล่มจาก Project Gutenberg (ห้องสมุดออนไลน์ที่รวมหนังสือหมดลิขสิทธิ์ให้อ่านฟรี) เล่มชี้ไปที่ภาคผนวก D ซึ่งเป็นตอนถัดจากบทนี้
+  </p>
+</details>
+
+<h2>แบ่งส่วนฝึกกับส่วนตรวจ</h2>
+<p class="bl-where">Section 5.1.3 · p.141-144</p>
+<p>
+  90% แรกของเรื่องใช้ฝึก 10% ท้ายเก็บไว้เป็นชุด validation (ตอนที่ 16) ต่อจากนี้ผมเรียกสั้น ๆ ว่าชุดตรวจ ผมคิดเลขดู 90% ของ 20,479 ปัดเศษทิ้งได้ 18,431 ตัวอักษรสำหรับฝึก เหลือ 2,048 ตัวอักษรสำหรับตรวจ
+  จุดตัดนับตามตัวอักษร ไม่สนว่าเป็นกลางประโยคหรือกลางคำ ผมเปิดดูแล้ว ในไฟล์นี้ตัดกลางคำ technique พอดี (techniq | ue)
+  โมเดลไม่เคยฝึกกับส่วนตรวจ ถ้า loss ของส่วนนี้ลดด้วย แปลว่าโมเดลเรียนรู้ภาษาที่ใช้กับข้อความใหม่ได้ ถ้าลดแต่ส่วนฝึก แปลว่ามันแค่จำ
+</p>
+<p>
+  data loader เป็นตัวเดียวกับตอนที่ 6 ตัดข้อความที่ tokenize แล้วเป็นแถวละ 256 token เท่า context ของโมเดล ใช้ stride 256 แถวจึงต่อกันพอดีไม่ซ้อนกัน แล้วจับใส่ batch ละ 2 แถว
+  ชุดฝึกสลับลำดับแถว (<code>shuffle=True</code>) และทิ้ง batch สุดท้ายถ้าแถวไม่ครบ (<code>drop_last=True</code>) ชุดตรวจไม่สลับและไม่ทิ้ง
+</p>
+
+<ZoomableDiagram caption="จากเรื่องสั้นทั้งเรื่องเป็น batch ฝึก 9 ก้อน กับ batch ตรวจ 1 ก้อน (ลองรันจริง ปรับจากรูป 5.9)">
+  <svg viewBox="10 0 640 390" style="display:block;margin:0 auto;max-width:768px" role="img" aria-label="เรื่องสั้น 20,479 ตัวอักษร แบ่งเป็น 90% แรก 18,431 ตัวอักษรสำหรับฝึก และ 10% ท้าย 2,048 ตัวอักษรสำหรับ validation แต่ละส่วน tokenize แล้วตัดเป็นแถวละ 256 token จับ batch ละ 2 แถว ได้ชุดฝึก 9 batch และชุดตรวจ 1 batch" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl52-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="40" y="14" width="560" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="320" y="42" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">The Verdict · 20,479 ตัวอักษร · 5,145 token</text>
+    <line x1="230" y1="59" x2="230" y2="90" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl52-arr)" />
+    <line x1="540" y1="59" x2="540" y2="90" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl52-arr)" />
+    <rect x="40" y="94" width="380" height="64" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="230" y="120" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">90% แรก · ชุดฝึก</text>
+    <text x="230" y="144" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">18,431 ตัวอักษร</text>
+    <rect x="460" y="94" width="160" height="64" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="540" y="120" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">10% ท้าย · ชุดตรวจ</text>
+    <text x="540" y="144" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">2,048 ตัวอักษร</text>
+    <line x1="230" y1="159" x2="230" y2="190" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl52-arr)" />
+    <line x1="540" y1="159" x2="540" y2="190" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl52-arr)" />
+    <rect x="40" y="194" width="580" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="330" y="222" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">tokenize · ตัดแถวละ 256 token · batch ละ 2 แถว</text>
+    <line x1="230" y1="239" x2="230" y2="270" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl52-arr)" />
+    <line x1="540" y1="239" x2="540" y2="270" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl52-arr)" />
+    {Array.from({ length: 9 }, (_, i) => (
+      <rect x={52 + i * 40} y="276" width="32" height="40" rx="4" style="fill:var(--rd-accent)" />
+    ))}
+    <text x="230" y="340" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">9 batch ขนาด [2, 256]</text>
+    <rect x="524" y="276" width="32" height="40" rx="4" style="fill:var(--rd-note)" />
+    <text x="540" y="340" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">1 batch</text>
+  </svg>
+</ZoomableDiagram>
+
+<CodeBlock lang="python" title="data loader ของสองส่วน แล้วพิมพ์ขนาดแต่ละ batch" code={loaderCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม ย่อบรรทัดที่ซ้ำ)" code={loaderOut} />
+
+<p>
+  ชุดฝึกได้ 9 batch ชุดตรวจได้ 1 batch x กับ y ขนาดเท่ากันเพราะ y คือ x เลื่อนไปหนึ่ง token ผมเช็กแถวแรกแล้ว x ขึ้นต้นด้วย " painting him! Of course I meant to" ส่วน y คือ " him! Of course I meant to do"
+  ผมคูณดู ฝึกครบหนึ่งรอบ (หนึ่ง epoch) โมเดลเห็น 9 x 2 x 256 = 4,608 token
+</p>
+<p>
+  batch ละ 2 แถวเล็กมาก เล่มเลือกเพื่อให้กินเครื่องน้อย ในงานจริงฝึก LLM ด้วย batch 1,024 แถวขึ้นไปก็ไม่แปลก (p.143) เล่มบอกเพิ่มอีกข้อว่าเราตัดทุกแถวยาวเท่ากันเพื่อความง่าย แต่ในงานจริงการฝึกด้วยข้อความยาวไม่เท่ากันช่วยให้โมเดลรับมือกับอินพุตหลายแบบได้ดีขึ้น
+</p>
+
+<h2>loss ทีละ batch แล้วเฉลี่ยทั้ง loader</h2>
+<p class="bl-where">Section 5.1.3 · Listing 5.2 · p.144-145</p>
+<p>
+  <code>calc_loss_batch</code> คือสิ่งที่ทำในตอนที่แล้วห่อเป็นฟังก์ชัน ส่ง batch เข้าโมเดล flatten แล้วคิด cross entropy เพิ่มแค่ <code>.to(device)</code> ย้ายข้อมูลไปอยู่เครื่องเดียวกับโมเดล ถ้ามี GPU ก็ไป GPU (ตอนที่ 17)
+  <code>calc_loss_loader</code> วนคิดทุก batch ใน loader แล้วเฉลี่ย ถ้าส่ง <code>num_batches</code> มา มันจะคิดแค่ไม่กี่ batch แรก ซึ่งช่วยให้การวัดระหว่างฝึกเร็วขึ้น
+</p>
+
+<CodeBlock lang="python" title="calc_loss_batch และ Listing 5.2 calc_loss_loader" code={calcCode} />
+<CodeBlock lang="python" title="วัด loss ของโมเดลที่ยังไม่ฝึก" code={runCode} />
+<CodeBlock lang="text" title="ลองรันจริง (เล่มพิมพ์ 10.98758347829183 กับ 10.98110580444336)" code={runOut} />
+
+<p>
+  ตัวเลขต่างจากเล่มตั้งแต่ทศนิยมหลักที่ 6-7 เป็นเศษจากการคำนวณทศนิยมของเครื่อง (ตอนที่ 19 เจอแบบเดียวกัน) ทั้งสองชุดได้ราว 10.98 เพราะโมเดลยังไม่ได้ฝึก
+  ถ้าโมเดลเขียน token ถัดไปได้ตรงกับในข้อความทุกตัว loss จะเข้าใกล้ 0
+</p>
+
+<ZoomableDiagram caption="loss ตอนยังไม่ฝึกเทียบกับการเดาเท่ากันทุกคำ (ลองรันจริง วาดเอง)">
+  <svg viewBox="0 0 640 231" style="display:block;margin:0 auto;max-width:768px" role="img" aria-label="เส้นจำนวนจาก 0 ถึง 11 ที่ 0 คือทายถูกทุกตัวแบบมั่นใจเต็มที่ ที่ 10.82 คือเดาเท่ากันทุกคำ ที่ 10.98 คือ loss ของชุดฝึกและชุดตรวจตอนยังไม่ฝึก" font-family="Sarabun, sans-serif">
+    <line x1="40" y1="110" x2="600" y2="110" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+    {[0, 2, 4, 6, 8, 10].map((v) => (
+      <g>
+        <line x1={40 + v * 50} y1="104" x2={40 + v * 50} y2="116" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={40 + v * 50} y="138" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{v}</text>
+      </g>
+    ))}
+    <circle cx="40" cy="110" r="7" style="fill:var(--rd-good)" />
+    <text x="40" y="70" font-size="14" style="fill:var(--rd-ink)">0 = ทายถูกทุกตัว</text>
+    <text x="40" y="90" font-size="14" style="fill:var(--rd-ink)">แบบมั่นใจเต็มที่</text>
+    <circle cx="581" cy="110" r="7" style="fill:var(--rd-note)" />
+    <text x="575" y="180" text-anchor="end" font-size="14" style="fill:var(--rd-ink)">10.82 = เดาเท่ากันทุกคำ</text>
+    <line x1="581" y1="118" x2="581" y2="162" style="stroke:var(--rd-note)" stroke-width="1.5" />
+    <circle cx="589" cy="110" r="7" style="fill:var(--rd-bad)" />
+    <text x="600" y="70" text-anchor="end" font-size="14" style="fill:var(--rd-ink)">10.98 = ชุดฝึกและชุดตรวจ</text>
+    <text x="600" y="90" text-anchor="end" font-size="14" style="fill:var(--rd-ink)">ตอนยังไม่ฝึก</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  10.98 สูงกว่า 10.82 ของการเดาเท่ากันทุกคำนิดหน่อย ผมอ่านว่าโมเดลที่ weight ยังเป็นค่าสุ่มให้คำตอบที่ถูกมีโอกาสน้อยกว่าการเดาเท่ากันทุกคำอยู่เล็กน้อย (loss ยิ่งสูง โอกาสของคำตอบที่ถูกยิ่งต่ำ) คือยังไม่รู้อะไรเลย ตอนหน้าเราจะฝึกเพื่อดันเลขนี้ลง และดูว่าเลขของชุดฝึกกับชุดตรวจจะแยกกันตอนไหน
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ทำไมต้องแยก 10% ท้ายของเรื่องไว้ไม่ใช้ฝึก',
+      choices: [
+        'เพื่อให้ฝึกเร็วขึ้น เพราะข้อมูลน้อยลง',
+        'ไว้เช็กว่าโมเดลเรียนรู้ หรือแค่จำ',
+        'เพราะ 10% ท้ายเป็นข้อความที่ tokenizer ตัดคำไม่ได้',
+      ],
+      answer: 1,
+      why: 'เพราะชุดตรวจเป็นข้อความที่โมเดลไม่เคยฝึกด้วย loss ของมันจึงบอกได้ว่าโมเดลใช้กับข้อความใหม่ได้แค่ไหน',
+    },
+    {
+      q: 'ชุดฝึกมี 9 batch batch ละ 2 แถว แถวละ 256 token ฝึกครบหนึ่ง epoch โมเดลเห็นกี่ token',
+      choices: ['5,145', '2,304', '4,608', '18,431'],
+      answer: 2,
+      why: '9 x 2 x 256 = 4,608 token ส่วน 5,145 คือทั้งเรื่องรวมชุดตรวจ และ 18,431 คือจำนวนตัวอักษรของชุดฝึก ไม่ใช่ token',
+    },
+    {
+      q: 'num_batches ใน calc_loss_loader มีไว้ทำอะไร',
+      choices: ['วัดแค่ไม่กี่ batch แรก', 'กำหนดขนาด batch', 'บอกจำนวน epoch ที่จะฝึก', 'สลับลำดับ batch'],
+      answer: 0,
+      why: 'ถ้าไม่ส่งมา ฟังก์ชันใช้ทุก batch ถ้าส่งมา ใช้แค่ไม่กี่ batch แรก ระหว่างฝึกจะได้วัดบ่อย ๆ โดยไม่ช้า',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

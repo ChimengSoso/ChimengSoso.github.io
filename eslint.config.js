@@ -4,7 +4,7 @@ import astro from 'eslint-plugin-astro';
 
 export default tseslint.config(
   // Never lint build output or generated dirs.
-  { ignores: ['dist/', '.astro/', 'node_modules/'] },
+  { ignores: ['dist/', '.astro/', 'node_modules/', '.reads-src/'] },
 
   js.configs.recommended,
   ...tseslint.configs.recommended,

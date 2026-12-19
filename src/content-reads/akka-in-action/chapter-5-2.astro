@@ -1,0 +1,474 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 5.2 ของ Akka in Action (2nd ed.) · บทที่ 5 หัวข้อ 5.2 ถึง 5.3.3 (ครึ่งแรก ก่อน restartWithBackoff) หน้า 91-96 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// เล่มให้แค่ท่อนสั้น ๆ (supervise/onFailure, receiveSignal) แอคเตอร์ Worker กับ Parent เป็นของผม เขียนไว้ลองทุกกลยุทธ์กับข้อความชุดเดียวกัน
+// รันจริงเมื่อ 2026-12-02 บน Akka 2.6.20 และ Pekko 1.7.1 (Scala 2.13.16 ทั้งสองฝั่ง), sbt 1.9.9, Java 22
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch05-run.md
+
+const workerCode = `object Worker {
+  sealed trait Command
+  final case class Add(n: Int) extends Command
+  case object Show extends Command
+  final case class Boom(why: String) extends Command
+  final case class BadIndex(i: Int) extends Command
+
+  def apply(name: String): Behavior[Command] =
+    Behaviors.setup { ctx =>
+      ctx.log.info(s"$name: setup (new instance)")
+      counter(name, 0)
+    }
+
+  private def counter(name: String, total: Int): Behavior[Command] =
+    Behaviors
+      .receive[Command] { (ctx, msg) =>
+        msg match {
+          case Add(n) => counter(name, total + n)
+          case Show =>
+            ctx.log.info(s"$name: total = $total")
+            Behaviors.same
+          case Boom(why)   => throw new IllegalStateException(why)
+          case BadIndex(i) => throw new IndexOutOfBoundsException(s"index $i")
+        }
+      }
+      .receiveSignal {
+        case (ctx, PostStop) =>
+          ctx.log.info(s"$name: PostStop signal (total was $total)")
+          Behaviors.same
+        case (ctx, PreRestart) =>
+          ctx.log.info(s"$name: PreRestart signal (total was $total)")
+          Behaviors.same
+      }
+}`;
+
+const sendCode = `val base = Worker(strategy)
+val supervised: Behavior[Worker.Command] = strategy match {
+  case "resume"  => Behaviors.supervise(base).onFailure(SupervisorStrategy.resume)
+  case "stop"    => Behaviors.supervise(base).onFailure(SupervisorStrategy.stop)
+  case "restart" => Behaviors.supervise(base).onFailure(SupervisorStrategy.restart)
+  case "default" => base   // ไม่ห่อเลย
+}
+val w = ctx.spawn(supervised, "worker")
+w ! Worker.Add(10)
+w ! Worker.Add(5)
+w ! Worker.Show
+w ! Worker.Boom("bang")
+w ! Worker.Add(1)
+w ! Worker.Show`;
+
+const resumeOut = `INFO  [Worker$] - resume: setup (new instance)
+INFO  [Worker$] - resume: total = 15
+ERROR [Worker$] - Supervisor ResumeSupervisor saw failure: bang
+java.lang.IllegalStateException: bang
+INFO  [Worker$] - resume: total = 16
+INFO  [Worker$] - resume: PostStop signal (total was 16)`;
+
+const typedSnippet = `Behaviors.supervise(Worker("typed"))
+  .onFailure[IndexOutOfBoundsException](SupervisorStrategy.resume)
+// ส่ง Add(7), BadIndex(3), Show, Boom("not an index problem"), Show`;
+
+const typedOut = `ERROR [Worker$] - Supervisor ResumeSupervisor saw failure: index 3
+java.lang.IndexOutOfBoundsException: index 3
+INFO  [Worker$] - typed: total = 7
+ERROR [SupervisorStrategy] - not an index problem
+java.lang.IllegalStateException: not an index problem
+INFO  [Worker$] - typed: PostStop signal (total was 7)
+INFO  [LocalActorRef] - Message [Worker$Show$] to Actor[akka://typed-mismatch/user/worker#-1273025529] was not delivered. [1] dead letters encountered. ...`;
+
+const bookSignal = `import akka.actor.typed.{ Behavior, PostStop }
+import akka.actor.typed.scaladsl.Behaviors
+
+object SupervisionExample {
+  def apply(): Behavior[String] =
+    Behaviors
+      .receivePartial[String] {
+        ...
+      }
+      .receiveSignal {
+        case (context, PostStop) =>
+          context.log.info("about to stop")
+          Behaviors.same
+      }
+}`;
+
+const signatures = `def receiveSignal(ctx: TypedActorContext[T], msg: Signal): Behavior[T]
+def receive(ctx: TypedActorContext[T], msg: T): Behavior[T]`;
+
+const stopOut = `INFO  [Worker$] - stop: setup (new instance)
+INFO  [Worker$] - stop: total = 15
+ERROR [Worker$] - Supervisor StopSupervisor saw failure: bang
+java.lang.IllegalStateException: bang
+INFO  [Worker$] - stop: PostStop signal (total was 15)
+INFO  [LocalActorRef] - Message [Worker$Add] to Actor[akka://exp-stop/user/worker#-820028722] was not delivered. [1] dead letters encountered. ...
+INFO  [LocalActorRef] - Message [Worker$Show$] to Actor[akka://exp-stop/user/worker#-820028722] was not delivered. [2] dead letters encountered. ...`;
+
+const defaultOut = `ERROR [SupervisorStrategy] - bang
+java.lang.IllegalStateException: bang
+INFO  [Worker$] - default: PostStop signal (total was 15)`;
+
+const restartOut = `INFO  [Worker$] - restart: setup (new instance)
+INFO  [Worker$] - restart: total = 15
+INFO  [Worker$] - restart: PreRestart signal (total was 15)
+ERROR [Worker$] - Supervisor RestartSupervisor saw failure: bang
+java.lang.IllegalStateException: bang
+INFO  [Worker$] - restart: setup (new instance)
+INFO  [Worker$] - restart: total = 1
+INFO  [Worker$] - restart: PostStop signal (total was 1)`;
+
+const parentCode = `object Parent {
+  sealed trait Command
+  case object Crash extends Command
+  case object Ping extends Command
+
+  def apply(): Behavior[Command] =
+    Behaviors
+      .supervise(Behaviors.setup[Command] { ctx =>
+        ctx.log.info("Parent: setup")
+        val child = ctx.spawn(Worker("child"), "child")
+        ctx.log.info(s"Parent: spawned \${child.path.name}")
+        Behaviors
+          .receiveMessage[Command] {
+            case Crash => throw new RuntimeException("parent crash")
+            case Ping =>
+              ctx.log.info(s"Parent: children now = \${ctx.children.map(_.path.name).mkString(",")}")
+              Behaviors.same
+          }
+          .receiveSignal {
+            case (c, PreRestart) => c.log.info("Parent: PreRestart"); Behaviors.same
+            case (c, PostStop)   => c.log.info("Parent: PostStop"); Behaviors.same
+          }
+      })
+      .onFailure(SupervisorStrategy.restart)
+}
+// ส่ง Ping, Crash, Ping`;
+
+const parentOut = `INFO  [Parent$] - Parent: setup
+INFO  [Parent$] - Parent: spawned child
+INFO  [Worker$] - child: setup (new instance)
+INFO  [Parent$] - Parent: children now = child
+INFO  [Parent$] - Parent: PreRestart
+ERROR [Parent$] - Supervisor RestartSupervisor saw failure: parent crash
+java.lang.RuntimeException: parent crash
+INFO  [Worker$] - child: PostStop signal (total was 0)
+INFO  [Parent$] - Parent: setup
+INFO  [Parent$] - Parent: spawned child
+INFO  [Worker$] - child: setup (new instance)
+INFO  [Parent$] - Parent: children now = child`;
+
+const pekkoDiff = `- import akka.actor.typed.{ ActorRef, ActorSystem, Behavior, ChildFailed, PostStop, PreRestart, SupervisorStrategy, Terminated }
+- import akka.actor.typed.scaladsl.Behaviors
++ import org.apache.pekko.actor.typed.{ ActorRef, ActorSystem, Behavior, ChildFailed, PostStop, PreRestart, SupervisorStrategy, Terminated }
++ import org.apache.pekko.actor.typed.scaladsl.Behaviors`;
+
+const TERMS = {
+  signal: {
+    term: 'Signal',
+    say: 'ซิกนัล',
+    meaning: 'ข้อความพิเศษที่ ActorSystem ส่งให้แอคเตอร์เมื่อมีเหตุในวงจรชีวิตของมัน เช่นกำลังจะหยุด เราส่งเองไม่ได้ เพราะไม่ได้อยู่ใน protocol ของแอคเตอร์',
+    root: 'ละติน <i>signum</i> แปลว่าเครื่องหมาย',
+  },
+  incarnation: {
+    term: 'Incarnation',
+    say: 'อินคาร์เนชัน',
+    meaning: 'ร่างใหม่ เล่มใช้เรียกแอคเตอร์ตัวใหม่ที่สร้างจากคำนิยามเดิมหลัง restart',
+    root: 'ละติน <i>incarnare</i> แปลว่าทำให้มีเนื้อหนัง ใช้กันในความหมายกลับชาติมาเกิด',
+  },
+  fatal: {
+    term: 'Fatal error',
+    say: 'เฟทัล เออเรอร์',
+    meaning: 'ความผิดพลาดที่ JVM เองไปต่อไม่ได้ เช่นหน่วยความจำหมด (OutOfMemoryError) โปรแกรมไม่ควรพยายามกู้เอง',
+    root: '<i>fatal</i> แปลว่าถึงตาย มาจากละติน <i>fatum</i> ที่แปลว่าโชคชะตา',
+  },
+  graceful: {
+    term: 'Graceful shutdown',
+    say: 'เกรซฟูล ชัตดาวน์',
+    meaning: 'การปิดระบบอย่างเรียบร้อย ปล่อยให้งานที่ค้างจบและปิดทรัพยากรก่อนดับ ตรงข้ามกับดับทันที',
+    root: '<i>graceful</i> แปลว่างดงาม มีมารยาท',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  แอคเตอร์ล้มกลางข้อความ แล้ว supervisor เลือก restart, resume หรือ stop สามทางนี้ต่างกันจริงแค่ไหน
+  ตอนนี้เขียนโค้ดจริง ลองทั้งสามทางกับข้อความชุดเดียวกัน แล้วดูว่าสถานะ ข้อความที่ทำให้ล้ม และข้อความที่ต่อคิวอยู่ข้างหลัง ไปจบที่ไหน
+</p>
+<p class="ak-tone">แอคเตอร์ Worker และ Parent เป็นของผม ท่อนโค้ดที่ระบุว่าของเล่มเป็นของเล่ม ผลรันทั้งหมดรันจริง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>วงจรชีวิตของแอคเตอร์ กับสัญญาณ</h2>
+<p class="ak-where">Section 5.2 · p.91-92 · Section 5.3 · p.92</p>
+<p>
+  แอคเตอร์ถูกสร้าง (spawn) มีชีวิตอยู่ช่วงหนึ่ง แล้วก็หยุด ถ้ามี <code>Behaviors.setup</code> โค้ดในนั้นทำงานทันทีหลังถูกสร้าง นี่คือเหตุการณ์แรกในชีวิตของมัน
+  ระหว่างทาง ความผิดพลาดอาจทำให้มันถูก restart ก่อนจะหยุดจริง
+</p>
+<p>
+  ไม่ว่าจะถูก restart หรือถูกหยุดเพราะความผิดพลาด แอคเตอร์จะได้รับแจ้งก่อน ActorSystem เป็นคนส่งสิ่งที่เรียกว่าสัญญาณ (<ReadsTerm t={TERMS.signal} text="signal" />)
+  ถ้าจะ restart มันได้ <code>PreRestart</code> ถ้าจะหยุดได้ <code>PostStop</code> เป็นโอกาสให้เก็บกวาด เช่นปิด connection ที่เปิดค้างไว้
+</p>
+<p>
+  จากนี้ต้องแยกสองคำให้ออก ข้อความ (message) คือของใน protocol ที่เราเห็นมาตลอด เช่นคำสั่ง เหตุการณ์ คำถาม คำตอบ ส่วนสัญญาณคือ object ชนิด <code>Signal</code> เท่านั้น
+  แอคเตอร์ใน Akka Typed รับได้ทั้งสองแบบ
+</p>
+<p>
+  สองเรื่องที่เล่มเกริ่นไว้ก่อน เรื่องแรก เมื่อแอคเตอร์ถูกหยุดหรือถูก restart ลูกของมันถูกหยุดด้วยทั้งสองกรณี (ผมรันให้ดูท้ายตอน) เรื่องที่สอง แอคเตอร์ตัวไหนก็ขอเฝ้าดูแอคเตอร์ตัวอื่นได้ว่าหยุดหรือล้มเมื่อไร เรียกว่า watching ซึ่งเป็นเรื่องของตอนที่ 5.4
+</p>
+<p>
+  สัญญาณบางตัวเป็นผลพลอยได้ของกลยุทธ์ supervision (ทางที่ supervisor เลือกเมื่อแอคเตอร์ล้ม) กลยุทธ์ stop มาคู่กับ PostStop และกลยุทธ์ restart มาคู่กับ PreRestart ส่วน resume ไม่มีสัญญาณเลย (เห็นในผลรันข้างล่าง)
+</p>
+
+<h2>ตัวนับที่ใช้ลองทุกทาง</h2>
+<p>
+  เล่มให้โค้ดแค่ท่อนสั้น ๆ ผมเลยเขียนแอคเตอร์ตัวนับ Worker ไว้ลอง ข้อความ <code>Add(n)</code> บวกยอด <code>Show</code> พิมพ์ยอด <code>Boom</code> โยน exception
+  และมันพิมพ์ log ทุกครั้งที่ setup ทำงาน และทุกครั้งที่ได้สัญญาณ พร้อมยอดตอนนั้น
+</p>
+<CodeBlock lang="scala" title="Worker.scala (ผมเขียน ยอดเก็บแบบพฤติกรรม เหมือนกระเป๋าในบทที่ 2)" code={workerCode} />
+<p>
+  ทุกครั้งที่ Add คืน <code>counter(name, total + n)</code> ก็ได้ทั้ง receive และ receiveSignal ชุดใหม่ที่จำยอดล่าสุดไว้ สัญญาณจึงพิมพ์ยอด ณ ตอนนั้นได้
+</p>
+<p>
+  แต่ละรอบสร้าง Worker ด้วยกลยุทธ์หนึ่ง แล้วส่งข้อความหกฉบับรวดเดียว ข้อความที่ 4 คือ Boom ทำให้ล้ม ข้อความที่ 5-6 ต่อคิวอยู่ข้างหลัง
+  ก่อนอ่านต่อ ลองเดาดูว่า Show ฉบับสุดท้ายของแต่ละทางจะพิมพ์ยอดเท่าไร
+</p>
+<CodeBlock lang="scala" title="ตัวสร้างและส่งข้อความ (ผมเขียน ตัดบางกรณีออก)" code={sendCode} />
+<p>
+  บรรทัด <code>Behaviors.supervise(base).onFailure(...)</code> คือการห่อ Worker ด้วย supervisor ตามกลยุทธ์ที่เลือก รายละเอียดอยู่ในหัวข้อ resume ข้างล่าง
+  รันด้วย <code>sbt "runMain RunExperiment resume"</code> และเปลี่ยนคำท้ายเป็น stop, restart, default ทีละรอบ ผลรันข้างล่างผมตัด stack trace ออก
+</p>
+
+<h2>resume: ทำต่อเหมือนไม่มีอะไรเกิด</h2>
+<p class="ak-where">Section 5.3.1 · p.92-94 · Figure 5.7</p>
+<p>
+  ทางที่ง่ายที่สุด exception ถูกบันทึกลง log แล้วแอคเตอร์ตัวเดิมทำข้อความถัดไปต่อ ส่วนข้อความที่ทำให้ล้มหายไปตลอดกาล
+  ถ้าอยากเก็บข้อความนั้นไว้ ต้องดักทั้ง exception และข้อความเอง ซึ่งเท่ากับทิ้งแนวทางของ Akka กลับไปใช้ try/catch แบบเดิม
+</p>
+<CodeBlock lang="text" title="ผลรันจริง resume (Akka 2.6.20)" code={resumeOut} />
+<ul>
+  <li>setup ทำงานแค่ครั้งเดียว แปลว่าเป็นแอคเตอร์ตัวเดิมตลอด</li>
+  <li>ยอดก่อนล้มคือ 15 หลัง Add(1) กลายเป็น 16 สถานะอยู่ครบ</li>
+  <li>Boom หายไป ไม่มีใครทำซ้ำ</li>
+  <li>บรรทัด ERROR เขียนว่า Supervisor ResumeSupervisor saw failure ตรงกับที่เล่มบอกว่าความผิดพลาดถูกบันทึกโดย supervisor</li>
+  <li>PostStop บรรทัดท้ายมาตอนผมปิด ActorSystem ไม่เกี่ยวกับการล้ม</li>
+</ul>
+
+<h3>supervisor คือ Behavior ห่อ Behavior</h3>
+<p>
+  เล่มเทียบกลไกนี้กับตุ๊กตาแม่ลูกดก (matryoshka) ของรัสเซีย supervisor เป็น Behavior ที่ครอบ Behavior ของแอคเตอร์ไว้ อยู่ในแอคเตอร์ตัวเดียวกัน
+  มันดักทุกข้อความที่ส่งมา แล้วส่งต่อเข้าไปข้างในภายใต้ try/catch exception ของแอคเตอร์จึงมาถึงมือมัน
+  ส่วนแม่ที่สร้างแอคเตอร์ตัวนี้ จะรู้ว่าลูกล้มได้ผ่านการเฝ้าดู ซึ่งเป็นเรื่องของตอนที่ 5.4
+</p>
+<p>
+  มันยังเลือก Behavior ถัดไปแทนแอคเตอร์ด้วย ซึ่งจำเป็น เพราะพอ exception ถูกโยน โค้ดของแอคเตอร์หยุดตรงนั้น ไม่มีทางไปถึงบรรทัดที่คืน Behavior ถัดไป สำหรับ resume มันเลือก <code>Behaviors.same</code> (ขั้นที่ 8 ในรูป 5.7 ของเล่ม)
+</p>
+<p>
+  วิธีเขียนคือห่อด้วย <code>Behaviors.supervise(behavior)</code> แล้วบอกกลยุทธ์ด้วย <code>.onFailure(SupervisorStrategy.resume)</code> อย่างในตัวสร้างข้างบน
+  เล่มย้ำว่าถ้าอยากให้สถานะเดิมอยู่ ต้องใช้ resume เพราะ restart ทิ้งสถานะ
+</p>
+
+<h3>exception แบบไหนถูกจัดการ</h3>
+<p>
+  เขียนแบบนี้ exception ทุกชนิดที่ไม่ร้ายแรงถูก resume หมด
+</p>
+<p>
+  ส่วนความผิดพลาดร้ายแรง (<ReadsTerm t={TERMS.fatal} text="fatal error" />) อย่าง OutOfMemoryError (หน่วยความจำหมด) หรือ ThreadDeath (thread ถูกสั่งให้ตาย) ไม่ถูก resume เล่มบอกว่า JVM จะปิด ActorSystem ทันทีแบบไม่เรียบร้อย ค่าตั้งที่เกี่ยวกับเรื่องนี้อยู่ในกล่องท้ายตอน
+</p>
+<p>
+  ถ้าอยากจัดการแค่บางชนิด ใส่ชนิดไว้ในวงเล็บเหลี่ยมของ onFailure ตัวมันกับชนิดลูกถูกจัดการ ชนิดอื่นไม่ถูกจับ และทำให้แอคเตอร์หยุด
+  ผมลองด้วยการ resume เฉพาะ IndexOutOfBoundsException แล้วส่งทั้งสองแบบ
+</p>
+<CodeBlock lang="scala" title="resume เฉพาะชนิดเดียว (ชื่อ exception แก้จากเล่ม ดูท้ายตอน)" code={typedSnippet} />
+<CodeBlock lang="text" title="ผลรันจริง (Akka 2.6.20)" code={typedOut} />
+<p>
+  BadIndex ตรงชนิด ถูก resume ยอด 7 ยังอยู่ ส่วน Boom โยน IllegalStateException ซึ่งไม่ตรง ไม่มีใครจับ แอคเตอร์จึงหยุด ได้ PostStop และ Show ฉบับสุดท้ายไปตกที่ <a href="/reads/akka-in-action/chapter-2-2/">dead letters</a> (ที่รวมข้อความที่ส่งไม่ถึง)
+  บรรทัด ERROR ของ Boom ไม่มีคำว่า ResumeSupervisor และชื่อในวงเล็บเหลี่ยม ซึ่งคือชื่อ logger (ป้ายบอกว่า log บรรทัดนั้นมาจากส่วนไหน) เป็น SupervisorStrategy เป็นเบาะแสว่าตัวที่จัดการคือค่าเริ่มต้น หัวข้อถัดไปบอกว่าค่าเริ่มต้นนั้นคืออะไร
+</p>
+
+<h2>stop กับสัญญาณ PostStop</h2>
+<p class="ak-where">Section 5.3.2 · p.94-95 · Figure 5.8</p>
+<p>
+  stop คือกลยุทธ์ที่ได้เองถ้าเราไม่ตั้งอะไร เล่มบอกว่าเป็นทางที่ปลอดภัยที่สุด เพราะเราไม่รู้ว่าพังเพราะอะไร ข้อความประกอบกับโค้ดของเราหรือเปล่า หรือบริการข้างนอกที่เราเรียก
+  Akka รุ่นก่อน ๆ ใช้ restart เป็นค่าเริ่มต้น แต่มองโลกในแง่ดีเกินไป ปลอดภัยกว่าที่จะคิดไว้ก่อนว่าปัญหาจะไม่หายไปเอง
+</p>
+<p>
+  เมื่อ supervisor เลือก stop มันตั้ง Behavior ถัดไปของแอคเตอร์เป็นสถานะล้ม (<code>Behaviors.failed</code> ในรูป 5.8 ของเล่ม) แล้ว ActorSystem ส่ง PostStop ให้แอคเตอร์ เป็นโอกาสสุดท้ายที่จะปิดของที่เปิดค้าง เช่น connection ไฟล์ หรือทรัพยากรที่มีเวลาหมดอายุ
+</p>
+<p>
+  รับสัญญาณด้วย <code>.receiveSignal</code> ต่อท้าย Behavior แบบเดียวกับที่ Worker ทำ ตัวอย่างของเล่มเป็นแบบนี้ (ส่วน ... เล่มละไว้ ส่วน receivePartial คือ receive ที่รับแค่ข้อความที่เขียน case ไว้ ตอน 5.4 เล่าเพิ่ม)
+</p>
+<CodeBlock lang="scala" title="ท่อนตัวอย่างของเล่ม p.95" code={bookSignal} />
+<p>
+  เทียบรูปของสองฟังก์ชันที่ Akka ใช้รับ จะเห็นว่าเหมือนกันเกือบหมด ต่างกันแค่ชนิดของ msg ช่องหนึ่งรับ <code>T</code> ซึ่งคือ protocol ของแอคเตอร์ อีกช่องรับ <code>Signal</code> (ส่วน <code>TypedActorContext[T]</code> คือ context ตัวเดียวกับ ctx ที่ใช้มาตลอด)
+</p>
+<CodeBlock lang="scala" title="รูปของ receiveSignal เทียบกับ receive (ตามเล่ม p.95)" code={signatures} />
+<p>
+  เพราะสัญญาณไม่อยู่ใน T เราจึงส่งสัญญาณหาแอคเตอร์เองไม่ได้ คอมไพเลอร์ไม่ยอม มีแต่ระบบที่ส่งได้
+  หลังทำ PostStop เสร็จ mailbox กับ supervisor ถูกลบไปพร้อมแอคเตอร์ ข้อความใน mailbox ไม่ถูกทำอีก
+</p>
+<CodeBlock lang="text" title="ผลรันจริง stop (Akka 2.6.20 ตัดท้ายบรรทัด dead letters)" code={stopOut} />
+<p>
+  ยอดตอนหยุดคือ 15 แล้วสองข้อความที่ต่อคิวอยู่หลัง Boom (Add(1) กับ Show) ไปตกที่ dead letters ทั้งคู่ ไม่มีใครได้ทำ
+  สังเกตว่า PostStop มาก่อนบรรทัด dead letters ทั้งสอง
+</p>
+<p>
+  รอบ default ที่ไม่ห่อ supervise เลย ได้ผลเหมือน stop ทุกบรรทัด ยืนยันว่าค่าเริ่มต้นคือ stop ต่างกันแค่บรรทัด ERROR ที่มาจาก logger SupervisorStrategy และมีแค่ข้อความของ exception
+</p>
+<CodeBlock lang="text" title="ผลรันจริง default ช่วงที่ต่างจาก stop (Akka 2.6.20)" code={defaultOut} />
+
+<h2>restart กับสัญญาณ PreRestart</h2>
+<p class="ak-where">Section 5.3.3 · p.95-96 · Figure 5.9</p>
+<p>
+  restart สร้าง<ReadsTerm t={TERMS.incarnation} text="ร่างใหม่" /> (<i>incarnation</i>) ของแอคเตอร์จากคำนิยามเดิม ทั้งระบบไม่รู้สึกอะไร เพราะ ActorRef ที่ทุกคนถืออยู่ยังใช้ได้
+  ข้อความที่ส่งมาระหว่างนั้นถูกพักไว้ แล้วตัวใหม่เป็นคนทำ
+</p>
+<p>
+  ลำดับตามรูป 5.9 ของเล่ม: supervisor จับ exception ได้ ตั้ง Behavior ถัดไปของตัวเก่าเป็นสถานะล้มเพื่อไม่ให้ทำข้อความอีก ActorSystem ส่ง PreRestart ให้ตัวเก่า (ให้เวลาเก็บกวาดเหมือน PostStop)
+  ตัวเก่าถูกหยุด แต่ mailbox ยังรับข้อความตามปกติ แล้วตัวใหม่ถูกสร้าง ถ้ามี setup โค้ดใน setup ทำงานก่อนข้อความถัดไป
+</p>
+<CodeBlock lang="text" title="ผลรันจริง restart (Akka 2.6.20)" code={restartOut} />
+<ul>
+  <li>PreRestart มาพร้อมยอด 15 ของตัวเก่า</li>
+  <li>setup ทำงานรอบที่สอง ตัวใหม่เริ่มจากยอด 0</li>
+  <li>Add(1) ที่ต่อคิวอยู่ไม่หาย ตัวใหม่เป็นคนทำ Show จึงพิมพ์ 1 ไม่ใช่ 16</li>
+  <li>Boom หายไปเหมือน resume และ ActorRef ตัวเดิม (w) ยังส่งถึง</li>
+  <li>restart ไม่ส่ง PostStop ให้ตัวเก่า มีแค่ PreRestart PostStop บรรทัดท้ายมาตอนผมปิดระบบ</li>
+</ul>
+
+<ZoomableDiagram caption="ข้อความหกฉบับชุดเดียวกัน สามกลยุทธ์ได้ผลสามแบบ (สรุปจากการรันจริง)">
+  <svg viewBox="0 0 720 318" role="img" aria-label="ตารางภาพ หัวคอลัมน์คือข้อความหกฉบับ Add(10) Add(5) Show Boom Add(1) Show แถว resume ได้ยอด 10 15 พิมพ์ 15 ล้มแล้วทำต่อ 16 พิมพ์ 16 แถว stop ได้ 10 15 พิมพ์ 15 ล้มแล้ว PostStop และสองฉบับสุดท้ายไป dead letters แถว restart ได้ 10 15 พิมพ์ 15 ล้มแล้ว PreRestart และ setup ใหม่ จากนั้น 1 และพิมพ์ 1" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    {['Add(10)', 'Add(5)', 'Show', 'Boom', 'Add(1)', 'Show'].map((m, i) => (
+      <g>
+        <rect x={124 + i * 96 + 4} y="24" width="88" height="32" rx="8" style={i === 3 ? 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)' : 'fill:var(--rd-surface-3);stroke:var(--rd-line-strong)'} stroke-width="1.2" />
+        <text x={124 + i * 96 + 48} y="45" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">{m}</text>
+      </g>
+    ))}
+    {[
+      { y: 72, name: 'resume', cells: [['10'], ['15'], ['พิมพ์ 15'], ['ล้ม', 'ทำต่อ'], ['16'], ['พิมพ์ 16']] },
+      { y: 142, name: 'stop', cells: [['10'], ['15'], ['พิมพ์ 15'], ['ล้ม', 'PostStop'], ['dead', 'letters'], ['dead', 'letters']] },
+      { y: 212, name: 'restart', cells: [['10'], ['15'], ['พิมพ์ 15'], ['ล้ม', 'PreRestart', 'setup ใหม่'], ['0 + 1 = 1'], ['พิมพ์ 1']] },
+    ].map((row) => (
+      <g>
+        <rect x="16" y={row.y} width="688" height="60" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line)" stroke-width="1" />
+        <text x="30" y={row.y + 35} font-size="14" font-weight="700" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">{row.name}</text>
+        {row.cells.map((lines, i) => (
+          <text x={124 + i * 96 + 48} y={row.y + 35 - (lines.length - 1) * 8} text-anchor="middle" font-size="14" style={i === 3 ? 'fill:var(--rd-bad)' : 'fill:var(--rd-ink)'}>
+            {lines.map((l, k) => (
+              <tspan x={124 + i * 96 + 48} dy={k === 0 ? 0 : 16}>{l}</tspan>
+            ))}
+          </text>
+        ))}
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  สถานะหายหมดแบบนี้เป็นเรื่องปกติของแอคเตอร์ธรรมดา บทที่ 9 ของเล่มจะพูดถึงแอคเตอร์แบบ persistent ที่เก็บสถานะไว้รอดแม้ถูก restart
+  แล้ว restart เหมาะตอนไหน ตอนที่สถานะในตัวอาจเพี้ยนไปแล้ว หรือของที่ถือไว้อย่าง connection เสีย ตัวใหม่เริ่มจากสภาพสะอาดและต่อของใหม่ใน setup (ตอนที่ 5.3 มีตัวอย่าง)
+</p>
+
+
+<p>
+  ตั้ง restart ก็เขียนแบบเดียวกับทางอื่น และใส่ชนิดของ exception ได้เหมือนกัน เช่น <code>Behaviors.supervise(behavior).onFailure[IndexOutOfBoundsException](SupervisorStrategy.restart)</code>
+</p>
+
+<h3>restart แม่ ลูกถูกหยุดด้วย</h3>
+<p>
+  เรื่องที่หัวข้อ 5.2 เกริ่นไว้ ผมลองด้วยแอคเตอร์แม่ Parent ที่สร้าง Worker ชื่อ child ไว้ใน setup และห่อตัวเองด้วย restart แล้วส่ง Ping, Crash, Ping
+</p>
+<CodeBlock lang="scala" title="Parent.scala (ผมเขียน)" code={parentCode} />
+<CodeBlock lang="text" title="ผลรันจริง (Akka 2.6.20)" code={parentOut} />
+<p>
+  พอแม่ล้มและได้ PreRestart ลูกตัวเดิมได้ PostStop คือถูกหยุดจริง จากนั้น setup ของแม่ทำงานใหม่ สร้างลูกตัวใหม่ชื่อเดิม Ping รอบสองจึงเห็นลูกชื่อ child อีกครั้ง แต่เป็นคนละตัวกับตอนแรก
+  เล่มบอกว่าพฤติกรรมนี้ปรับได้ แต่ไม่ได้ให้ตัวอย่าง (ดูในกล่องท้ายตอน)
+</p>
+
+<h2>ฝั่ง Pekko</h2>
+<p>
+  โค้ดทุกไฟล์ในตอนนี้ต่างแค่ import และใน build.sbt ใช้ <code>pekko-actor-typed</code> 1.7.1 แทน <code>akka-actor-typed</code> 2.6.20 (กับ logback 1.5.18 ตามที่เล่าไว้ในบทก่อน ๆ)
+</p>
+<CodeBlock lang="diff" title="import: Akka เทียบ Pekko" code={pekkoDiff} />
+<p>
+  ผลรันทั้งห้ารอบ (resume, stop, default, restart, ชนิดไม่ตรง) และรอบแม่ลูก ออกมาเหมือนกันทุกบรรทัดทั้งลำดับและข้อความ ต่างแค่ที่อยู่ของแอคเตอร์ในบรรทัด dead letters ขึ้นต้นด้วย <code>pekko://</code> เช่น <code>Actor[pekko://exp-stop/user/worker#903905500]</code>
+</p>
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และเรื่องที่เล่มเล่าไม่ครบ</summary>
+  <ul>
+    <li>p.94 และ p.96 เขียน <code>IndexOutOfBoundException</code> คอมไพล์ไม่ผ่านทั้งสองฝั่ง (<code>not found: type IndexOutOfBoundException</code>) ชื่อจริงคือ <code>IndexOutOfBoundsException</code> มี s</li>
+    <li>p.96 ตัวอย่าง restart ขึ้นบรรทัดใหม่ระหว่าง <code>.onFailure[...]</code> กับ <code>(SupervisorStrategy.restart)</code> ถ้าพิมพ์ตามนั้นโดยมีบรรทัดว่างคั่น คอมไพเลอร์ฟ้อง <code>missing argument list for method onFailure</code> น่าจะเป็นแค่การจัดหน้า ให้เขียนติดกัน</li>
+    <li>คำอธิบายขั้นที่ 4 ของรูป 5.9 เขียนว่า supervisor with stop strategy ทั้งที่เป็นรูปของ restart</li>
+    <li>หัวข้อ 5.1.2 บอกว่าข้อความที่ส่งมาระหว่างแอคเตอร์ล้มจะถูกพักไว้ ผลรันข้างบนบอกว่าข้อความพวกนั้นได้ทำต่อเมื่อ resume หรือ restart ถ้าเป็น stop มันไปตกที่ dead letters</li>
+    <li>หัวข้อ 5.1.2 บอกว่าจะเล่าวิธีเก็บข้อความที่ทำให้ล้มไว้ทำใหม่ตอนพูดถึง restart แต่หัวข้อ restart (5.3.3) ไม่มีเรื่องนี้ ที่มีคือหมายเหตุในหัวข้อ resume (5.3.1) ว่าต้องดักทั้ง exception และข้อความเอง</li>
+    <li>ตอน stop เนื้อความ p.95 เรียก Behavior ถัดไปว่า Behavior.stopped ส่วนรูป 5.8 เขียน behaviors.failed ผมใช้คำตามรูป</li>
+    <li>ค่าตั้ง fatal error: เล่มบอกว่าถ้าตั้ง <code>akka.jvm-exit-on-fatal-error = off</code> ระบบจะพยายาม<ReadsTerm t={TERMS.graceful} text="graceful shutdown" /> ก่อน JVM ดับ (เรื่องค่าตั้งอยู่ในบทที่ 7) คำอธิบายใน reference.conf ของ Akka 2.6.20 บอกว่าค่า on คือสั่ง <code>System.exit(-1)</code> เมื่อเจอ fatal error ค่า off จึงแค่ไม่ให้ Akka สั่งปิด JVM เอง ฝั่ง Pekko ชื่อ <code>pekko.jvm-exit-on-fatal-error</code> ค่าเริ่มต้น on เหมือนกัน ผมไม่ได้ลองส่วนนี้ เพราะต้องทำให้ JVM ตายจริง</li>
+    <li>หัวข้อ 5.2 บอกว่าการหยุดลูกตอนแม่ restart ปรับได้ผ่านการตั้งค่า และจะมีตัวอย่างท้ายหัวข้อ ผมไม่เจอตัวอย่างนั้นในเล่ม ที่ผมเจอใน source ของ Akka 2.6.20 คือเมธอด <code>withStopChildren(false)</code> ของกลยุทธ์ restart (ผมไม่ได้ลองรัน)</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'Worker ได้ Add(10), Add(5), Show, Boom, Add(1), Show โดยห่อด้วย restart Show ฉบับสุดท้ายพิมพ์ยอดเท่าไร',
+      choices: ['16', 'ไม่พิมพ์ เพราะไปตกที่ dead letters', '1'],
+      answer: 2,
+      why: 'restart สร้างตัวใหม่ที่เริ่มจากยอด 0 แล้ว Add(1) ที่รออยู่ในคิวถูกตัวใหม่ทำ จึงได้ 1 ถ้าเป็น resume จะได้ 16 ถ้าเป็น stop สองฉบับสุดท้ายไปตกที่ dead letters',
+    },
+    {
+      q: 'ถ้าไม่ห่อแอคเตอร์ด้วย Behaviors.supervise เลย แล้วมันโยน exception จะเกิดอะไร',
+      choices: ['หยุด เพราะค่าเริ่มต้นคือ stop', 'resume ต่อจากข้อความถัดไป', 'restart อัตโนมัติจาก Behavior เดิม'],
+      answer: 0,
+      why: 'Akka Typed ใช้ stop เป็นค่าเริ่มต้น รอบ default ในการรันได้ผลเหมือนรอบ stop ทุกอย่าง รุ่นเก่าเคยใช้ restart แต่ถูกมองว่ามองโลกในแง่ดีเกินไป',
+    },
+    {
+      q: 'ทำไม supervisor ต้องเลือก Behavior ถัดไปแทนแอคเตอร์',
+      choices: ['เพราะแอคเตอร์ห้ามคืน Behavior เองตามกติกา', 'เพราะโค้ดหยุดตรง exception ไปไม่ถึงบรรทัดที่คืน Behavior', 'เพราะ supervisor เป็นแอคเตอร์อีกตัวที่ถือ mailbox'],
+      answer: 1,
+      why: 'โค้ดหยุดตรงจุดที่โยน exception supervisor ซึ่งเป็น Behavior ที่ห่อไว้จึงเป็นคนบอกว่าต่อไปใช้ Behaviors.same (resume) หรือสถานะล้ม (stop, restart)',
+    },
+    {
+      q: 'ห่อด้วย onFailure[IndexOutOfBoundsException](SupervisorStrategy.resume) แล้วแอคเตอร์โยน IllegalStateException ผลคือ',
+      choices: ['resume เหมือนกัน เพราะเป็น exception', 'คอมไพล์ไม่ผ่าน เพราะชนิดไม่ตรง', 'แอคเตอร์หยุด เพราะตกไปที่ค่าเริ่มต้น stop'],
+      answer: 2,
+      why: 'ในการรันจริง แอคเตอร์ได้ PostStop และข้อความถัดไปไปตกที่ dead letters บรรทัด ERROR มาจาก logger SupervisorStrategy ไม่ใช่ ResumeSupervisor',
+    },
+    {
+      q: 'เราส่ง PostStop เข้าไปหาแอคเตอร์เองได้ไหม',
+      choices: ['ไม่ได้ เพราะ PostStop ไม่อยู่ใน protocol T', 'ได้ ใช้ ! เหมือนข้อความทั่วไป', 'ได้ ถ้าห่อแอคเตอร์ด้วย supervise ก่อน'],
+      answer: 0,
+      why: 'ActorRef[T] รับได้แค่ชนิด T ส่วนสัญญาณเป็นชนิด Signal ระบบส่งเข้ามาทาง receiveSignal เอง',
+    },
+    {
+      q: 'แม่ที่มีลูกหนึ่งตัวถูก restart ลูกตัวนั้นเป็นยังไง',
+      choices: ['อยู่ต่อเหมือนเดิม ไม่รู้เรื่องอะไร', 'ถูกหยุด แม่ตัวใหม่สร้างลูกตัวใหม่', 'ถูก restart ตามแม่ ได้ PreRestart'],
+      answer: 1,
+      why: 'ในการรันจริง child ได้ PostStop หลังแม่ได้ PreRestart จากนั้น setup ของแม่ทำงานใหม่และสร้าง child ตัวใหม่',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

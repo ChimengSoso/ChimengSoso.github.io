@@ -1,0 +1,534 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 4.1 ของ Akka in Action (2nd ed.) · บทที่ 4 ตั้งแต่หน้าเปิดบทถึงหัวข้อ 4.2.3 หน้า 65-72 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// โค้ดเป็นของเล่ม (Listing 4.1 และสองเทสต์ที่ตามมา) เล่มพิมพ์แอคเตอร์ไว้เป็นท่อน ๆ ผมประกอบเป็นไฟล์เต็ม
+// รันจริงเมื่อ 2026-12-02 บน Akka 2.6.20 (Scala 2.13.16) และ Pekko 1.7.1 (Scala 2.13.18), sbt 1.10.3, Java 22
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch04-run.md
+// ศัพท์ที่แกะไปแล้วในบทที่ 1-3 ไม่แกะซ้ำ
+
+const buildAkka = `scalaVersion := "2.13.16"
+libraryDependencies += "com.typesafe.akka" %% "akka-actor-typed" % "2.6.20"
+libraryDependencies += "com.typesafe.akka" %% "akka-actor-testkit-typed" % "2.6.20" % Test
+libraryDependencies += "org.scalatest" %% "scalatest" % "3.2.18" % Test
+libraryDependencies += "ch.qos.logback" % "logback-classic" % "1.2.11"
+fork := true`;
+
+const buildPekkoDiff = `-scalaVersion := "2.13.16"
++scalaVersion := "2.13.18"
+-libraryDependencies += "com.typesafe.akka" %% "akka-actor-typed" % "2.6.20"
+-libraryDependencies += "com.typesafe.akka" %% "akka-actor-testkit-typed" % "2.6.20" % Test
++libraryDependencies += "org.apache.pekko" %% "pekko-actor-typed" % "1.7.1"
++libraryDependencies += "org.apache.pekko" %% "pekko-actor-testkit-typed" % "1.7.1" % Test
+ libraryDependencies += "org.scalatest" %% "scalatest" % "3.2.18" % Test
+-libraryDependencies += "ch.qos.logback" % "logback-classic" % "1.2.11"
++libraryDependencies += "ch.qos.logback" % "logback-classic" % "1.5.18"`;
+
+const pekkoScalaError = `expected \`pekko/scalaVersion\` to be "2.13.18" or later, but found "2.13.16"
+... scala-library 2.13.18 is getting pulled in`;
+
+const workerCode = `object SimplifiedWorker {
+  def apply() = Behaviors.ignore[String]
+}`;
+
+const managerSpawnCode = `object SimplifiedManager {
+  sealed trait Command
+  final case class CreateChild(name: String) extends Command
+  ...
+
+  def apply(): Behaviors.Receive[Command] =
+    Behaviors.receive { (context, message) =>
+      message match {
+        case CreateChild(name) =>
+          context.spawn(SimplifiedWorker(), name)
+          Behaviors.same
+        ...
+      }
+    }
+}`;
+
+const spawnTest = `class SyncTestingSpec extends AnyWordSpec with Matchers {
+  "Typed actor synchronous testing" must {
+    "record spawning" in {
+      val testKit = BehaviorTestKit(SimplifiedManager())
+      testKit.expectEffect(NoEffects)
+      testKit.run(SimplifiedManager.CreateChild("adan"))
+      testKit.expectEffect(Spawned(SimplifiedWorker(), "adan"))
+    }
+    ...
+  }
+}`;
+
+const forwardCase = `final case class Forward(message: String, sendTo: ActorRef[String]) extends Command
+...
+        case Forward(text, sendTo) =>
+          sendTo ! text
+          Behaviors.same`;
+
+const forwardTest = `"actor gets forwarded message from manager" in {
+  val testKit = BehaviorTestKit(SimplifiedManager())
+  val probe = TestInbox[String]()
+  testKit.run(SimplifiedManager.Forward("hello", probe.ref))
+  probe.expectMessage("hello")
+}`;
+
+const logCase = `case object Log extends Command
+...
+        case Log =>
+          context.log.info(s"it's done")
+          Behaviors.same`;
+
+const logTest = `"record the log" in {
+  val testKit = BehaviorTestKit(SimplifiedManager())
+  testKit.run(SimplifiedManager.Log)
+  testKit.logEntries() shouldBe Seq(CapturedLogEvent(Level.INFO, "it's done"))
+}`;
+
+const actorsFile = `import akka.actor.typed.{ ActorRef, Behavior }
+import akka.actor.typed.scaladsl.Behaviors
+
+object SimplifiedWorker {
+  def apply() = Behaviors.ignore[String]
+}
+
+object SimplifiedManager {
+  sealed trait Command
+  final case class CreateChild(name: String) extends Command
+  final case class Forward(message: String, sendTo: ActorRef[String]) extends Command
+  case object Log extends Command
+
+  def apply(): Behaviors.Receive[Command] =
+    Behaviors.receive { (context, message) =>
+      message match {
+        case CreateChild(name) =>
+          context.spawn(SimplifiedWorker(), name)
+          Behaviors.same
+        case Forward(text, sendTo) =>
+          sendTo ! text
+          Behaviors.same
+        case Log =>
+          context.log.info(s"it's done")
+          Behaviors.same
+      }
+    }
+}`;
+
+const syncSpecFile = `import akka.actor.testkit.typed.scaladsl.{ BehaviorTestKit, TestInbox }
+import akka.actor.testkit.typed.CapturedLogEvent
+import akka.actor.testkit.typed.Effect.{ NoEffects, Spawned }
+import org.scalatest.matchers.should.Matchers
+import org.scalatest.wordspec.AnyWordSpec
+import org.slf4j.event.Level
+
+class SyncTestingSpec extends AnyWordSpec with Matchers {
+  "Typed actor synchronous testing" must {
+    "record spawning" in {
+      val testKit = BehaviorTestKit(SimplifiedManager())
+      testKit.expectEffect(NoEffects)
+      testKit.run(SimplifiedManager.CreateChild("adan"))
+      testKit.expectEffect(Spawned(SimplifiedWorker(), "adan"))
+    }
+    "actor gets forwarded message from manager" in {
+      val testKit = BehaviorTestKit(SimplifiedManager())
+      val probe = TestInbox[String]()
+      testKit.run(SimplifiedManager.Forward("hello", probe.ref))
+      probe.expectMessage("hello")
+    }
+    "record the log" in {
+      val testKit = BehaviorTestKit(SimplifiedManager())
+      testKit.run(SimplifiedManager.Log)
+      testKit.logEntries() shouldBe Seq(CapturedLogEvent(Level.INFO, "it's done"))
+    }
+  }
+}`;
+
+const syncOutput = `[info] SyncTestingSpec:
+[info] Typed actor synchronous testing
+[info] - must record spawning
+[info] - must actor gets forwarded message from manager
+[info] - must record the log`;
+
+const pekkoImports = `import org.apache.pekko.actor.testkit.typed.scaladsl.{ BehaviorTestKit, TestInbox }
+import org.apache.pekko.actor.testkit.typed.CapturedLogEvent
+import org.apache.pekko.actor.testkit.typed.Effect.{ NoEffects, Spawned }`;
+
+const TERMS = {
+  integration: {
+    term: 'Integration test',
+    say: 'อินทิเกรชัน เทสต์',
+    meaning: 'เทสต์ที่ให้หลายส่วนของโปรแกรมทำงานด้วยกันจริง ๆ แล้วดูผลรวม ต่างจากเทสต์ที่ตรวจทีละชิ้น (unit test)',
+    root: 'integrate แปลว่ารวมเข้าเป็นหนึ่งเดียว',
+  },
+  bdd: {
+    term: 'BDD (Behavior-Driven Development)',
+    say: 'บีดีดี (บีเฮฟเวียร์ ดริฟเวน ดีเวลอปเมนต์)',
+    meaning: 'แนวทางที่เขียนเทสต์เป็นประโยคบอกพฤติกรรม เช่น "manager ต้องสร้าง worker ได้" แล้วให้เทสต์ตรวจว่าพฤติกรรมนั้นเกิดจริง',
+    root: 'Dan North (แดน นอร์ท) ตั้งชื่อนี้ราวปี 2006 ต่อยอดจาก TDD ที่เขียนเทสต์ก่อนเขียนโค้ด',
+  },
+  scalatest: {
+    term: 'ScalaTest',
+    say: 'สกาลาเทสต์',
+    meaning: 'framework สำหรับเขียนเทสต์ในภาษา Scala ที่นิยมที่สุดตัวหนึ่ง เน้นให้อ่านเทสต์แล้วรู้เลยว่าตั้งใจตรวจอะไร',
+  },
+  xunit: {
+    term: 'xUnit',
+    say: 'เอ็กซ์ยูนิต',
+    meaning: 'ชื่อเรียกรวมของ framework เทสต์ตระกูลเดียวกันที่หน้าตาคล้ายกัน มีคลาสเทสต์ มีเมธอดเทสต์ มีคำสั่งตรวจผล',
+    root: 'x คือที่ว่างให้ใส่ชื่อภาษา เช่น JUnit ของ Java ต้นตระกูลคือ SUnit ของภาษา Smalltalk ที่ Kent Beck (เคนต์ เบ็ก) เขียน',
+  },
+  probe: {
+    term: 'Probe',
+    say: 'โพรบ',
+    meaning: 'แอคเตอร์ปลอมที่เราวางไว้รับข้อความแทนตัวจริง แล้วเปิดดูได้ว่ามันได้รับอะไรมา',
+    root: 'แปลว่าเครื่องมือหยั่งหรือสำรวจ แบบเดียวกับ space probe ยานสำรวจอวกาศที่ส่งออกไปเก็บข้อมูลกลับมา',
+  },
+  deterministic: {
+    term: 'Deterministic',
+    say: 'ดีเทอร์มินิสติก',
+    meaning: 'รันกี่ครั้งก็ได้ผลเดิม ลำดับเดิม ไม่มีอะไรขึ้นกับจังหวะเวลา ตรงข้ามคือ indeterministic ที่แต่ละรอบอาจออกมาไม่เหมือนกัน',
+    root: 'determine แปลว่ากำหนดไว้แน่นอน',
+  },
+  mock: {
+    term: 'Mock',
+    say: 'ม็อก',
+    meaning: 'ของปลอมที่จดว่าตัวเองถูกเรียกด้วยอะไรบ้าง เทสต์แบบ mocking ตรวจว่าโค้ดเรียกเมธอดที่ถูกต้องครบหรือเปล่า',
+    root: 'mock แปลว่าเลียนแบบ คำเดียวกับ mock-up ที่แปลว่าหุ่นจำลอง',
+  },
+  stub: {
+    term: 'Stub',
+    say: 'สตับ',
+    meaning: 'ของปลอมแบบเรียบง่ายที่ยืนแทนของจริง ให้โค้ดที่เทสต์เรียกใช้ได้โดยไม่ต้องมีของจริงอยู่',
+    root: 'แปลว่าส่วนสั้น ๆ ที่เหลืออยู่ เช่นต้นขั้วตั๋วหรือตอไม้ คือมีแค่โครง ไม่มีของเต็ม',
+  },
+  whitebox: {
+    term: 'White-box testing',
+    say: 'ไวต์บ็อกซ์ เทสติง',
+    meaning: 'เทสต์ที่มองเห็นไส้ในของสิ่งที่ตรวจ เช่นดูได้ว่าแอคเตอร์สั่งสร้างลูกชื่ออะไร ไม่ได้ดูแค่สิ่งที่ออกมาข้างนอก',
+    root: 'กล่องขาวในที่นี้หมายถึงกล่องใสที่มองทะลุเข้าไปได้',
+  },
+  effect: {
+    term: 'Effect',
+    say: 'เอฟเฟกต์',
+    meaning: 'ในชุดเทสต์ของ Akka คือบันทึกว่าแอคเตอร์สั่ง context ให้ทำอะไร เช่นสร้างลูก หยุดลูก หรือตั้งเวลา',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  สามบทที่ผ่านมา เวลาอยากรู้ว่าโค้ดทำงานถูกไหม เรารันแอปแล้วนั่งอ่าน log ด้วยตาเอง ซึ่งพอใช้ได้กับแอปเล็ก ๆ ที่รันครั้งเดียว
+  แต่พอแก้โค้ดบ่อยขึ้น เราอยากให้คอมพิวเตอร์ตรวจให้ทุกครั้ง ว่าส่งข้อความนี้เข้าไปแล้วได้ผลแบบนี้ออกมา นั่นคือการเขียนเทสต์
+  บทที่ 4 ของเล่มสอนเทสต์แอคเตอร์ด้วยชุดเครื่องมือของ Akka เอง ตอนนี้เริ่มจากแบบที่ง่ายที่สุด คือเทสต์แอคเตอร์ทีละตัวในโลกจำลอง
+</p>
+<p class="ak-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" ผมแต่งเองให้เห็นภาพ โค้ดกับผลรันเป็นตัวอย่างของเล่มที่ผมรันจริง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>เทสต์แอคเตอร์ยากตรงไหน</h2>
+<p class="ak-where">Chapter 4 opener · p.65-66 · Section 4.1 · p.66</p>
+<p>
+  เทสต์ฟังก์ชันชิ้นเดียวใคร ๆ ก็ทำได้เร็ว แต่พอเป็น<ReadsTerm t={TERMS.integration} text="เทสต์ที่ให้หลายส่วนทำงานด้วยกัน" /> (<i>integration test</i>) ทั้งความง่ายและความเร็วมักหายไป
+  เล่มบอกว่าแอคเตอร์ช่วยเรื่องนี้ได้ด้วยเหตุผลสามข้อ
+</p>
+<ul>
+  <li>แอคเตอร์คือพฤติกรรม (behavior) ตั้งแต่ต้น จึงเข้ากับแนวทาง <ReadsTerm t={TERMS.bdd} text="BDD" /> ที่เขียนเทสต์เป็นประโยคบอกพฤติกรรม</li>
+  <li>แอคเตอร์อยู่กันเป็นระบบเสมอ (บทที่ 3) การทำงานร่วมกันจึงเป็นเรื่องปกติของมัน</li>
+  <li>แอคเตอร์คุยกันด้วยข้อความ อยากจำลองสถานการณ์ไหนก็แค่ส่งข้อความที่ทำให้เกิดสถานการณ์นั้น</li>
+</ul>
+<p>
+  แอคเตอร์ที่เขียนด้วย Scala เทสต์ด้วย <ReadsTerm t={TERMS.scalatest} text="ScalaTest" /> ซึ่งเป็น framework แบบ <ReadsTerm t={TERMS.xunit} text="xUnit" /> ที่ออกแบบให้อ่านง่าย
+  แต่ถ้าใช้ ScalaTest อย่างเดียว จะติดปัญหา
+</p>
+<p>
+  สมมุติอยากเทสต์ว่า manager ส่งข้อความต่อให้ worker จริง เราส่งข้อความหา manager ได้ แต่ข้อความวิ่งต่อไปหา worker บน thread อื่น ในจังหวะที่เราไม่รู้
+  เราถือแค่ ActorRef ของ manager จะเปิดดูว่า worker ได้อะไรมาก็ไม่มีทาง ปัญหานี้แยกได้สามข้อ
+</p>
+<ul>
+  <li><strong>ลำดับ</strong> ข้อความส่งแบบ async ของจริงมาถึงในลำดับไหนก็ได้ จะเขียนเทสต์ว่า "ต้องได้ A ก่อนแล้วค่อย B" จึงยาก</li>
+  <li><strong>มองไม่เห็นสถานะ</strong> แอคเตอร์ซ่อนสถานะไว้ข้างใน เราถือได้แค่ ActorRef ทางเดียวที่จะรู้สถานะคือส่งข้อความไปถาม และคำตอบก็บอกแค่สถานะตอนที่มันตอบ</li>
+  <li><strong>แอบฟังกันไม่ได้</strong> ถ้าอยากตรวจว่าแอคเตอร์หลายตัวคุยกันถูก ต้องมีใครสักคนคอยดักฟังข้อความ ซึ่งยังไม่รู้ว่าจะทำยังไง เล่มเฉลยว่าใช้ <ReadsTerm t={TERMS.probe} text="probe" /></li>
+</ul>
+
+<h2>ชุดเครื่องมือเทสต์ของ Akka: แบบ sync กับแบบ async</h2>
+<p class="ak-where">Section 4.1 · p.66-67</p>
+<p>
+  Akka มีโมดูลเทสต์ให้ (เล่มเรียกว่า akka-testkit ส่วนชื่อจริงของรุ่น typed ที่ผมใช้คือ <code>akka-actor-testkit-typed</code>) ซึ่งแบ่งเครื่องมือเป็นสองชุด
+</p>
+<ul>
+  <li><strong>แบบ sync</strong> (ไม่มี ActorSystem จริง แอคเตอร์ทำงานทีละขั้นบน thread ของเทสต์เอง สั่งแล้วได้ผลทันที) เราเข้าถึงตัวแอคเตอร์ตรง ๆ ไม่ได้ จึงมี <code>BehaviorTestKit</code> คอยเก็บสิ่งที่แอคเตอร์ทำไว้ให้เราตรวจ และมี <code>TestInbox</code> ไว้สร้าง ActorRef ปลอมที่ใช้เป็น probe ผมจะเรียกสภาพแบบนี้ว่าโลกจำลอง ผลจึง<ReadsTerm t={TERMS.deterministic} text="ออกมาเหมือนเดิมทุกรอบ" /> (<i>deterministic</i>)</li>
+  <li><strong>แบบ async</strong> (แอคเตอร์ทำงานบน thread ของ ActorSystem จริง เทสต์ต้องรอผล) มี <code>ActorTestKit</code> กับ <code>TestProbe</code> ใช้คล้ายคู่แรก แต่ต่างกันมากตรงที่สร้าง ActorSystem ตัวจริงขึ้นมาทั้งระบบ ลำดับข้อความจึงไม่ตายตัว (indeterministic)</li>
+</ul>
+<p>
+  ชุดที่สามคือเครื่องมือเทสต์คลัสเตอร์ที่รันหลายเครื่อง (หลาย JVM) ซึ่งเล่มไม่สอน (ให้แค่ลิงก์ไปอ่านต่อ)
+  ผู้เขียนเน้นแบบ async เพราะใกล้กับตอนรันจริงบน production ที่สุด และจับปัญหาที่โลกจำลองแบบ sync มองไม่เห็นได้ เล่มบอกว่ามักเป็นทางที่ปลอดภัยที่สุด
+</p>
+
+<h3>ตรวจผลลัพธ์ ไม่ตรวจไส้ใน</h3>
+<p>
+  ผู้เขียนยกตัวอย่างเมธอด <code>insertClient</code> ที่เรียกเมธอดตรวจข้อมูลแล้วเรียกฐานข้อมูล
+  ถ้าเทสต์ด้วย <ReadsTerm t={TERMS.mock} text="mock" /> (<i>mocking</i>) เราจะตรวจว่ามันเรียกสองเมธอดนี้จริง วันหนึ่งเปลี่ยนให้ insertClient ไปเรียก web service แทนฐานข้อมูล ผลที่ได้เหมือนเดิมทุกอย่าง แต่เทสต์พังและต้องแก้ตาม เพราะมันผูกกับไส้ใน
+</p>
+<p>
+  เล่มจึงแนะนำเทสต์แบบคลาสสิก ใส่ input นี้แล้วต้องได้ output นี้ เรียกว่าเทสต์พฤติกรรมภายนอก ส่วน mocking คือเทสต์พฤติกรรมภายใน
+  เทสต์แบบคลาสสิกไม่สนว่าข้างในเรียกอะไร insertClient เปลี่ยนไปใช้ web service ก็ยังผ่าน
+  เครื่องมือแบบ sync ที่จะเห็นต่อไปมองเข้าไปในแอคเตอร์ได้ก็จริง แต่สิ่งที่มันตรวจคือสิ่งที่แอคเตอร์สั่งออกไป (สร้างลูก ส่งข้อความ เขียน log) ซึ่งระบบรอบตัวเห็นได้ ไม่ได้ตรวจว่าโค้ดเรียกเมธอดช่วยตัวไหน
+</p>
+
+<h2>เตรียมโปรเจกต์ให้เทสต์ได้</h2>
+<p class="ak-where">NOTE · p.67 (โค้ดของบท) · ไฟล์ build.sbt เป็นของผม</p>
+<p>
+  โค้ดของเล่มอยู่ในโปรเจกต์ akka-topics บน GitHub ของผู้เขียน โฟลเดอร์ chapter04 ผมไม่ได้ดึงมา แต่ประกอบโปรเจกต์เองจากโค้ดในเล่ม
+  แอคเตอร์อยู่ใน <code>src/main/scala</code> และเทสต์อยู่ใน <code>src/test/scala</code> ตามธรรมเนียมของ sbt
+  build.sbt เพิ่มจากบทที่ 2 สองบรรทัด คือชุดเทสต์ของ Akka กับ ScalaTest
+</p>
+<CodeBlock lang="scala" title="build.sbt (Akka)" code={buildAkka} />
+<p>
+  <code>% Test</code> ท้ายบรรทัดบอก sbt ว่าใช้ library นี้ตอนเทสต์เท่านั้น ไม่ต้องติดไปกับโปรแกรมจริง
+  ส่วน <code>fork := true</code> ให้ sbt เปิด JVM แยกอีกตัวไว้รันเทสต์ ActorSystem กับ log ของเทสต์จึงไม่ปนกับตัว sbt เอง สั่งรันเทสต์ทั้งหมดด้วย <code>sbt test</code>
+  (เล่มใช้ <code>sbt "chapter04/testOnly *SyncTestingSpec"</code> ซึ่งเลือกรันเฉพาะคลาสเดียวในโปรเจกต์ของเล่ม)
+</p>
+<p>
+  ฝั่ง Pekko 1.7.1 เปลี่ยนชื่อโมดูลเป็น <code>pekko-actor-testkit-typed</code> ใช้ logback 1.5 ตามเหตุผลในบทที่ 2 และต้องขยับ Scala เป็น 2.13.18 ส่วนฝั่ง Akka 2.6.20 ใช้ 2.13.16 ต่อได้ตามเดิม
+</p>
+<CodeBlock lang="diff" title="build.sbt: Akka เทียบ Pekko" code={buildPekkoDiff} />
+<details class="expander">
+  <summary>ทำไม Pekko ต้องใช้ Scala 2.13.18</summary>
+  <p>ตอนผมใช้ Scala 2.13.16 แบบบทก่อน sbt ไม่ยอม build</p>
+  <CodeBlock lang="text" title="error จาก sbt (ลองรันจริง ย่อเหลือส่วนสำคัญ)" code={pekkoScalaError} />
+  <p>
+    ชุดเทสต์ของ Pekko ดึง scala-library รุ่น 2.13.18 เข้ามา sbt จึงขอให้โปรเจกต์ใช้ Scala รุ่นนั้นขึ้นไปด้วย
+    บทที่ 3 ฝั่ง Pekko ยังใช้ 2.13.16 ได้ เพราะยังไม่มีชุดเทสต์
+  </p>
+</details>
+
+<h2>เทสต์แบบ sync: แอคเตอร์ตัวเดียวในโลกจำลอง</h2>
+<p class="ak-where">Section 4.2 · p.67</p>
+<p>
+  เทสต์แบบ sync มีไว้ตรวจแอคเตอร์ตัวเดียวแยกจากตัวอื่น ดูตรรกะข้างในของมันแบบ<ReadsTerm t={TERMS.whitebox} text="มองเห็นไส้ใน" /> (<i>white-box</i>)
+  ทุกอย่างทำทีละขั้นตามลำดับ จึงใช้เทสต์สิ่งที่ต้องรอแบบ async ในตัวแอคเตอร์ไม่ได้ ใช้เทสต์การทำงานจริงกับแอคเตอร์ตัวอื่นไม่ได้ และเทสต์ timer หรือ scheduler ไม่ได้
+</p>
+<p>
+  สิ่งที่ตรวจได้มีสามอย่าง: effect, ข้อความที่ probe ได้รับ และ log ไล่ทีละอย่างโดยใช้แอคเตอร์ตัวอย่างชุดเดียวกัน
+</p>
+
+<h2>effect: แอคเตอร์สั่ง context ทำอะไร</h2>
+<p class="ak-where">Section 4.2.1 · p.67-69 · Listing 4.1</p>
+<p>
+  <ReadsTerm t={TERMS.effect} text="effect" /> คือสิ่งที่แอคเตอร์สั่งผ่าน ActorContext ซึ่งเกือบทุกเมธอดของ context นับเป็น effect ได้ เช่นสร้างลูกแล้ว (Spawned) หยุดลูกแล้ว (Stopped) หรือยังไม่ได้ทำอะไรเลย (NoEffects)
+  เล่มบอกว่ามีราวสิบกว่าแบบ ตัวอย่างนี้ใช้สองแบบ คือ Spawned กับ NoEffects
+</p>
+<p>
+  ตัวอย่างย่อมาจากแอปแยกข้อความของบทที่ 3 เหลือแอคเตอร์สองตัว ตัวแรกคือ worker ที่รับ String และไม่สนข้อความอะไรเลย
+  <code>Behaviors.ignore</code> คืนพฤติกรรมที่รับข้อความแล้วทิ้ง
+</p>
+<CodeBlock lang="scala" title="SimplifiedWorker" code={workerCode} />
+<p>
+  ตัวที่สองคือ manager ที่สร้าง worker หนึ่งตัวทุกครั้งที่ได้ข้อความ <code>CreateChild</code> โดยตั้งชื่อตามที่ข้อความบอก (ตอนนี้ดูแค่ส่วนนี้ อีกสองส่วนมาในหัวข้อถัดไป)
+</p>
+<CodeBlock lang="scala" title="SimplifiedManager (ส่วนที่สร้างลูก)" code={managerSpawnCode} />
+<p>
+  เทสต์มีสามขั้น
+</p>
+<ol>
+  <li>สร้างชุดเทสต์ด้วย <code>BehaviorTestKit(SimplifiedManager())</code> พฤติกรรมที่ใส่เข้าไปคือแอคเตอร์ที่เราจะเทสต์</li>
+  <li>ส่งข้อความเข้าไปด้วย <code>testKit.run(ข้อความ)</code></li>
+  <li>ตรวจ effect ที่คาดไว้ด้วย <code>testKit.expectEffect(effect)</code></li>
+</ol>
+<CodeBlock lang="scala" title="Listing 4.1 (ชื่อเทสต์ปรับให้ตรงกับผลรันของเล่ม)" code={spawnTest} />
+<p>
+  ก่อนส่งข้อความ เราตรวจว่ายังไม่มี effect (<code>NoEffects</code>) พอส่ง <code>CreateChild("adan")</code> แล้ว ต้องมี effect ว่าสร้างลูกจาก <code>SimplifiedWorker()</code> ชื่อ adan
+  ถ้า manager ลืม spawn หรือตั้งชื่อผิด บรรทัดสุดท้ายจะตก
+</p>
+<p>
+  อาจสงสัยว่าเทสต์เรียก <code>SimplifiedWorker()</code> ขึ้นมาใหม่ แล้วเทียบกับตัวที่ manager ใช้ได้ยังไง
+  Spawned เทียบกันด้วยพฤติกรรมกับชื่อลูก และ <code>Behaviors.ignore</code> คืนออบเจ็กต์ตัวเดียวกันทุกครั้งที่เรียก (ผมเปิดดูในซอร์สของ Akka 2.6.20) สองฝั่งจึงเท่ากัน
+</p>
+
+<h3>อ่านชื่อเทสต์ให้ออก</h3>
+<p>
+  <code>"Typed actor synchronous testing" must {'{'} "record spawning" in {'{'}...{'}'} {'}'}</code> เป็นรูปเขียนของ ScalaTest (สไตล์ <code>AnyWordSpec</code>) ไม่เกี่ยวกับ Akka
+  ข้อความหน้า <code>must</code> คือเรื่องที่เทสต์ ข้อความหน้า <code>in</code> คือเทสต์หนึ่งข้อ ตอนรัน ScalaTest เอามาต่อกันเป็นประโยค
+  ข้อนี้จะพิมพ์ออกมาว่า "Typed actor synchronous testing" แล้วตามด้วย "- must record spawning" (ผลรันจริงอยู่ท้ายตอน)
+</p>
+<p>
+  ส่วน <code>shouldBe</code> ที่จะเจอในหัวข้อ log มาจาก <code>Matchers</code> ของ ScalaTest เช่นกัน
+</p>
+
+<h3>ข้างใน BehaviorTestKit: ทุกอย่างลงคิว</h3>
+<p class="ak-where">Section 4.2.1 · p.69-70 · Figure 4.1</p>
+<p>
+  BehaviorTestKit ใช้ ActorSystem ปลอมกับ context ปลอม เป็น<ReadsTerm t={TERMS.stub} text="stub" /> ที่ยืนแทนของจริง และทำเป็นมี spawn, stop, scheduleOnce ให้แอคเตอร์เรียกได้
+  ทุกครั้งที่แอคเตอร์เรียกคำสั่งของ context ตัวปลอมจะจดเป็น effect หนึ่งชิ้นต่อท้ายคิว log ก็ลงอีกคิวหนึ่ง
+  <code>expectEffect</code> หยิบ effect ชิ้นถัดไปออกจากคิวมาเทียบกับที่เราคาด ทุกอย่างเกิดบน thread ของเทสต์ตามลำดับ รันกี่รอบผลก็เหมือนเดิม
+</p>
+
+<ZoomableDiagram caption="BehaviorTestKit: context ปลอมจดสิ่งที่แอคเตอร์สั่งไว้ในคิว (วาดใหม่จาก Figure 4.1 ของเล่ม)">
+  <svg viewBox="0 0 720 320" role="img" aria-label="ด้านซ้ายคือเทสต์ของเรามีสามบรรทัด BehaviorTestKit, testKit.run และ expectEffect ด้านขวาคือกรอบ BehaviorTestKit ข้างในมีแอคเตอร์ที่เทสต์ คือ SimplifiedManager กับ ActorSystem ปลอม ใต้แอคเตอร์คือ StubbedActorContext ที่มีคิว effect และคิว log ลูกศรที่หนึ่งสร้างชุดเทสต์ ลูกศรที่สองส่งข้อความด้วย run แอคเตอร์เรียก spawn ได้ effect ลงคิว effect และเรียก log.info ได้รายการลงคิว log ลูกศรที่สามคือเทสต์หยิบของจากคิวมาตรวจด้วย expectEffect" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <defs>
+      <marker id="ak41-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="16" y="40" width="150" height="200" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="91" y="64" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">เทสต์ของเรา</text>
+    <text x="91" y="85" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">BehaviorTestKit</text>
+    <text x="91" y="121" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">run(...)</text>
+    <text x="91" y="211" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">expectEffect</text>
+
+    <rect x="270" y="24" width="434" height="250" rx="12" style="fill:none;stroke:var(--rd-accent)" stroke-width="1.6" stroke-dasharray="6 4" />
+    <text x="286" y="45" font-size="14" font-weight="700" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-accent-text)">BehaviorTestKit</text>
+
+    <rect x="320" y="56" width="200" height="80" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="420" y="90" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">แอคเตอร์ที่เทสต์</text>
+    <text x="420" y="114" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">SimplifiedManager</text>
+
+    <rect x="544" y="56" width="144" height="80" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.4" stroke-dasharray="4 3" />
+    <text x="616" y="90" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">ActorSystem</text>
+    <text x="616" y="114" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ปลอม (stub)</text>
+
+    <rect x="290" y="166" width="398" height="96" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.4" stroke-dasharray="4 3" />
+    <rect x="302" y="180" width="184" height="44" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="1.4" />
+    <text x="394" y="207" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">คิว effect</text>
+    <rect x="496" y="180" width="180" height="44" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="1.4" />
+    <text x="586" y="207" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">คิว log</text>
+    <text x="489" y="250" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-muted)">StubbedActorContext (context ปลอม)</text>
+
+    <line x1="166" y1="80" x2="316" y2="80" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak41-arr)" />
+    <text x="218" y="72" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">1 สร้าง</text>
+    <line x1="166" y1="116" x2="316" y2="116" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak41-arr)" />
+    <text x="218" y="108" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">2 ส่งข้อความ</text>
+    <line x1="380" y1="136" x2="380" y2="176" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak41-arr)" />
+    <text x="372" y="160" text-anchor="end" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-accent-text)">spawn</text>
+    <line x1="508" y1="136" x2="508" y2="176" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak41-arr)" />
+    <text x="516" y="160" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-accent-text)">log.info</text>
+    <line x1="300" y1="206" x2="170" y2="206" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak41-arr)" />
+    <text x="228" y="198" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">3 หยิบตรวจ</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  BehaviorTestKit ยังมีเมธอดไว้ดูลูกที่แอคเตอร์สร้าง (เช่น <code>childInbox</code> ที่คืนกล่องรับข้อความของลูก) และไว้ล้างคิว ตัวที่เล่มสอนต่อคือ <code>logEntries</code>
+</p>
+
+<h2>ข้อความที่ส่งต่อ: TestInbox</h2>
+<p class="ak-where">Section 4.2.2 · p.70-71</p>
+<p>
+  ในแอปแยกข้อความ manager ส่งข้อความต่อให้ worker เล่มย่อส่วนนี้เป็นข้อความ <code>Forward</code> ที่บอกว่าจะส่งข้อความอะไร ไปหาใคร manager แค่ส่งต่อ
+</p>
+<CodeBlock lang="scala" title="SimplifiedManager (ส่วนที่ส่งต่อ)" code={forwardCase} />
+<p>
+  จะพิสูจน์ว่า manager ส่งต่อจริง ต้องมีใครสักคนรับข้อความนั้นแล้วให้เราเปิดดูได้ นี่คืองานของ <code>TestInbox[T]</code>
+  มันเป็นแอคเตอร์ปลอม (ในที่นี้ทำตัวเป็น worker ปลอม) ที่มีคิวเก็บข้อความที่ได้รับไว้ <code>probe.ref</code> คือ ActorRef ของมัน เราส่งให้ manager เป็นปลายทาง แล้วตรวจคิวด้วย <code>probe.expectMessage</code>
+</p>
+<CodeBlock lang="scala" title="เทสต์ข้อที่สองใน SyncTestingSpec" code={forwardTest} />
+<p>
+  <code>expectMessage</code> หยิบข้อความออกจากคิวด้วย ไม่ได้แค่แอบดู เรียกครั้งที่สองจะได้ข้อความถัดไป (ถ้ามี) ไม่ใช่ "hello" ตัวเดิม
+</p>
+
+<h2>log: logEntries กับ CapturedLogEvent</h2>
+<p class="ak-where">Section 4.2.3 · p.71-72</p>
+<p>
+  log ก็ตรวจได้ด้วยกลไกเดียวกัน คือเก็บลงคิวแล้วให้เราหยิบมาเทียบ เล่มเพิ่มข้อความ <code>Log</code> ให้ manager เขียน log ระดับ INFO ว่า it's done
+</p>
+<CodeBlock lang="scala" title="SimplifiedManager (ส่วนที่เขียน log)" code={logCase} />
+<p>
+  ต้องรู้สองอย่าง คือ log ทั้งหมดอ่านได้จาก <code>testKit.logEntries()</code> และแต่ละรายการถูกห่อเป็น <code>CapturedLogEvent(level, message)</code>
+</p>
+<CodeBlock lang="scala" title="เทสต์ข้อที่สามใน SyncTestingSpec" code={logTest} />
+<p>
+  BehaviorTestKit แปลง log ทุกบรรทัดเป็น CapturedLogEvent เพื่อให้เทสต์ไม่ต้องผูกกับ library log ตัวใดตัวหนึ่ง
+  ถ้าไม่มีชนิดกลางนี้ เราต้องเขียนเทสต์ตามชนิดของ logback (library ที่เขียน log ออกจอหรือไฟล์จริง ๆ ซึ่งอยู่ใน build.sbt มาตั้งแต่บทที่ 1) หรือ library ที่เลือกใช้
+</p>
+<p>
+  ส่วน <code>Level</code> มาจาก <code>org.slf4j.event</code> ของ SLF4J (เอสแอลเอฟโฟร์เจ) ตัวกลางมาตรฐานที่โค้ดเรียกเวลาเขียน log แล้วส่งต่อให้ library จริงอย่าง logback ใช้เหมือนกันทั้ง Akka และ Pekko
+</p>
+
+<h2>รันจริงทั้งสามข้อ</h2>
+<p>
+  ผมรวม SimplifiedWorker กับ SimplifiedManager ที่มีครบสามข้อความไว้ในไฟล์เดียว แล้วรันเทสต์ทั้งสามข้อด้วย <code>sbt test</code>
+</p>
+<details class="expander">
+  <summary>ไฟล์แอคเตอร์และไฟล์เทสต์ทั้งไฟล์</summary>
+  <CodeBlock lang="scala" title="src/main/scala/Actors.scala (เฉพาะส่วนของตอนนี้)" code={actorsFile} />
+  <CodeBlock lang="scala" title="src/test/scala: SyncTestingSpec พร้อม import" code={syncSpecFile} />
+</details>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 และ Pekko 1.7.1 ได้เหมือนกัน)" code={syncOutput} />
+<p>
+  ผ่านทั้งสามข้อ ฝั่ง Pekko ผลเหมือนกันทุกบรรทัด โค้ดต่างแค่ import ที่ขึ้นต้นด้วย <code>org.apache.pekko.</code> แทน <code>akka.</code>
+</p>
+<CodeBlock lang="scala" title="import ฝั่ง Pekko" code={pekkoImports} />
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม</summary>
+  <ul>
+    <li>Listing 4.1 ตั้งชื่อเทสต์ว่า "spawning takes place" แต่ผลรันที่เล่มพิมพ์คือ "must record spawning" ผมใช้ชื่อหลังให้ตรงกับผลรัน</li>
+    <li>Listing 4.1 import <code>Scheduled</code> มาแต่ไม่ได้ใช้ ผมตัดออก</li>
+    <li>ข้อความในเล่มเขียนว่า <code>testkit.expectedEffect</code> ชื่อเมธอดจริงคือ <code>expectEffect</code> (ตามที่ listing ใช้)</li>
+  </ul>
+</details>
+
+<p>
+  BehaviorTestKit ใช้สะดวกและผลแน่นอน แต่มีขีดจำกัดชัด: เทสต์ข้อความที่ตั้งเวลาไว้ไม่ได้ และเทสต์แอคเตอร์หลายตัวทำงานด้วยกันไม่ได้
+  ซึ่งตามที่บทที่ 3 บอก แอคเตอร์ตัวเดียวไม่ใช่แอคเตอร์ ตอนหน้าจึงย้ายไปเทสต์ใน ActorSystem ตัวจริง
+</p>
+
+<Quiz
+  questions={[
+    {
+      q: 'ก่อนส่งข้อความใด ๆ ให้ SimplifiedManager เทสต์เรียก testKit.expectEffect(NoEffects) ทำไมถึงผ่าน',
+      choices: ['เพราะ BehaviorTestKit ลบ effect ทิ้งทุกครั้งที่สร้าง', 'เพราะ SimplifiedWorker ไม่สนข้อความ จึงไม่มี effect', 'เพราะ manager ยังไม่ได้สั่ง context ทำอะไร คิวจึงว่าง'],
+      answer: 2,
+      why: 'effect เกิดเมื่อแอคเตอร์เรียกคำสั่งของ context เช่น spawn พอยังไม่มีข้อความเข้า manager ก็ยังไม่ได้ spawn อะไร คิวจึงว่าง',
+    },
+    {
+      q: 'ทำไม BehaviorTestKit ถึงได้ผลเหมือนเดิมทุกรอบ (deterministic)',
+      choices: ['เพราะใช้ context ปลอมที่จดทุกอย่างลงคิว บน thread ของเทสต์', 'เพราะใช้ ActorSystem จริงที่เร็วมากจนไม่มีอะไรแทรกทัน', 'เพราะ ScalaTest เรียงข้อความให้ก่อนส่งเข้าแอคเตอร์'],
+      answer: 0,
+      why: 'ไม่มี ActorSystem จริงและไม่มี thread อื่นมาแทรก spawn หรือ log กลายเป็นรายการในคิวตามลำดับที่เกิด เทสต์หยิบมาตรวจทีละชิ้น',
+    },
+    {
+      q: 'เรียก probe.expectMessage("hello") สองครั้งติดกัน หลัง manager ส่งต่อ "hello" ไปแค่ครั้งเดียว ครั้งที่สองจะเป็นยังไง',
+      choices: ['ผ่าน เพราะ "hello" ยังอยู่ในคิว', 'ผ่าน เพราะ TestInbox จำข้อความล่าสุดไว้', 'ตก เพราะครั้งแรกหยิบออกไปแล้ว'],
+      answer: 2,
+      why: 'expectMessage หยิบข้อความออกจากคิว ไม่ได้แค่แอบดู ครั้งที่สองจึงไม่มีอะไรเหลือให้หยิบ',
+    },
+    {
+      q: 'สิ่งใดเทสต์ด้วย BehaviorTestKit ไม่ได้',
+      choices: ['counter กลับมาทำงานเองหลังหยุดหนึ่งวินาทีด้วย timer', 'manager สร้างลูกชื่อ adan ตอนได้ CreateChild', 'manager เขียน log ระดับ INFO ว่า it\'s done'],
+      answer: 0,
+      why: 'เทสต์แบบ sync ไม่มีเวลาจริงและไม่มี scheduler จริง ข้อความที่ตั้งเวลาไว้จึงต้องเทสต์ใน ActorSystem จริงด้วย ActorTestKit',
+    },
+    {
+      q: 'ตามตัวอย่าง insertClient ของเล่ม ข้อเสียของเทสต์แบบ mocking คืออะไร',
+      choices: ['เทสต์รันช้ากว่าเทสต์แบบคลาสสิกหลายเท่า', 'เปลี่ยนไส้ในแล้วเทสต์พัง แม้ผลจะเหมือนเดิม', 'ตรวจ output ของเมธอดไม่ได้เลยสักค่า'],
+      answer: 1,
+      why: 'mock ผูกเทสต์ไว้กับว่าโค้ดเรียกเมธอดไหน พอเปลี่ยนวิธีทำงานภายใน เทสต์ก็พัง ทั้งที่พฤติกรรมภายนอกไม่ได้เปลี่ยน',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

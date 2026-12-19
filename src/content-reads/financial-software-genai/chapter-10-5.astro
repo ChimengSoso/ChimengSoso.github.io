@@ -1,0 +1,374 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 5 ของบทที่ 10 · หัวข้อ 10.6-10.6.3 หน้า 337-344 ของเล่ม
+// รันจริงบน Windows 11, Python 3.13, FastAPI 0.166.0, psycopg 3.3.10, pytest 9.2.0, testcontainers 4.15.0, PostgreSQL ใน Docker,
+// Next.js 16.5.0, MUI X DataGrid 9.19 (SCRATCH fin10/run-notes/run.md ข้อ 0.10, 0.13, 0.14, 0.18, run-logs a5, d2, g1)
+// ของเรา: แถว expected files ของ Elemental สองแถวและของ Quantum (weekly), CompanySearchSql (เล่มไม่ได้พิมพ์),
+// URL /companies/{id}/expected-files (เล่มตัด URL ไว้), เทสต์วันในสัปดาห์ของ 10.38 ที่แทน NOW() ด้วยวันตายตัว
+
+const ddl1032 = `-- listing 10.32 (p.338-339 ย่อ)
+CREATE TYPE schedule_type AS ENUM ('daily', 'weekly', 'bi-weekly',
+    'monthly', 'quarterly', 'semi-annually', 'annually');
+
+CREATE TABLE company_expected_files (
+    company_expected_files_id UUID DEFAULT uuid_generate_v4(),
+    company_id UUID NOT NULL REFERENCES companies(company_id) ON DELETE CASCADE ...,
+    file_name VARCHAR(255) NOT NULL,
+    schedule SCHEDULE_TYPE NOT NULL DEFAULT 'daily',
+    last_file_date TIMESTAMP DEFAULT NULL,
+    ...
+    PRIMARY KEY (company_id, file_name)
+);`;
+
+const seed1033 = `-- listing 10.33 (p.339 ย่อ)
+INSERT INTO company_expected_files (company_id, file_name, schedule, last_file_date)
+VALUES (
+    (SELECT c.company_id FROM companies AS c WHERE tax_id_number = '345678901'),
+    'stellar_services.ach',
+    'daily',
+    NOW() - INTERVAL '1 day'
+);`;
+
+const test1034 = `# listing 10.34 (p.340 ย่อ)
+def test_get_expected_files_for_company(self, docker_compose, sql):
+    company_id = CompanySearchSql().get_companies("459876543").company_id
+    assert company_id is not None
+    results = sql.get_expected_files_for_company(company_id)
+    assert len(results) == 2
+    assert any(record.file_name == "elemental_resources.ach" for record in results)
+    assert any(record.file_name == "elemental_resources_daily_billpay.ach" for record in results)`;
+
+const q1035 = `-- listing 10.35 (p.341 ย่อ)
+WITH future_file_dates AS (
+    SELECT ef.company_expected_file_id, ef.company_id, ef.file_name,
+           CASE ef.schedule
+               WHEN 'daily'  THEN ef.last_file_date + INTERVAL '1 day'
+               WHEN 'weekly' THEN ef.last_file_date + INTERVAL '1 week'
+               ...
+               WHEN 'annually' THEN ef.last_file_date + INTERVAL '1 year'
+               ELSE ef.last_file_date
+           END AS next_file_date
+      FROM company_expected_files AS ef
+     WHERE ef.company_id = %s
+)
+SELECT ef.company_expected_file_id, ef.file_name, ef.schedule,
+       ef.last_file_date, ffd.next_file_date,
+       CASE WHEN af.file_name IS NOT NULL
+                 AND af.created_at::date = ef.last_file_date::date
+            THEN TRUE ELSE FALSE
+       END AS file_loaded
+  FROM company_expected_files AS ef
+ INNER JOIN future_file_dates AS ffd USING (company_expected_file_id)
+  LEFT JOIN ach_files AS af ON ef.file_name = af.file_name
+ WHERE ef.company_id = %s;`;
+
+const colRun = `ลองรันจริง: ตารางตาม listing 10.32 กับ query ของ listing 10.35
+ERROR:  column ef.company_expected_file_id does not exist
+HINT:  Perhaps you meant to reference the column "ef.company_expected_files_id".`;
+
+const flowRun = `ลองรันจริง: GET /api/v1/companies/<id ของ Stellar>/expected-files (เทสต์ของผม)
+ก่อนอัปโหลด                    stellar_services.ach  daily  file_loaded = false
+                               last_file_date = เมื่อวาน (จาก listing 10.33)
+อัปโหลด stellar_services.ach   file_loaded = true
+                               last_file_date = วันนี้, next_file_date = พรุ่งนี้
+
+กรณีอื่น
+ไฟล์ที่ไม่เคยอัปโหลด           last_file_date = null, next_file_date = null, false
+ย้าย created_at ของไฟล์ไปสองวันก่อน
+  (last_file_date ยังเป็นวันนี้)  file_loaded = false
+ถอยวันที่อัปโหลดและ last_file_date
+  ไปหนึ่งวันทั้งคู่ (เหมือนข้ามวัน)  file_loaded = true (ยังติ๊ก)
+อัปโหลดชื่อเดิมสองครั้ง         ได้ 2 แถวของไฟล์ที่รอรับไฟล์เดียว
+ไฟล์ weekly                     next_file_date - last_file_date = 7 วันพอดี`;
+
+const upload1036 = `# listing 10.36 (p.341-342 ย่อ)
+parser = AchFileProdates
+...
+try:
+    seq = parser.parse(ach_files_id, temp_file.name)
+    ExpectedFilesSql().update_last_file_date(file.filename)
+except Exception as e:
+    ...
+
+-- listing 10.37 (p.342) ที่ update_last_file_date รัน
+UPDATE company_expected_files
+   SET last_file_date = NOW(),
+       updated_at = NOW()
+ WHERE file_name = %s`;
+
+const monday1038 = `-- listing 10.38 (p.342-343 ย่อ)
+WITH adjusted_date AS (
+    SELECT NOW() + INTERVAL '1 day' AS initial_date
+)
+UPDATE company_expected_files
+   SET last_file_date = (SELECT CASE
+           WHEN EXTRACT(DOW FROM initial_date) = 0 THEN initial_date + INTERVAL '1 day'
+           WHEN EXTRACT(DOW FROM initial_date) = 6 THEN initial_date + INTERVAL '2 day'
+           ELSE initial_date
+       END FROM adjusted_date),
+       updated_at = NOW()
+ WHERE file_name = %s`;
+
+const mondayRun = `ลองรันจริง: CASE ของ listing 10.38 โดยแทน NOW() ด้วยวันอัปโหลด 7-13 ธันวาคม 2026 (จันทร์ถึงอาทิตย์)
+7 passed   ทุกวันได้วันหลังวันอัปโหลด และไม่มีวันไหนตกเสาร์อาทิตย์
+
+อัปโหลด stellar_services.ach แล้วใช้ 10.38 แทน 10.37
+last_file_date อยู่หลังวันนี้ (อนาคต)   file_loaded = false`;
+
+const ui1039 = `// listing 10.39 (p.343-344 ย่อ)
+{field: 'file_loaded', headerName: 'Loaded', width: 75,
+ renderCell: (params) => (
+     params.value ? <TaskAlt sx={{color: "green"}} /> : <RadioButtonUnchecked />
+ )},
+{field: 'file_name', headerName: 'File Name', width: 200},
+{field: 'schedule', headerName: 'Schedule', width: 75},
+{field: 'last_file_date', headerName: 'Last File Date', width: 100,
+ renderCell: (params) => (
+     params.value ? new Date(params.value as string).toLocaleDateString() : ''
+ )},
+...`;
+
+const TERMS = {
+  naming: {
+    term: 'Naming convention',
+    say: 'เนมมิ่ง คอนเวนชัน',
+    meaning: 'กติกาตั้งชื่อที่ตกลงกันไว้ เช่นไฟล์เงินเดือนของบริษัทนี้ต้องชื่อแบบนี้เสมอ ระบบอื่นจึงใช้ชื่อไฟล์ตรวจว่าไฟล์ที่ควรมามาแล้วหรือยัง',
+    root: '<i>convention</i> แปลว่าธรรมเนียมที่ยอมรับร่วมกัน',
+  },
+  interval: {
+    term: 'INTERVAL',
+    say: 'อินเทอร์วัล',
+    meaning: 'ชนิดข้อมูลช่วงเวลาของ PostgreSQL เขียนเป็นข้อความอย่าง \'1 day\' หรือ \'3 months\' แล้วบวกลบกับวันเวลาได้ตรง ๆ ฐานข้อมูลจัดการเดือนที่ยาวไม่เท่ากันให้เอง',
+    root: '<i>interval</i> แปลว่าช่วงห่างระหว่างสองจุด',
+  },
+  dow: {
+    term: 'EXTRACT(DOW FROM ...)',
+    say: 'เอ็กซ์แทร็กต์ ดี โอ ดับเบิลยู',
+    meaning: 'ดึงลำดับวันในสัปดาห์ออกมาจากวันเวลา ได้ 0 คือวันอาทิตย์ ไปจนถึง 6 คือวันเสาร์',
+    root: '<i>DOW</i> ย่อจาก <i>day of week</i>',
+  },
+  ternary: {
+    term: 'Ternary operator (เงื่อนไข ? ก : ข)',
+    say: 'เทอร์นารี โอเปอเรเตอร์',
+    meaning: 'if แบบสั้นที่เขียนในบรรทัดเดียวแล้วได้ค่ากลับมา ถ้าเงื่อนไขจริงได้ ก ถ้าไม่จริงได้ ข ใน JSX ใช้เลือกว่าจะวาดอะไร',
+    root: '<i>ternary</i> แปลว่ามีสามส่วน คือเงื่อนไข ค่าเมื่อจริง และค่าเมื่อไม่จริง',
+  },
+} satisfies Record<string, ReadTerm>;
+
+// ไทม์ไลน์: วันที่ 10-14 ธันวาคม 2026 (10 = พฤหัส, 12-13 = เสาร์อาทิตย์)
+const T = { x0: 200, w: 96 };
+const dayC = (d: number) => T.x0 + (d - 10) * T.w + T.w / 2;
+const dayNames: [number, string][] = [[10, 'พฤ. 10'], [11, 'ศ. 11'], [12, 'ส. 12'], [13, 'อา. 13'], [14, 'จ. 14']];
+const rows: { y: number; label: string; file: number; last: number; next?: number; ok: boolean }[] = [
+  { y: 96, label: 'อัปโหลดวันนี้ (10.37)', file: 12, last: 12, next: 13, ok: true },
+  { y: 166, label: 'ไฟล์เข้าสองวันก่อน', file: 10, last: 12, ok: false },
+  { y: 236, label: 'อัปโหลดแล้วใช้ 10.38', file: 12, last: 14, ok: false },
+];
+
+// ภาพตาราง Expected Files: ตัดจาก ch10-dashboard-elemental.png ช่วง x 224-1256, y 628-862
+const shot = { sx: 224, sy: 628, sw: 1032, sh: 234, x: 20, y: 20, w: 720 };
+const k = shot.w / shot.sw;
+const sh = shot.sh * k;
+const px = (x: number) => shot.x + (x - shot.sx) * k;
+const py = (y: number) => shot.y + (y - shot.sy) * k;
+---
+<p>
+  เล่มยกตัวอย่างพนักงานที่รอเงินเดือนเข้าวันที่ 15 ธนาคารต้องแน่ใจว่าไฟล์เงินเดือนของบริษัทมาและถูกประมวลผลก่อนวันนั้น ถ้าไฟล์ยังไม่มา ต้องมีคนรู้และตามเรื่อง
+  กล่องที่สามของ dashboard ทำรายการไฟล์ที่รอรับของแต่ละบริษัท พร้อมบอกว่าไฟล์มาแล้วหรือยัง และรอบต่อไปควรมาเมื่อไร
+</p>
+<p class="fs-tone">
+  ช่วงที่ขึ้นต้นว่า "สมมุติ" เป็นตัวอย่างของผม ช่วงที่บอกว่า "ลองรันจริง" คือผลที่รันเองบน Windows 11 กับ Python 3.13, PostgreSQL ใน Docker และ Next.js 16 เทสต์กรณีต่าง ๆ ของไฟล์ที่รอรับเป็นของผม
+  ภาพที่บอกว่าวาดเองหรือภาพจากเครื่องผมเป็นของผม ที่เหลือเล่าตามเล่ม
+</p>
+
+<h2>รู้ได้ยังไงว่าไฟล์มาแล้ว</h2>
+<p class="fs-where">Section 10.6 · p.337-338 · Figure 10.4</p>
+<p>
+  เล่มใช้ชื่อไฟล์เป็นตัวตัดสิน สถาบันการเงินและศูนย์ข้อมูล (data center ที่รับส่งไฟล์ให้ธนาคาร) พึ่ง <ReadsTerm t={TERMS.naming} text="naming convention" /> แบบนี้อยู่แล้ว ไฟล์ของบริษัทหนึ่งมาด้วยชื่อเดิมทุกรอบ จะเพิ่มเงื่อนไขอื่นก็ได้ เช่นเลขบริษัทหรือยอดรวมใน batch
+  เล่มบอกด้วยว่าธนาคารเองก็รอไฟล์ตามรอบ ใช้หลักเดียวกันได้
+</p>
+<p>
+  ขั้นตอนเหมือนกล่องก่อน สร้างตารางกับชนิดข้อมูล ทำ API แล้วแสดงใน DataGrid
+</p>
+
+<h2>ตารางของไฟล์ที่รอรับ</h2>
+<p class="fs-where">Section 10.6.1 · p.338-339 · Listings 10.32-10.33</p>
+<p>
+  ตาราง company_expected_files เก็บชื่อไฟล์ รอบ (schedule) และวันที่ไฟล์มาครั้งล่าสุด (last_file_date) รอบเป็น ENUM เจ็ดค่า ตั้งแต่ทุกวันไปจนถึงปีละครั้ง (bi-weekly คือทุกสองสัปดาห์ semi-annually คือทุกครึ่งปี)
+  primary key คือบริษัทคู่กับชื่อไฟล์ บริษัทหนึ่งรอไฟล์ชื่อเดียวกันได้รายการเดียว ส่วนคอลัมน์ UUID เล่มบอกว่าไม่จำเป็นแต่ใส่ไว้ เผื่อมีที่อื่นอยากอ้างถึงแถวนี้
+</p>
+<CodeBlock lang="sql" title="listing 10.32 (p.338-339 ย่อ)" code={ddl1032} />
+<p>
+  เล่มบอกว่าบางที่ใช้งานตั้งเวลา (scheduled job โปรแกรมที่ตั้งให้รันเองตามเวลา) คำนวณว่าไฟล์มาแล้วหรือยัง แล้วเก็บผลเป็น flag (ค่าจริงหรือเท็จ) ไว้ในตาราง ที่นี่ให้ API คำนวณ flag ทุกครั้งที่ถูกเรียก
+  ข้อมูลที่ต้องมีคนอัปเดตจึงเหลือแค่ last_file_date ซึ่งเป็นงานของขั้นอัปโหลดไฟล์ (หัวข้อถัดไป)
+</p>
+<p>
+  ข้อมูลตั้งต้น (listing 10.33) หา company_id ด้วย SELECT จากเลขภาษี เพราะ UUID ของบริษัทถูกสุ่มตอนใส่ เขียนตายตัวไม่ได้ เล่มบอกว่าจะกำหนด UUID เองก็ได้ แต่ทำแบบนี้ได้ฝึกทำงานกับข้อมูลแบบที่เจอบนระบบจริง แถวของ Stellar Services มาจากเล่ม แถวของ Elemental สองแถวกับไฟล์รายสัปดาห์ของ Quantum Circuit Labs เป็นของผม
+</p>
+<CodeBlock lang="sql" title="listing 10.33 (p.339 ย่อ)" code={seed1033} />
+
+<h2>ให้ query บอกว่ามาแล้วหรือยัง</h2>
+<p class="fs-where">Section 10.6.2 · p.339-341 · Listings 10.34-10.35</p>
+<p>
+  เล่มเริ่มจากเทสต์ด้วย Testcontainers อีกครั้ง (<a href="/reads/financial-software-genai/chapter-10-2/">ตอนที่ 45</a>) รอบนี้เล่มสั่งให้ compose เปิดแค่ PostgreSQL ไม่ต้องเปิด <a href="/reads/financial-software-genai/chapter-3-1/">CloudBeaver</a> (หน้าเว็บไว้ดูฐานข้อมูล) ด้วย ส่วน compose ของเทสต์ที่ผมรันมีแค่ PostgreSQL ตั้งแต่ตอนที่ 45 อยู่แล้ว เทสต์ต้องรู้ UUID ของ Elemental ก่อน จึงมีคลาส CompanySearchSql เล็ก ๆ ที่หาบริษัทด้วยเลขภาษีหรือเลข ACH
+  เล่มทำแค่พอให้หาได้บริษัทเดียว เพื่อไม่ให้ <a href="/reads/financial-software-genai/chapter-7-4/">scope creep</a> และบอกว่าวันหน้าเอาไปทำหน้าค้นบริษัทได้ ตอนลูกค้ามีเป็นพันรายจะได้ไม่ต้องไล่ทีละหน้า คลาสนี้เล่มไม่ได้พิมพ์ ผมเขียนเอง
+</p>
+<CodeBlock lang="python" title="listing 10.34 (p.340 ย่อ)" code={test1034} />
+<p>
+  query (listing 10.35) สร้างสองช่องที่ไม่มีในตาราง ช่องแรก next_file_date คือวันที่ไฟล์ควรมารอบหน้า ใช้ CTE กับ CASE เลือกช่วงตามรอบ แล้วบวกเข้ากับ last_file_date ด้วย <ReadsTerm t={TERMS.interval} text="INTERVAL" />
+  ช่องที่สอง file_loaded เป็นจริงเมื่อมีไฟล์ชื่อนี้ในตาราง ach_files และไฟล์นั้นเข้ามาวันเดียวกับ last_file_date
+</p>
+<CodeBlock lang="sql" title="listing 10.35 (p.341 ย่อ)" code={q1035} />
+<p>
+  รันตามเล่มไม่ผ่าน เพราะชื่อคอลัมน์ไม่ตรงกับตารางของเล่มเอง ตารางมี s (files) query ไม่มี (file) ผมแก้ด้วยการตั้งชื่อเล่นใน CTE กับ SELECT ให้ช่องที่ออกไปยังชื่อ company_expected_file_id ตามเล่ม
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={colRun} />
+<p>
+  เล่มยอมรับว่า query คืนทุกแถวโดยไม่กรองวัน ทั้งที่กล่องนี้ควรบอกว่าไฟล์ที่ควรมาวันนี้มาหรือยัง เหตุผลคือกรองวันแล้วเทสต์ยาก ใช้แบบนี้ไปก่อนพอให้เห็นแนวคิด วันหน้าทำกล่องไฟล์ของสัปดาห์หน้าหรือนับจำนวนไฟล์ที่รอได้
+</p>
+
+<h2>อัปเดตวันที่ตอนอัปโหลด</h2>
+<p class="fs-where">Section 10.6.2 · p.341-343 · Listings 10.36-10.38</p>
+<p>
+  ขั้นอัปโหลดไฟล์ (listing 10.36) เพิ่มบรรทัดเดียวหลังแกะไฟล์เสร็จ ให้เซ็ต last_file_date ของไฟล์ชื่อนี้เป็นตอนนี้ (listing 10.37) บรรทัดแรกของ listing พิมพ์ว่า AchFileProdates ซึ่งพิมพ์ผิด ที่จริงคือตัวแกะไฟล์
+</p>
+<CodeBlock lang="python" title="listing 10.36-10.37 (p.341-342 ย่อ)" code={upload1036} />
+<CodeBlock lang="text" title="ลองรันจริง" code={flowRun} />
+<p>
+  กรณีหลักทำงานตามที่เล่มบอก แต่ผลกรณีอื่นบอกว่าคำว่า loaded ของ query นี้แคบกว่าที่ฟังดู ไฟล์ที่มาแล้วแต่ไม่ใช่วันเดียวกับ last_file_date นับว่ายังไม่มา และเพราะ join กับ ach_files ด้วยชื่อไฟล์ ถ้าชื่อเดิมถูกอัปโหลดซ้ำ กล่องจะเห็นไฟล์ที่รอรับไฟล์เดียวเป็นสองแถว เล่มไม่ได้พูดถึงสองเรื่องนี้ ผมปล่อยไว้ตามเล่ม
+</p>
+<p>
+  ผลเดียวกันชี้อีกเรื่องหนึ่ง loaded ดูแค่ว่าวันที่ไฟล์เข้าตรงกับ last_file_date ไม่ได้เทียบกับวันนี้เลย ผมลองรันดู อัปโหลดไฟล์แล้วถอยทั้งวันที่อัปโหลดและ last_file_date ไปหนึ่งวัน ให้เหมือนเป็นวันถัดไปที่ไฟล์รอบใหม่ยังไม่มา กล่องยังขึ้นว่า loaded เพราะ listing 10.35 เทียบวันที่อัปโหลดกับ last_file_date เท่านั้น ไม่เคยเทียบกับวันนี้ กล่องนี้จึงยังตอบไม่ได้ว่าไฟล์ของวันนี้มาหรือยัง ตรงกับที่เล่มยอมรับว่ายังไม่กรองวัน
+</p>
+
+
+<h3>วันหยุดสุดสัปดาห์</h3>
+<p>
+  สมมุติบริษัทส่งไฟล์รายวันมาวันศุกร์ ถ้าระบบคิดว่ารอบหน้าคือวันเสาร์ เสาร์อาทิตย์จะมีแต่การเตือนว่าไฟล์หาย ทั้งที่ธนาคารหลายแห่งไม่ประมวลผลไฟล์ในวันหยุด
+  เล่มจึงอยากให้ไฟล์ที่มาวันศุกร์ได้วันจันทร์เป็นรอบหน้า (p.342) listing 10.38 ทำแบบนี้สำหรับรอบรายวัน เอาพรุ่งนี้ ถ้าพรุ่งนี้เป็นวันอาทิตย์ (<ReadsTerm t={TERMS.dow} text="DOW" /> = 0) บวกอีกหนึ่งวัน ถ้าเป็นวันเสาร์ (6) บวกอีกสองวัน
+</p>
+<CodeBlock lang="sql" title="listing 10.38 (p.342-343 ย่อ)" code={monday1038} />
+<p>
+  ไล่ตามโค้ด อัปโหลดวันศุกร์ พรุ่งนี้คือวันเสาร์ บวกอีกสองวันได้วันจันทร์ อัปโหลดวันเสาร์ พรุ่งนี้คือวันอาทิตย์ บวกอีกหนึ่งวันก็ได้วันจันทร์ ผมลองครบเจ็ดวันของสัปดาห์ ตัวคำนวณวันถูก แต่ปัญหาอยู่ที่ช่องที่มันเขียนลง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={mondayRun} />
+<p>
+  เล่มพูดทั้งเรื่องเลื่อนวันที่คาดว่าไฟล์จะมา และบอกตรง ๆ ว่าอยากให้ last_file_date เป็นวันจันทร์ (p.341-342) ข้อสังเกตต่อจากนี้เป็นของผม last_file_date ยังเป็นช่องที่ query ใช้เทียบกับวันที่ไฟล์เข้า ช่องเดียวจึงต้องทำสองหน้าที่ พอมันเป็นวันจันทร์ข้างหน้า ไฟล์ที่เพิ่งเข้าวันนี้ก็ไม่ตรงวัน กล่องขึ้นว่ายังไม่มาทันทีหลังอัปโหลด
+  ถ้าจะใช้จริง ผมว่าควรแยกช่อง next_file_date มาเก็บในตาราง แล้วเลื่อนวันหยุดที่ช่องนั้น แอปของผมจึงใช้ listing 10.37 ในขั้นอัปโหลด
+</p>
+<p>
+  เล่มเองก็เตือนว่า listing 10.38 ยังไม่รู้จักวันหยุดราชการ ถ้าวันจันทร์เป็นวันหยุดก็ผิด และเรื่องไฟล์ที่ไม่มานี้อาจไม่ใช่งานของแอปเลย สุดท้ายอาจต้องมีงานตั้งเวลาอีกตัวมาคอยเก็บกวาดฐานข้อมูล
+</p>
+<ZoomableDiagram caption="file_loaded เป็นจริงเฉพาะเมื่อวันที่ไฟล์เข้ากับ last_file_date เป็นวันเดียวกัน (วาดเอง)">
+  <svg viewBox="0 0 760 360" role="img" aria-label="ไทม์ไลน์วันที่ 10 ถึง 14 ธันวาคม 2026 เสาร์อาทิตย์แรเงา แถวแรกอัปโหลดวันนี้ตาม 10.37 ไฟล์เข้าและ last_file_date วันเสาร์ที่ 12 next_file_date วันที่ 13 ผล true แถวสองไฟล์เข้าวันที่ 10 แต่ last_file_date วันที่ 12 ผล false แถวสามอัปโหลดวันที่ 12 แล้วใช้ 10.38 last_file_date เลื่อนไปวันจันทร์ที่ 14 ผล false" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    {[12, 13].map((d) => (
+      <rect x={T.x0 + (d - 10) * T.w} y="50" width={T.w} height="220" style="fill:var(--rd-surface-3)" />
+    ))}
+    {dayNames.map(([d, n]) => (
+      <text x={dayC(d)} y="40" text-anchor="middle" font-size="14" style={d >= 12 && d <= 13 ? 'fill:var(--rd-muted)' : 'fill:var(--rd-ink)'}>{n}</text>
+    ))}
+    <text x="20" y="40" font-size="14" style="fill:var(--rd-muted)">ธันวาคม 2026</text>
+    <text x="725" y="40" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">loaded</text>
+    {rows.map((r) => (
+      <>
+        <line x1={T.x0} y1={r.y} x2={T.x0 + 5 * T.w} y2={r.y} style="stroke:var(--rd-line)" stroke-width="1" />
+        <text x="20" y={r.y + 5} font-size="14" style="fill:var(--rd-ink)">{r.label}</text>
+        <circle cx={dayC(r.file) - 16} cy={r.y} r="9" style="fill:var(--rd-accent)" />
+        <rect x={dayC(r.last) + 7} y={r.y - 9} width="18" height="18" style="fill:var(--rd-note)" />
+        {r.next && <circle cx={dayC(r.next)} cy={r.y} r="9" style="fill:none;stroke:var(--rd-strong)" stroke-width="2" />}
+        <text x="725" y={r.y + 5} text-anchor="middle" font-size="15" font-weight="700" style={r.ok ? 'fill:var(--rd-good)' : 'fill:var(--rd-bad)'}>{r.ok ? 'true' : 'false'}</text>
+      </>
+    ))}
+    <circle cx="40" cy="300" r="9" style="fill:var(--rd-accent)" />
+    <text x="56" y="305" font-size="14" style="fill:var(--rd-ink)">ไฟล์เข้า (created_at)</text>
+    <rect x="246" y="291" width="18" height="18" style="fill:var(--rd-note)" />
+    <text x="272" y="305" font-size="14" style="fill:var(--rd-ink)">last_file_date</text>
+    <circle cx="440" cy="300" r="9" style="fill:none;stroke:var(--rd-strong)" stroke-width="2" />
+    <text x="456" y="305" font-size="14" style="fill:var(--rd-ink)">next_file_date</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>กล่อง Expected Files</h2>
+<p class="fs-where">Section 10.6.3 · p.343-344 · Listing 10.39</p>
+<p>
+  ฝั่งหน้าจอแทบไม่มีอะไรใหม่ ของที่น่าสนใจคือคอลัมน์ Loaded ที่ใช้ <ReadsTerm t={TERMS.ternary} text="ternary operator" /> ใน renderCell ถ้า file_loaded จริงวาดไอคอนติ๊ก (TaskAlt) สีเขียว ถ้าไม่จริงวาดวงกลมว่าง (RadioButtonUnchecked) คอลัมน์วันที่แปลงด้วย toLocaleDateString และเว้นว่างถ้าไม่มีค่า
+  URL ที่เรียกถูกตัดไว้ในเล่ม ผมใช้ /companies/{'{id}'}/expected-files
+</p>
+<CodeBlock lang="tsx" title="listing 10.39 (p.343-344 ย่อ)" code={ui1039} />
+
+<ZoomableDiagram caption="ไฟล์ของ Elemental ที่อัปโหลดแล้วได้ติ๊ก อีกไฟล์ยังไม่เคยมาจึงไม่มีวันที่ (ภาพจากเครื่องผม ข้อมูลปลอม)">
+  <svg viewBox="0 0 760 300" role="img" aria-label="ภาพตาราง Expected Files ของ Elemental สองแถว แถวแรก elemental_resources.ach daily มีไอคอนติ๊กเขียว Last File Date 12/12/2026 Next Expected Date 12/13/2026 แถวสอง elemental_resources_daily_billpay.ach daily มีวงกลมว่าง ไม่มีวันที่ ป้าย 1 ชี้คอลัมน์ Loaded ป้าย 2 ชี้วันที่สองช่อง" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <svg x={shot.x} y={shot.y} width={shot.w} height={sh} viewBox={`${shot.sx} ${shot.sy} ${shot.sw} ${shot.sh}`}>
+      <image href="/reads/financial-software-genai/ch10-dashboard-elemental.png" x="0" y="0" width="1280" height="900" />
+    </svg>
+    <rect x={shot.x} y={shot.y} width={shot.w} height={sh} style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1" />
+    <rect x={px(244)} y={py(742)} width={42 * k} height={88 * k} rx="5" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <rect x={px(702)} y={py(748)} width={280 * k} height={40 * k} rx="5" style="fill:none;stroke:var(--rd-note)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <circle cx={px(244)} cy={py(742)} r="12" style="fill:var(--rd-accent)" />
+    <text x={px(244)} y={py(742) + 5} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">1</text>
+    <circle cx={px(982)} cy={py(748)} r="12" style="fill:var(--rd-note)" />
+    <text x={px(982)} y={py(748) + 5} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">2</text>
+    <text x="20" y="218" font-size="15" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-accent-text)">1</tspan> ติ๊กเมื่อ file_loaded เป็น true วงกลมว่างเมื่อ false</text>
+    <text x="20" y="244" font-size="15" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-note)">2</tspan> last_file_date กับ next_file_date ห่างกันหนึ่งวัน (daily)</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  กล่องสุดท้ายเป็นเรื่องวงเงิน ช่วยให้บริษัทเห็นความเคลื่อนไหวที่ผิดปกติ
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ไฟล์ stellar_services.ach เข้ามาเมื่อสองวันก่อน และ last_file_date เป็นวันนี้ query ของ listing 10.35 ให้ file_loaded เป็นอะไร',
+      choices: [
+        'true เพราะมีไฟล์ชื่อนี้อยู่ในตาราง ach_files แล้ว',
+        'false เพราะวันที่ไฟล์เข้าไม่ตรงกับ last_file_date',
+        'null เพราะ next_file_date ของไฟล์นี้ยังไม่ถึง',
+      ],
+      answer: 1,
+      why: 'file_loaded ต้องมีไฟล์ชื่อนี้และ created_at::date ต้องเท่ากับ last_file_date::date มีไฟล์อย่างเดียวไม่พอ',
+    },
+    {
+      q: 'อัปโหลดไฟล์วันศุกร์แล้วใช้ listing 10.38 last_file_date เป็นวันไหน',
+      choices: [
+        'วันศุกร์ วันที่อัปโหลด',
+        'วันเสาร์ วันถัดไป',
+        'วันจันทร์ถัดไป',
+      ],
+      answer: 2,
+      why: 'พรุ่งนี้ของวันศุกร์คือวันเสาร์ DOW = 6 จึงบวกอีกสองวันเป็นวันจันทร์ ผลข้างเคียงคือไฟล์ที่เพิ่งเข้ากลายเป็น loaded = false',
+    },
+    {
+      q: 'อัปโหลดไฟล์ชื่อเดิมสองครั้ง กล่อง Expected Files เห็นไฟล์นั้นกี่แถว',
+      choices: [
+        'สองแถว เพราะ join กับ ach_files ด้วยชื่อไฟล์',
+        'แถวเดียว เพราะ primary key เป็นบริษัทกับชื่อไฟล์',
+        'ไม่เห็นเลย เพราะชื่อซ้ำ',
+      ],
+      answer: 0,
+      why: 'ตาราง company_expected_files มีแถวเดียวจริง แต่ LEFT JOIN ach_files ON file_name จับคู่กับไฟล์ทั้งสองครั้ง ผลจึงออกมาสองแถว',
+    },
+  ]}
+/>
+
+<style>
+  .fs-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .fs-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

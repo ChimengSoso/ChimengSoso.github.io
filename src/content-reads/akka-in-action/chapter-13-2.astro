@@ -1,0 +1,501 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 13.2 ของ Akka in Action (2nd ed.) · บทที่ 13 หัวข้อ 13.2 ถึง 13.2.5 หน้า 269-277 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// หัวข้อนี้ยังไม่ได้รัน: เครื่องนี้ไม่มีคลัสเตอร์ Kubernetes คำสั่งและผลลัพธ์ทั้งหมดในตอนนี้ยกมาจากเล่ม
+//   รายการที่ต้องรันอยู่ใน gpu-rows.md ของ akka13 (เครื่อง GPU) แล้วค่อยกลับมาเติมผลจริง
+
+const depK8s = `// project/plugins.sbt
+addSbtPlugin("com.typesafe.sbt" % "sbt-native-packager" % "1.9.11")
+
+// build.sbt (เพิ่มจาก akka-management-cluster-bootstrap ของตอนที่แล้ว)
+val AkkaManagementVersion = "1.1.4"
+"com.lightbend.akka.management" %% "akka-management-cluster-http" % AkkaManagementVersion,
+"com.lightbend.akka.discovery"  %% "akka-discovery-kubernetes-api" % AkkaManagementVersion`;
+
+const dockerSbt = `version := "0.1.0-SNAPSHOT"                     // กลายเป็น tag ของ image
+
+enablePlugins(JavaAppPackaging, DockerPlugin)
+dockerExposedPorts := Seq(8558, 2552)           // management กับ 2552 (ดูข้อความข้างล่าง)
+dockerBaseImage := "adoptopenjdk:11-jre-hotspot"  // image ตั้งต้นที่มี Java`;
+
+const k8sConf = `akka.management {
+  cluster.bootstrap {
+    contact-point-discovery {
+      discovery-method = kubernetes-api   # ถาม Kubernetes แทนอ่านรายชื่อในไฟล์
+    }
+  }
+  http {
+    port = 8558
+    bind-hostname = "0.0.0.0"             # รับทุก IP ของเครื่อง
+  }
+}`;
+
+const buildPush = `$ sbt docker:publishLocal
+[info] Built image chapter13b with tags [0.1.0-SNAPSHOT]
+
+$ docker login
+$ docker tag chapter13b:0.1.0-SNAPSHOT yourrepositoryhere/chapter13b:0.1.0-SNAPSHOT
+$ docker push yourrepositoryhere/chapter13b:0.1.0-SNAPSHOT`;
+
+const deployFull = `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: testing-bootstrap13bxyz
+  name: testing-bootstrap13b
+spec:
+  replicas: 3                                # ขอ pod สามตัว
+  selector:
+    matchLabels:
+      app: testing-bootstrap13b-env          # Deployment ดูแล pod ที่มีป้ายนี้
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+    type: RollingUpdate
+  template:                                  # แม่แบบของแต่ละ pod
+    metadata:
+      labels:
+        app: testing-bootstrap13b-env        # ต้องตรงกับ matchLabels
+        actorSystemName: testing-bootstrap13b
+    spec:
+      serviceAccountName: my-cluster
+      containers:
+      - name: testing-bootstrap13b
+        image: my-docker-registry/chapter13b:0.1.0-SNAPSHOT
+        imagePullPolicy: Always
+        livenessProbe:
+          httpGet:
+            path: /alive
+            port: management
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: management
+        ports:
+        - name: management                   # ตั้งชื่อพอร์ต แล้ว probe อ้างด้วยชื่อ
+          containerPort: 8558
+          protocol: TCP
+        env:
+        - name: AKKA_CLUSTER_BOOTSTRAP_SERVICE_NAME
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: "metadata.labels['app']"   # อ่านจากป้าย app ของ pod เอง
+        - name: JAVA_OPTS
+          value: "-Xmx1024m"`;
+
+const serviceNameConf = `akka.management.cluster.bootstrap.contact-point-discovery {
+  service-name = "<service-name>"                          # 1. ตั้งในค่าตั้งเอง
+  service-name = \${?AKKA_CLUSTER_BOOTSTRAP_SERVICE_NAME}   # 2. ถ้ามี environment variable นี้ ใช้ค่านี้
+  # 3. ไม่มีทั้งสองอย่าง ใช้ชื่อ ActorSystem
+}
+
+discovery.kubernetes-api {
+  pod-label-selector = "app=%s"                            # %s คือชื่อที่ได้จากข้างบน
+}`;
+
+const rolesYml = `kind: Role
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: pod-reader
+rules:
+- apiGroups: [""]                   # "" คือกลุ่ม API หลัก
+  resources: ["pods"]
+  verbs: ["get", "watch", "list"]   # อ่านได้อย่างเดียว
+---
+kind: RoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: read-pods
+subjects:
+- kind: ServiceAccount
+  name: default                     # ผูกกับ ServiceAccount ชื่อ default
+roleRef:
+  kind: Role
+  name: pod-reader
+  apiGroup: rbac.authorization.k8s.io`;
+
+const minikubeOut = `$ minikube start
+...
+Done! kubectl is now configured to use "minikube" cluster and "default" namespace by default
+
+$ kubectl create ns akka-cluster
+namespace/akka-cluster created
+$ kubectl -n akka-cluster create serviceaccount my-cluster
+serviceaccount/my-cluster created
+$ kubectl -n akka-cluster apply -f roles.yml
+role.rbac.authorization.k8s.io/pod-reader created
+rolebinding.rbac.authorization.k8s.io/read-pods created
+$ kubectl -n akka-cluster apply -f deployment.yml
+deployment.apps/testing-bootstrap13b created
+
+$ kubectl -n akka-cluster get po
+NAME                                    READY   STATUS    RESTARTS   AGE
+testing-bootstrap13b-565d68bd5b-ggljg   1/1     Running   0          47s
+testing-bootstrap13b-565d68bd5b-s5vz2   1/1     Running   0          47s
+testing-bootstrap13b-565d68bd5b-wls2d   1/1     Running   0          47s`;
+
+const podLog = `$ kubectl -n akka-cluster logs testing-bootstrap13b-565d68bd5b-ggljg
+Cluster Node [akka://testing-bootstrap13b@172.17.0.3:25520] - is the new leader among reachable nodes (more leaders may exist)
+...
+Leader is moving node [akka://testing-bootstrap13b@172.17.0.3:25520] to [Up]
+...
+Leader is moving node [akka://testing-bootstrap13b@172.17.0.4:25520] to [Up]
+...
+Leader is moving node [akka://testing-bootstrap13b@172.17.0.5:25520] to [Up]`;
+
+const TERMS = {
+  image: {
+    term: 'Container image',
+    say: 'คอนเทนเนอร์ อิมเมจ',
+    meaning: 'ไฟล์ต้นแบบที่รวมโปรแกรมกับทุกอย่างที่มันต้องใช้ (เช่น Java) ไว้ด้วยกัน เอาไปเปิดเป็น container กี่ตัวก็ได้',
+    root: '<i>image</i> แปลว่าภาพ ในที่นี้คือภาพถ่ายของระบบไฟล์ทั้งชุด เหมือนแผ่นดิสก์ต้นฉบับ',
+  },
+  registry: {
+    term: 'Registry',
+    say: 'เรจิสทรี',
+    meaning: 'ที่เก็บ image บนเครือข่าย ให้เครื่องอื่นดึงไปใช้ได้ เช่น Docker Hub',
+    root: 'มาจาก <i>register</i> สมุดทะเบียน',
+  },
+  pod: {
+    term: 'Pod',
+    say: 'พ็อด',
+    meaning: 'หน่วยเล็กที่สุดที่ Kubernetes รัน ห่อ container หนึ่งตัวหรือไม่กี่ตัวไว้ด้วยกัน มี IP ของตัวเอง ในบทนี้หนึ่ง pod คือหนึ่งโหนดของคลัสเตอร์ Akka',
+    root: 'แปลว่าฝักถั่ว หรือฝูงวาฬ เข้ากับโลโก้วาฬของ Docker',
+  },
+  deployment: {
+    term: 'Deployment',
+    say: 'ดีพลอยเมนต์',
+    meaning: 'คำสั่งใน Kubernetes ที่บอกว่าอยากให้มี pod หน้าตาแบบนี้กี่ตัว แล้ว Kubernetes คอยรักษาจำนวนให้ ตัวไหนตายก็สร้างใหม่',
+    root: '<i>deploy</i> มาจากศัพท์ทหาร แปลว่าวางกำลังลงพื้นที่',
+  },
+  label: {
+    term: 'Label',
+    say: 'เลเบิล',
+    meaning: 'ป้ายแบบ key กับ value ที่แปะไว้บนของใน Kubernetes เช่น app: testing-bootstrap13b-env ใช้เลือกของเป็นกลุ่ม',
+  },
+  probe: {
+    term: 'Liveness / Readiness probe',
+    say: 'ไลฟ์เนส / เรดดิเนส โพรบ',
+    meaning: 'การที่ Kubernetes ถาม pod เป็นระยะ liveness ถามว่ายังมีชีวิตและตอบทันไหม readiness ถามว่าพร้อมรับงานแล้วหรือยัง',
+    root: '<i>probe</i> แปลว่าแท่งตรวจ หรือการหยั่งดู',
+  },
+  serviceAccount: {
+    term: 'ServiceAccount',
+    say: 'เซอร์วิส แอกเคานต์',
+    meaning: 'บัญชีผู้ใช้สำหรับโปรแกรมที่รันใน pod เวลาโปรแกรมเรียก Kubernetes API จะเรียกในนามบัญชีนี้ ถ้าไม่ระบุจะใช้บัญชีชื่อ default',
+  },
+  rbac: {
+    term: 'Role / RoleBinding',
+    say: 'โรล / โรลไบน์ดิง',
+    meaning: 'Role คือรายการสิทธิ์ เช่นอ่านรายชื่อ pod ได้ RoleBinding คือการมอบ Role นั้นให้บัญชีหนึ่ง เป็นส่วนของระบบสิทธิ์ที่เรียกว่า RBAC',
+    root: 'RBAC ย่อจาก <i>Role-Based Access Control</i> ให้สิทธิ์ตามบทบาท (คนละ role กับ role ของโหนดในตอนที่ 8.4)',
+  },
+  namespace: {
+    term: 'Namespace',
+    say: 'เนมสเปซ',
+    meaning: 'ห้องแยกภายในคลัสเตอร์ Kubernetes ของในห้องหนึ่งชื่อซ้ำกับอีกห้องได้ และลบทั้งห้องทีเดียวได้',
+  },
+  kubectl: {
+    term: 'kubectl',
+    say: 'คิวบ์คอนโทรล (บางคนอ่าน คิวบ์ซีทีแอล)',
+    meaning: 'โปรแกรมบรรทัดคำสั่งที่ใช้สั่งและถาม Kubernetes',
+    root: 'ย่อจาก <i>kube</i> (Kubernetes) กับ <i>ctl</i> (control ควบคุม)',
+  },
+  minikube: {
+    term: 'Minikube',
+    say: 'มินิคิวบ์',
+    meaning: 'Kubernetes ขนาดเล็กที่รันบนเครื่องเราเครื่องเดียว ไว้ลองและพัฒนา',
+  },
+  archetype: {
+    term: 'Archetype',
+    say: 'อาร์คีไทป์',
+    meaning: 'แม่แบบตั้งต้น ใน sbt-native-packager คือตัวกำหนดว่าจะแพ็กอะไรและจัดวางข้างในยังไง',
+    root: 'กรีก <i>arche</i> (แรกเริ่ม) กับ <i>typos</i> (แม่พิมพ์)',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่แล้วโหนดหากันเองได้ก็จริง แต่ที่อยู่ 127.0.0.1 กับ 127.0.0.2 ยังต้องเขียนไว้ในค่าตั้ง ทีนี้ลองนึกถึงเครื่องบนคลาวด์ที่ได้ IP ใหม่ทุกครั้งที่เปิด ถ้าไม่มีใครรู้ IP ก่อนเปิด จะบอก Bootstrap ได้ยังไงว่าเพื่อนอยู่ที่ไหน
+  ทางที่เล่มใช้คือไม่ต้องรู้ IP เลย ให้ระบบที่เปิดเครื่องพวกนั้นเป็นคนบอก ในบทนี้ระบบนั้นคือ Kubernetes ซึ่ง Bootstrap ถามได้ว่ามีโหนดไหนบ้างที่ติดป้ายของแอปเรา ใน log ท้ายตอน สามโหนดได้ IP 172.17.0.3, .4 และ .5 โดยไม่มีใครเขียนเลขพวกนี้ไว้ที่ไหน
+</p>
+<p class="ak-tone">ตอนนี้เล่าตามเล่มทั้งหมด คำสั่งและผลลัพธ์ทุกบล็อกยกมาจากเล่ม ผมยังไม่ได้รันเองเพราะเครื่องที่ใช้ไม่มีคลัสเตอร์ Kubernetes</p>
+<p class="ak-tone">ภาพวาดใหม่ ส่วนที่ขึ้นต้นว่า "ข้อนี้ผมเติม" เป็นของผม</p>
+<!-- RUN-PENDING: 13.2 Kubernetes run (GPU computer, see akka13 gpu-rows.md) -->
+
+<h2>สิ่งที่ต้องเพิ่ม: plugin หนึ่งตัวกับสองโมดูล</h2>
+<p class="ak-where">Section 13.2 · p.269</p>
+<p>
+  ก่อนอื่นต้องห่อแอปเป็น container (กล่องที่รันโปรแกรมแยกจากเครื่อง แบบที่ <a href="/reads/akka-in-action/chapter-9-4/">Docker</a> ทำในตอนที่ 9.4) เพราะ Kubernetes รันได้แต่ container ทางที่นิยมใน sbt คือ plugin ชื่อ sbt-native-packager ที่สร้าง Docker image ให้ (plugin ของ sbt ทำงานตอน build ส่วน library ติดไปกับแอป)
+</p>
+<p>
+  แล้วเพิ่มอีกสองโมดูล akka-discovery-kubernetes-api ให้ Bootstrap ถาม Kubernetes API (เซิร์ฟเวอร์กลางของ Kubernetes ที่ทั้งคนและโปรแกรมเรียกเพื่อถามหรือสั่งงาน) ได้ และ akka-management-cluster-http ที่เปิด endpoint ไว้ให้ Kubernetes ถามว่าแอปยังอยู่และพร้อมรับงานไหม
+</p>
+<CodeBlock lang="scala" title="plugin และ dependency ที่เพิ่ม (p.269)" code={depK8s} />
+<p>
+  akka-management-cluster-http ตัวนี้คือตัวที่ในตอนที่แล้วดึง akka-cluster-sharding รุ่น 2.6.14 มาปนจนโหนดล้ม ตอนรันจริงจึงต้องเติม akka-cluster-sharding รุ่น 2.6.20 แบบเดียวกัน ข้อนี้ผมเติม ยังไม่ได้ลองบน Kubernetes
+</p>
+
+<h2>แพ็กแอปเป็น Docker image</h2>
+<p class="ak-where">Section 13.2.1 · p.269-271</p>
+<p>
+  การแพ็กแบ่งเป็นสองส่วน คือของที่ใส่กล่อง กับตัวกล่อง ใน build.sbt จึงเปิด plugin สองตัว ส่วนละตัว
+</p>
+<CodeBlock lang="scala" title="build.sbt (p.269)" code={dockerSbt} />
+<p>
+  JavaAppPackaging คือของที่ใส่กล่อง เล่มเรียกว่า<ReadsTerm t={TERMS.archetype} text="archetype" /> กำหนดว่าแพ็กอะไร จัดวางข้างในยังไง ในที่นี้คือแอป Java ที่มีไฟล์ <a href="/reads/akka-in-action/chapter-7-1/">JAR</a> ของทุก dependency อยู่ใน classpath (รายการที่ Java ใช้หาคลาส) และต้องมีคลาสที่มีเมธอด main เป็นทางเข้า
+  ส่วน DockerPlugin คือตัวกล่อง เล่มเรียกว่า format กำหนดว่าห่อออกมาเป็นอะไร ในที่นี้คือ<ReadsTerm t={TERMS.image} text="image" /> (เล่มบอกว่ามี JavaServerAppPackaging ที่ทำได้มากกว่า เช่นเลือก user ที่รันแอป แต่เลือกแบบง่ายไว้ก่อน)
+</p>
+<p>
+  สองบรรทัดท้ายบอกพอร์ตที่ image เปิดไว้ และ image ตั้งต้นที่มี Java อยู่แล้ว เลข 8558 คือพอร์ตของ Akka Management ส่วน 2552 เป็นจุดที่เล่มไม่ตรงกันเอง พอร์ตคลัสเตอร์ค่าเริ่มต้นของ Artery คือ 25520 อย่างที่เห็นในตอนที่แล้ว และ log ท้ายตอนนี้ของเล่มเองก็เป็น 25520 ส่วน 2552 เป็นพอร์ตเริ่มต้นของ remoting รุ่นเก่าที่มาก่อน Artery
+</p>
+<p>
+  ข้อนี้ผมเติม: รายการพอร์ตนี้เป็นแค่ป้ายบอกใน image Kubernetes ไม่ได้ใช้มันกั้นพอร์ต โหนดจึงน่าจะคุยกันที่ 25520 ได้อยู่ดี ต้องรอดูตอนรันจริง
+</p>
+<p>
+  ค่าตั้งของแอปต้องเปลี่ยนสองจุด วิธีค้นหาเปลี่ยนจาก config เป็น kubernetes-api และ Management ต้องฟังที่พอร์ต 8558 ทุก IP ของเครื่อง เพื่อให้ Kubernetes เรียกเข้ามาเช็กแอปได้
+</p>
+<CodeBlock lang="hcl" title="application.conf (p.270)" code={k8sConf} />
+<p>
+  <code>0.0.0.0</code> คือฟังทุก network interface ที่เครื่องมี เล่มยกตัวอย่างว่าถ้าเครื่องมีสอง IP คือ 192.168.1.1 กับ 10.1.2.1 เซิร์ฟเวอร์ที่ฟัง 0.0.0.0 จะเรียกได้จากทั้งสอง IP
+  บน Kubernetes เราไม่รู้ล่วงหน้าว่าแอปจะได้ IP อะไร การฟังทุก IP จึงง่ายที่สุด
+</p>
+<p>
+  จากนั้นสั่ง build ในโฟลเดอร์ chapter13b ของ repository ของเล่ม ได้ image ในเครื่อง แต่ Kubernetes มักดึง image จาก<ReadsTerm t={TERMS.registry} text="registry" /> บนเครือข่าย จึงต้องทำสองอย่างก่อน คือ tag (ตั้งชื่อ image ใหม่ให้มีชื่อ registry นำหน้า) แล้ว push (อัปโหลดขึ้นไป)
+  ถ้าไม่ระบุ registry จะเป็น Docker Hub (hub.docker.com) ซึ่งต้อง login ก่อน
+</p>
+<CodeBlock lang="bash" title="build, tag, push (ตามเล่ม p.270-271 ยังไม่ได้รัน)" code={buildPush} />
+<p>
+  เลข 0.1.0-SNAPSHOT ที่เป็น tag มาจาก <code>version</code> ใน build.sbt ส่วน image ตั้งต้น adoptopenjdk นั้น AdoptOpenJDK ย้ายไปเป็นโปรเจกต์ Eclipse Temurin แล้ว ตอนรันจริงอาจต้องเปลี่ยนชื่อ image ตั้งต้น (ข้อนี้ผมเติม)
+</p>
+
+<ZoomableDiagram caption="จาก sbt ถึงสาม pod: image ต้องไปอยู่ที่ที่ Kubernetes ดึงได้ (ตามเล่ม ยังไม่ได้รัน)">
+  <svg viewBox="0 0 760 310" role="img" aria-label="ซ้ายสุดกล่อง sbt docker:publishLocal ลูกศรไปกล่อง image ในเครื่อง ชื่อ chapter13b:0.1.0-SNAPSHOT ลูกศรป้าย push ไปกล่อง registry เช่น Docker Hub จาก registry มีลูกศรป้าย ดึง image ไปกล่อง Kubernetes ที่มี pod สามตัว" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:912px">
+    <defs>
+      <marker id="ak132-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="20" y="40" width="180" height="70" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="110" y="70" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">sbt docker:</text>
+    <text x="110" y="92" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">publishLocal</text>
+    <line x1="200" y1="75" x2="256" y2="75" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak132-arr)" />
+    <rect x="260" y="40" width="240" height="70" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="380" y="68" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">image ในเครื่อง</text>
+    <text x="380" y="92" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">chapter13b:0.1.0-SNAPSHOT</text>
+    <line x1="500" y1="75" x2="556" y2="75" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak132-arr)" />
+    <text x="528" y="62" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">push</text>
+    <rect x="560" y="40" width="180" height="70" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="650" y="68" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">registry</text>
+    <text x="650" y="92" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">เช่น Docker Hub</text>
+    <line x1="650" y1="110" x2="650" y2="166" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak132-arr)" />
+    <text x="662" y="144" font-size="14" style="fill:var(--rd-muted)">ดึง image</text>
+    <rect x="200" y="170" width="540" height="90" rx="12" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" stroke-dasharray="6 4" />
+    <text x="290" y="221" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Kubernetes</text>
+    <rect x="380" y="190" width="100" height="50" rx="8" style="fill:var(--rd-accent)" />
+    <text x="430" y="221" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-ink)">pod 1</text>
+    <rect x="500" y="190" width="100" height="50" rx="8" style="fill:var(--rd-accent)" />
+    <text x="550" y="221" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-ink)">pod 2</text>
+    <rect x="620" y="190" width="100" height="50" rx="8" style="fill:var(--rd-accent)" />
+    <text x="670" y="221" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-ink)">pod 3</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>Deployment: image จำนวน pod และป้ายที่ใช้หากัน</h2>
+<p class="ak-where">Section 13.2.2 · p.271-273 · Listings 13.3, 13.5</p>
+<p>
+  จะ deploy บน Kubernetes เล่มบอกว่าต้องมีสี่อย่าง Deployment, Role กับ RoleBinding, ServiceAccount และตัวเซิร์ฟเวอร์ Kubernetes เริ่มจาก<ReadsTerm t={TERMS.deployment} text="Deployment" /> ที่เล่มแบ่งเป็นสามส่วน image, การหาโหนด และการเช็กสุขภาพของ<ReadsTerm t={TERMS.pod} text="pod" /> (เรียกว่า probe)
+  เล่มเติมไฟล์ทีละส่วน แล้วรวมเป็นไฟล์เต็มใน Listing 13.5 ผมยกไฟล์เต็มมาให้ดูก่อน แล้วไล่ทีละส่วน
+</p>
+<CodeBlock lang="yaml" title="Listing 13.5 deployment.yml (p.274-275 คำอธิบายเป็นของผม)" code={deployFull} />
+<p>
+  ส่วนแรกง่ายสุด บอกชื่อ image จำนวน replica (สำเนา) เป็น 3 และ <code>imagePullPolicy</code> ไฟล์นี้ใช้ Always คือดึง image ใหม่ทุกครั้ง ส่วนตัวอย่างแรกของเล่ม (Listing 13.3) ใช้ IfNotPresent คือดึงเฉพาะตอนที่ในเครื่องยังไม่มี
+  ผลคือ pod สามตัว ชื่อขึ้นต้นด้วยชื่อ Deployment ตามด้วยรหัสที่เล่มเรียกว่า id ของ Deployment และตัวอักษรสุ่มห้าตัว อย่าง testing-bootstrap13b-565d68bd5b-ggljg ใน log ข้างล่าง
+</p>
+<p>
+  ส่วนที่สองคือการหาโหนด ซึ่งเป็นหัวใจของหัวข้อนี้ pod ทุกตัวที่สร้างจากแม่แบบ (<code>template</code>) ได้<ReadsTerm t={TERMS.label} text="label" /> <code>app: testing-bootstrap13b-env</code> เหมือนกัน
+  แล้ว Deployment ตั้ง<a href="/reads/akka-in-action/chapter-7-1/">environment variable</a> (ตัวแปรที่ระบบส่งให้โปรแกรมตอนเริ่ม) ชื่อ <code>AKKA_CLUSTER_BOOTSTRAP_SERVICE_NAME</code> ให้ทุก pod โดยอ่านค่าจากป้าย app ของ pod นั้นเอง (<code>fieldPath: "metadata.labels['app']"</code>)
+</p>
+<p>
+  ป้ายนี้ต้องอยู่สองที่ ใน <code>selector.matchLabels</code> และใน <code>template.metadata.labels</code> ที่แรกเป็นกติกาของ Kubernetes ไม่เกี่ยวกับ Akka Deployment ใช้มันบอกว่า pod ตัวไหนเป็นของมัน ค่าทั้งสองจึงต้องตรงกัน
+</p>
+<p>
+  ป้ายของ pod ยังใช้เลือก pod เป็นกลุ่มได้ด้วย เช่นสั่ง<ReadsTerm t={TERMS.kubectl} text="kubectl" /> ว่า <code>kubectl get pod -l app=testing-bootstrap13b-env</code> เพื่อดูเฉพาะ pod ของแอปนี้ (เล่มยกตัวอย่างนี้ด้วยป้ายของ Listing 13.3)
+</p>
+<p>
+  ในเล่ม ป้าย app ของหัวข้อนี้มีสามค่าที่ไม่ตรงกัน คือ testing-bootstrap13babc ใน Listing 13.3, testing-bootstrap13b-env ในไฟล์ข้างบน และ testing-bootstrap13bxyz ใต้ <code>metadata</code> ของ Deployment เอง
+  ค่าที่ต้องตรงกันจริงมีแค่ matchLabels กับป้ายใน template ส่วนป้ายใต้ metadata ของ Deployment ติดอยู่บนตัว Deployment ไม่ได้ติดบน pod จึงไม่เกี่ยวกับการหาโหนด
+</p>
+<p>
+  ทีนี้ Bootstrap รู้ได้ยังไงว่าต้องหาป้ายค่าไหน ค่าที่มันหาเรียกว่า service name มาจากสามที่ เรียงตามลำดับที่ชนะ
+</p>
+<CodeBlock lang="hcl" title="ลำดับการหาชื่อ (ย่อจาก reference.conf ของ Bootstrap ที่เล่มยกมา p.272-273)" code={serviceNameConf} />
+<ol>
+  <li><code>service-name</code> ที่ตั้งไว้ในค่าตั้งของเราเอง</li>
+  <li>environment variable <code>AKKA_CLUSTER_BOOTSTRAP_SERVICE_NAME</code> ที่ตั้งใน Deployment</li>
+  <li>ชื่อ ActorSystem ที่ตั้งในโค้ด</li>
+</ol>
+<p>
+  ชื่อที่ได้ไปแทน <code>%s</code> ใน <code>pod-label-selector = "app=%s"</code> แล้ว Bootstrap ก็ถาม Kubernetes API ว่าขอรายชื่อ pod ที่มีป้าย app ค่านี้ ได้ IP ของทุกโหนดมาโดยไม่ต้องเขียนไว้ที่ไหนเลย
+  ต่อจากนั้นเป็นแบบตอนที่แล้ว ถาม contact point ของกันและกันจนครบ แล้วที่อยู่ต่ำสุดตั้งคลัสเตอร์
+</p>
+<p>
+  เล่มเลือกส่งชื่อผ่าน environment variable จาก Deployment (ข้อ 2) เหตุผลคือโค้ดไม่ผูกกับการ deploy ถ้าวันหนึ่งต้องเปลี่ยนชื่อใน Kubernetes ก็แก้แค่ป้ายในไฟล์ Deployment ไม่ต้องเปลี่ยนชื่อ ActorSystem ไม่ต้องแก้ค่าตั้ง และไม่ต้อง build image ใหม่
+</p>
+
+<ZoomableDiagram caption="ป้ายของ pod กลายเป็นคำถามที่ Bootstrap ส่งให้ Kubernetes API (ตามเล่ม ยังไม่ได้รัน)">
+  <svg viewBox="0 0 760 340" role="img" aria-label="กล่องซ้ายบนคือป้ายของ pod app: testing-bootstrap13b-env ลูกศรลงไปกล่อง environment variable AKKA_CLUSTER_BOOTSTRAP_SERVICE_NAME ลูกศรต่อไปกล่อง Bootstrap ในแอป Bootstrap ส่งลูกศรป้าย ขอ pod ที่ติดป้ายนี้ ไปกล่อง Kubernetes API ทางขวา API ส่งลูกศรเส้นประกลับมาพร้อมรายชื่อ IP ของสาม pod" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:912px">
+    <defs>
+      <marker id="ak132-arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="20" y="20" width="360" height="56" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="200" y="44" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ป้ายของ pod</text>
+    <text x="200" y="66" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">app: testing-bootstrap13b-env</text>
+    <line x1="200" y1="76" x2="200" y2="112" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak132-arr2)" />
+    <rect x="20" y="116" width="360" height="56" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="200" y="140" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">environment variable</text>
+    <text x="200" y="162" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">AKKA_CLUSTER_BOOTSTRAP_SERVICE_NAME</text>
+    <line x1="200" y1="172" x2="200" y2="208" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak132-arr2)" />
+    <rect x="20" y="212" width="360" height="56" rx="10" style="fill:var(--rd-accent)" />
+    <text x="200" y="246" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-ink)">Bootstrap ในแอป</text>
+    <rect x="520" y="212" width="220" height="56" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="630" y="246" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">Kubernetes API</text>
+    <line x1="380" y1="226" x2="516" y2="226" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak132-arr2)" />
+    <text x="448" y="200" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ขอ pod ที่ติดป้ายนี้</text>
+    <line x1="520" y1="256" x2="384" y2="256" style="stroke:var(--rd-line-strong)" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ak132-arr2)" />
+    <text x="448" y="280" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ตอบ: IP ของสาม pod</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>probe: ยังอยู่ไหม พร้อมรับงานหรือยัง</h2>
+<p class="ak-where">Section 13.2.2 · p.273-274 · Listing 13.4</p>
+<p>
+  ส่วนที่สามของ Deployment ตอบสองคำถามที่ Kubernetes ถาม pod เป็นระยะ <ReadsTerm t={TERMS.probe} text="readiness probe" /> ถามว่า pod รับงานได้หรือยัง ส่วน liveness probe ถามว่ามันยังตอบทันเวลาไหม
+  ข้อนี้ผมเติม: ถ้า liveness ไม่ผ่าน Kubernetes จะรีสตาร์ต container ส่วนถ้า readiness ไม่ผ่าน มันแค่ยังไม่ส่งงานเข้า pod นั้น แอปที่ยังตั้งคลัสเตอร์ไม่เสร็จจึงไม่ควรถูกฆ่าทิ้ง แค่ยังไม่ควรรับงาน
+</p>
+<p>
+  ในไฟล์ ทั้งสองยิง HTTP เข้า Akka Management ที่ path <code>/alive</code> (liveness) และ <code>/ready</code> (readiness) บนพอร์ตที่ตั้งชื่อว่า <code>management</code> (containerPort 8558) ซึ่งเปิดไว้ด้วย AkkaManagement(system).start() ตั้งแต่ตอนที่แล้ว
+</p>
+<p>
+  ตรงนี้เล่มไม่ตรงกันเองสองจุด p.269 บอกว่า cluster-http เปิด /health กับ /ready และ p.273 บอกว่าใช้ endpoint เดียวกันทั้งสองการเช็ก แต่ไฟล์ใช้สอง path คือ /alive กับ /ready ผมยึดตามไฟล์ไว้ก่อน ตอนรันจริงจะดูว่า path ไหนตอบ
+</p>
+
+<h3>JAVA_OPTS และ strategy</h3>
+<p class="ak-where">Section 13.2.3 · p.274-275 · Listing 13.5</p>
+<p>
+  บางทีต้องส่ง option ให้ Java เช่นขนาดหน่วยความจำ แอปที่แพ็กด้วย sbt-native-packager อ่าน environment variable <code>JAVA_OPTS</code> ได้ จึงตั้งใน Deployment ได้เลย ตัวอย่างของเล่มคือ <code>-Xmx1024m</code> ให้ heap (หน่วยความจำที่ JVM ใช้เก็บออบเจกต์ของโปรแกรม) ใหญ่สุด 1024 MB
+</p>
+<p>
+  ส่วนที่ยังไม่ได้พูดถึงคือ <code>strategy</code> ข้อนี้ผมเติม: RollingUpdate แบบนี้ตอนเปลี่ยนรุ่นจะสร้าง pod ใหม่เกินมาได้ทีละหนึ่งตัว (maxSurge 1) และไม่ยอมให้ pod ที่พร้อมใช้ลดต่ำกว่าสามตัว (maxUnavailable 0) คลัสเตอร์จึงไม่หายไปทั้งก้อนระหว่างอัปเดต
+</p>
+
+<h2>สิทธิ์อ่านรายชื่อ pod: Role, RoleBinding และ ServiceAccount</h2>
+<p class="ak-where">Sections 13.2.4-13.2.5 · p.275-276 · Listing 13.6</p>
+<p>
+  เวลาเราพิมพ์คำสั่ง kubectl เราเรียก Kubernetes API ในนามบัญชีผู้ใช้ของเรา แต่แอปใน pod ก็เรียก API เหมือนกัน (Bootstrap ต้องขอรายชื่อ pod) มันเรียกในนาม<ReadsTerm t={TERMS.serviceAccount} text="ServiceAccount" /> ซึ่งถ้าไม่ระบุคือบัญชีชื่อ default
+  บัญชีนี้ต้องได้สิทธิ์อ่าน pod ก่อน ไม่อย่างนั้น Bootstrap ถามไปก็ถูกปฏิเสธ
+</p>
+<p>
+  สิทธิ์มาจากสองชิ้น <ReadsTerm t={TERMS.rbac} text="Role" /> ชื่อ pod-reader บอกว่าทำ get, watch และ list กับ pods ได้ และ RoleBinding ชื่อ read-pods มอบ Role นี้ให้บัญชี ในไฟล์ ช่อง <code>subjects</code> คือบัญชีที่ได้สิทธิ์ ส่วน <code>roleRef</code> คือ Role ที่มอบให้
+</p>
+<CodeBlock lang="yaml" title="Listing 13.6 roles.yml (p.275-276)" code={rolesYml} />
+<p>
+  เล่มแนะนำว่าอย่าใช้ default ให้สร้างบัญชีแยกด้วย <code>kubectl create serviceaccount my-cluster</code> แล้วใส่ <code>serviceAccountName: my-cluster</code> ใน Deployment อย่างที่เห็นในไฟล์เต็มข้างบน
+  แต่ RoleBinding ใน Listing 13.6 ยังผูกกับ default อยู่ และเล่มไม่ได้พูดถึงจุดนี้ ผมเดาว่าต้องแก้ name เป็น my-cluster สิทธิ์ถึงจะไปถึงบัญชีที่ Deployment ใช้ ยังไม่ได้ลอง
+</p>
+
+<h2>deploy บน minikube</h2>
+<p class="ak-where">Section 13.2.5 · p.276-277</p>
+<p>
+  เล่มใช้<ReadsTerm t={TERMS.minikube} text="Minikube" /> (วิธีติดตั้งอยู่ภาคผนวก A ของเล่ม) สร้าง<ReadsTerm t={TERMS.namespace} text="namespace" /> ชื่อ akka-cluster สร้างบัญชีในนั้น ใส่ Role กับ RoleBinding แล้ว apply ไฟล์ Deployment
+  คำสั่งเหล่านี้รันจากโฟลเดอร์ chapter13b ของ repository
+</p>
+<p>
+  บล็อกข้างล่างทั้งหมดเป็นผลในเล่ม ยังไม่ใช่ผลรันของผม
+</p>
+<CodeBlock lang="bash" title="ตามเล่ม (p.276-277) ยังไม่ได้รัน" code={minikubeOut} />
+<p>
+  สาม pod เป็น Running และ READY 1/1 ภายใน 47 วินาที READY คือ readiness probe ผ่านแล้ว ใน log ของ pod หนึ่ง 172.17.0.3 ตั้งคลัสเตอร์ เป็น leader แล้วย้ายทั้งสามโหนดเป็น Up ขั้นตอนเหมือนตอนที่แล้ว ต่างกันที่รายชื่อโหนดมาจาก Kubernetes API แทนค่าตั้ง
+</p>
+<CodeBlock lang="text" title="log ของ pod ggljg (ตามเล่ม p.277)" code={podLog} />
+
+<h3>ฝั่ง Pekko</h3>
+<p>
+  pekko-management มีโมดูลคู่กันครบ ได้แก่ pekko-management-cluster-bootstrap, pekko-management-cluster-http และ pekko-discovery-kubernetes-api (group <code>org.apache.pekko</code>) ไฟล์ของ Kubernetes (Deployment, Role, RoleBinding) ไม่ขึ้นกับว่าใช้ Akka หรือ Pekko
+</p>
+
+<details class="expander">
+  <summary>จุดในเล่มที่ไม่ตรงกันเอง (อ่านจากเล่ม รอตรวจตอนรันจริง)</summary>
+  <ul>
+    <li>ป้าย app มีสามค่าในหัวข้อเดียว Listing 13.3 ใช้ <code>testing-bootstrap13babc</code> ส่วน Listing 13.5 ใช้ <code>testing-bootstrap13b-env</code> และใต้ metadata ของ Deployment เป็น <code>testing-bootstrap13bxyz</code> ค่าใน matchLabels กับ template ต้องตรงกันเท่านั้น</li>
+    <li>p.269 เปิดพอร์ต 2552 ใน image แต่พอร์ตคลัสเตอร์ของ Artery คือ 25520 ซึ่ง log ของ pod ใน p.277 ก็เป็น 25520 (เล่าข้างบน)</li>
+    <li>p.269 บอกว่า cluster-http เปิด /health กับ /ready และ p.273 บอกว่าใช้ endpoint เดียวกันทั้งสองการเช็ก แต่ probe ใน Listing 13.4 และ 13.5 ใช้ /alive กับ /ready</li>
+    <li>p.271 เรียกชื่อ pod ว่า testing-boostrap21-... แต่ log จริงในเล่มเป็น testing-bootstrap13b-...</li>
+    <li>imagePullPolicy เป็น IfNotPresent ในตัวอย่างแรก แต่เป็น Always ใน Listing 13.5</li>
+    <li>RoleBinding ผูกกับ default ทั้งที่ Deployment ใช้ my-cluster (เล่าข้างบน)</li>
+    <li>p.274 สะกดคีย์ว่า akka.manangement.http (ที่ถูกคือ akka.management)</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'บน Kubernetes Bootstrap ได้รายชื่อโหนดมาจากไหน',
+      choices: ['จากรายชื่อ IP ในค่าตั้ง เหมือนตอนที่แล้ว', 'ถาม Kubernetes API หา pod ที่มีป้าย app ตรงกัน', 'จาก seed-nodes ที่ Deployment ใส่ให้ทุก pod'],
+      answer: 1,
+      why: 'discovery-method = kubernetes-api แล้วใช้ pod-label-selector = "app=%s" ถาม API ไม่ต้องรู้ IP ล่วงหน้า',
+    },
+    {
+      q: 'ถ้าตั้งทั้ง service-name ในค่าตั้ง และ AKKA_CLUSTER_BOOTSTRAP_SERVICE_NAME ใน Deployment ค่าไหนถูกใช้',
+      choices: ['ชื่อ ActorSystem', 'environment variable เพราะตั้งทีหลัง', 'service-name ในค่าตั้ง'],
+      answer: 2,
+      why: 'เล่มเรียงลำดับไว้ service-name มาก่อน แล้วค่อย environment variable แล้วค่อยชื่อ ActorSystem เล่มจึงไม่ตั้ง service-name เพื่อให้ค่ามาจาก Deployment',
+    },
+    {
+      q: 'ทำไมแอปใน pod ต้องมี Role กับ RoleBinding',
+      choices: ['เพื่อให้ pod มีสิทธิ์ดึง image จาก registry ที่ต้อง login', 'เพื่อให้ Kubernetes เรียก probe /alive กับ /ready ได้', 'เพื่อให้ ServiceAccount ที่ Bootstrap ใช้อ่านรายชื่อ pod ได้'],
+      answer: 2,
+      why: 'Role pod-reader ให้ get, watch, list กับ pods RoleBinding มอบให้บัญชี ถ้าไม่มี การถามรายชื่อ pod จะถูกปฏิเสธ',
+    },
+    {
+      q: 'readiness probe ต่างจาก liveness probe ยังไง',
+      choices: ['readiness ถามว่าพร้อมรับงานไหม liveness ถามว่ายังตอบทันไหม', 'readiness ใช้แค่ตอนเปิด pod ครั้งแรก liveness ใช้หลังจากนั้น', 'ไม่ต่าง เป็นชื่อเรียกสองแบบของสิ่งเดียวกัน'],
+      answer: 0,
+      why: 'p.273 อธิบายตามนี้ ทั้งสองยิงไปที่ Akka Management พอร์ต 8558 แต่คนละ path (/ready กับ /alive)',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

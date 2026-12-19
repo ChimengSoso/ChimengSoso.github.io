@@ -1,0 +1,280 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 36 ของ Build an AI Agent (From Scratch) · บทที่ 8 "Empowering agents with code execution"
+// หัวข้อ 8.4-8.4.3 หน้า 238-242 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// Agent, execute_python เป็นของ repo ของเล่ม bash_tool กับ upload_file ผมเขียนตามรูปของ listing 8.24-8.25
+//   (bash_tool ใน repo ไม่ใส่ exit_code ผมใช้รูปแบบที่พิมพ์ในเล่ม) upload_file ของผมรับเฉพาะไฟล์ในโฟลเดอร์ host_inbox
+// ไฟล์ Excel ของ GAIA ต้องขอสิทธิ์ ผมสร้างไฟล์ menu_sales.xlsx ของผมเอง 12 แถว (Location + 6 เมนู) ผลรวมคิดด้วย pandas บนเครื่องผม
+// sandbox Docker ของผมไม่มีเน็ต pip install จึงทำไม่ได้ pandas กับ openpyxl ติดตั้งไว้ใน image แล้ว
+// รันจริงบน Windows 11, Python 3.13, Ollama กับ llama3.2:3b (temperature 0, seed 7, max_tokens 900) เมื่อ 12 ธ.ค. 2026 เล่มใช้ gpt-5
+// path ในเครื่องผมตัดเหลือ C:/.../host_inbox/
+// ภาพ workspace ปรับจากรูป 8.5 ภาพสอง path วาดเองจากผลรัน
+
+const TERMS = {
+  cli: {
+    term: 'CLI (Command-Line Interface)',
+    say: 'ซีแอลไอ',
+    meaning: 'การสั่งงานคอมพิวเตอร์ด้วยการพิมพ์คำสั่งเป็นบรรทัดใน terminal แทนการคลิกหน้าจอ',
+  },
+  grep: {
+    term: 'grep',
+    say: 'เกร็ป',
+    meaning: 'คำสั่งค้นหาบรรทัดที่มีคำที่ต้องการในไฟล์ ใส่ -r ให้ค้นทุกไฟล์ในโฟลเดอร์ ใส่ -l ให้บอกแค่ชื่อไฟล์',
+    root: 'มาจากคำสั่ง <i>g/re/p</i> ของโปรแกรมแก้ไฟล์ยุคเก่า อ่านว่า global, regular expression, print หาทั้งไฟล์ตาม regex แล้วพิมพ์ออกมา',
+  },
+  exitCode: {
+    term: 'Exit code',
+    say: 'เอ็กซิต โค้ด',
+    meaning: 'ตัวเลขที่คำสั่งคืนตอนจบ 0 คือสำเร็จ เลขอื่นคือมีปัญหา เช่น 127 คือหาคำสั่งไม่เจอ',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const listingTools = `# โครงตาม listing 8.24-8.25 (p.239-241)
+@tool(name="bash_tool", description="Execute a bash command in a sandboxed environment.")
+def bash_tool(context: ExecutionContext, command: str) -> str:
+    result = context.code_env.commands.run(command)
+    return _format_command_result(result)   # [stdout] [stderr] [error] [exit_code] แยกเป็นช่อง
+
+@tool(name="upload_file", description="Upload a local file to the E2B sandbox environment.")
+def upload_file(context: ExecutionContext, local_path: str, sandbox_path: str | None = None) -> str:
+    if not os.path.exists(local_path):
+        return f"Error: Local file not found: {local_path}"
+    ...
+    if sandbox_path is None:
+        sandbox_path = f"/home/user/{os.path.basename(local_path)}"
+    try:
+        with open(local_path, "rb") as file:
+            context.code_env.files.write(sandbox_path, file)
+        return f"Successfully uploaded '{local_path}' to '{sandbox_path}'"
+    except Exception as e:
+        return f"Error uploading file: {e}"`;
+
+const runWalk = `ไฟล์ของผม menu_sales.xlsx: 12 แถว คอลัมน์ Location + Burgers, Hot Dogs, Salads, Fries, Ice Cream, Soda
+ที่ถูก (pandas บนเครื่องผม): Wharvton 766 · Algrimand 625 · Bexley 375 · Corlow 415
+
+เดินตามขั้นที่เล่มเล่า เรียก tool เองทีละตัว ไม่มี LLM
+1 upload_file   Successfully uploaded 'C:/.../host_inbox/menu_sales.xlsx' to '/workspace/menu_sales.xlsx'
+2 bash_tool     ls -la /workspace
+                [stdout]
+                -rwxrwxrwx 1 root root 5359 Dec 12 14:52 menu_sales.xlsx  (ตัดบรรทัดอื่น)
+                [exit_code] 0
+3 bash_tool     pip install openpyxl
+                Requirement already satisfied: openpyxl in /usr/local/lib/python3.12/site-packages (3.1.5)
+                [exit_code] 0
+4 execute_python  pd.read_excel("/workspace/menu_sales.xlsx") แล้วรวมทุกเมนูตาม Location
+                "results": [{"text": "{'Algrimand': 625, 'Bexley': 375, 'Corlow': 415, 'Wharvton': 766}"}]
+
+ด่านของผม
+  upload_file ไฟล์นอกโฟลเดอร์ inbox -> Error: only files under the inbox folder can be uploaded
+  files.write('/etc/x')            -> ไม่ยอม (นอก /workspace)`;
+
+const runAgents = `คำถาม: The attached spreadsheet contains the sales of menu items for a regional
+        fast-food chain. Which city had the greater total sales: Wharvton or Algrimand?
+        The file is located at: C:/.../host_inbox/menu_sales.xlsx
+tools=[bash_tool, upload_file] · code_execution="e2b" (execute_python มาเอง)
+
+X1  instructions ตามเล่ม (listing 8.26)
+    รอบ 1  [call] execute_python      (ไม่ได้เรียก upload_file)
+             df = pd.read_excel("C:/.../host_inbox/menu_sales.xlsx")
+             city_sales = df.groupby("City")['Sales'].sum()
+           [result] FileNotFoundError: No such file or directory: 'C:/.../menu_sales.xlsx'
+    รอบ 2  [ตอบ] "... the file ... does not exist ... you can either upload the file
+                 to the sandboxed Linux environment or provide the contents of the file."
+    62 วินาที
+
+X2  instructions ของผม บอกว่าไฟล์อยู่ที่ /workspace และคอลัมน์มีอะไรบ้าง
+    รอบ 1  [call] execute_python
+             wb = openpyxl.load_workbook('/workspace/menu_sales.xlsx')
+             items = sheet['A':'E'].values
+           [result] AttributeError: 'tuple' object has no attribute 'values'
+    รอบ 2  [ตอบ] "The city with the greater total sales ... could not be determined ..."
+    65 วินาที`;
+---
+<p>
+  นึกถึงวันทำงานของนักพัฒนา เราไม่ได้แค่เขียนโค้ดแล้วรัน เราเปิดโฟลเดอร์ดูว่ามีไฟล์อะไร พิมพ์คำสั่งใน terminal บันทึกผลกลางทางลงไฟล์ไว้ใช้ต่อ
+  agent ในตอนที่แล้วรันโค้ดได้ แต่ยังไม่มีสองอย่างหลัง ตอนนี้จะให้ครบ
+</p>
+<p class="ag-tone">ตัวอย่างไฟล์ log กับโจทย์ Excel ของ GAIA เป็นของเล่ม โจทย์ท้ายตอน ไฟล์ Excel (ของ GAIA ต้องขอสิทธิ์ ผมจึงทำเองโดยใช้ชื่อเมืองเดียวกัน) และกล่อง "ลองรันจริง" เป็นของผม รันด้วย llama3.2:3b กับ sandbox Docker ของผม</p>
+
+<h2>workspace: โค้ด ไฟล์ และ command line ในที่เดียว</h2>
+<p class="ag-where">Section 8.4-8.4.1 · p.238-239 · Listing 8.23</p>
+<p>
+  เล่มนิยาม workspace (ที่เรารู้จักจาก<a href="/reads/build-ai-agent/chapter-5-4/">ตอนที่ 20</a> ว่าเป็นโฟลเดอร์ทำงานของ agent) ให้กว้างขึ้น คือที่ทำงานครบชุด มีที่รันโค้ด ระบบไฟล์ และ <ReadsTerm t={TERMS.cli} text="CLI" /> รวมกัน
+</p>
+<p>
+  ผลคือไม่ต้องเขียน tool ใหม่สำหรับทุกงานเล็ก ไม่มี <code>list_files</code> ก็เขียน <code>os.listdir()</code> เอง จะค้นในไฟล์ ดาวน์โหลด หรือหาไฟล์ ก็ใช้คำสั่งที่มีอยู่แล้วใน terminal (หน้าต่างพิมพ์คำสั่ง) อย่าง <code>grep</code>, <code>curl</code> (ดาวน์โหลดจากเว็บ), <code>find</code> (หาไฟล์ตามชื่อ)
+  ตัวอย่างของเล่มคือ "หาไฟล์ log ทุกไฟล์ที่มีคำว่า error" เขียนเป็น Python ก็เป็นลูปที่เปิดทีละไฟล์แล้วเช็กคำ (listing 8.23) หรือใช้ <ReadsTerm t={TERMS.grep} text="grep" /> บรรทัดเดียว <code>grep -r -l "error" --include="*.log" .</code>
+</p>
+<p>
+  ใน E2B ความสามารถนี้มาเป็นสองเมธอด <code>commands.run()</code> รันคำสั่งอะไรก็ได้ที่พิมพ์ใน terminal ได้ เช่น <code>ls</code> (ดูรายชื่อไฟล์), <code>cat</code> (พิมพ์เนื้อไฟล์), <code>grep</code>, <code>pip</code> (ติดตั้งไลบรารี Python) แล้วคืนผล และ <code>files.write()</code> ส่งไฟล์จากเครื่องเราเข้าไปใน sandbox
+</p>
+
+<h2>bash_tool กับ upload_file</h2>
+<p class="ag-where">Section 8.4.2 · p.239-241 · Listing 8.24-8.25 · Figure 8.5</p>
+<p>
+  เล่มห่อสองเมธอดนี้เป็น tool <code>bash_tool</code> รันคำสั่ง แล้วจัดผลเป็นช่อง stdout (สิ่งที่คำสั่งพิมพ์ออกมาตามปกติ), stderr (ช่องที่คำสั่งใช้พิมพ์ข้อความ error แยกจากผลปกติ), error และ <ReadsTerm t={TERMS.exitCode} text="exit code" /> ให้ LLM อ่านง่าย ส่วน <code>upload_file</code> รับ path ในเครื่องเรากับ path ปลายทางใน sandbox ถ้าไม่บอกปลายทางก็วางไว้ที่ <code>/home/user/</code> ชื่อเดิม ไฟล์ไม่มีหรือไม่ใช่ไฟล์ก็คืนข้อความ error ไม่โยนให้โปรแกรมพัง
+</p>
+<CodeBlock lang="python" title="bash_tool กับ upload_file (โครงตาม listing 8.24-8.25)" code={listingTools} />
+<p>
+  <code>execute_python</code> ยังถูกเติมให้เองเมื่อเปิด <code>code_execution</code> ส่วนสองตัวนี้ต้องใส่ใน <code>tools=[...]</code> เองเมื่อ agent ต้องใช้
+</p>
+<p>
+  ตอนรัน ผมทำต่างจากเล่มหนึ่งจุด <code>upload_file</code> ของเล่มเปิดไฟล์ไหนในเครื่องก็ได้ที่โมเดลบอก path มา ซึ่งหมายความว่าโมเดลขอให้ส่งกุญแจในโฟลเดอร์ <code>.ssh</code> ของเรา (ที่เห็นใน<a href="/reads/build-ai-agent/chapter-8-2/">ตอนที่ 33</a>) เข้า sandbox ก็ได้ ของผมจึงรับเฉพาะไฟล์ในโฟลเดอร์ <code>host_inbox</code> ที่ผมเตรียมไว้ นี่คือขอบอีกด้านของ sandbox นอกจากกันของในกล่องไม่ให้ออกมา ก็ต้องคุมว่าอะไรจากเครื่องเราเข้าไปได้ด้วย
+</p>
+
+<ZoomableDiagram caption="agent ทำงานกับ workspace ผ่านสาม tool และไฟล์จากเครื่องเราเข้าได้ทาง upload_file ทางเดียว (ปรับจากรูป 8.5)">
+  <svg viewBox="0 0 720 380" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ซ้ายคือ Agent มีสาม tool bash_tool execute_python upload_file ขวาคือ sandbox มี CLI Python และระบบไฟล์ /workspace bash_tool ไปที่ CLI execute_python ไปที่ Python upload_file ส่งไฟล์จากโฟลเดอร์ host_inbox ไปที่ระบบไฟล์ ผลรันกลับมาที่ Agent" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag85a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="20" y="20" width="250" height="288" rx="12" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="36" y="46" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">Agent (เครื่องเรา)</text>
+    {['bash_tool', 'execute_python', 'upload_file'].map((t, i) => (
+      <g>
+        <rect x="40" y={62 + i * 62} width="210" height="42" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+        <text x="145" y={89 + i * 62} text-anchor="middle" font-size="15" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">{t}</text>
+      </g>
+    ))}
+    <rect x="40" y="258" width="210" height="34" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="145" y="280" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">ไฟล์ใน host_inbox</text>
+    <line x1="145" y1="256" x2="145" y2="230" style="stroke:var(--rd-note)" stroke-width="2" marker-end="url(#ag85a-arr)" />
+
+    <rect x="430" y="20" width="270" height="288" rx="12" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="446" y="46" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">sandbox (workspace)</text>
+    {['CLI (bash)', 'Python', 'ระบบไฟล์ /workspace'].map((t, i) => (
+      <g>
+        <rect x="450" y={62 + i * 62} width="230" height="42" rx="8" style={i === 2 ? 'fill:var(--rd-good-soft);stroke:var(--rd-good)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width="1.5" />
+        <text x="565" y={89 + i * 62} text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">{t}</text>
+        <line x1="252" y1={76 + i * 62} x2="446" y2={76 + i * 62} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag85a-arr)" />
+        <line x1="448" y1={92 + i * 62} x2="254" y2={92 + i * 62} style="stroke:var(--rd-line)" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ag85a-arr)" />
+      </g>
+    ))}
+    <text x="350" y="334" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">เส้นทึบ: เรียก · เส้นประ: ผลกลับ</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>โจทย์ Excel ของ GAIA</h2>
+<p class="ag-where">Section 8.4.3 · p.241-242 · Listing 8.26</p>
+<p>
+  เล่มลองกับโจทย์ GAIA ที่แนบไฟล์ Excel ยอดขายเมนูของร้านฟาสต์ฟู้ดเครือหนึ่ง แล้วถามว่าเมือง Wharvton กับ Algrimand เมืองไหนยอดขายรวมมากกว่า ต้องอ่านไฟล์ รวมยอดตามเมือง แล้วเทียบ
+  agent ได้ <code>bash_tool</code> กับ <code>upload_file</code> บวก <code>execute_python</code> ที่มาเอง instructions บอกแค่ว่ามีเครื่อง Linux ใน sandbox ให้อัปโหลดไฟล์ รันคำสั่ง และรันโค้ดได้ ส่วนคำถามบอก path ของไฟล์ในเครื่องไว้ท้ายคำถาม
+</p>
+<p>
+  เล่มเล่าว่า agent อัปโหลดไฟล์ ติดตั้งไลบรารีที่ต้องใช้ แล้วใช้ pandas คิดยอดของแต่ละเมือง แต่ไม่ได้พิมพ์ตัวเลขหรือคำตอบไว้
+</p>
+
+<h2>ลองรันจริง: ไฟล์ Excel ของผม</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 8.4.2-8.4.3</p>
+<p>
+  ผมสร้างไฟล์ <code>menu_sales.xlsx</code> สิบสองแถว คอลัมน์แรกเป็นชื่อเมือง (ใส่ Wharvton กับ Algrimand และเติมอีกสองเมืองที่ผมตั้งเอง) ที่เหลือเป็นยอดหกเมนู ก่อนให้โมเดลลอง ผมเรียก tool เองตามขั้นที่เล่มเล่า เพื่อให้รู้ว่าทางที่ถูกหน้าตาเป็นยังไง ปลายทางของไฟล์เป็น <code>/workspace</code> ไม่ใช่ <code>/home/user</code> ของเล่ม เพราะ sandbox ของผมเขียนได้แค่โฟลเดอร์นี้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · เดินตามขั้นของเล่มด้วยมือ (ไม่มี LLM)" code={runWalk} />
+<p>
+  ทางที่ถูกทำงานครบ Wharvton 766 มากกว่า Algrimand 625 ขั้น <code>pip install</code> ได้แค่ข้อความว่ามีอยู่แล้ว เพราะ sandbox ของผมไม่มีเน็ต ผมติดตั้งไลบรารีไว้ใน image ตั้งแต่แรก ข้อนี้ต่างจากเล่มที่ agent ติดตั้งเองได้
+</p>
+<p>
+  จากนั้นให้โมเดลทำเองสองรอบ X1 ใช้ instructions ตามเล่ม X2 ใช้ instructions ของผมที่บอกว่าไฟล์อยู่ที่ <code>/workspace</code> แล้ว และแต่ละคอลัมน์คืออะไร
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · listing 8.26 + llama3.2:3b (ตัดให้สั้น)" code={runAgents} />
+<p>
+  ไม่มีรอบไหนได้คำตอบ X1 ข้าม <code>upload_file</code> แล้วเอา path ในเครื่องผมไปเปิดใน sandbox ซึ่งไม่มีทางเจอ และยังเดาชื่อคอลัมน์ City กับ Sales เองทั้งที่ยังไม่เคยเปิดไฟล์ดู ข้อความตอบของมันบอกทางแก้ที่ถูกด้วยซ้ำ คืออัปโหลดไฟล์เข้า sandbox แต่มันไม่ได้เรียก tool นั้นเอง
+</p>
+
+<ZoomableDiagram caption="ไฟล์เดียวกันมีสอง path ต้องข้ามด้วย upload_file ก่อน (วาดเองจากผลรัน)">
+  <svg viewBox="0 0 720 272" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ซ้ายคือเครื่องของผม ไฟล์อยู่ที่ C:/.../host_inbox/menu_sales.xlsx ขวาคือ sandbox ไฟล์อยู่ที่ /workspace/menu_sales.xlsx ลูกศร upload_file จากซ้ายไปขวา ด้านล่าง X1 เปิด path ฝั่งซ้ายจากใน sandbox ได้ FileNotFoundError" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag85b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="20" y="30" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">เครื่องของผม</text>
+    <rect x="20" y="44" width="270" height="56" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="155" y="78" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">C:/.../host_inbox/menu_sales.xlsx</text>
+    <text x="430" y="30" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">sandbox</text>
+    <rect x="430" y="44" width="270" height="56" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="565" y="78" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">/workspace/menu_sales.xlsx</text>
+    <line x1="292" y1="72" x2="426" y2="72" style="stroke:var(--rd-good)" stroke-width="2.5" marker-end="url(#ag85b-arr)" />
+    <text x="360" y="62" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-good)">upload_file</text>
+
+    <rect x="430" y="150" width="270" height="76" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="446" y="176" font-size="14" font-weight="700" style="fill:var(--rd-strong)">X1: โค้ดใน sandbox เปิด</text>
+    <text x="446" y="198" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">C:/.../menu_sales.xlsx</text>
+    <text x="446" y="218" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-bad)">FileNotFoundError</text>
+    <path d="M428 188 L155 188 L155 104" style="fill:none;stroke:var(--rd-bad)" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ag85b-arr)" />
+    <text x="290" y="180" text-anchor="middle" font-size="14" style="fill:var(--rd-bad)">มองไม่เห็นเครื่องผม</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  X2 เปิดไฟล์ที่ถูก path แล้ว แต่ใช้ openpyxl (ไลบรารีอ่านไฟล์ Excel) ผิดวิธี จนพังด้วย <code>AttributeError</code> แล้วตอบว่าหาคำตอบไม่ได้ อีกครั้งที่ error กลับมาครบ แต่โมเดลไม่ลองแก้
+</p>
+<p>
+  ไฟล์อยู่ใน <code>/workspace</code> อยู่แล้วจากตอนที่ผมเดินด้วยมือ เพราะโฟลเดอร์นี้เก็บไฟล์ข้ามรอบ X1 จึงมีไฟล์ให้ใช้เหมือนกัน แต่ไปเปิด path ในเครื่องผม ทางที่ได้คำตอบจริงในตอนนี้จึงมีแค่การเดินด้วยมือในกล่องแรก
+</p>
+
+<h2>ต่างจาก tool อ่านไฟล์ในบทที่ 5 ยังไง</h2>
+<p class="ag-where">Section 8.4.3 · p.242</p>
+<p>
+  ใน<a href="/reads/build-ai-agent/chapter-5-4/">ตอนที่ 20</a> เราเขียน tool ไฟล์รันบนเครื่องเราเอง <code>list_files</code> กับ <code>read_file</code> และข้างใน <code>read_file</code> ต้องมีฟังก์ชันแยกไว้อ่าน Excel (เล่มเรียกว่า <code>_read_excel</code>) เล่มชี้ข้อจำกัดของวิธีนั้นสองข้อ ไฟล์ชนิดใหม่ต้องเขียน tool ใหม่ทุกครั้ง และ agent ทำงานบนเครื่องจริง เผลอแก้หรือลบไฟล์สำคัญได้
+</p>
+<p>
+  workspace แก้ทั้งสองข้อ ไฟล์ชนิดไหนก็ให้ pandas หรือไลบรารีอื่นจัดการ ไม่มีไลบรารีก็ <code>pip install</code> เอาใน sandbox ไม่กระทบเครื่องเรา และ state อยู่ตลอด session ผลของขั้นก่อนใช้ต่อในขั้นถัดไปได้ทันที
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'agent ใน sandbox ต้องหาไฟล์ .csv ที่มีคำว่า refund ในโฟลเดอร์ทำงาน แต่ไม่มี tool ค้นไฟล์ ตามแนวของ workspace ควรทำอย่างไร',
+      choices: [
+        'ขอให้นักพัฒนาเขียน tool search_files เพิ่ม',
+        'ใช้ bash_tool รัน grep -r -l "refund" --include="*.csv" .',
+        'ใช้ upload_file ส่งทุกไฟล์กลับมาให้ LLM อ่าน',
+      ],
+      answer: 1,
+      why: 'workspace ให้ CLI มาแล้ว คำสั่งที่มีอยู่ใน Linux อย่าง grep ทำงานนี้ได้เลยโดยไม่ต้องเขียน tool ใหม่ ส่วน upload_file ส่งไฟล์จากเครื่องเราเข้า sandbox ไม่ได้ส่งกลับ',
+    },
+    {
+      q: 'ในรอบ X1 ของผม ทำไมโค้ดของโมเดลเปิดไฟล์ไม่เจอ',
+      choices: [
+        'เพราะเปิด path ในเครื่องผมจากใน sandbox',
+        'เพราะไฟล์ Excel ที่ผมทำเสีย',
+        'เพราะ sandbox ไม่มี pandas ให้ใช้',
+      ],
+      answer: 0,
+      why: 'pandas มีใน image และไฟล์เปิดได้ตามปกติในขั้นที่ผมเดินด้วยมือ ที่ผิดคือ path ไฟล์ต้องข้ามมาด้วย upload_file แล้วเปิดด้วย path ฝั่ง sandbox',
+    },
+    {
+      q: 'exit code 127 จาก bash_tool บอกอะไร',
+      choices: [
+        'คำสั่งสำเร็จ',
+        'หน่วยความจำไม่พอ',
+        'หาคำสั่งไม่เจอ',
+      ],
+      answer: 2,
+      why: '0 คือสำเร็จ 127 คือ shell หาคำสั่งไม่เจอ ตอนหน้าจะเห็นโมเดลเรียกโปรแกรมที่ไม่มีใน sandbox แล้วได้เลขนี้ ส่วนโดนฆ่าเพราะหน่วยความจำเกินในตอนที่ 33 ได้ 137',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

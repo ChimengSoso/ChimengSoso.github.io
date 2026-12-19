@@ -1,0 +1,550 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 4 ของบทที่ 5 · หัวข้อ 5.6-5.8 หน้า 147-156 ของเล่ม
+// รันจริงบน Windows 11, Python 3.12.2, FastAPI 0.165.2, Pydantic 2.14.4, psycopg 3.3.9 กับ PostgreSQL 19.0 ใน Docker (SCRATCH fin5/run-notes/run.md ส่วน 0 และ 4-5)
+// router ตั้งต้นจากตอนจบบทที่ 4, get_row_count_of_1 และการจำลองว่าไม่มี python-multipart เป็นของเรา
+
+const listing519 = `# listing 5.19 (p.148)
+client = TestClient(app)
+
+def test_read_files():
+    response = client.get("/api/v1/files")
+    assert response.status_code == 200
+    assert response.json() == [{"file": "File_1"}, {"file": "File_2"}]`;
+
+const listing521 = `# listing 5.21 (p.149)
+def test_upload_file():
+    with open("data/sample.ach", "rb") as test_file:
+        response = client.post("/api/v1/files", files={"file": test_file})
+    assert response.status_code == 201
+
+# listing 5.22 (p.149)
+from fastapi import APIRouter, Request, status, File, UploadFile
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_file(file: UploadFile = File(...)):
+    return None`;
+
+const uploadRuns = `เทสต์ 5.21 กับ endpoint เดิมที่รับ JSON
+E   assert 422 == 201
+
+endpoint 5.22 แต่ไม่มี python-multipart (ผมซ่อนแพ็กเกจไว้ ไม่ได้ถอนจริง)
+RuntimeError: Form data requires "python-multipart" to be installed.
+You can install "python-multipart" with:
+
+pip install python-multipart
+
+มี python-multipart แล้ว
+2 passed, 1 warning in 0.99s`;
+
+const curlRun = `=== curl upload (multipart, field name file)
+HTTP/1.1 201 Created
+server: uvicorn
+content-length: 4
+content-type: application/json
+=== curl upload without the file field
+HTTP/1.1 422 Unprocessable Entity
+server: uvicorn
+content-length: 89
+content-type: application/json
+
+{"detail":[{"type":"missing","loc":["body","file"],"msg":"Field required","input":null}]}`;
+
+const listing523 = `-- listing 5.23 (p.149-150) ฉบับที่รันผ่าน
+CREATE TABLE ach_files (
+    ach_files_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    file_name VARCHAR(255) NOT NULL,
+    file_hash VARCHAR(32) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT NOW()          -- ในเล่มมีจุลภาคเกินท้ายบรรทัดนี้
+);
+
+CREATE TABLE ach_records (
+    ach_records_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    ach_files_id UUID NOT NULL REFERENCES ach_files(ach_files_id)
+        ON DELETE CASCADE ON UPDATE CASCADE,
+    unparsed_record VARCHAR(94) NOT NULL,
+    sequence_number INTEGER NOT NULL
+);`;
+
+const hashRun = `python md5: 46b8bee4468f2e5c383ce00c0d0ad2f9
+PowerShell Get-FileHash (as in the book):
+46B8BEE4468F2E5C383CE00C0D0AD2F9`;
+
+const injection = `# ที่ Copilot เสนอ (p.150) ค่าถูกต่อเข้าไปในข้อความ SQL ตรง ๆ
+f"INSERT INTO ach_files (file_name, md5_hash) VALUES ('{file.filename}', '{md5_hash}')"
+
+# ของผม: ลองกับ SQLite ในหน่วยความจำ ชื่อไฟล์ที่ส่งมาคือ
+filename = "x.ach', '00000000000000000000000000000000') --"`;
+
+const injectionRun = `--- f-string SQL text:
+INSERT INTO ach_files (file_name, md5_hash) VALUES ('x.ach', '00000000000000000000000000000000') --', '944e81c82b337eec691c0d7729c9eebe')
+rows: [('x.ach', '00000000000000000000000000000000')]
+real md5: 944e81c82b337eec691c0d7729c9eebe
+--- placeholder:
+rows: [("x.ach', '00000000000000000000000000000000') --", '944e81c82b337eec691c0d7729c9eebe')]`;
+
+const listing524 = `# listing 5.24 (p.151)
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_file(file: UploadFile = File(...)):
+    contents = await file.read()
+    md5_hash = hashlib.md5(contents).hexdigest()
+    with DbUtils.get_db_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO ach_files (file_name, file_hash)
+            VALUES (%s, %s)
+            """, (file.filename, md5_hash))
+    return None`;
+
+const dbRun = `tests/test_api_db.py::test_upload_file PASSED                            [100%]
+
+ file_name  |            file_hash             |         created_at
+------------+----------------------------------+----------------------------
+ sample.ach | 46b8bee4468f2e5c383ce00c0d0ad2f9 | 2026-12-07 06:26:36.975144
+
+rows after second upload of the same file: 2`;
+
+const errRun = `เทสต์ listing 5.7 เดิม กับตารางใหม่
+psycopg.errors.UndefinedColumn: column "unparsed_record" of relation "ach_files" does not exist
+
+แก้ INSERT ให้ชี้ ach_records แล้วรันใหม่
+psycopg.errors.NotNullViolation: null value in column "ach_files_id" of relation "ach_records"
+violates not-null constraint`;
+
+const listing528 = `# listing 5.28 (p.154)
+class AchFileSchema(BaseModel):
+    id: Optional[UUID4] = None
+    file_name: str
+    file_hash: str
+    created_at: Optional[datetime] = None
+
+# listing 5.29 (p.154-155 ย่อ)
+class AchFileSql:
+    def insert_record(self, ach_file: AchFileSchema) -> UUID:
+        with DbUtils.get_db_connection() as conn:
+            result = conn.execute("""
+                INSERT INTO ach_files(ach_files_id, file_name, file_hash, created_at)
+                VALUES (DEFAULT, %(file_name)s, %(file_hash)s, DEFAULT)
+                RETURNING ach_files_id
+                """, ach_file.model_dump())
+            return result.fetchone()[0]
+
+    def get_record(self, ach_file_id: UUID) -> AchFileSchema:
+        with DbUtils.get_db_connection(row_factory=class_row(AchFileSchema)) as conn:
+            result = conn.execute("SELECT * FROM ach_files WHERE ach_files_id = %s",
+                                  [ach_file_id.hex])
+            record = result.fetchone()
+            if not record:
+                raise KeyError(f"Record with id {ach_file_id} not found")
+            return record`;
+
+const listing530 = `# listing 5.30 (p.155-156 ย่อ)
+class TestAchFileSql:
+    @pytest.fixture(autouse=True)
+    def setup_teardown_method(self):
+        yield
+        SqlUtils.truncate_all()
+
+    def test_insert_record(self):
+        ach_file_record = AchFileSchema(file_name="sample.ach", file_hash="1234567890")
+        sql = AchFileSql()
+        ach_file_id = sql.insert_record(ach_file_record)
+        retrieved_record = sql.get_record(ach_file_id)
+        assert SqlUtils.get_row_count_of_1("ach_files") is True
+        assert retrieved_record.file_name == ach_file_record.file_name`;
+
+const pydRun = `RETRIEVED: id=None file_name='sample.ach' file_hash='1234567890' created_at=datetime.datetime(2026, 12, 7, 6, 24, 27, 377950)
+PASSED`;
+
+const TERMS = {
+  ofac: {
+    term: 'OFAC',
+    say: 'โอ-แฟก',
+    meaning: 'สำนักงานของกระทรวงการคลังสหรัฐฯ ที่ออกรายชื่อบุคคลและประเทศที่ถูกคว่ำบาตร ธนาคารต้องตรวจว่าคู่โอนไม่อยู่ในรายชื่อนี้',
+    root: 'ย่อจาก <i>Office of Foreign Assets Control</i>',
+  },
+  multipart: {
+    term: 'multipart/form-data',
+    say: 'มัลติพาร์ต ฟอร์ม ดาต้า',
+    meaning: 'รูปแบบเนื้อคำขอ HTTP ที่แบ่งเป็นหลายส่วน แต่ละส่วนมีชื่อของตัวเอง ใช้ส่งไฟล์ (หรือไฟล์พร้อมช่องอื่น) จากฟอร์มขึ้น server',
+    root: '<i>multi</i> (หลาย) + <i>part</i> (ส่วน)',
+  },
+  e422: {
+    term: '422 Unprocessable Entity',
+    say: 'โฟร์-ทู-ทู',
+    meaning: 'server อ่านคำขอออก แต่เนื้อข้อมูลไม่ตรงกับที่ endpoint ต้องการ FastAPI ตอบรหัสนี้เมื่อข้อมูลขาดหรือผิดชนิด',
+  },
+  uploadFile: {
+    term: 'UploadFile / File(...)',
+    say: 'อัปโหลด ไฟล์',
+    meaning: 'ชนิดของ FastAPI สำหรับไฟล์ที่ส่งมา มีชื่อไฟล์ (filename) และอ่านเนื้อไฟล์ได้ด้วย await file.read() ส่วน File(...) บอกว่าค่านี้มาจากส่วนไฟล์ของฟอร์ม และ ... แปลว่าบังคับต้องมี',
+  },
+  codeRot: {
+    term: 'Code rot',
+    say: 'โค้ด รอต',
+    meaning: 'โค้ดที่ค่อย ๆ เสื่อมจนแก้ยาก เพราะไม่มีใครกล้าแตะหรือปรับปรุงมันนาน ๆ',
+    root: '<i>rot</i> แปลว่าเน่า',
+  },
+  md5: {
+    term: 'MD5',
+    say: 'เอ็ม-ดี-ไฟฟ์',
+    meaning: 'สูตรแฮชที่ได้ค่า 128 บิต เขียนเป็นเลขฐานสิบหก 32 ตัว ใช้ตรวจว่าไฟล์เหมือนกันได้ดี แต่ไม่ปลอดภัยพอสำหรับงานด้านความปลอดภัยแล้ว',
+    root: 'ย่อจาก <i>Message Digest 5</i> รุ่นที่ห้าของตระกูลนี้',
+  },
+  injection: {
+    term: 'SQL injection',
+    say: 'เอส-คิว-แอล อินเจกชัน',
+    meaning: 'การโจมตีที่ยัดคำสั่ง SQL ปนมากับข้อมูล เมื่อโปรแกรมเอาข้อมูลไปต่อเป็นข้อความ SQL ตรง ๆ ฐานข้อมูลจะรันส่วนที่ยัดมาเหมือนเป็นคำสั่งของเราเอง',
+    root: '<i>injection</i> แปลว่าการฉีด',
+  },
+  undefinedCol: {
+    term: 'UndefinedColumn / NotNullViolation',
+    say: 'อันดีไฟนด์ คอลัมน์ / น็อต นัล ไวโอเลชัน',
+    meaning: 'error สองแบบของ psycopg แบบแรกคืออ้างคอลัมน์ที่ตารางไม่มี แบบหลังคือใส่ค่าว่างลงคอลัมน์ที่ประกาศ NOT NULL',
+  },
+  crud: {
+    term: 'CRUD',
+    say: 'ครัด',
+    meaning: 'งานพื้นฐานสี่อย่างกับข้อมูล สร้าง (Create) อ่าน (Read) แก้ (Update) ลบ (Delete)',
+  },
+  returning: {
+    term: 'RETURNING',
+    say: 'รีเทิร์นนิง',
+    meaning: 'ส่วนท้ายคำสั่ง INSERT ของ PostgreSQL ที่ให้ส่งค่าของแถวที่เพิ่งใส่กลับมาเลย เช่น UUID ที่ฐานข้อมูลเพิ่งสุ่มให้',
+  },
+  classRow: {
+    term: 'class_row',
+    say: 'คลาส โรว์',
+    meaning: 'row factory ของ psycopg ที่สร้าง object ของคลาสที่เราให้จากแต่ละแถว โดยส่งทุกคอลัมน์เข้าไปตามชื่อ เหมือนเรียก AchFileSchema(ชื่อคอลัมน์=ค่า, ...)',
+  },
+  autouse: {
+    term: 'autouse=True',
+    say: 'ออโต้ยูส',
+    meaning: 'ตัวเลือกของ fixture ใน pytest ที่ทำให้ fixture ทำงานกับทุกเทสต์ในขอบเขตนั้นเอง ไม่ต้องใส่ชื่อมันเป็นพารามิเตอร์ของแต่ละเทสต์',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตัวแกะเก็บลงฐานข้อมูลได้แล้ว แต่ไฟล์ยังต้องมีคนวางไว้ในโฟลเดอร์ให้มันอ่าน ผู้ใช้ยังส่งไฟล์เข้าระบบเองไม่ได้
+  ผู้เขียนเรียกงานนี้ว่าการเปลี่ยนที่สำคัญที่สุดเท่าที่ทำมา (p.147) และย้ำว่าความสามารถอื่นของ dashboard ทั้งการตรวจและแก้ error การลงเงินเข้าออกบัญชี และการจับการโกง ล้วนต่อจากการอัปโหลดนี้ (p.152)
+</p>
+<p class="fs-tone">
+  ช่วงที่บอกว่า "ลองรันจริง" คือผลที่รันเองบน Windows 11 กับ Python 3.12.2, FastAPI 0.165.2, Pydantic 2.14.4 และ PostgreSQL 19.0 ใน Docker ภาพหน้าจอถ่ายจากเครื่องผม
+  ช่วงที่ขึ้นต้นว่า "สมมุติ" เป็นตัวอย่างของผม ภาพตารางวาดเอง ที่เหลือเล่าตามเล่ม
+</p>
+
+<h2>ตอบก่อน แกะทีหลัง</h2>
+<p class="fs-where">Section 5.6 · p.147-148 · Listing 5.19 · Figure 5.5</p>
+<p>
+  endpoint <code>GET /api/v1/files</code> จากบทที่ 4 ยังตอบรายชื่อไฟล์ตายตัวและยังไม่มีเทสต์ ก่อนแตะของใหม่ เล่มเขียนเทสต์ให้มันก่อน
+</p>
+<CodeBlock lang="python" title="listing 5.19 (p.148)" code={listing519} />
+<p>
+  แล้วจะให้ endpoint อัปโหลดแกะไฟล์ให้เสร็จก่อนตอบไหม เล่มบอกว่าไม่ เพราะวันหน้าการประมวลผลไฟล์หนึ่งต้องคุยกับระบบอื่นอีกหลายตัว ตรวจบัญชีและยอดเงิน ตรวจรายชื่อ <ReadsTerm t={TERMS.ofac} text="OFAC" /> ตรวจการโกง
+  ให้ผู้ใช้รอทั้งหมดนั้นไม่ไหว ทางที่ดีกว่าคือยืนยันว่ารับไฟล์แล้ว ตอบกลับทันที แล้วค่อยเริ่มงานแกะแยกออกไป ส่วนการบอกผู้ใช้ว่าไฟล์แกะสำเร็จหรือถูกตีกลับ บทนี้ยังไม่ได้ทำ
+</p>
+
+<h2>รับไฟล์ด้วย UploadFile</h2>
+<p class="fs-where">Section 5.6 · p.148-149 · Listings 5.20-5.22</p>
+<p>
+  ไฟล์ที่ส่งด้วย POST จะห่อมาในรูป <ReadsTerm t={TERMS.multipart} text="multipart/form-data" /> ไม่ใช่ JSON และ FastAPI ต้องใช้แพ็กเกจ python-multipart แกะรูปแบบนี้ ถ้าไม่มี มันจะเตือนด้วย error ที่บอกวิธีแก้มาเสร็จ
+  เทสต์อัปโหลดเปิดไฟล์แบบ <code>"rb"</code> (อ่านเป็น bytes ไม่แปลงเป็นข้อความ) แล้วแนบด้วย <code>files=</code> ฝั่ง endpoint ประกาศพารามิเตอร์เป็น <ReadsTerm t={TERMS.uploadFile} text="UploadFile = File(...)" /> และยังไม่ต้องคืนอะไร ขอแค่ status 201
+</p>
+<CodeBlock lang="python" title="listing 5.21-5.22 (p.149)" code={listing521} />
+<p>
+  ผมลองสามขั้นตามลำดับ
+</p>
+<ol>
+  <li>เทสต์ใหม่ยิง endpoint POST เดิมของบทที่ 4 ที่รับ JSON ได้ <ReadsTerm t={TERMS.e422} text="422" /></li>
+  <li>เปลี่ยนเป็น endpoint ใหม่ตอนไม่มี python-multipart ได้ error เดียวกับ listing 5.20 ทุกคำ</li>
+  <li>มีแพ็กเกจแล้ว ผ่านทั้งสองเทสต์</li>
+</ol>
+<CodeBlock lang="text" title="ลองรันจริง" code={uploadRuns} />
+<p>
+  หน้า Swagger UI ของ API อ่านพารามิเตอร์ใหม่ไปเขียนเอกสารให้เอง เปิดส่วน POST ดูได้ตามภาพ
+</p>
+
+<ZoomableDiagram caption="POST /api/v1/files ใน Swagger UI หลังเปลี่ยนเป็น UploadFile (ภาพจากเครื่องผม)">
+  <svg viewBox="-20 0 806 360" role="img" aria-label="ภาพหน้าจอ Swagger UI ส่วน POST /api/v1/files Create File กรอบที่ 1 ชี้ช่อง multipart/form-data กรอบที่ 2 ชี้ช่อง file ที่มีดาวและคำว่า required ชนิด string binary กรอบที่ 3 ชี้รหัส 201 Successful Response คำอธิบายอยู่ทางขวา" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:1000px">
+    <image href="/reads/financial-software-genai/ch5-swagger-upload.png" x="0" y="0" width="580" height="314" />
+    <rect x="0" y="0" width="580" height="314" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1" />
+    <rect x="446" y="75" width="124" height="24" rx="4" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <rect x="18" y="114" width="84" height="32" rx="4" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <rect x="8" y="240" width="138" height="26" rx="4" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <circle cx="432" cy="87" r="12" style="fill:var(--rd-accent)" />
+    <text x="432" y="92" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">1</text>
+    <circle cx="116" cy="130" r="12" style="fill:var(--rd-accent)" />
+    <text x="116" y="135" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">2</text>
+    <circle cx="160" cy="253" r="12" style="fill:var(--rd-accent)" />
+    <text x="160" y="258" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">3</text>
+
+    <text x="604" y="60" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">1 multipart/form-data</text>
+    <text x="604" y="82" font-size="14" style="fill:var(--rd-ink)">รูปแบบที่ใช้ส่งไฟล์</text>
+    <text x="604" y="140" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">2 file (required)</text>
+    <text x="604" y="162" font-size="14" style="fill:var(--rd-ink)">ช่องไฟล์ ไม่ใส่ไม่ได้</text>
+    <text x="604" y="220" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">3 201</text>
+    <text x="604" y="242" font-size="14" style="fill:var(--rd-ink)">ตอบเมื่อรับไฟล์แล้ว</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ลองยิงจริงด้วย <code>curl -X POST -F "file=@data/sample.ach" http://127.0.0.1:21001/api/v1/files</code> (<code>-F</code> คือแนบเป็นช่องของฟอร์ม <code>@</code> คืออ่านจากไฟล์) ได้ 201 ส่วนคำขอที่ไม่แนบไฟล์ได้ 422 พร้อมบอกว่าช่อง file หายไป
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (ตัดบรรทัด date ออก)" code={curlRun} />
+<p>
+  ตัว 201 ยาว 4 ไบต์ เพราะ endpoint คืน <code>null</code> ผู้เรียกจึงยังไม่รู้รหัสของไฟล์ที่เพิ่งส่ง เล่มยังไม่ได้แก้จุดนี้ในบทนี้
+</p>
+
+<h2>ach_files กลายเป็นตารางของไฟล์</h2>
+<p class="fs-where">Section 5.6 · p.149-150 · Listing 5.23</p>
+<p>
+  ทุกตาราง ACH ควรเริ่มจากไฟล์ที่ถูกอัปโหลด ข้อมูลของไฟล์ที่ควรเก็บคือชื่อ เวลาที่อัปโหลด และแฮชของไฟล์ (ค่าสั้น ๆ ที่คำนวณจากเนื้อไฟล์ ไฟล์เดียวกันได้ค่าเดิมเสมอ) ไว้จับไฟล์ซ้ำ แล้ว UUID ของแถวนี้ต้องไปอยู่ในทุกตารางลูก
+</p>
+<p>
+  ตรงนี้ชื่อตารางเปลี่ยน ต่างจากแบบร่างใน <a href="/reads/financial-software-genai/chapter-5-1/">ตอนที่ 19</a> ด้วย ระวังสับสน
+</p>
+<div class="fs-table-wrap">
+  <table class="fs-table">
+    <thead>
+      <tr><th>เก็บอะไร</th><th>ตอนที่ 19-21</th><th>ตั้งแต่ตอนนี้</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>หนึ่งแถวต่อหนึ่งไฟล์</td><td>ach_file_uploads (แค่ในแบบร่าง ยังไม่ได้สร้าง)</td><td>ach_files</td></tr>
+      <tr><td>หนึ่งแถวต่อหนึ่งบรรทัดดิบ</td><td>ach_files</td><td>ach_records</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>
+  รื้อแบบนี้แล้วเทสต์เก่าล้มแน่ (เดี๋ยวจะเห็น) แต่เล่มมองว่าดี เพราะมีเทสต์คอยจับ เราจึงกล้าแก้ ระบบที่ไม่มีใครกล้าแตะจะค่อย ๆ เสื่อมจนแก้ยาก ที่เรียกว่า <ReadsTerm t={TERMS.codeRot} text="code rot" />
+</p>
+<CodeBlock lang="sql" title="listing 5.23 (p.149-150 ฉบับที่ผมแก้ให้รันผ่าน)" code={listing523} />
+<p>
+  <code>TIMESTAMP ... DEFAULT NOW()</code> คือถ้าไม่ส่งเวลามา ให้ใช้เวลาปัจจุบันของเครื่องฐานข้อมูล
+</p>
+<p>
+  listing ในเล่มรันตรง ๆ ไม่ผ่าน มีจุลภาคเกินหลังคอลัมน์สุดท้ายของ ach_files ได้ syntax error แล้วตารางที่สองก็สร้างไม่ได้ต่อ เพราะหา ach_files ไม่เจอ
+  และ ach_records ที่พิมพ์ยังมี file_name ค้างอยู่ ทั้งที่คำอธิบายข้างกันบอกว่าเอาออกแล้ว ผมเอาออกตามคำอธิบาย
+</p>
+<p>
+  บรรทัดที่สำคัญคือ <code>REFERENCES ach_files(ach_files_id) ON DELETE CASCADE ON UPDATE CASCADE</code> นี่คือ foreign key ตัวแรกของโปรเจกต์ ลบไฟล์หนึ่งแถวใน ach_files บรรทัดดิบทุกบรรทัดของไฟล์นั้นหายตาม ไม่ต้องไล่ลบเองทุกตาราง ส่วน ON UPDATE CASCADE คือถ้ารหัสของไฟล์เปลี่ยน แถวลูกเปลี่ยนตาม
+</p>
+
+<ZoomableDiagram caption="หนึ่งไฟล์ใน ach_files มีหลายบรรทัดใน ach_records ลบไฟล์แล้วบรรทัดหายตาม (วาดเอง)">
+  <svg viewBox="0 0 740 286" role="img" aria-label="กล่องซ้าย ach_files แถวเดียว sample.ach พร้อม file_hash และ created_at กล่องขวา ach_records เจ็ดแถว sequence 1 ถึง 7 แต่ละแถวมี ach_files_id ชี้กลับไปหาไฟล์ ลูกศรจาก ach_records ชี้ไปหา ach_files ป้าย ON DELETE CASCADE" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <defs>
+      <marker id="fs54-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="10" y="60" width="250" height="120" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="135" y="86" text-anchor="middle" font-size="16" font-weight="700" font-family="monospace" style="fill:var(--rd-strong)">ach_files</text>
+    <text x="26" y="114" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">ach_files_id: 073b2aba...</text>
+    <text x="26" y="136" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">file_name: sample.ach</text>
+    <text x="26" y="158" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">file_hash, created_at</text>
+
+    <rect x="440" y="10" width="290" height="230" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="585" y="36" text-anchor="middle" font-size="16" font-weight="700" font-family="monospace" style="fill:var(--rd-strong)">ach_records</text>
+    <text x="456" y="64" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">1  101 267084131 ...</text>
+    <text x="456" y="88" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">2  5200Company name ...</text>
+    <text x="456" y="112" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">3  627123456780 ...</text>
+    <text x="456" y="136" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">4  627876543212 ...</text>
+    <text x="456" y="160" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">5  627100000010 ...</text>
+    <text x="456" y="184" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">6  8200000003 ...</text>
+    <text x="456" y="208" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">7  9000001 ...</text>
+    <text x="456" y="230" font-size="14" style="fill:var(--rd-muted)">ทุกแถวมี ach_files_id ของไฟล์</text>
+
+    <line x1="436" y1="120" x2="264" y2="120" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs54-arr)" />
+    <text x="350" y="108" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-ink)">foreign key</text>
+    <text x="350" y="144" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ON DELETE CASCADE</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ราคาที่ต้องจ่ายตกอยู่ที่เทสต์ เทสต์ที่จะเขียนแถวลง ach_records ต้องมี ach_files_id ที่มีอยู่จริงใน ach_files ก่อน (หัวข้อถัดไปจะเจอเรื่องนี้จริง)
+</p>
+<p>
+  เล่มบอกว่าคุ้ม ระบบที่ไม่มีกฎนี้มักจบที่มีโปรแกรมเล็ก ๆ คอยสแกนและซ่อมข้อมูลที่โยงกันไม่ครบอยู่เป็นประจำ
+</p>
+
+<h3>แฮชของไฟล์ (MD5)</h3>
+<p>
+  แฮชที่เก็บคือ <ReadsTerm t={TERMS.md5} text="MD5" /> (จะใช้สูตรอื่นก็ได้) ยาว 32 ตัวพอดีกับ VARCHAR(32) เล่มให้คำนวณจาก PowerShell ไว้เทียบก่อน
+  ลองรันจริงทั้ง PowerShell และ Python ได้ค่าตรงกัน ต่างกันแค่ตัวพิมพ์ใหญ่เล็ก (ค่าในเล่มเป็นของไฟล์ 41 บรรทัดของเขา จึงไม่เหมือนของเรา)
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (คำสั่ง PowerShell ในเล่มขาดคำว่า Hash ท้าย -ExpandProperty ผมเติมแล้วจึงรันได้)" code={hashRun} />
+<p>
+  ตอนเขียน endpoint นี้ Copilot เสนอให้ต่อค่าเข้าไปในข้อความ SQL ด้วย f-string ผู้เขียนไม่เอา เพราะ SQL ที่ต่อค่าเป็นข้อความคือช่องให้เกิด <ReadsTerm t={TERMS.injection} text="SQL injection" />
+  ชื่อไฟล์มาจากผู้ใช้ ซึ่งตั้งเป็นอะไรก็ได้ ผมลองจริงกับฐานข้อมูล SQLite ที่สร้างในหน่วยความจำแล้วทิ้ง (ชื่อคอลัมน์ md5_hash ตามที่ Copilot เดา ตารางจริงชื่อ file_hash)
+</p>
+<CodeBlock lang="python" title="ทำไม f-string อันตราย (บรรทัดแรกจากเล่ม p.150 ที่เหลือของผม)" code={injection} />
+<CodeBlock lang="text" title="ลองรันจริง (Python 3.12.2, SQLite 3.43.1)" code={injectionRun} />
+<p>
+  ชื่อไฟล์ปิดเครื่องหมายคำพูดเอง ใส่แฮชปลอมที่เป็นศูนย์ล้วน แล้วใช้ <code>--</code> ทำให้ท่อนที่เหลือกลายเป็นคำอธิบายที่ฐานข้อมูลไม่อ่าน แฮชจริงหายไป ฐานข้อมูลเก็บค่าที่ผู้ส่งไฟล์เลือกเองแทน
+</p>
+<p>
+  ทางที่เล่มใช้คือ placeholder <code>%s</code> แบบเดิม ค่าถูกส่งไปแยกจากคำสั่ง ชื่อแปลกแค่ไหนก็ถูกเก็บเป็นข้อความธรรมดา และแฮชจริงอยู่ครบ ตามบรรทัด placeholder ข้างบน
+  ผมลองชื่อที่ต่อท้ายด้วย <code>DELETE FROM ach_files</code> ด้วย sqlite3 ของ Python ไม่ยอมรันสองคำสั่งในครั้งเดียว (ProgrammingError) ตารางจึงไม่หาย แต่ข้อนี้เป็นกฎของ sqlite3 ไม่ใช่เหตุผลให้ต่อค่าด้วย f-string ได้ และผมไม่ได้ลองกับ PostgreSQL
+</p>
+<CodeBlock lang="python" title="listing 5.24 (p.151)" code={listing524} />
+<p>
+  <code>await file.read()</code> อ่านเนื้อไฟล์ทั้งก้อนเป็น bytes ส่งให้ hashlib คำนวณ MD5 แล้ว INSERT ชื่อกับแฮช ส่วนรหัสและเวลาฐานข้อมูลใส่เอง
+</p>
+<p>
+  การเชื่อมต่อย้ายไปอยู่ในคลาส DbUtils (listing 5.25) เพราะจะถูกเรียกจากหลายที่ เทสต์ listing 5.26 อัปโหลดแล้วเช็กว่า ach_files มีหนึ่งแถว ฟังก์ชันนับแถวที่เล่มเรียกไม่ได้พิมพ์ไว้ ผมเขียนเองแบบสั้น ๆ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={dbRun} />
+<p>
+  สองเรื่องจากการรันที่ควรรู้ created_at เป็นเวลา UTC ตามนาฬิกาของ container (เครื่องผมตอนนั้นเป็นบ่ายโมง) และอัปโหลดไฟล์เดิมซ้ำได้สองแถว เพราะ file_hash ไม่มี UNIQUE (กฎห้ามค่าซ้ำ)
+  แฮชจึงใช้ตามหาไฟล์ซ้ำได้ แต่ยังไม่มีอะไรกันไม่ให้ซ้ำ เล่มไม่ได้บอกว่าตั้งใจเว้นไว้หรือไม่
+</p>
+
+<h2>เทสต์เก่าล้มเพราะตารางเปลี่ยน</h2>
+<p class="fs-where">Section 5.7 · p.152-153 · Listing 5.27</p>
+<p>
+  พอเปลี่ยนตาราง เทสต์นับแถวของตอนที่ 20 ก็ล้ม เล่มบอกว่าไม่ใช่เรื่องร้าย เพราะมีเทสต์เราจึงกล้ารื้อ ลองรันจริงได้ error สองรอบตามลำดับเดียวกับเล่ม
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={errRun} />
+<p>
+  รอบแรกเป็น <ReadsTerm t={TERMS.undefinedCol} text="UndefinedColumn" /> เพราะ INSERT ยังชี้ ach_files ที่ไม่มีคอลัมน์ unparsed_record แล้ว ใน PyCharm ที่ต่อฐานข้อมูลไว้ IDE จะขีดเส้นใต้คอลัมน์ที่หาไม่เจอให้ตั้งแต่ก่อนรัน
+  แก้ให้ชี้ ach_records แล้ว รอบสองเป็น NotNullViolation เพราะ ach_files_id ว่าง และค่านี้ต้องเป็นของไฟล์ที่มีอยู่จริงด้วย
+</p>
+<p>
+  ลำดับ error นี้ตรงกับเล่มเมื่อ ach_records ยังมีคอลัมน์ file_name ตามที่ listing 5.23 พิมพ์ไว้ ถ้าเอาออกก่อนจะได้ UndefinedColumn ของ file_name แทน (ผมลองแล้วทั้งสองแบบ)
+</p>
+<p>
+  ตัวแกะจึงต้องรู้ว่ากำลังแกะไฟล์ไหน <code>parser.parse(file_path)</code> กลายเป็น <code>parser.parse(ach_files_id, file_path)</code> และเทสต์ต้องสร้างแถวใน ach_files ก่อน เล่มไล่ทางเลือกไว้
+</p>
+<ul>
+  <li>ปิด constraint ตอนเทสต์ ใช้ได้ถ้าเทสต์สนใจแค่การทำงาน แต่รอบนี้อยากให้กฎอยู่ครบ</li>
+  <li>คัดลอก INSERT จาก endpoint มาไว้ในเทสต์ ได้โค้ดซ้ำ</li>
+  <li>เพิ่มฟังก์ชันใน SqlUtils แต่ SqlUtils มีไว้ช่วยเทสต์ ส่วนงานนี้ระบบจริงก็ต้องใช้</li>
+  <li>ทำคลาสที่รวมงานกับตาราง ach_files ไว้ที่เดียว ให้ทั้ง endpoint และเทสต์เรียกใช้</li>
+</ul>
+<p>
+  ผู้เขียนบอกว่าไม่มีคำตอบเดียว แล้วเลือกทางสุดท้าย โดยใช้ Pydantic บอกรูปร่างของแถว เทสต์จะสร้างแถวไฟล์และได้รหัสกลับมาด้วยคำสั่งเดียว
+</p>
+
+<h2>Pydantic บอกรูปร่างของแถว</h2>
+<p class="fs-where">Section 5.8 · p.153-156 · Listings 5.28-5.30</p>
+<p>
+  Pydantic เคยใช้บอกรูปร่างข้อมูลของ API ใน <a href="/reads/financial-software-genai/chapter-4-5/">ตอนที่ 18</a> คราวนี้ใช้บอกรูปร่างของแถวในตาราง นักพัฒนาไม่ต้องจำว่าตารางมี field อะไร และ SQL เริ่มแยกออกจากตรรกะการแกะ
+  ทำไมไม่ใช้ ORM ไปเลย เล่มตอบในกล่องข้างว่าอยากให้ผู้อ่านเห็น SQL ตรง ๆ ก่อน ORM อย่าง SQLAlchemy จะมาทีหลัง
+</p>
+<p>
+  AchFileSchema มี field ตรงกับตาราง ช่องที่ฐานข้อมูลใส่ให้เอง (รหัสกับเวลา) เป็น Optional (ไม่ใส่ก็ได้ ค่าเริ่มเป็น None) ส่วน AchFileSql รวมงาน <ReadsTerm t={TERMS.crud} text="CRUD" /> ของตารางนี้ไว้ที่เดียว ตอนนี้มีสองเมธอด คือ insert_record กับ get_record
+</p>
+<CodeBlock lang="python" title="listing 5.28-5.29 (p.154-155)" code={listing528} />
+<p>
+  insert_record แปลง model เป็น dictionary ด้วย <code>model_dump()</code> ให้ named placeholder ใช้ แล้วใช้ <ReadsTerm t={TERMS.returning} text="RETURNING" /> ขอรหัสของแถวใหม่กลับมาในคำสั่งเดียว
+  get_record ใช้ <ReadsTerm t={TERMS.classRow} text="class_row" /> ให้ psycopg สร้าง AchFileSchema จากแถวที่อ่านได้ ไม่เจอก็โยน KeyError (บรรทัด import ในเล่มนำเข้า dict_row ที่ไม่ได้ใช้ ต้อง import class_row แทน)
+</p>
+<p>
+  เทสต์เขียนเป็นคลาส ให้เห็นอีกวิธีจัดกลุ่มเทสต์ และ fixture ใช้ <ReadsTerm t={TERMS.autouse} text="autouse=True" /> ทุกเทสต์ในคลาสได้ fixture โดยไม่ต้องเขียนชื่อมันเป็นพารามิเตอร์
+</p>
+<CodeBlock lang="python" title="listing 5.30 (p.155-156)" code={listing530} />
+<p>
+  ลองรันจริงผ่าน แต่พอพิมพ์ object ที่อ่านกลับมาดู เจอว่า id เป็น None
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={pydRun} />
+<p>
+  สาเหตุคือ model ตั้งชื่อ field ว่า id แต่คอลัมน์ในตารางชื่อ ach_files_id class_row ส่งทุกคอลัมน์เข้าไปตามชื่อ ส่วน Pydantic ทิ้งชื่อที่ตัวเองไม่รู้จัก id จึงได้ค่าเริ่มต้น None
+  เทสต์ผ่านเพราะเทียบแค่ file_name เล่มบอกว่าจุดประสงค์คือได้รหัสของแถวที่ใช้ได้ ซึ่ง insert_record ให้จริง แต่ get_record ไม่ได้พารหัสกลับมาด้วย
+  เล่มไม่ได้แก้จุดนี้ในบทนี้ ผมลองเปลี่ยนชื่อ field เป็น ach_files_id แล้วรันจริง get_record คืน UUID เต็มตรงกับที่ insert_record คืนมา และเทสต์ยังผ่าน
+</p>
+<p>
+  ทำไมไม่เขียนเทสต์ก่อนแบบ TDD (<a href="/reads/financial-software-genai/chapter-2-2/">ตอนที่ 5</a>) ผู้เขียนตอบว่าตอนสาธิตของใหม่ เขียนทีหลังง่ายกว่า ที่สำคัญคือวนรอบสั้น มีอะไรให้เทสต์เมื่อไรก็เทสต์เมื่อนั้น
+  ต่อจากนี้คือย้ายโค้ดที่เหลือไปใช้ Pydantic ให้หมด ซึ่งพาไปเจอปัญหาใหญ่ของแบบร่างแรก
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ทำไม endpoint อัปโหลดตอบ 201 ทันที แทนที่จะแกะไฟล์ให้เสร็จก่อน',
+      choices: [
+        'เพราะ FastAPI แกะไฟล์ใน endpoint ไม่ได้',
+        'เพราะการประมวลผลไฟล์อาจนาน ต้องตรวจบัญชี OFAC และการโกง ไม่ควรให้ผู้ใช้รอ',
+        'เพราะ multipart/form-data อ่านเนื้อไฟล์ไม่ได้',
+      ],
+      answer: 1,
+      why: 'งานหลังอัปโหลดต้องคุยกับระบบอื่นอีกหลายตัว เล่มจึงให้ยืนยันว่ารับไฟล์แล้วตอบก่อน แล้วค่อยเริ่มงานแกะแยกออกไป',
+    },
+    {
+      q: 'ลบแถว sample.ach ออกจาก ach_files แล้ว ach_records จะเป็นอย่างไร',
+      choices: [
+        'บรรทัดดิบของไฟล์นั้นหายตามหมด',
+        'ฐานข้อมูลไม่ยอมให้ลบ เพราะยังมีแถวลูก',
+        'บรรทัดดิบยังอยู่ แต่ ach_files_id กลายเป็นค่าว่าง',
+      ],
+      answer: 0,
+      why: 'foreign key ของ ach_records ติด ON DELETE CASCADE ลบแถวแม่แล้วแถวลูกถูกลบตาม',
+    },
+    {
+      q: 'Copilot เสนอให้ต่อชื่อไฟล์เข้าไปใน SQL ด้วย f-string ทำไมเล่มไม่ใช้',
+      choices: [
+        'เพราะ f-string ช้ากว่า placeholder',
+        'เพราะ psycopg ไม่รับ f-string',
+        'เพราะชื่อไฟล์มาจากผู้ใช้ อาจแฝงคำสั่ง SQL เข้ามาได้',
+      ],
+      answer: 2,
+      why: 'ถ้าต่อค่าเป็นข้อความ ฐานข้อมูลจะอ่านส่วนที่ยัดมาเหมือนเป็นคำสั่งของเรา ในการลองของผม ชื่อไฟล์เขียนทับแฮชจริงได้ placeholder ส่งค่าแยกจากคำสั่ง จึงปลอดภัย',
+    },
+    {
+      q: 'get_record คืน AchFileSchema ที่ id เป็น None เพราะอะไร',
+      choices: [
+        'เพราะ RETURNING ไม่ทำงาน',
+        'เพราะคอลัมน์ชื่อ ach_files_id แต่ field ของ model ชื่อ id',
+        'เพราะ UUID ใช้กับ Pydantic ไม่ได้',
+      ],
+      answer: 1,
+      why: 'class_row ส่งคอลัมน์ ach_files_id เข้าไปตามชื่อ Pydantic ไม่รู้จักชื่อนี้จึงทิ้ง field id ได้ค่าเริ่มต้น None เทสต์ไม่เห็นเพราะเทียบแค่ file_name',
+    },
+  ]}
+/>
+
+<style>
+  .fs-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .fs-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  .fs-table-wrap{
+    overflow-x:auto;
+    margin:0.6rem 0 1rem;
+  }
+  .fs-table{
+    width:100%;
+    border-collapse:collapse;
+    font-size:0.88rem;
+  }
+  .fs-table th,
+  .fs-table td{
+    padding:0.4rem 0.55rem;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+    color:var(--rd-ink);
+  }
+  .fs-table th{
+    color:var(--rd-strong);
+    border-bottom:1px solid var(--rd-line-strong);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

@@ -1,0 +1,375 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 37 ของ Build an AI Agent (From Scratch) · บทที่ 8 "Empowering agents with code execution" ช่วงท้าย
+// หัวข้อ 8.5-8.5.5 กับ Summary หน้า 242-251 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// SkillInfo, parse_frontmatter, load_skill, discover_skills, generate_skills_prompt เป็นของ repo ของเล่ม (scratch_agents/skills.py)
+//   generate_skills_prompt ของ repo เขียนยาวกว่า listing 8.30 ที่พิมพ์ (มี Path กับบรรทัดบอกให้อ่าน SKILL.md ทุก skill)
+//   ผมแก้แค่ path ปลายทางเป็น /workspace/skills (sandbox ของผมเขียน /home/user ไม่ได้)
+// skill pdf-merge ใช้เนื้อตาม listing 8.33 อีกเก้า skill (csv-summary ... zip-archive) ผมเขียนเองไว้วัด token
+// PDF สองไฟล์ report_a.pdf (2 หน้า) report_b.pdf (1 หน้า) ผมสร้างเอง
+// จำนวน token วัดจาก prompt_eval_count ของ Ollama (llama3.2:3b) คำถามบรรทัดเดียวเหมือนกันทุกครั้ง วัดครั้งเดียว
+// รันจริงบน Windows 11, Python 3.13, Ollama กับ llama3.2:3b (temperature 0, seed 7, max_tokens 900) เมื่อ 12 ธ.ค. 2026 เล่มใช้ gpt-5
+// ภาพสามระดับวาดเอง ภาพ token วาดเองจากผลรัน ภาพ tool สามชั้นวาดเอง
+
+const TERMS = {
+  yaml: {
+    term: 'YAML front matter',
+    say: 'ยาเมิล ฟรอนต์ แมตเทอร์',
+    meaning: 'หัวไฟล์ที่อยู่ระหว่างเส้น --- สองเส้นบนสุดของไฟล์ Markdown เขียนเป็นบรรทัด ชื่อ: ค่า ไว้เก็บข้อมูลของไฟล์ เช่นชื่อกับคำอธิบาย',
+    root: 'YAML ย่อมาจาก <i>YAML Ain\'t Markup Language</i> ชื่อที่วนกลับมาเรียกตัวเอง ส่วน <i>front matter</i> เดิมคือหน้าต้น ๆ ของหนังสือก่อนถึงเนื้อเรื่อง',
+  },
+  progressive: {
+    term: 'Progressive disclosure',
+    say: 'โพรเกรสซิฟ ดิสโคลเชอร์',
+    meaning: 'เปิดเผยข้อมูลทีละชั้น ให้ดูแค่ภาพรวมก่อน แล้วค่อยให้รายละเอียดเมื่อมีคนขอ',
+    root: 'ศัพท์ออกแบบหน้าจอ <i>progressive</i> คือค่อยเป็นค่อยไป <i>disclosure</i> คือการเปิดเผย',
+  },
+  cache: {
+    term: 'Cache friendly',
+    say: 'แคช เฟรนด์ลี',
+    meaning: 'ส่วนต้นของ prompt ไม่เปลี่ยนจากรอบก่อน ระบบจึงใช้ผลที่คำนวณไว้แล้วซ้ำได้ ตอบเร็วขึ้นและถูกลง (prompt caching จากบทที่ 6)',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const skillMd = `pdf-merge/
+└── SKILL.md
+
+---                                         <- YAML front matter (ระดับ 1 เห็นแค่ส่วนนี้)
+name: pdf-merge
+description: Merge multiple PDF files into a single PDF document. Use when ...
+---
+# PDF Merge                                 <- เนื้อ (ระดับ 2 อ่านเมื่อต้องใช้)
+Merge multiple PDFs into a single document using pypdf.
+## Usage
+from pypdf import PdfWriter, PdfReader
+writer = PdfWriter()
+for pdf_file in [...]:
+    for page in PdfReader(pdf_file).pages:
+        writer.add_page(page)
+...`;
+
+const skillTree = `skills/
+├── csv-summary/      └── SKILL.md
+├── date-diff/        └── SKILL.md
+├── json-validate/    └── SKILL.md
+├── markdown-toc/     └── SKILL.md
+├── pdf-merge/        └── SKILL.md      <- ตามเล่ม (listing 8.33)
+├── pdf-split/        └── SKILL.md
+├── text-wordcount/   └── SKILL.md
+├── unit-convert/     └── SKILL.md
+├── xlsx-report/      └── SKILL.md
+└── zip-archive/      └── SKILL.md`;
+
+const listingSkills =`# โครงตาม listing 8.27-8.32 (repo ของเล่ม)
+@dataclass
+class SkillInfo:
+    name: str
+    description: str
+    path: Path
+
+def parse_frontmatter(content: str) -> dict: ...      # ดึงบรรทัด key: value ระหว่าง --- สองเส้น
+def load_skill(skill_dir: Path) -> SkillInfo | None:  # อ่าน SKILL.md ไม่มีชื่อหรือคำอธิบายคืน None
+def discover_skills(skills_path) -> list[SkillInfo]:  # ไล่ทุกโฟลเดอร์ย่อย เรียงตามชื่อ
+def generate_skills_prompt(skills, sandbox_path="/home/user/skills") -> str:
+    # "## Available Skills" + "- **name**: description" ทีละบรรทัด
+    # + วิธีใช้: cat {sandbox_path}/<skill-name>/SKILL.md
+
+agent = Agent(model=..., tools=[], code_execution="e2b",
+              instructions="You have access to a sandboxed Linux environment.",
+              skills_path="./skills")      # อัปโหลดโฟลเดอร์ skill ตอนสร้าง sandbox`;
+
+const runWalk = `เดินตามห้าขั้นของเล่มด้วยมือ (ไม่มี LLM)
+(ขั้น 1 กับ 3 เป็นการตัดสินใจของโมเดล การเดินด้วยมือจึงมีแค่ขั้น 2 4 5)
+2 bash_tool  cat /workspace/skills/pdf-merge/SKILL.md
+             [stdout] ---
+                      name: pdf-merge
+                      description: Merge multiple PDF files into a single PDF document. ...
+4 execute_python  โค้ด pypdf จาก SKILL.md กับ report_a.pdf (2 หน้า) + report_b.pdf (1 หน้า)
+5 ตรวจผล     merged.pdf มี 3 หน้า: ['Report A page one', 'Report A page two', 'Report B only page']`;
+
+const runAgents = `คำถาม: Merge /workspace/report_a.pdf and /workspace/report_b.pdf into one file
+        called /workspace/merged.pdf.
+skills_path=10 skill · tools=[bash_tool] · code_execution="e2b"
+
+S1  instructions ตามเล่ม
+    รอบ 1  [call] bash_tool {"command": "pdftk /workspace/report_a.pdf /workspace/report_b.pdf
+                                         cat output /workspace/merged.pdf"}
+           [result] bash: line 1: pdftk: command not found   [exit_code] 127
+    รอบ 2  [ตอบ] "... you can use the pdf-merge skill ..."
+                 แล้วชี้ไปที่ /workspace/skills/pdf-merge/merge (ไม่มีไฟล์นี้)
+    ตรวจหลังจบ: merged.pdf ไม่มี (FileNotFoundError) · 77 วินาที
+
+S2  instructions ของผม บอกว่าให้ cat SKILL.md ก่อนใช้
+    รอบ 1  [call] bash_tool "pdftk ... catcat output ..."  -> exit_code 127
+                  (catcat โมเดลพิมพ์มาแบบนี้จริง)
+    รอบ 2  [ตอบ] แนะนำคำสั่งที่ไม่มีจริงอีกแบบ
+    ตรวจหลังจบ: merged.pdf ไม่มี · 67 วินาที`;
+
+const TOK = [
+  { n: 10, tools: 896, skills: 735 },
+  { n: 20, tools: 1692, skills: 1451 },
+  { n: 40, tools: 3284, skills: 2883 },
+];
+const tw = (t: number) => Math.round(t * 0.165);
+---
+<p>
+  สมมุติ agent ของเราต่อ MCP server ไว้หลายตัวจนมี tool ร้อยตัว ผู้ใช้ถามว่า "รวมไฟล์ PDF สองไฟล์นี้ให้หน่อย" งานนี้ใช้ tool ตัวเดียว แต่ทุกครั้งที่เรียก LLM อีกเก้าสิบเก้าตัวก็ติดไปใน prompt ด้วย
+  ปัญหา tool เยอะจน prompt บวมจาก<a href="/reads/build-ai-agent/chapter-8-1/">ตอนที่ 32</a> ยังค้างอยู่ ตอนสุดท้ายของบทนี้คือคำตอบของเล่ม
+</p>
+<p class="ag-tone">ฉากเปิดตอน (tool ร้อยตัวกับคำขอรวม PDF) ผมแต่งจากคำถามที่เล่มตั้งไว้ใน p.242 ส่วนการคิดเลข 100 tool ในหัวข้อสามระดับ ภาพพนักงานใหม่ และ skill รวม PDF เป็นของเล่ม โจทย์ท้ายตอน skill อีกเก้าตัว และไฟล์ PDF ในการรันเป็นของผม กล่อง "ลองรันจริง" รันด้วย llama3.2:3b กับ sandbox Docker ของผม</p>
+
+<h2>พนักงานใหม่ไม่อ่านคู่มือทั้งบริษัท</h2>
+<p class="ag-where">Section 8.5-8.5.1 · p.242-243 · Figure 8.6</p>
+<p>
+  คำตอบของเล่มคือ agent skills ที่ Anthropic เปิดตัวปี 2025 (คำว่า skill เราเจอครั้งแรกใน<a href="/reads/build-ai-agent/chapter-1-3/">ตอนที่ 3</a>) เล่มเทียบกับคนเข้างานวันแรกที่ไม่ได้นั่งอ่านคู่มือทั้งบริษัท แต่เปิดเฉพาะเรื่องที่ต้องทำ ใน prompt จึงมีแค่ "มี skill อะไรบ้าง" ส่วนคู่มือเต็มของ skill ไหน LLM เปิดอ่านเองเมื่อมันตัดสินใจจะใช้
+</p>
+<p>
+  หน้าตาของ skill ดูจากโฟลเดอร์ที่ผมใช้รันในตอนนี้ได้เลย สิบ skill เป็นสิบโฟลเดอร์ แต่ละโฟลเดอร์มี <code>SKILL.md</code> หนึ่งไฟล์
+</p>
+<CodeBlock lang="text" title="โฟลเดอร์ skill ที่ผมใช้รัน (pdf-merge ตามเล่ม อีกเก้าตัวผมเขียนเอง)" code={skillTree} />
+<p>
+  กติกามีสองข้อ ทุกโฟลเดอร์ต้องมี <code>SKILL.md</code> และถ้า skill ต้องใช้สคริปต์ ก็วางไฟล์สคริปต์ไว้ข้าง ๆ แล้วเขียนวิธีเรียกไว้ใน <code>SKILL.md</code> skill ทั้งสิบของผมเล็กจนไม่มีสคริปต์แยก pdf-merge ใส่ตัวอย่างโค้ดไว้ใน <code>SKILL.md</code> ให้โมเดลลอกไปรันเอง
+</p>
+<p>
+  ของทั้ง skill อยู่ในโฟลเดอร์เดียว ก๊อปปี้ไปให้ agent ตัวอื่นได้ทั้งก้อน ไม่ต้องห่วงเรื่อง tool ติดอยู่กับโปรแกรมของเราแบบใน<a href="/reads/build-ai-agent/chapter-8-4/">ตอนที่ 35</a>
+</p>
+<p>
+  <code>SKILL.md</code> ขึ้นต้นด้วย <ReadsTerm t={TERMS.yaml} text="YAML front matter" /> ที่มีแค่ <code>name</code> กับ <code>description</code> สองบรรทัดนี้เท่านั้นที่ใส่ใน prompt LLM จึงรู้แค่ว่า "มี skill ชื่อ pdf-merge ใช้ตอนรวม PDF" จะรู้วิธีใช้จริงก็ต่อเมื่อเปิดอ่านทั้งไฟล์
+</p>
+<CodeBlock lang="text" title="โฟลเดอร์ pdf-merge กับ SKILL.md (เนื้อตาม listing 8.33 ตัดให้สั้น)" code={skillMd} />
+
+<h2>สามระดับ: รายชื่อ คู่มือ และไฟล์เสริม</h2>
+<p class="ag-where">Section 8.5.2 · p.243-244 · Figure 8.7</p>
+<p>
+  หัวใจของ skills คือ <ReadsTerm t={TERMS.progressive} text="progressive disclosure" /> ข้อมูลของ tool จึงมาถึงโมเดลเป็นสามระดับ แต่ละระดับใช้ token ต่างกัน
+</p>
+<ul>
+  <li><strong>ระดับ 1 รายชื่อ</strong> ชื่อกับคำอธิบายของทุก skill อยู่ใน system prompt ตลอด หลักร้อย token</li>
+  <li><strong>ระดับ 2 คู่มือ</strong> <code>SKILL.md</code> ทั้งไฟล์ของ skill ที่เลือก เปิดด้วย <code>bash_tool</code> เมื่อจะใช้ หลักพัน token</li>
+  <li><strong>ระดับ 3 ไฟล์เสริมและสคริปต์</strong> เอกสารเพิ่มหรือสคริปต์ในโฟลเดอร์ อ่านหรือรันเมื่อจำเป็น อาจถึงหลักหมื่น token</li>
+</ul>
+
+<ZoomableDiagram caption="ระดับ 1 อยู่ใน prompt ตลอด ระดับ 2 กับ 3 ถูกเปิดเมื่อต้องใช้ (วาดเอง)">
+  <svg viewBox="0 0 720 330" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="สามชั้นซ้อนกัน ชั้นบนระดับ 1 รายชื่อ skill ชื่อกับคำอธิบาย อยู่ใน system prompt ตลอด หลักร้อย token ลูกศร bash_tool cat ลงไปชั้นสอง ระดับ 2 SKILL.md ทั้งไฟล์ อ่านเมื่อต้องใช้ หลักพัน token ลูกศร execute_python ลงไปชั้นสาม ระดับ 3 ไฟล์เสริมและสคริปต์ หลักหมื่น token" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag86a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    {[
+      { y: 20, w: 360, t: 'ระดับ 1 · รายชื่อ skill', s: 'ชื่อ + คำอธิบาย อยู่ใน prompt ตลอด', k: 'หลักร้อย token', st: 'fill:var(--rd-note-soft);stroke:var(--rd-note)' },
+      { y: 120, w: 480, t: 'ระดับ 2 · SKILL.md ทั้งไฟล์', s: 'เปิดอ่านเมื่อต้องใช้ skill นั้น', k: 'หลักพัน token', st: 'fill:var(--rd-surface-2);stroke:var(--rd-accent)' },
+      { y: 220, w: 600, t: 'ระดับ 3 · ไฟล์เสริมและสคริปต์', s: 'อ่านหรือรันเมื่อจำเป็น', k: 'หลักหมื่น token', st: 'fill:var(--rd-surface);stroke:var(--rd-line-strong)' },
+    ].map((r) => (
+      <g>
+        <rect x={360 - r.w / 2} y={r.y} width={r.w} height="64" rx="10" style={r.st} stroke-width="1.5" />
+        <text x="360" y={r.y + 26} text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{r.t}</text>
+        <text x="360" y={r.y + 50} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{r.s} · {r.k}</text>
+      </g>
+    ))}
+    <line x1="360" y1="86" x2="360" y2="116" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag86a-arr)" />
+    <text x="372" y="106" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-muted)">bash_tool: cat</text>
+    <line x1="360" y1="186" x2="360" y2="216" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag86a-arr)" />
+    <text x="372" y="206" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-muted)">cat / execute_python</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มคิดเลขเทียบให้ดู ถ้ามี tool ร้อยตัว นิยามตัวละราว 500 token ทุกคำขอต้องแบก 50,000 token แม้ใช้จริงตัวเดียว ถ้าเป็น skill ร้อยตัว ชื่อกับคำอธิบายตัวละราว 50 token รวม 5,000 บวกคู่มือของหนึ่งสองตัวที่ใช้จริงตัวละราว 2,000 รวมราว 9,000 token ประหยัดได้กว่า 80% (ตัวเลขนี้ยังไม่นับนิยามของ <code>bash_tool</code> ที่แบบ skill ต้องมีไว้เปิดคู่มือ ผมวัดไว้ข้างล่าง)
+</p>
+
+<h2>ลองรันจริง: นับ token จริงของโมเดล</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 8.5.2</p>
+<p>
+  ตัวเลขของเล่มเป็นการประมาณ ผมเลยวัดเองว่าโมเดลอ่าน prompt กี่ token จริง (ค่าที่ Ollama รายงานกลับมา) ใช้ skill สิบตัวในโฟลเดอร์ข้างบน (เก้าตัวที่ผมเขียนเพิ่มเป็นงานเล็ก ๆ เช่นสรุปไฟล์ CSV นับคำ แปลงหน่วย) แล้วเทียบสองแบบด้วยคำถามบรรทัดเดียวเดิม แบบแรกใส่เป็นนิยาม tool ธรรมดาที่ใช้คำอธิบายเดียวกัน แบบที่สองใส่เป็นรายชื่อ skill ระดับ 1 ที่ <code>generate_skills_prompt</code> ของ repo สร้าง
+</p>
+
+<p>
+  รายชื่อ skill มีสองแบบให้วัด เพราะ <code>generate_skills_prompt</code> ใน repo ไม่ตรงกับ listing 8.30 ที่พิมพ์ในเล่ม ตัวใน repo เขียนหัวข้อย่อยให้ทุก skill มีบรรทัด Path และบรรทัดบอกให้อ่าน <code>SKILL.md</code> สิบตัวยาว 2,955 ตัวอักษร ส่วนตัวที่พิมพ์เขียนบรรทัดละชื่อกับคำอธิบาย ยาว 1,580 ตัวอักษร
+</p>
+
+<ZoomableDiagram caption="นิยาม tool กับรายชื่อ skill ที่ 10, 20 และ 40 ตัว วัดครั้งเดียว (วาดเอง)">
+  <svg viewBox="0 0 720 350" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="แท่งคู่สามกลุ่ม 10 ตัว นิยาม tool 896 รายชื่อ skill 735 20 ตัว 1692 กับ 1451 40 ตัว 3284 กับ 2883 ด้านล่าง skill 10 ตัวตามรูปที่พิมพ์ในเล่ม 393 และรายชื่อ 10 ตัวบวก SKILL.md หนึ่งไฟล์ 886" font-family="Sarabun, sans-serif">
+    <rect x="200" y="12" width="16" height="16" style="fill:var(--rd-line-strong)" />
+    <text x="222" y="25" font-size="14" style="fill:var(--rd-ink)">นิยาม tool</text>
+    <rect x="330" y="12" width="16" height="16" style="fill:var(--rd-accent)" />
+    <text x="352" y="25" font-size="14" style="fill:var(--rd-ink)">รายชื่อ skill (repo)</text>
+    {TOK.map((r, i) => (
+      <g>
+        <text x="20" y={70 + i * 70} font-size="15" font-weight="700" style="fill:var(--rd-strong)">{r.n} ตัว</text>
+        <rect x="100" y={48 + i * 70} width={tw(r.tools)} height="24" rx="3" style="fill:var(--rd-line-strong)" />
+        <text x={106 + tw(r.tools)} y={66 + i * 70} font-size="14" style="fill:var(--rd-ink)">{r.tools.toLocaleString('en-US')}</text>
+        <rect x="100" y={74 + i * 70} width={tw(r.skills)} height="24" rx="3" style="fill:var(--rd-accent)" />
+        <text x={106 + tw(r.skills)} y={92 + i * 70} font-size="14" style="fill:var(--rd-ink)">{r.skills.toLocaleString('en-US')}</text>
+      </g>
+    ))}
+    <text x="20" y="276" font-size="14" style="fill:var(--rd-strong)">skill 10 ตัว แบบ listing 8.30 ที่พิมพ์ในเล่ม: 393</text>
+    <text x="20" y="300" font-size="14" style="fill:var(--rd-strong)">รายชื่อ 10 ตัว + เปิด SKILL.md หนึ่งไฟล์: 886</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ประหยัดจริง แต่น้อยกว่าที่เล่มคิดไว้มาก สิบตัวเหลือ 735 จาก 896 ราว 18% เพราะสองเหตุ นิยาม tool ของผมสั้น (ตัวละราว 80 token ไม่ใช่ 500 แบบในเล่ม) ส่วนรายชื่อ skill แบบ repo เขียนยาว
+  ถ้าใช้รูปสั้นตาม listing 8.30 สิบตัวเหลือ 393 token ประหยัดราว 56% ผมวัดแค่ 10, 20 และ 40 ตัว ไม่ได้วัดที่ร้อยตัว
+</p>
+<p>
+  อีกเรื่องที่ตัวเลขบอก เปิด <code>SKILL.md</code> ของ pdf-merge เพิ่มอีกหนึ่งไฟล์ prompt ขึ้นจาก 735 เป็น 886 แค่ 151 token เพราะคู่มือตัวนี้สั้น และอย่าลืมว่าแบบ skill ต้องมี <code>bash_tool</code> ไว้เปิดคู่มือด้วยเสมอ นิยามของ <code>bash_tool</code> กับ <code>upload_file</code> สองตัวก็ราว 243 token แล้ว ข้อดีของ skill จึงเห็นชัดเมื่อ tool มีเยอะและนิยามยาว
+</p>
+
+<h2>โค้ดของ skills</h2>
+<p class="ag-where">Section 8.5.3 · p.245-248 · Listing 8.27-8.32 · Figure 8.8</p>
+<p>
+  ฝั่งโค้ดมีไม่กี่ชิ้น <code>SkillInfo</code> เก็บชื่อ คำอธิบาย และ path ของโฟลเดอร์ <code>parse_frontmatter</code> ใช้ regex (<a href="/reads/build-ai-agent/chapter-4-1/">ตอนที่ 12</a>) ดึงก้อนระหว่าง <code>---</code> สองเส้นแล้วแยกบรรทัด <code>key: value</code> <code>load_skill</code> อ่าน <code>SKILL.md</code> ของโฟลเดอร์หนึ่ง และ <code>discover_skills</code> ไล่ทุกโฟลเดอร์ย่อย
+  <code>generate_skills_prompt</code> เขียนรายชื่อลง system prompt และ <code>Agent</code> ได้พารามิเตอร์ใหม่ <code>skills_path</code> พอสร้าง sandbox เสร็จก็อัปโหลดโฟลเดอร์ skill ทั้งหมดเข้าไป
+</p>
+<CodeBlock lang="python" title="scratch_agents/skills.py กับ Agent (โครงตาม listing 8.27-8.32)" code={listingSkills} />
+<p>
+  รูป 8.8 ของเล่มวาดรายชื่อ skill ไว้ในการตั้งค่าของ agent ข้างกล่อง system prompt ในโค้ดจริงก็คือ <code>generate_skills_prompt</code> เอารายชื่อนี้ไปต่อท้าย system prompt นั่นเอง ส่วนเนื้อโฟลเดอร์ทั้งหมดอยู่ในระบบไฟล์ของ "คอมพิวเตอร์ของ agent" ซึ่งก็คือ sandbox (ตัว <code>generate_skills_prompt</code> ใน repo ต่างจากที่พิมพ์ ตามที่เล่าไว้ในหัวข้อวัด token)
+</p>
+
+<h2>skill รวม PDF</h2>
+<p class="ag-where">Section 8.5.4 · p.248-249 · Listing 8.33</p>
+<p>
+  ตัวอย่างของเล่มคือ skill <code>pdf-merge</code> โฟลเดอร์มีแค่ <code>SKILL.md</code> ไฟล์เดียว ในนั้นเป็นโค้ด pypdf ที่อ่านทีละไฟล์ ทีละหน้า แล้วเขียนรวมเป็น <code>merged.pdf</code> เล่มถือว่า pypdf มีใน sandbox อยู่แล้ว (image Python ตั้งต้นของ E2B มีมาให้) คู่มือจึงบอกแค่วิธีเรียก ไม่บอกวิธีติดตั้ง
+</p>
+<p>
+  agent ของตัวอย่างตั้ง <code>code_execution="e2b"</code> กับ <code>skills_path="./skills"</code> และใส่ <code>tools=[]</code> (listing ในเล่มใส่ <code>tools=[]</code> ทั้งที่ขั้นที่ 2 ข้างล่างต้องใช้ <code>bash_tool</code> ซึ่งตอนที่แล้วบอกว่าต้องใส่เอง) เมื่อผู้ใช้ขอให้รวม PDF สามไฟล์ เล่มเล่าว่ามันเดินห้าขั้น
+</p>
+<ol>
+  <li>ดูรายชื่อใน system prompt แล้วเลือก pdf-merge</li>
+  <li>ใช้ <code>bash_tool</code> สั่ง <code>cat /home/user/skills/pdf-merge/SKILL.md</code></li>
+  <li>อ่านคู่มือ รู้วิธีใช้ pypdf</li>
+  <li>เขียนโค้ดรวมไฟล์แล้วรันด้วย <code>execute_python</code></li>
+  <li>เช็กว่าได้ <code>merged.pdf</code> แล้วตอบผู้ใช้</li>
+</ol>
+<p>
+  คำขอเรื่องอื่น agent เห็นคำอธิบายบรรทัดเดียวแล้วรู้ว่าไม่ต้องใช้ skill นี้ ก็ข้ามไปโดยไม่ต้องเปิดคู่มือ
+</p>
+
+<h2>ลองรันจริง: รวม PDF สองไฟล์</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 8.5.3-8.5.4</p>
+<p>
+  ผมสร้าง PDF เล็ก ๆ สองไฟล์ ไฟล์แรกสองหน้า ไฟล์ที่สองหนึ่งหน้า แล้วเดินห้าขั้นของเล่มด้วยมือก่อน (path ของผมเป็น <code>/workspace/skills</code> เพราะ sandbox ของผมเขียน <code>/home/user</code> ไม่ได้)
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · ห้าขั้นของ skill pdf-merge เดินด้วยมือ (ไม่มี LLM)" code={runWalk} />
+<p>
+  ทางที่ถูกได้ไฟล์สามหน้าเรียงถูก จากนั้นให้โมเดลทำเองสองรอบ (ผมใส่ <code>bash_tool</code> ใน <code>tools</code> แทน <code>tools=[]</code> ของเล่ม เพราะขั้นที่ 2 ต้องใช้)
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · skills + llama3.2:3b (ตัดให้สั้น)" code={runAgents} />
+<p>
+  รายชื่อ skill ถึงโมเดลแน่ ๆ เพราะคำตอบเอ่ยชื่อ pdf-merge แต่มันไม่เคยเปิด <code>SKILL.md</code> สักครั้ง ขั้นแรกมันลองโปรแกรม pdftk ที่ไม่มีใน sandbox ได้ exit code 127 แล้วตอบเป็นข้อความชี้ไปที่ไฟล์ที่ไม่มีอยู่จริง ทั้งสองรอบไม่มี <code>merged.pdf</code> เกิดขึ้น ระดับ 2 กับ 3 ของ skills จึงไม่เคยถูกใช้
+</p>
+
+<h2>tool สามชั้น</h2>
+<p class="ag-where">Section 8.5.5 · p.249-250</p>
+<p>
+  เล่มปิดบทด้วยการจัด tool ทั้งหมดที่สร้างมาเป็นสามชั้น
+</p>
+<ul>
+  <li><strong>ชั้น 1 tool หลัก</strong> <code>execute_python</code>, <code>bash_tool</code>, <code>upload_file</code> อยู่ใน prompt ตลอดเมื่อเปิด workspace จำนวนน้อยและรูปไม่เปลี่ยน จึง <ReadsTerm t={TERMS.cache} text="cache friendly" /> และเป็นประตูไปสู่ทุกอย่างที่เหลือ</li>
+  <li><strong>ชั้น 2 tool ที่ติดตั้งเพิ่มได้</strong> คือ skills ใน prompt มีแค่ชื่อกับคำอธิบาย ตัวคู่มืออยู่ในระบบไฟล์ของ workspace LLM เปิดอ่านผ่าน <code>bash_tool</code></li>
+  <li><strong>ชั้น 3 tool ที่เขียนขึ้นตอนนั้น</strong> งานที่ทำครั้งเดียวไม่ต้องเตรียมไว้ LLM เขียนโค้ดเองแล้วรันด้วย <code>execute_python</code> ระบบนิเวศของ Python ทำให้ tool ตัวเดียวทำได้แทบทุกอย่าง</li>
+</ul>
+
+<ZoomableDiagram caption="ใน prompt เหลือแค่ชั้น 1 ส่วนที่เหลือย้ายไปอยู่ใน workspace (วาดเอง)">
+  <svg viewBox="0 0 720 300" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="กล่องซ้ายคือ prompt มีชั้น 1 tool หลัก bash_tool execute_python upload_file และรายชื่อ skill กล่องขวาคือ workspace มีชั้น 2 SKILL.md ในระบบไฟล์ และชั้น 3 โค้ดที่ LLM เขียนตอนนั้น bash_tool ชี้ไปชั้น 2 execute_python ชี้ไปชั้น 3" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag86b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="20" y="20" width="290" height="230" rx="12" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="36" y="46" font-size="15" font-weight="700" style="fill:var(--rd-strong)">prompt</text>
+    <text x="36" y="72" font-size="14" style="fill:var(--rd-muted)">ชั้น 1 · tool หลัก</text>
+    {['bash_tool', 'execute_python', 'upload_file'].map((t, i) => (
+      <g>
+        <rect x="36" y={84 + i * 46} width="200" height="36" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+        <text x="136" y={107 + i * 46} text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">{t}</text>
+      </g>
+    ))}
+    <text x="36" y="236" font-size="14" style="fill:var(--rd-ink)">+ รายชื่อ skill บรรทัดละตัว</text>
+
+    <rect x="410" y="20" width="290" height="230" rx="12" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="426" y="46" font-size="15" font-weight="700" style="fill:var(--rd-strong)">workspace</text>
+    <rect x="426" y="66" width="258" height="70" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="442" y="94" font-size="14" font-weight="700" style="fill:var(--rd-strong)">ชั้น 2 · skills</text>
+    <text x="442" y="120" font-size="14" style="fill:var(--rd-ink)">SKILL.md ในระบบไฟล์</text>
+    <rect x="426" y="160" width="258" height="70" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="442" y="188" font-size="14" font-weight="700" style="fill:var(--rd-strong)">ชั้น 3 · tool ที่เขียนตอนนั้น</text>
+    <text x="442" y="214" font-size="14" style="fill:var(--rd-ink)">โค้ดที่ LLM เขียนแล้วรัน</text>
+    <line x1="238" y1="101" x2="422" y2="101" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag86b-arr)" />
+    <path d="M238 148 L330 148 L330 195 L422 195" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag86b-arr)" />
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ดูเป็นตัวเลขจากการรันของผม ใน prompt เหลือแค่นิยามของ tool ชั้น 1 (ของ <code>bash_tool</code> กับ <code>upload_file</code> สองตัวราว 243 token) บวกรายชื่อ skill บรรทัดละตัว ส่วนคู่มือของ skill และผลรันกลางทาง (เช่นเนื้อ PDF ทั้งไฟล์) อยู่ใน sandbox ไม่ต้องเข้า context ถ้า LLM ไม่ต้องใช้มันตัดสินใจ นี่คือ context engineering (จัดว่าอะไรควรอยู่ใน context จาก<a href="/reads/build-ai-agent/chapter-1-3/">ตอนที่ 3</a>) แบบหนึ่ง
+</p>
+<p>
+  ประตูสองบาน <code>bash_tool</code> กับ <code>execute_python</code> พาไปถึงระบบไฟล์และโค้ดอะไรก็ได้ แต่ยังอยู่ในกรอบของ sandbox เน็ต แรม และเวลาที่ตั้งไว้ใน<a href="/reads/build-ai-agent/chapter-8-2/">ตอนที่ 33</a>
+</p>
+<p>
+  ความเห็นของผม ประตูทั้งสองบานเปิดอยู่จริง แต่โมเดล 3B แทบไม่เดินผ่านมันเอง ทั้งสามโจทย์ที่ผมเดินด้วยมือ (31 หน้า Excel และ PDF) ทางที่ถูกได้คำตอบเมื่อผมเขียนโค้ดหรือเรียก tool เองตามแนวของเล่ม แต่ไม่มีรอบไหนที่โมเดลพาไปถึงคำตอบเอง เล่มทดสอบกับ gpt-5 ซึ่งผมรันไม่ได้ ผลนี้จึงบอกได้แค่ว่าโมเดล 3B ตัวนี้ยังใช้วิธีของบทนี้เองไม่ได้ ไม่ได้บอกว่าวิธีของเล่มใช้ไม่ได้
+</p>
+
+<h2>บทถัดไป: หลาย agent ช่วยกัน</h2>
+<p class="ag-where">Section 8.5.5 · p.250</p>
+<p>
+  เล่มปิดบทด้วยข้อสังเกตว่า พอระบบใหญ่ขึ้น agent ตัวเดียวที่ต้องดูแล tool เป็นสิบ ๆ ตัวและงานหลายเรื่องจะเริ่มทำได้แย่ลง ต่อให้เป็นโมเดลเก่งก็ตาม บทที่ 9 จึงแบ่งงานให้ agent หลายตัว แต่ละตัวถนัดเรื่องเดียว ในการรันของผม โมเดล 3B หลงทางตั้งแต่มี tool ไม่กี่ตัว ซึ่งเป็นอีกเหตุผลที่อยากเห็นว่าการแบ่งงานช่วยได้แค่ไหน
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'agent มี skill 30 ตัว ผู้ใช้ขอให้แปลงไฟล์ CSV เป็นกราฟ ตามแบบ skills ข้อมูลอะไรของ skill อยู่ใน prompt ตั้งแต่ก่อน agent จะทำอะไร',
+      choices: [
+        'SKILL.md ทั้งไฟล์ของทุก skill',
+        'ชื่อกับคำอธิบายบรรทัดเดียวของทุก skill',
+        'ไม่มีอะไรเลย agent ต้องไล่ ls ดูเอง',
+      ],
+      answer: 1,
+      why: 'ระดับ 1 คือรายชื่อที่อยู่ใน system prompt ตลอด ตัว SKILL.md ทั้งไฟล์เป็นระดับ 2 ที่เปิดเมื่อเลือกแล้วว่าจะใช้ skill ไหน',
+    },
+    {
+      q: 'จากการวัดของผม ทำไมรายชื่อ skill สิบตัวประหยัด token ได้แค่ราว 18% เทียบกับนิยาม tool ไม่ใช่กว่า 80% แบบในเล่ม',
+      choices: [
+        'เพราะ Ollama นับ token ผิดไปจากจริง',
+        'เพราะโมเดล 3B อ่านรายชื่อ skill ไม่ได้',
+        'เพราะนิยาม tool ของผมสั้น และรายชื่อแบบ repo ยาว',
+      ],
+      answer: 2,
+      why: 'ตัวเลขของเล่มคิดจากนิยาม tool ตัวละ 500 token ของผมราว 80 และรายชื่อแบบ repo มีบรรทัด path กับบรรทัดบอกให้อ่าน SKILL.md ทุกตัว ใช้รูปสั้นของ listing 8.30 ก็ประหยัดได้ราว 56%',
+    },
+    {
+      q: 'งานไหนเป็น tool ชั้น 3 ตามที่เล่มจัด',
+      choices: [
+        'โค้ดที่ LLM เขียนตอนนั้นเพื่อหาค่าเฉลี่ยของคอลัมน์',
+        'bash_tool ที่อยู่ใน prompt ตลอด',
+        'SKILL.md ของ pdf-merge ในโฟลเดอร์ skills',
+      ],
+      answer: 0,
+      why: 'ชั้น 3 คือ tool ที่ไม่ได้เตรียมไว้ LLM เขียนเองตอนต้องใช้ bash_tool เป็นชั้น 1 และ SKILL.md เป็นชั้น 2',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

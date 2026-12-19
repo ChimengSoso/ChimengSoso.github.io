@@ -1,0 +1,520 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 36 ของ Build a Large Language Model (From Scratch) · ภาคผนวก E Section E.2-E.4 (p.324-336)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0)
+// รันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU (Intel Core i7-1355U, 6 thread) เครื่องทำงานอื่นอยู่ด้วยระหว่างฝึก
+// ตรงกับเล่มทุกหลัก: 130 / 19 / 38 batch, 46.25 / 45.00 / 48.75, 124,441,346 -> 0 -> 2,666,528, โครงโมเดลที่พิมพ์
+// ไม่ตรงกับเล่ม: loss ทุกบรรทัด (ก้าว 0 ได้ 3.651 เล่ม 3.820) ความแม่นสุดท้าย 99.13 / 96.64 / 97.00 (เล่ม 100.00 / 96.64 / 98.00)
+// เวลาฝึก 69.89 นาที (epoch ละ 732 / 969 / 890 / 904 / 694 วินาที) เล่ม 12.10 นาทีบน M3 MacBook Air
+// เล่มขัดกันเอง: ผลพิมพ์ test 98.00 แต่ย่อหน้าถัดไปเขียน 97.33 และคำบรรยายรูป E.5 เขียนหก epoch ทั้งที่โค้ดฝึก 5
+// ของผมเอง: จำนวน layer ที่ถูกเปลี่ยน (73), rank 4/8/16/32, logits เท่าโมเดลเดิมตอนเริ่ม, เวลาต่อก้าว 4.39 วินาที,
+//   ไฟล์เฉพาะ A กับ B 10,711,947 ไบต์ (ทศนิยมแบบเดียวกับ 548 MB ของตอนที่ 34), การเทียบกับบทที่ 6 (seed เดียว เครื่องเดียว)
+// ไม่ได้รัน Listing E.1 (ดาวน์โหลด) และ gpt_download.py ใช้ไฟล์ CSV และ .pth ชุดเดียวกับบทที่ 6
+// แผนที่ความครบของภาคผนวกอยู่ที่ docs/reads/build-llm-from-scratch/coverage/appendix-e.md
+
+const setupOut = `130 training batches
+19 validation batches
+38 test batches
+Training accuracy: 46.25%
+Validation accuracy: 45.00%
+Test accuracy: 48.75%`;
+
+const replaceCode = `def replace_linear_with_lora(model, rank, alpha):
+    for name, module in model.named_children():
+        if isinstance(module, torch.nn.Linear):
+            setattr(model, name, LinearWithLoRA(module, rank, alpha))  # สลับตัวนี้
+        else:
+            replace_linear_with_lora(module, rank, alpha)  # ไม่ใช่ Linear ลงไปดูข้างใน`;
+
+const countCode = `total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+print(f"Total trainable parameters before: {total_params:,}")
+for param in model.parameters():
+    param.requires_grad = False
+total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+print(f"Total trainable parameters after: {total_params:,}")
+
+replace_linear_with_lora(model, rank=16, alpha=16)
+total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+print(f"Total trainable LoRA parameters: {total_params:,}")`;
+
+const countOut = `Total trainable parameters before: 124,441,346
+Total trainable parameters after: 0
+Total trainable LoRA parameters: 2,666,528`;
+
+const archOut = `(11): TransformerBlock(
+  (att): MultiHeadAttention(
+    (W_query): LinearWithLoRA(
+      (linear): Linear(in_features=768, out_features=768, bias=True)
+      (lora): LoRALayer()
+    )
+    # (ย่อ) W_key, W_value, out_proj หน้าตาเดียวกัน
+  )
+  (ff): FeedForward(
+    (layers): Sequential(
+      (0): LinearWithLoRA(
+        (linear): Linear(in_features=768, out_features=3072, bias=True)
+        (lora): LoRALayer()
+      )
+      (1): GELU()
+      (2): LinearWithLoRA(...)   # (ย่อ) Linear 3072 ไป 768
+    )
+  )
+  (norm1): LayerNorm()
+  (norm2): LayerNorm()
+  # (ย่อ) ส่วนที่เหลือของบล็อก
+)
+(final_norm): LayerNorm()
+(out_head): LinearWithLoRA(
+  (linear): Linear(in_features=768, out_features=2, bias=True)
+  (lora): LoRALayer()
+)`;
+
+const trainCode = `import time
+# train_classifier_simple คือฟังก์ชันของบทที่ 6 (เล่ม import จาก chapter06)
+
+start_time = time.time()
+torch.manual_seed(123)
+optimizer = torch.optim.AdamW(model.parameters(), lr=8e-4, weight_decay=0.1)
+
+num_epochs = 5
+train_losses, val_losses, train_accs, val_accs, examples_seen = \\
+    train_classifier_simple(
+        model, train_loader, val_loader, optimizer, device,
+        num_epochs=num_epochs, eval_freq=50, eval_iter=5,
+    )   # เล่มส่ง tokenizer=tokenizer ด้วย แต่ฟังก์ชันของบทที่ 6 ไม่รับ ผมจึงตัดออก
+
+end_time = time.time()
+execution_time_minutes = (end_time - start_time) / 60
+print(f"Training completed in {execution_time_minutes:.2f} minutes.")`;
+
+const trainOut = `Ep 1 (Step 000000): Train loss 3.651, Val loss 3.301
+Ep 1 (Step 000050): Train loss 0.333, Val loss 0.331
+Ep 1 (Step 000100): Train loss 0.153, Val loss 0.408
+Training accuracy: 97.50% | Validation accuracy: 100.00%
+Ep 2 (Step 000150): Train loss 0.146, Val loss 0.100
+Ep 2 (Step 000200): Train loss 0.022, Val loss 0.031
+Ep 2 (Step 000250): Train loss 0.024, Val loss 0.075
+Training accuracy: 100.00% | Validation accuracy: 97.50%
+Ep 3 (Step 000300): Train loss 0.003, Val loss 0.168
+Ep 3 (Step 000350): Train loss 0.008, Val loss 0.018
+Training accuracy: 100.00% | Validation accuracy: 95.00%
+Ep 4 (Step 000400): Train loss 0.004, Val loss 0.178
+Ep 4 (Step 000450): Train loss 0.123, Val loss 0.270
+Ep 4 (Step 000500): Train loss 0.001, Val loss 0.189
+Training accuracy: 100.00% | Validation accuracy: 100.00%
+Ep 5 (Step 000550): Train loss 0.007, Val loss 0.072
+Ep 5 (Step 000600): Train loss 0.008, Val loss 0.017
+Training accuracy: 100.00% | Validation accuracy: 95.00%
+Training completed in 69.89 minutes.`;
+
+const finalOut = `Training accuracy: 99.13%
+Validation accuracy: 96.64%
+Test accuracy: 97.00%`;
+
+// แถวในตารางเทียบ loss (ก้าว, ของผม train/val, ของเล่ม train/val)
+const CMP: [number, string, string][] = [
+  [0, '3.651 / 3.301', '3.820 / 3.462'],
+  [50, '0.333 / 0.331', '0.346 / 0.325'],
+  [100, '0.153 / 0.408', '0.063 / 0.144'],
+  [200, '0.022 / 0.031', '0.058 / 0.122'],
+  [450, '0.123 / 0.270', '0.001 / 0.170'],
+  [600, '0.008 / 0.017', '0.019 / 0.252'],
+];
+
+// loss ทุก 50 ก้าว ตั้งแต่ก้าว 50 (ก้าว 0 อยู่สูงเกินกรอบ บอกเป็นตัวหนังสือแทน)
+const STEPS = [50, 100, 150, 200, 250, 300, 350, 400, 450, 500, 550, 600];
+const LORA_TRAIN = [0.333, 0.153, 0.146, 0.022, 0.024, 0.003, 0.008, 0.004, 0.123, 0.001, 0.007, 0.008];
+const LORA_VAL = [0.331, 0.408, 0.1, 0.031, 0.075, 0.168, 0.018, 0.178, 0.27, 0.189, 0.072, 0.017];
+const CH6_VAL = [0.637, 0.557, 0.489, 0.397, 0.353, 0.32, 0.306, 0.2, 0.132, 0.137, 0.143, 0.074];
+const lx = (s: number) => 80 + (s - 50) * 0.9;
+const ly = (v: number) => 300 - v * 340;
+const line = (arr: number[]) => arr.map((v, i) => `${lx(STEPS[i]).toFixed(1)},${ly(v).toFixed(1)}`).join(' ');
+
+// จำนวนตัวเลขที่ฝึกได้ของสามแบบ
+const BARS = [
+  { name: 'ฝึกทั้งตัว (Exercise 6.2)', n: 124441346, text: '124,441,346' },
+  { name: 'บทที่ 6 (สามชั้นบนสุด)', n: 7090946, text: '7,090,946' },
+  { name: 'LoRA rank 16', n: 2666528, text: '2,666,528' },
+];
+const bw = (n: number) => (n / 124441346) * 380;
+
+// ศัพท์ใหม่ของตอนนี้ คำที่ตอนก่อนแกะแล้ว (LoRA, rank, alpha, freeze, transformer block, layer normalization,
+// feed forward, output projection, accuracy, overfitting, random seed, epoch ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  recursion: {
+    term: 'Recursion',
+    say: 'รีเคอร์ชัน',
+    meaning: 'การที่ฟังก์ชันเรียกตัวเองกับชิ้นที่เล็กลง ในตอนนี้คือเจอโมดูลที่มีโมดูลย่อยข้างใน ก็เรียกฟังก์ชันเดิมให้ลงไปทำกับข้างในต่อ จนถึงชิ้นที่ไม่มีอะไรข้างในแล้ว',
+    root: 'ละติน <i>recurrere</i> แปลว่าวิ่งกลับมา',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่แล้วเรามี <code>LinearWithLoRA</code> ที่ต่อ A กับ B ข้าง Linear เดิม และลองกับ Linear เล็ก ๆ ตัวเดียว ตอนนี้เอาไปแทน Linear ทุกตัวใน GPT-2 นับดูว่าเหลือตัวเลขให้ฝึกเท่าไร ฝึกงานสแปมจริง 5 epoch แล้ววางผลข้างบทที่ 6
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม รันบนเครื่องเดียวกับบทที่ 6 ส่วนเตรียมข้อมูลและนับตัวเลขตรงกับเล่มทุกหลัก แต่ผลฝึกไม่ตรง ผมจะวางเลขของผมคู่กับของเล่มทุกครั้ง ส่วนที่บอกว่าผมวัดหรือรันเพิ่มเป็นของผม ภาพผมวาดเองจากเลขที่รันได้</p>
+
+<h2>ข้อมูลและโมเดลชุดเดิมของบทที่ 6</h2>
+<p class="bl-where">Section E.2-E.3 · Listing E.1-E.4 · p.324-328</p>
+<p>
+  สองหัวข้อนี้ของเล่มคือโค้ดของบทที่ 6 ทั้งก้อน (ตอนที่ 30-32) SMS ชุดเดิม DataLoader เดิม และ GPT-2 small ที่เปลี่ยนหัวเป็น 768 ไป 2 ด้วย seed 123
+</p>
+<p>
+  ผมไม่ได้รันโค้ดดาวน์โหลดของเล่ม ใช้ไฟล์ CSV กับ weight .pth ชุดเดียวกับบทที่ 6 จำนวน batch และความแม่นก่อนฝึก (วัด 10 batch) ออกมาตรงกับเล่มและตรงกับตอนที่ 33 ทุกหลัก
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={setupOut} />
+
+<h2>เปลี่ยน Linear ทุกตัวใน GPT-2</h2>
+<p class="bl-where">Section E.4 · Figure E.4 · p.330-331</p>
+<p>
+  GPT-2 ซ้อนโมดูลกันหลายชั้น Linear ซ่อนอยู่ใน attention ใน feed forward ของทั้ง 12 บล็อก และที่หัว ฟังก์ชัน <code>replace_linear_with_lora</code> ไล่ดูลูกทีละตัวด้วย <code>named_children()</code> (ลูกคือโมดูลที่ถูกตั้งไว้ข้างในโดยตรง เช่น <code>att</code> กับ <code>ff</code> ของบล็อก) ถ้าลูกเป็น <code>nn.Linear</code> ก็สลับเป็น <code>LinearWithLoRA</code> ที่ห่อตัวเดิมไว้ ถ้าไม่ใช่ก็เรียกตัวเองลงไปดูข้างในลูกตัวนั้น เป็น <ReadsTerm t={TERMS.recursion} text="recursion" />
+</p>
+
+<CodeBlock lang="python" title="replace_linear_with_lora" code={replaceCode} />
+
+<p>
+  <code>setattr(model, name, ...)</code> คือการเอาของใหม่ไปใส่แทนที่ชื่อเดิม เหมือนเขียน <code>model.W_query = ...</code> แต่ชื่อมาจากตัวแปร ผมนับหลังสลับได้ <code>LinearWithLoRA</code> 73 ตัว บล็อกละ 6 ตัว คือ <code>W_query</code>, <code>W_key</code>, <code>W_value</code>, <code>out_proj</code> และ Linear สองตัวของ feed forward คูณ 12 บล็อกได้ 72 บวก <code>out_head</code> อีกหนึ่ง
+  ส่วน token embedding, positional embedding กับ LayerNorm ทุกตัวไม่ใช่ <code>nn.Linear</code> จึงไม่ถูกแตะ
+</p>
+<p>
+  บทที่ 6 ให้ชั้นล่างอยู่นิ่งเพราะเก็บความรู้ภาษาทั่วไป แล้วใส่ LoRA ทุกชั้นขัดกันไหม ผมคิดว่าไม่ขัด เพราะ W ของทุกชั้นยังนิ่งเหมือนเดิม แต่ละชั้นได้แค่ส่วนปรับเล็ก ๆ ที่เพดานต่ำ เล่มเองไม่ได้ให้เหตุผลว่าทำไมเลือกทุกตัว โค้ดแค่สลับ Linear ทุกตัวที่เจอ
+</p>
+
+<ZoomableDiagram caption="Linear ที่ถูกสลับเป็น LinearWithLoRA บล็อกละ 6 ตัว กับหัวอีก 1 ตัว (ปรับจากรูป E.4)">
+  <svg viewBox="-7 0 660 500" style="display:block;margin:0 auto;max-width:792px" role="img" aria-label="GPT-2 จากล่างขึ้นบน token และ positional embedding ไม่แตะ transformer block ซ้ำ 12 ครั้ง ในบล็อกมี LayerNorm 1 ไม่แตะ multi-head attention มี W_query W_key W_value out_proj สลับเป็น LoRA 4 ตัว LayerNorm 2 ไม่แตะ feed forward มี Linear 768 ไป 3072 และ 3072 ไป 768 สลับ 2 ตัว final LayerNorm ไม่แตะ out_head 768 ไป 2 สลับ 1 ตัว รวม 73 ตัว" font-family="Sarabun, sans-serif">
+    <rect x="60" y="20" width="340" height="40" rx="8" style="fill:var(--rd-accent-soft);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="230" y="46" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">out_head 768 ไป 2</text>
+    <text x="420" y="46" font-size="14" style="fill:var(--rd-accent-text)">1 ตัว</text>
+
+    <rect x="60" y="74" width="340" height="32" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+    <text x="230" y="95" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">final LayerNorm</text>
+
+    <rect x="50" y="120" width="360" height="282" rx="12" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="398" y="142" text-anchor="end" font-size="15" font-weight="700" style="fill:var(--rd-strong)">x 12</text>
+    <text x="64" y="142" font-size="14" style="fill:var(--rd-muted)">transformer block</text>
+
+    <rect x="70" y="152" width="320" height="68" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+    <text x="80" y="172" font-size="14" style="fill:var(--rd-ink)">feed forward</text>
+    <rect x="80" y="182" width="145" height="28" rx="5" style="fill:var(--rd-accent-soft);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="152" y="201" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">768 ไป 3072</text>
+    <rect x="235" y="182" width="145" height="28" rx="5" style="fill:var(--rd-accent-soft);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="307" y="201" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">3072 ไป 768</text>
+    <text x="420" y="201" font-size="14" style="fill:var(--rd-accent-text)">2 ตัวต่อบล็อก</text>
+
+    <rect x="70" y="230" width="320" height="30" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+    <text x="230" y="250" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">LayerNorm 2</text>
+
+    <rect x="70" y="270" width="320" height="86" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+    <text x="80" y="290" font-size="14" style="fill:var(--rd-ink)">multi-head attention</text>
+    {['W_query', 'W_key', 'W_value', 'out_proj'].map((n, i) => (
+      <g>
+        <rect x={80 + (i % 2) * 155} y={298 + Math.floor(i / 2) * 26} width="145" height="22" rx="5" style="fill:var(--rd-accent-soft);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x={152 + (i % 2) * 155} y={314 + Math.floor(i / 2) * 26} text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">{n}</text>
+      </g>
+    ))}
+    <text x="420" y="318" font-size="14" style="fill:var(--rd-accent-text)">4 ตัวต่อบล็อก</text>
+
+    <rect x="70" y="364" width="320" height="30" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+    <text x="230" y="384" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">LayerNorm 1</text>
+
+    <rect x="60" y="414" width="340" height="32" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+    <text x="230" y="435" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">token + positional embedding</text>
+
+    <rect x="420" y="372" width="18" height="14" rx="3" style="fill:var(--rd-accent-soft);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="446" y="384" font-size="14" style="fill:var(--rd-ink)">สลับเป็น LinearWithLoRA</text>
+    <rect x="420" y="396" width="18" height="14" rx="3" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+    <text x="446" y="408" font-size="14" style="fill:var(--rd-ink)">ไม่ใช่ Linear ไม่แตะ</text>
+    <text x="420" y="435" font-size="15" font-weight="700" style="fill:var(--rd-strong)">รวม 12 x 6 + 1 = 73</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>แช่แข็งก่อน แล้วนับใหม่</h2>
+<p class="bl-where">Section E.4 · p.331-332</p>
+<p>
+  ก่อนสลับ เล่มแช่แข็งทั้งโมเดลด้วยวิธีเดียวกับตอนที่ 32 นับก่อนและหลังให้เห็น แล้วค่อยเรียก <code>replace_linear_with_lora</code> ที่ rank 16 กับ alpha 16 A กับ B ที่สร้างใหม่ฝึกได้ตามปกติ สิ่งที่เหลือให้ฝึกจึงเป็นของ LoRA ล้วน
+</p>
+
+<CodeBlock lang="python" title="แช่แข็ง สลับ แล้วนับ" code={countCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={countOut} />
+
+<p>
+  2,666,528 คิดเองได้จากสูตรของตอนที่แล้ว layer หนึ่งมีตัวเลขให้ฝึก r x (เข้า + ออก) ที่ r = 16
+</p>
+
+<div class="bl-scroll">
+  <table class="bl-table">
+    <thead><tr><th>Linear</th><th>เข้า + ออก</th><th>x 16</th><th>จำนวนตัว</th></tr></thead>
+    <tbody>
+      <tr><td>attention 4 ตัว</td><td>768 + 768 = 1,536</td><td>24,576</td><td>x 4 = 98,304</td></tr>
+      <tr><td>feed forward 2 ตัว</td><td>768 + 3,072 = 3,840</td><td>61,440</td><td>x 2 = 122,880</td></tr>
+      <tr><td>รวมบล็อกละ</td><td></td><td></td><td>221,184 x 12 = 2,654,208</td></tr>
+      <tr><td>หัว</td><td>768 + 2 = 770</td><td>12,320</td><td>12,320</td></tr>
+      <tr><td>รวม</td><td></td><td></td><td>2,666,528</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>
+  เล่มบอกว่าน้อยลงเกือบ 50 เท่า คิดจริงคือ 124,441,346 / 2,666,528 = 46.7 เท่า
+</p>
+<p>
+  ค่าตั้งที่เล่มแนะนำคือ rank 16 กับ alpha 16 อยากให้ฝึกได้มากขึ้นก็เพิ่ม rank ส่วน alpha มักเป็น 0.5, 1 หรือ 2 เท่าของ rank ผมลองนับที่ rank อื่น (ให้ alpha เท่ากับ rank) ได้ 666,632 ที่ rank 4, 1,333,264 ที่ rank 8 และ 5,333,056 ที่ rank 32 เพิ่ม rank สองเท่า จำนวนก็เพิ่มสองเท่าพอดี
+</p>
+<p>
+  มีจุดหนึ่งที่ผมสังเกตจากลำดับของโค้ด หัวใหม่ 768 ไป 2 ถูกสร้างตั้งแต่ E.3 แล้วโดนแช่แข็งไปพร้อมโมเดล ต่างจากตอนที่ 32 ที่ใส่หัวหลังแช่แข็งจึงฝึกได้ weight ของหัวจึงค้างเป็นค่าสุ่มจาก seed 123 ไปตลอด
+</p>
+<p>
+  แล้วหัวสุ่มจะแยกสแปมได้ยังไง หัวก็เป็น Linear ตัวหนึ่ง จึงได้ A กับ B ของตัวเองเหมือนอีก 72 ตัว ผลของหัวคือ xW + xA·B โดย W เป็นค่าสุ่มที่ไม่ขยับ การฝึกปรับ A·B ของหัว (และ A·B ของทุก layer ข้างล่างที่ส่ง x ขึ้นมา) จนผลรวมแยกสแปมได้ ส่วนสุ่มของ W ยังอยู่ แต่ถูกส่วนของ LoRA ชดเชย
+</p>
+<p>
+  บทที่ 6 มีอีกสองแบบให้เทียบ ฝึกทั้งตัวตาม Exercise 6.2 กับฝึกสามชั้นบนสุดแบบตอนที่ 32 ซึ่งคือบล็อกสุดท้าย LayerNorm ตัวท้าย และหัว
+</p>
+
+<ZoomableDiagram caption="จำนวนตัวเลขที่ฝึกได้ของสามแบบ บนโมเดลเดียวกัน (ลองรันจริง วาดเอง)">
+  <svg viewBox="-8 0 540 240" style="display:block;margin:0 auto;max-width:648px" role="img" aria-label={BARS.map((b) => `${b.name} ${b.text} ตัว`).join(' · ')} font-family="Sarabun, sans-serif">
+    {BARS.map((b, i) => (
+      <g>
+        <text x="20" y={44 + i * 60} font-size="15" style="fill:var(--rd-ink)">{b.name}</text>
+        <rect x="20" y={54 + i * 60} width={Math.max(bw(b.n), 3)} height="20" rx="3" style={i === 2 ? 'fill:var(--rd-accent)' : 'fill:var(--rd-muted)'} />
+        <text x={20 + Math.max(bw(b.n), 3) + 10} y={70 + i * 60} font-size="15" font-weight="700" style={i === 2 ? 'fill:var(--rd-accent-text)' : 'fill:var(--rd-strong)'}>{b.text}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<h2>ก่อนฝึก ผลยังเหมือนเดิมทุกหลัก</h2>
+<p class="bl-where">Section E.4 · p.332-334</p>
+<p>
+  เล่มพิมพ์โครงโมเดลออกมาดูว่าสลับครบจริง ของผมตรงกับที่เล่มพิมพ์ ย่อให้เหลือบล็อกสุดท้ายกับหัว ทุก Linear เดิมยังอยู่ข้างใน แค่มี <code>LoRALayer</code> เกาะเพิ่ม
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง print(model) (ย่อ ตรงกับเล่ม)" code={archOut} />
+
+<p>
+  แล้ววัดความแม่นก่อนฝึกอีกรอบ ได้ 46.25% / 45.00% / 48.75% เท่ากับก่อนใส่ LoRA เพราะ B เริ่มเป็นศูนย์ ผมเช็กละเอียดกว่านั้นอีกขั้น ส่งสองข้อความเข้าโมเดลที่มี LoRA กับโมเดลเดิม ผลลัพธ์ทุกตัวเลขเท่ากันเป๊ะ ต่างกัน 0.0
+</p>
+
+<h2>ฝึก 5 epoch: เส้นหน้าตาเดียวกัน เลขไม่ตรง</h2>
+<p class="bl-where">Section E.4 · Listing E.7 · p.334-335</p>
+<p>
+  ฝึกด้วย <code>train_classifier_simple</code> ตัวเดิมของตอนที่ 33 ทุกอย่างเหมือนบทที่ 6 ยกเว้น learning rate ที่ใหญ่ขึ้นเป็น 0.0008 (8e-4) จาก 0.00005 ของบทที่ 6 เล่มไม่ได้บอกเหตุผลของค่านี้
+</p>
+
+<CodeBlock lang="python" title="Listing E.7 ฝึกโมเดลที่มี LoRA" code={trainCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ไม่ตรงกับเล่ม ดูตารางข้างล่าง)" code={trainOut} />
+
+<p>
+  ตัวเลขระหว่างฝึกในรอบนี้วัดจาก 5 batch (40 ข้อความ) ตามค่า <code>eval_iter=5</code> แบบบทที่ 6 ตอนบทที่ 6 log ของผมตรงกับเล่มทุกหลัก รอบนี้ไม่ตรงตั้งแต่บรรทัดแรก ทั้งที่โค้ด ข้อมูล และ seed เหมือนกัน
+</p>
+
+<div class="bl-scroll">
+  <table class="bl-table">
+    <thead><tr><th>ก้าว</th><th>ของผม (ฝึก / ตรวจ)</th><th>ของเล่ม (ฝึก / ตรวจ)</th></tr></thead>
+    <tbody>
+      {CMP.map(([s, ours, book]) => (
+        <tr><td>{s}</td><td>{ours}</td><td>{book}</td></tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+<p class="bl-tone">loss บางก้าวจาก log ของผมกับ log ที่เล่มพิมพ์ (p.334-335)</p>
+
+<p>
+  ก้าว 0 ไม่ใช่ loss ก่อนฝึก ตอนที่ 25 เล่าไว้ว่า <code>global_step</code> เริ่มที่ -1 แล้วบวก 1 หลังขยับ weight บรรทัด Step 000000 จึงวัดหลังอัปเดตครั้งแรกไปแล้วหนึ่งที ก่อนฝึกของผมตรงกับเล่มทุกหลัก (ความแม่นข้างบน และผลที่เท่าโมเดลเดิมเป๊ะ) ทางจึงแยกกันที่การอัปเดตครั้งแรกนี่เอง
+</p>
+<p>
+  การอัปเดตครั้งแรกขึ้นกับค่าเริ่มของ A และ batch แรกที่ DataLoader สลับมา ค่าสุ่มของ torch อาจต่างกันได้ตามเวอร์ชัน วิธีจัดการ seed และลำดับการคำนวณ learning rate 8e-4 ทำให้ก้าวแรกนี้ใหญ่ loss ก้าว 0 จึงสูงกว่าของบทที่ 6 (2.153 / 2.392) มาก ทั้งของผมและของเล่ม ผมไม่ได้หาว่าต่างจากเล่มเพราะอะไรแน่
+</p>
+<p>
+  แต่เส้นหน้าตาเดียวกัน loss ร่วงจากราว 3.7 เหลือราว 0.3 ใน 50 ก้าวแรก loss ชุดฝึกลงต่ำกว่า 0.2 ไม่นานหลังจากนั้นแล้วไปใกล้ 0 ส่วนชุดตรวจไม่ลงตามแบบชุดฝึก ตั้งแต่ก้าว 100 ของผมแกว่งระหว่าง 0.017 ถึง 0.408 ของเล่มแคบกว่า อยู่ระหว่าง 0.045 ถึง 0.252
+</p>
+<p>
+  เวลา เล่มบอกในเนื้อความว่าราว 15 นาทีบน MacBook Air ชิป M3 (log พิมพ์ 12.10) และไม่ถึงครึ่งนาทีบน GPU อย่าง V100 หรือ A100 ของผมใช้ 69.89 นาที ระหว่างนั้นเครื่องทำงานอื่นอยู่ด้วย epoch หนึ่งจึงกินตั้งแต่ 694 ถึง 969 วินาที รอบของบทที่ 6 (40.30 นาที) ก็แบ่งเครื่องกับงานอื่นเหมือนกันแต่ไม่เท่ากัน เวลารวมสองรอบนี้จึงเอามาเทียบความเร็วกันตรง ๆ ไม่ได้
+  ผมจับเวลาแยกตอนเครื่องว่าง ได้ก้าวละ 4.39 วินาที ช้ากว่า 2.69 วินาทีของบทที่ 6 ราว 1.6 เท่า
+</p>
+<p>
+  เล่มอธิบายว่า LoRA เพิ่มการคูณในทุก layer ตอนส่งข้อมูลไปข้างหน้า จึงช้ากว่าบนโมเดลขนาดนี้ แต่บนโมเดลใหญ่ที่ backpropagation แพงกว่านี้มาก ฝึกด้วย LoRA มักเร็วกว่า
+  ผมคิดว่ามีอีกเหตุหนึ่งในการเทียบของเรา บทที่ 6 ฝึกแค่บล็อกสุดท้าย gradient จึงย้อนไปแค่บล็อกที่ 12 แต่รอบนี้บล็อกที่ 1 ก็มี A กับ B ที่ต้องฝึก gradient ต้องย้อนไปจนถึงบล็อกแรก
+</p>
+
+<h2>loss ของ LoRA เทียบกับบทที่ 6</h2>
+<p class="bl-where">Section E.4 · Figure E.5 · p.335 · เส้นของบทที่ 6 ผมวางเพิ่ม</p>
+<p>
+  เล่มวาด loss ด้วย <code>plot_values</code> ของตอนที่ 33 ผมวาดใหม่จาก log ข้างบน และวางเส้นชุดตรวจของบทที่ 6 ไว้ข้างกัน เริ่มที่ก้าว 50 เพราะก้าว 0 ของทั้งสองรอบสูงเกิน 2 (LoRA 3.651 / 3.301 บทที่ 6 2.153 / 2.392)
+</p>
+
+<ZoomableDiagram caption="loss ทุก 50 ก้าว ของ LoRA กับบทที่ 6 (ลองรันจริง วาดเอง แบบรูป E.5)">
+  <svg viewBox="-10 0 660 404" style="display:block;margin:0 auto;max-width:792px" role="img" aria-label="กราฟ loss ก้าว 50 ถึง 600 LoRA ชุดฝึกจาก 0.333 ลงใกล้ 0 ตั้งแต่ก้าว 200 มีกระโดด 0.123 ที่ก้าว 450 LoRA ชุดตรวจแกว่งระหว่าง 0.017 ถึง 0.408 บทที่ 6 ชุดตรวจค่อย ๆ ลงจาก 0.637 ถึง 0.074" font-family="Sarabun, sans-serif">
+    {[0, 0.2, 0.4, 0.6].map((v) => (
+      <g>
+        <line x1="80" y1={ly(v)} x2="580" y2={ly(v)} style="stroke:var(--rd-line)" stroke-width="1" />
+        <text x="70" y={ly(v) + 5} text-anchor="end" font-size="14" style="fill:var(--rd-muted)">{v}</text>
+      </g>
+    ))}
+    {[50, 200, 400, 600].map((s) => (
+      <text x={lx(s)} y="324" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{s}</text>
+    ))}
+    <text x="330" y="350" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ก้าวที่</text>
+    <text x="20" y="40" font-size="14" style="fill:var(--rd-muted)">loss</text>
+    <polyline points={line(CH6_VAL)} style="fill:none;stroke:var(--rd-note)" stroke-width="2.5" stroke-dasharray="7 4" />
+    <polyline points={line(LORA_VAL)} style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="7 4" />
+    <polyline points={line(LORA_TRAIN)} style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" />
+    {LORA_TRAIN.map((v, i) => <circle cx={lx(STEPS[i])} cy={ly(v)} r="3.5" style="fill:var(--rd-accent)" />)}
+    {LORA_VAL.map((v, i) => <circle cx={lx(STEPS[i])} cy={ly(v)} r="3.5" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />)}
+    {CH6_VAL.map((v, i) => <circle cx={lx(STEPS[i])} cy={ly(v)} r="3.5" style="fill:var(--rd-note)" />)}
+    <text x={lx(100) + 8} y={ly(0.408) - 8} font-size="14" style="fill:var(--rd-accent-text)">0.408</text>
+    <text x={lx(50) + 8} y={ly(0.637) - 8} font-size="14" style="fill:var(--rd-ink)">0.637</text>
+    <text x={lx(600) + 8} y={ly(0.074) - 4} font-size="14" style="fill:var(--rd-ink)">0.074</text>
+    <rect x="366" y="38" width="214" height="90" rx="6" style="fill:var(--rd-surface);stroke:var(--rd-line)" stroke-width="1" />
+    <line x1="380" y1="58" x2="412" y2="58" style="stroke:var(--rd-accent)" stroke-width="2.5" />
+    <text x="420" y="63" font-size="14" style="fill:var(--rd-ink)">LoRA ชุดฝึก</text>
+    <line x1="380" y1="84" x2="412" y2="84" style="stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="7 4" />
+    <text x="420" y="89" font-size="14" style="fill:var(--rd-ink)">LoRA ชุดตรวจ</text>
+    <line x1="380" y1="110" x2="412" y2="110" style="stroke:var(--rd-note)" stroke-width="2.5" stroke-dasharray="7 4" />
+    <text x="420" y="115" font-size="14" style="fill:var(--rd-ink)">บทที่ 6 ชุดตรวจ</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เส้นชุดตรวจของบทที่ 6 ลงช้าแต่เรียบ ของ LoRA ลงต่ำเร็วกว่ามาก แต่กระโดดขึ้นลงทีละหลายเท่า ช่วงก้าว 450 ถึง 500 กลับสูงกว่าเส้นของบทที่ 6 ด้วย ตัวเลขระหว่างฝึกวัดจากแค่ 5 batch (40 ข้อความ) ผมคิดว่าข้อความไม่กี่ข้อความที่โมเดลมั่นใจผิดก็ดึงค่าขึ้นได้มาก แบบที่ตอนที่ 33 เจอกับ loss ก่อนฝึก
+</p>
+<p>
+  เล่มสรุปจากรูป E.5 ว่าโมเดลลู่เข้าแล้ว (converge คือ loss นิ่ง ฝึกต่อก็ไม่ลดอีกมาก ตอนที่ 16) คำบรรยายรูปเขียนว่าหก epoch แต่โค้ดฝึก 5 epoch
+</p>
+<p>
+  ตอนที่ 33 บอกว่าถ้าเส้นชุดตรวจหยุดลงหรือเริ่มขึ้นทั้งที่ชุดฝึกยังลง แปลว่าฝึกนานเกินไป แต่เส้นที่แกว่งจาก 40 ข้อความแบบนี้บอกไม่ชัดว่าควรหยุดตรงไหน เล่มไม่ได้ลองลด epoch ผมก็ไม่ได้ลอง ตัวตัดสินที่ดีกว่าคือความแม่นเต็มชุดในหัวข้อถัดไป
+</p>
+
+<h2>ความแม่นสุดท้าย กับเลขสองตัวของเล่ม</h2>
+<p class="bl-where">Section E.4 · p.335-336</p>
+<p>
+  ความแม่นท้าย epoch ของผมได้ 95% ถึง 100% ทุก epoch ของเล่มก็อยู่ในช่วงใกล้กัน (92.5% ถึง 100%) แต่วัดจาก 40 ข้อความเท่านั้น เล่มจึงวัดใหม่กับทุกข้อความของทั้งสามชุด
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง: วัดทุก batch" code={finalOut} />
+
+<p>
+  เล่มพิมพ์ผลไว้ 100.00% / 96.64% / 98.00% แต่ย่อหน้าถัดมาเขียนว่าชุดตรวจกับชุดทดสอบได้ 96.64% และ 97.33% ชุดทดสอบจึงมีสองเลขในหน้าเดียวกัน 98.00% คือถูก 294 จาก 300 ข้อความ 97.33% คือ 292 ของผมได้ 97.00% คือ 291 อยู่ใกล้ทั้งคู่
+</p>
+<p>
+  ชุดตรวจตรงกับเล่มพอดีที่ 96.64% คือ 144 จาก 149 ข้อความ ชุดฝึกของผม 99.13% (ผิด 9 จาก 1,040 ข้อความ เพราะ loader ชุดฝึกทิ้ง batch สุดท้ายที่ไม่ครบ 8 ตามตอนที่ 31 เหลือ 130 batch x 8) ส่วนของเล่ม 100% เล่มอ่านช่องห่างระหว่างชุดฝึกกับอีกสองชุดว่ามี overfitting เล็กน้อย และชมว่าผลดีมากเมื่อคิดว่าฝึกแค่ 2.7 ล้านตัวจาก 124 ล้าน
+</p>
+
+<h2>วางข้างบทที่ 6 บนเครื่องเดียวกัน</h2>
+<p class="bl-where">ผมเทียบเพิ่ม · ไม่มีในเล่ม</p>
+<p>
+  ข้อมูลชุดเดียวกัน เครื่องเดียวกัน ต่างกันที่วิธี fine-tune
+</p>
+
+<div class="bl-scroll">
+  <table class="bl-table">
+    <thead><tr><th></th><th>บทที่ 6 (สามชั้นบนสุด)</th><th>LoRA rank 16</th></tr></thead>
+    <tbody>
+      <tr><td>ตัวเลขที่ฝึกได้</td><td>7,090,946</td><td>2,666,528</td></tr>
+      <tr><td>learning rate</td><td>0.00005</td><td>0.0008</td></tr>
+      <tr><td>เวลาต่อก้าว (เครื่องว่าง)</td><td>2.69 วินาที</td><td>4.39 วินาที</td></tr>
+      <tr><td>ฝึก 5 epoch (เครื่องทำงานอื่นด้วย ไม่เท่ากัน)</td><td>40.30 นาที</td><td>69.89 นาที</td></tr>
+      <tr><td>ความแม่น ฝึก / ตรวจ / ทดสอบ</td><td>97.21 / 97.32 / 95.67%</td><td>99.13 / 96.64 / 97.00%</td></tr>
+      <tr><td>ไฟล์ถ้าเซฟเฉพาะส่วนที่ฝึก</td><td>ราว 28 MB (คิดจาก 4 ไบต์ต่อตัว)</td><td>10.7 MB (A กับ B วัดจริง)</td></tr>
+    </tbody>
+  </table>
+</div>
+<p class="bl-tone">ผมรันทั้งสองแบบครั้งเดียว seed เดียว บนโน้ตบุ๊กเครื่องเดียว</p>
+
+<p>
+  LoRA ฝึกตัวเลขน้อยกว่าราว 2.7 เท่า ชุดทดสอบได้มากกว่า 1.33 จุด แต่ชุดทดสอบมี 300 ข้อความ 1.33 จุดคือ 4 ข้อความ รันครั้งเดียวแบบนี้บอกไม่ได้ว่า LoRA แม่นกว่าเสมอ บอกได้แค่ว่าในรอบนี้มันได้ผลพอ ๆ กันด้วยตัวเลขที่ฝึกน้อยกว่า และบนเครื่องนี้มันช้ากว่า
+</p>
+<p>
+  ขนาดไฟล์ ผมเซฟเฉพาะ A กับ B ของทั้ง 73 layer (146 tensor) ได้ 10,711,947 ไบต์ ราว 10.7 MB ไฟล์ 548 MB ของตอนที่ 34 เป็นโมเดลทั้งตัว ถ้าเทียบให้ยุติธรรม บทที่ 6 ก็เซฟเฉพาะ 7,090,946 ตัวที่ฝึกได้ ราว 28 MB (ผมคิดเลข ไม่ได้เซฟจริง) LoRA จึงเล็กกว่าราว 2.7 เท่า ไม่ใช่ 50 เท่า กลับไปที่บริษัทสมมุติ ลูกค้าสามรายใช้ที่ราว 32 MB บวก GPT-2 ตัวเดียว เทียบกับราว 85 MB ถ้าใช้วิธีของบทที่ 6 แบบเซฟเฉพาะส่วนที่ฝึก
+  ไฟล์นี้ไม่มี weight ของหัว 768 ไป 2 เพราะหัวโดนแช่แข็งตั้งแต่สุ่ม ตอนโหลดกลับจึงต้องสร้างหัวด้วย seed 123 เหมือนเดิมก่อน หรือเซฟหัวเพิ่มอีก 1,538 ตัว
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'replace_linear_with_lora บน GPT-2 small สลับ Linear ไปกี่ตัว',
+      choices: ['12', '72', '73', '85'],
+      answer: 2,
+      why: 'บล็อกละ 6 ตัว (W_query, W_key, W_value, out_proj และ Linear สองตัวของ feed forward) คูณ 12 บล็อกได้ 72 บวก out_head อีกหนึ่ง embedding กับ LayerNorm ไม่ใช่ nn.Linear จึงไม่ถูกแตะ',
+    },
+    {
+      q: 'ก่อนฝึก ความแม่นของโมเดลที่ใส่ LoRA แล้วยังเป็น 46.25% / 45.00% / 48.75% เหมือนเดิม เพราะอะไร',
+      choices: [
+        'B เริ่มเป็นศูนย์',
+        'โมเดลยังไม่ได้โหลด weight ของ GPT-2',
+        'วัดจากข้อความชุดเดิม',
+      ],
+      answer: 0,
+      why: 'A·B เป็นศูนย์ตอนเริ่ม ผลลัพธ์ของทุก layer จึงเท่าเดิม ผมเช็กแล้วว่าผลของทั้งโมเดลเท่าโมเดลเดิมทุกตัวเลข การวัดชุดเดิมอย่างเดียวไม่ได้ทำให้ผลเท่ากันถ้าโมเดลเปลี่ยน',
+    },
+    {
+      q: 'ก่อนฝึกผลของผมตรงกับเล่มทุกหลัก แต่ loss ก้าว 0 ต่างกัน (3.651 กับ 3.820) ข้อไหนพูดได้จากที่เรารู้',
+      choices: [
+        'โค้ด LoRA ของเล่มผิด',
+        'ทางแยกที่การอัปเดตครั้งแรก',
+        'learning rate ของผมต่างจากเล่ม',
+        'ข้อมูลฝึกคนละชุด',
+      ],
+      answer: 1,
+      why: 'ก้าว 0 วัดหลังขยับ weight ไปแล้วหนึ่งที (ตอนที่ 25) ก่อนฝึกยังตรงกับเล่มทุกหลัก ทางจึงแยกที่การอัปเดตแรก ซึ่งขึ้นกับค่าเริ่มของ A กับ batch แรกที่สลับมา ข้อมูลและ learning rate เหมือนเล่ม และจำนวนตัวเลขที่นับได้ตรงกับเล่มทุกหลัก',
+    },
+    {
+      q: 'จากการเทียบกับบทที่ 6 บนเครื่องผม ข้อไหนพูดได้อย่างมั่นใจ',
+      choices: [
+        'LoRA แม่นกว่าการฝึกบล็อกสุดท้ายเสมอ',
+        'LoRA ฝึกเร็วกว่าบนทุกเครื่อง',
+        'LoRA ไม่ต้องแช่แข็งอะไรเลย',
+        'ไฟล์เฉพาะส่วนที่ฝึกของ LoRA เล็กกว่า',
+      ],
+      answer: 3,
+      why: 'ส่วนต่างความแม่น 4 ข้อความจากการรันครั้งเดียวสรุปเป็นกฎไม่ได้ บนเครื่องนี้ LoRA ช้ากว่าด้วย (4.39 กับ 2.69 วินาทีต่อก้าว) และ LoRA แช่แข็งโมเดลเดิมทั้งตัว ส่วนขนาดไฟล์คิดได้ตรง ๆ จากจำนวนตัวเลขที่ฝึก (2.67 กับ 7.09 ล้านตัว) 548 MB เป็นโมเดลทั้งตัว จึงไม่ใช่คู่เทียบที่ยุติธรรม',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  .bl-scroll{
+    overflow-x:auto;
+    margin:1rem 0 0.4rem;
+  }
+  .bl-table{
+    border-collapse:collapse;
+    font-size:0.92rem;
+    color:var(--rd-ink);
+    min-width:30rem;
+  }
+  .bl-table th,
+  .bl-table td{
+    padding:0.45rem 0.9rem 0.45rem 0;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+  }
+  .bl-table th{
+    font-weight:700;
+    color:var(--rd-strong);
+  }
+  .bl-table td:first-child{
+    color:var(--rd-strong);
+  }
+</style>

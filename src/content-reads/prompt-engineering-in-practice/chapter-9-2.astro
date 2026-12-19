@@ -1,0 +1,314 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 23 ของ Prompt Engineering in Practice · บทที่ 9 "Advanced prompt patterns" ช่วงกลาง
+// 9.2 Meta prompting (9.2.1 meta prompt template, 9.2.2 PR risk classification) หน้า 154-158 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// บทนี้ไม่มีการรัน (เจ้าของตัดสิน 2026-12-04) เทมเพลตที่โมเดลสร้างและผลประเมิน PR #847 เป็นของเล่มทั้งหมด
+// prompt ของเล่มย่อเป็นโครง: หัวข้อ Markdown และช่อง {{...}} คงไว้ตามเล่ม เนื้อหาในวงเล็บเหลี่ยมเป็นป้ายไม่กี่คำของเรา
+// สมมุติของเรา: คำบรรยายงานแบบกว้าง "ช่วยเขียน prompt ประเมินความเสี่ยงของ PR ให้หน่อย" (ไม่ได้อ้างผลลัพธ์) และโจทย์ใน quiz
+// ศัพท์ที่แกะไปแล้วและเตือนสั้น ๆ พร้อมลิงก์: pull request ตอนที่ 1, delimiter และ template ตอนที่ 2, structural elements และ constraint ตอนที่ 3,
+// Jinja2 และ cascading failure ตอนที่ 4, linguistic elements ตอนที่ 6, role assignment ตอนที่ 9, template pattern ตอนที่ 10,
+// self-reflection และ inversion ตอนที่ 11, refinement ตอนที่ 12, timeout ตอนที่ 7, rollout ตอนที่ 17, integration test ตอนที่ 19
+
+const metaPrompt = `# Role Assignment
+[บทบาท: senior prompt engineer ที่รู้ structural elements,
+ linguistic elements และ prompt patterns]
+# Instructions
+[ออกแบบ prompt template ที่ใช้ซ้ำได้ ตามกฎหกข้อ]
+# Task Description
+\`\`\`text
+{{task_description}}
+\`\`\`
+# Output Format
+# Prompt Template
+\`\`\`markdown
+[ Insert Prompt Template Here... ]
+\`\`\``;
+
+const prTemplate = `Role Assignment
+[senior software engineer ประเมินความเสี่ยงก่อน merge]
+Instructions
+[จัดระดับความเสี่ยง โดยดูสามเรื่อง:
+ change scope · service impact · test coverage]
+Constraints
+[ดูแค่รายละเอียดที่ให้มา ห้ามเดาเพิ่ม
+ ตอบระดับเดียว: high, medium หรือ low]
+Pull Request
+\`\`\`text
+{{pull_request_details}}
+\`\`\`
+Output Format
+[Risk level · Assessment ทีละเรื่อง · Justification 1-2 ประโยค]`;
+
+const TERMS = {
+  metaPrompting: {
+    term: 'Meta prompting',
+    say: 'เมตา พรอมต์ติง',
+    meaning: 'ใช้ prompt ตัวหนึ่งสั่งให้โมเดลเขียน prompt template อีกตัวให้ จากคำบรรยายงานภาษาคนธรรมดา',
+    root: '<i>meta</i> มาจากกรีก แปลว่าอยู่เหนือขึ้นไปหนึ่งชั้น ใช้กับของที่พูดถึงพวกเดียวกับตัวเอง meta prompt จึงเป็น prompt ที่พูดถึง prompt',
+  },
+  merge: {
+    term: 'Merge',
+    say: 'เมิร์จ',
+    meaning: 'รวมโค้ดจาก branch ที่แก้อยู่เข้า branch หลัก หลัง merge แล้ว โค้ดนั้นพร้อมถูกปล่อยขึ้นระบบจริง',
+    root: 'แปลว่ารวมเข้าด้วยกัน เหมือนรถสองเลนที่บีบเป็นเลนเดียว',
+  },
+  backoff: {
+    term: 'Exponential backoff',
+    say: 'เอ็กซ์โพเนนเชียล แบ็กออฟ',
+    meaning: 'เมื่อเรียกอีกระบบไม่สำเร็จแล้วลองใหม่ (retry) ให้รอนานขึ้นเป็นเท่าตัวทุกรอบ เช่น 0.5, 1, 2, 4 วินาที แทนการรอเท่าเดิม ระบบปลายทางจะได้มีเวลาฟื้น',
+    root: '<i>exponential</i> คือโตแบบยกกำลัง <i>back off</i> คือถอยออกมาก่อน',
+  },
+  jitter: {
+    term: 'Jitter',
+    say: 'จิตเตอร์',
+    meaning: 'สุ่มบวกลบเวลารอเล็กน้อย ให้ client หลายตัวที่ล้มพร้อมกันไม่ลองใหม่ตรงจังหวะเดียวกันจนรุมระบบปลายทางอีกรอบ',
+    root: 'แปลว่าอาการสั่น กระตุก ไม่นิ่ง',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ทีมหนึ่งในเล่มอยากให้ทุก pull request (PR, <a href="/reads/prompt-engineering-in-practice/chapter-1-1/">ตอนที่ 1</a>) ถูกจัดระดับความเสี่ยงก่อน <ReadsTerm t={TERMS.merge} text="merge" /> เข้า branch หลัก
+  จึงอยากได้ prompt template ที่ใช้ซ้ำได้ทุก PR วิศวกรคนหนึ่งเขียนแค่คำบรรยายงานสั้น ๆ แล้วให้โมเดลเขียนเทมเพลตให้ (p.155)
+  วิธีนี้คือแพตเทิร์นที่สองของบท และเราจะตามไปจนเห็นเทมเพลตนั้นใช้กับ PR ตัวอย่างของเล่ม
+</p>
+<p class="pe-tone">
+  ช่วงที่ขึ้นต้นว่า "สมมุติ" กับข้อสังเกตของเรา บอกไว้ตรงนั้น ที่เหลือเล่าตามเล่ม เทมเพลตที่โมเดลสร้างและผลประเมิน PR เป็นของเล่มทั้งหมด (เราไม่ได้ส่ง prompt ไปถามเอง) และ prompt ของเล่มย่อเหลือแค่โครง
+</p>
+
+<h2>ให้โมเดลเขียนเทมเพลตให้</h2>
+<p class="pe-where">Section 9.2 · p.154</p>
+<p>
+  <ReadsTerm t={TERMS.metaPrompting} text="Meta prompting" /> คือใช้ prompt ตัวหนึ่งสร้าง <a href="/reads/prompt-engineering-in-practice/chapter-1-2/">prompt template</a> อีกตัว
+  เราส่งคำบรรยายงานเป็นภาษาธรรมดาเข้าไป ได้เทมเพลตที่มีโครงครบกลับมา จะใช้เลยหรือปรับต่อก็ได้
+</p>
+<p>
+  สมมุติคำบรรยายที่ส่งไปมีแค่ "ช่วยเขียน prompt ประเมินความเสี่ยงของ PR ให้หน่อย"
+  เล่มบอกไว้ตรง ๆ ว่าคำบรรยายคลุมเครือได้เทมเพลตคลุมเครือตาม เทมเพลตชัดได้ไม่เกินคำบรรยาย
+</p>
+
+<h2>prompt ที่ใช้เขียน prompt</h2>
+<p class="pe-where">Section 9.2.1 · p.155</p>
+<p>
+  เล่มให้ meta prompt ไว้หนึ่งตัว รับคำบรรยายงานเข้ามา แล้วส่ง prompt template ที่ครบโครงกลับไป ตัวมันเองก็เป็นเทมเพลตที่ใช้ซ้ำได้
+</p>
+
+<CodeBlock lang="markdown" title="meta prompt · โครงตามเล่ม p.155" code={metaPrompt} />
+
+<p>
+  บทบาทคือ senior prompt engineer ที่รู้ชิ้นส่วนทั้งสามกลุ่มที่เราเรียนมา คือ <a href="/reads/prompt-engineering-in-practice/chapter-2-1/">structural elements</a>, <a href="/reads/prompt-engineering-in-practice/chapter-3-1/">linguistic elements</a> และ <a href="/reads/prompt-engineering-in-practice/chapter-4-1/">prompt patterns</a>
+</p>
+<p>
+  ส่วนคำสั่งมีกฎหกข้อ เรื่องละคำสั้น ๆ คือ มีบทบาทเสมอ, ข้อมูลที่เปลี่ยนมีตัวคั่น (delimiter, <a href="/reads/prompt-engineering-in-practice/chapter-1-2/">ตอนที่ 2</a>) ครอบ, ล็อกโครงคำตอบเมื่องานต้องการ,
+  Constraints ใส่เฉพาะเมื่อมีขีดจำกัดจริง, ช่องตัวแปรเป็นปีกกาคู่แบบ <a href="/reads/prompt-engineering-in-practice/chapter-2-2/">Jinja2</a> (รูปแบบช่อง <code>{'{{...}}'}</code> ที่ใช้มาตั้งแต่ตอนที่ 4) และชื่อช่องต้องบอกว่าใส่อะไร
+</p>
+<p>
+  คำบรรยายงานเข้าไปอยู่ในช่อง <code>{'{{task_description}}'}</code> ที่มีตัวคั่นล้อม แยกจากคำสั่งออกแบบ
+  ส่วนรูปแบบคำตอบบังคับว่าต้องได้เทมเพลตในบล็อก Markdown (กล่องที่มี backtick สามตัวคร่อมหัวท้าย) ผลจึงหน้าตาเดิมทุกครั้ง หยิบไปใช้ต่อได้ง่าย
+  เล่มชี้ว่าตัว meta prompt เองก็ใช้สามแพตเทิร์นเดียวกับที่สั่งให้เทมเพลตใหม่ใช้ คือ role assignment, delimiter และ template
+</p>
+
+<h2>ตัวอย่าง: เทมเพลตประเมินความเสี่ยงของ PR</h2>
+<p class="pe-where">Section 9.2.2 · p.155-156</p>
+<p>
+  กลับไปที่ทีมเดิม วิศวกรเติมแค่ช่อง <code>{'{{task_description}}'}</code> ด้วยคำบรรยายสี่ประโยค
+  ใจความคือ จัดระดับ high, medium หรือ low ก่อน merge โดยดูสามเรื่อง ได้คำตัดสินพร้อมเหตุผลสั้น ๆ และรายละเอียด PR จะเปลี่ยนทุกครั้ง
+</p>
+<p>เทมเพลตที่โมเดลเขียนกลับมาในเล่ม ย่อโครงได้แบบนี้</p>
+
+<CodeBlock lang="markdown" title="เทมเพลตที่ meta prompt สร้าง · โครงตามเล่ม p.156-157" code={prTemplate} />
+
+<p>
+  มีช่อง <code>{'{{pull_request_details}}'}</code> ไว้ใส่ PR แต่ละตัว และคำตอบล็อกไว้สามท่อน คือระดับความเสี่ยง ผลประเมินทีละเรื่อง และเหตุผลสรุป
+</p>
+<p>
+  เล่มบอกว่ารอบเดียวก็ได้เทมเพลตที่ครบโครง เพราะคำบรรยายชัดพอที่จะบอกปัจจัยทั้งสามและรูปแบบคำตัดสิน
+  ข้อสังเกตของเรา: เล่มนับข้อห้ามเดาเกินรายละเอียดที่ให้เป็นผลของคำบรรยายด้วย แต่ในคำบรรยายสี่ประโยคไม่มีประโยคนี้ตรง ๆ โมเดลเติมให้เอง
+  ของที่โมเดลเติมเองแบบนี้อาจดีอย่างในเคสนี้ แต่ก็ควรอ่านเทมเพลตทวนทุกบรรทัดก่อนเอาไปใช้
+</p>
+<p>
+  ถ้าต้องบรรยายให้ชัดอยู่แล้ว ทำไมไม่เขียนเทมเพลตเองเลย ข้อสังเกตของเรา: คำบรรยายสั้นกว่าเทมเพลตมาก ของเล่มมีแค่สี่ประโยค
+  งานจัดหัวข้อ วางช่องตัวแปร และล็อกโครงคำตอบ โมเดลทำให้ตามกฎที่ meta prompt คุมไว้ ส่วนที่เราต้องทำเองคือบรรยายให้ชัด ซึ่งศัพท์จากบทที่ 2 ถึง 5 ช่วยได้ตรงนี้
+</p>
+<p>
+  งานจึงแยกเป็นสองขั้น ขั้นออกแบบทำครั้งเดียว ได้เทมเพลตมา ส่วนขั้นใช้งานทำทุก PR คือเติมรายละเอียดของ PR ลงช่อง แล้วได้ผลประเมิน
+</p>
+
+<ZoomableDiagram caption="ขั้นแรกได้เทมเพลตที่ใช้ซ้ำ ขั้นสองเติมช่องแล้วใช้กับ PR แต่ละตัว (วาดเอง)">
+  <svg viewBox="0 0 720 310" style="display:block;margin:0 auto;max-width:860px" role="img" aria-label="แถวบนคือขั้นออกแบบ คำบรรยายงาน ระดับ high medium low ดูสามเรื่อง ลูกศรเข้า meta prompt ลูกศรออกเป็นเทมเพลตประเมิน PR ที่มีช่อง pull_request_details แถวล่างคือขั้นใช้งาน เทมเพลตลูกศรลงมา เติมรายละเอียดของ PR แต่ละตัว ได้ผลประเมินระดับความเสี่ยง" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="pe92a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="20" y="30" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">ขั้นออกแบบ (ทำครั้งเดียว)</text>
+
+    <rect x="20" y="44" width="200" height="90" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="120" y="70" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">คำบรรยายงาน</text>
+    <text x="120" y="94" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">high · medium · low</text>
+    <text x="120" y="116" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ดูสามเรื่อง</text>
+
+    <line x1="220" y1="89" x2="262" y2="89" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe92a-arr)" />
+
+    <rect x="265" y="54" width="170" height="70" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="350" y="95" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">meta prompt</text>
+
+    <line x1="435" y1="89" x2="467" y2="89" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe92a-arr)" />
+
+    <rect x="470" y="44" width="230" height="90" rx="10" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="585" y="70" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">เทมเพลตประเมิน PR</text>
+    <text x="585" y="94" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">มีช่อง</text>
+    <text x="585" y="116" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{'{{pull_request_details}}'}</text>
+
+    <line x1="20" y1="158" x2="700" y2="158" style="stroke:var(--rd-line)" stroke-width="1.5" stroke-dasharray="6 5" />
+    <text x="20" y="186" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">ขั้นใช้งาน (ทำทุก PR)</text>
+
+    <line x1="585" y1="134" x2="585" y2="194" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe92a-arr)" />
+
+    <rect x="265" y="198" width="170" height="60" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="350" y="224" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">PR แต่ละตัว</text>
+    <text x="350" y="246" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">รายละเอียดที่เติม</text>
+    <line x1="435" y1="228" x2="467" y2="228" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe92a-arr)" />
+
+    <rect x="470" y="198" width="230" height="60" rx="10" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="585" y="224" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ผลประเมิน</text>
+    <text x="585" y="246" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ระดับความเสี่ยง</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>ลองใช้กับ PR #847</h2>
+<p class="pe-where">Section 9.2.2 · p.157-158</p>
+<p>
+  PR ที่เล่มลองคือ #847 แก้ 12 ไฟล์ 340 บรรทัด ใน payment-service สองเรื่อง
+  เรื่องแรกเปลี่ยนวิธีรอก่อนลองใหม่ (retry) เป็น <ReadsTerm t={TERMS.backoff} text="exponential backoff" /> ที่มี <ReadsTerm t={TERMS.jitter} text="jitter" />
+  เรื่องที่สองลด timeout (<a href="/reads/prompt-engineering-in-practice/chapter-3-2/">ตอนที่ 7</a>) จาก 30 วินาทีเหลือ 10 วินาที
+</p>
+<p>
+  order-service เรียก payment-service ตอนลูกค้า checkout จึงโดนไปด้วย
+  ฝั่งเทสต์มี unit test ของ retry ใน PaymentClient (โค้ดฝั่งที่เรียก payment-service) แต่ไม่มี <a href="/reads/prompt-engineering-in-practice/chapter-7-2/">integration test</a> ที่ลอง order-service คู่กับ timeout ค่าใหม่
+</p>
+
+<ZoomableDiagram caption="สามเรื่องที่เทมเพลตให้ดู และช่องโหว่ที่ทำให้ PR #847 ได้ High (วาดเอง)">
+  <svg viewBox="0 0 720 334" style="display:block;margin:0 auto;max-width:860px" role="img" aria-label="สามแถว change scope 12 ไฟล์ 340 บรรทัด แก้ retry กับ timeout service impact payment-service โดนตรง order-service โดนทางอ้อม test coverage unit test ของ PaymentClient มี integration test ของ order-service กับ timeout ใหม่ไม่มี ทั้งสามแถวชี้ไปกล่องขวา Risk level High" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="pe92b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="20" y="20" width="480" height="76" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="36" y="48" font-size="15" font-weight="700" style="fill:var(--rd-strong)">change scope</text>
+    <text x="36" y="76" font-size="14" style="fill:var(--rd-ink)">12 ไฟล์ 340 บรรทัด · แก้ retry กับ timeout</text>
+
+    <rect x="20" y="112" width="480" height="76" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="36" y="140" font-size="15" font-weight="700" style="fill:var(--rd-strong)">service impact</text>
+    <text x="36" y="168" font-size="14" style="fill:var(--rd-ink)">payment-service โดนตรง · order-service โดนทางอ้อม</text>
+
+    <rect x="20" y="204" width="480" height="76" rx="10" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="36" y="232" font-size="15" font-weight="700" style="fill:var(--rd-strong)">test coverage</text>
+    <text x="36" y="260" font-size="14" style="fill:var(--rd-ink)">unit test ของ PaymentClient มี · integration test ไม่มี</text>
+
+    <line x1="500" y1="58" x2="562" y2="132" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#pe92b-arr)" />
+    <line x1="500" y1="150" x2="562" y2="150" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#pe92b-arr)" />
+    <line x1="500" y1="242" x2="562" y2="168" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#pe92b-arr)" />
+
+    <rect x="565" y="110" width="135" height="80" rx="12" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="2" />
+    <text x="632" y="142" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">Risk level</text>
+    <text x="632" y="172" text-anchor="middle" font-size="20" font-weight="700" style="fill:var(--rd-strong)">High</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ผลของเล่มคือ High เพราะทางที่เสี่ยงที่สุดข้ามสองเซอร์วิส แต่ไม่มี integration test ครอบ
+</p>
+<p>
+  ทางนี้เสี่ยงยังไง order-service เรียก payment-service แล้วรอคำตอบ และมี retry ของตัวเองไว้ลองใหม่เมื่อพลาด
+  พอ payment-service ตัดคำขอทิ้งเร็วขึ้น order-service อาจได้ error กลับมาเร็วกว่าที่มันคาดไว้ แล้วส่ง error ต่อถึงผู้ใช้ก่อน retry ของตัวเองจะได้ทำงาน
+  ความเสียหายที่ลามข้ามเซอร์วิสแบบนี้คือ <a href="/reads/prompt-engineering-in-practice/chapter-2-2/">cascading failure</a>
+</p>
+<p>
+  เหตุผลสรุปของเล่มจึงให้ merge ได้เมื่อมี integration test ของทางนี้ หรือมีแผนปล่อยเป็นขั้น ๆ (<a href="/reads/prompt-engineering-in-practice/chapter-6-3/">rollout</a>)
+</p>
+
+<h2>เมื่อไรควรให้โมเดลเขียนเทมเพลต</h2>
+<p class="pe-where">Section 9.2.2 · p.158</p>
+<p>เล่มสรุปว่า</p>
+<ul>
+  <li>ใช้ meta prompting เมื่อทีมต้องการเทมเพลตให้งานที่เกิดซ้ำ และรู้แล้วว่าเทมเพลตของงานนั้นควรหน้าตายังไง</li>
+  <li>ใช้เมื่อรู้ความต้องการชัดพอจะเขียนเป็นคำบรรยายที่เจาะจงได้</li>
+  <li>เขียนเทมเพลตเองเมื่อความต้องการยังไม่ชัดหรือยังเปลี่ยนอยู่</li>
+  <li>เขียนเองเมื่อเป็นงานครั้งเดียว ไม่คุ้มกับการออกแบบเทมเพลต</li>
+</ul>
+
+<Quiz
+  questions={[
+    {
+      q: 'meta prompting ต่างจาก prompt ทั่วไปตรงไหน',
+      choices: [
+        'ต้องส่ง prompt เดิมหลายครั้ง แล้วเลือกฉบับที่ดีที่สุด',
+        'ได้ prompt template ไว้ใช้ต่อ ไม่ใช่คำตอบของงานโดยตรง',
+        'ต้องใช้ reasoning model เพราะโมเดลธรรมดาเขียนเทมเพลตไม่ได้',
+      ],
+      answer: 1,
+      why: 'meta prompting ส่งคำบรรยายงานเข้าไปแล้วได้เทมเพลตกลับมา เทมเพลตนั้นค่อยเอาไปใช้กับงานจริงอีกขั้น การถามหลายครั้งแล้วเลือกคือ best-of-N (ตอนที่ 21) และเล่มไม่ได้บอกว่าต้องใช้ reasoning model',
+    },
+    {
+      q: 'สมมุติส่งคำบรรยายแค่ "ช่วยเขียน prompt สรุป log ให้หน่อย" เข้า meta prompt ตามที่เล่มบอก น่าจะได้เทมเพลตแบบไหน',
+      choices: [
+        'เทมเพลตที่ครบทุกหัวข้อ เพราะกฎหกข้อใน meta prompt คุมรูปทรงไว้แล้ว',
+        'ไม่ได้เทมเพลตกลับมา เพราะโมเดลจะถามรายละเอียดกลับก่อน',
+        'เทมเพลตกว้าง ๆ ไม่บอกว่างานนี้ต้องดูอะไร และไม่ล็อกโครงคำตอบ',
+      ],
+      answer: 2,
+      why: 'เล่มบอกว่าเทมเพลตชัดได้ไม่เกินคำบรรยาย คำบรรยายคลุมเครือได้เทมเพลตคลุมเครือ คำสั่งทั่วไปและไม่มีโครงคำตอบ กฎหกข้อช่วยเรื่องรูปทรง แต่บอกแทนไม่ได้ว่างานนี้ต้องดูอะไร',
+    },
+    {
+      q: 'กฎข้อไหนอยู่ใน meta prompt ของเล่ม',
+      choices: [
+        'ช่องตัวแปรใช้ปีกกาคู่แบบ Jinja2 และชื่อช่องต้องบอกว่าใส่อะไร',
+        'ใส่หัวข้อ Constraints ในทุกเทมเพลตที่สร้าง เพื่อกันพลาดไว้ก่อน',
+        'ไม่ใช้ช่องตัวแปร เขียนรายละเอียดของงานลงไปในเทมเพลตเลย',
+      ],
+      answer: 0,
+      why: 'meta prompt ให้ช่องตัวแปรเป็นปีกกาคู่แบบ Jinja2 และตั้งชื่อให้รู้ว่าใส่อะไร ส่วน Constraints ใส่เฉพาะเมื่องานมีขีดจำกัดจริง ไม่ได้ใส่ทุกเทมเพลต',
+    },
+    {
+      q: 'ทำไมผลประเมิน PR #847 ของเล่มได้ High',
+      choices: [
+        'กระทบสองเซอร์วิส และทางที่เสี่ยงที่สุดไม่มี integration test',
+        'แก้เกิน 10 ไฟล์ ซึ่งเป็นเกณฑ์ระดับ High ที่เขียนไว้ในเทมเพลต',
+        'ไม่มี unit test เลย ทั้งฝั่ง payment-service และ order-service',
+      ],
+      answer: 0,
+      why: 'เหตุผลท้ายสุดรวมสามเรื่อง กระทบหลายเซอร์วิส แก้ retry กับ timeout ในโค้ดหลัก และไม่มี integration test ของ order-service กับ timeout ใหม่ เทมเพลตไม่ได้มีเกณฑ์จำนวนไฟล์ และ unit test ของ PaymentClient มีอยู่',
+    },
+    {
+      q: 'สมมุติทีมต้องเขียนอีเมลขอบคุณลูกค้ารายเดียว ครั้งเดียว ควรใช้ meta prompting ไหม',
+      choices: [
+        'ควร เพราะเทมเพลตที่โมเดลเขียนมักครบกว่าที่เขียนเอง',
+        'ไม่ต้อง งานครั้งเดียวไม่คุ้มกับเวลาที่ใช้ออกแบบเทมเพลต',
+        'ควร เพราะอีเมลต้องมีหัวข้อ Role Assignment ที่ meta prompt ใส่ให้',
+      ],
+      answer: 1,
+      why: 'เล่มให้เขียนเองเมื่องานเป็นครั้งเดียว หรือความต้องการยังไม่ชัด meta prompting คุ้มกับงานกลุ่มที่เกิดซ้ำและโจทย์นิ่งแล้ว',
+    },
+  ]}
+/>
+
+<style>
+  .pe-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .pe-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

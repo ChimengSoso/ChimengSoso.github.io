@@ -1,0 +1,462 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 16.2 ของ Akka in Action (2nd ed.) · บทที่ 16 หัวข้อ 16.1.2 (ช่วงต่อบริการภายนอก) และ 16.2 หน้า 330-336 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 + akka-http 10.2.9 (Scala 2.13.16) และ Pekko 1.7.1 + pekko-http 1.1.0 (Scala 2.13.18)
+//   ScalikeJDBC 3.5.0 กับ H2 2.2.224 ในหน่วยความจำ แทน Postgres ของเล่ม · Java 22, Windows 11
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch16-run.md
+
+const serverCode = `// HttpServer ของผม (ตัดส่วนหน่วงเวลาออก): /validate?quantity=x ตอบ {"accepted": x > 10}
+final case class Validated(accepted: Boolean)
+
+path("validate") {
+  parameter("quantity".as[Int]) { q =>
+    complete(Validated(q > 10))
+  }
+}`;
+
+const listing162 = `implicit val validatedFormat
+    : RootJsonFormat[HttpServer.Validated] =
+  jsonFormat1(HttpServer.Validated)                 // ไว้แปลง JSON ที่ตอบกลับเป็น Validated
+
+val result: Future[Done] =
+  Source(1 to 100)
+    .throttle(32, 1.second)                         // ปล่อยไม่เกิน 32 ตัวต่อวินาที
+    .mapAsync(100)(each =>
+      Http().singleRequest(
+        Get("http://localhost:8080/validate?quantity=" + each)))
+    .mapAsync(100)(each =>
+      Unmarshal(each).to[HttpServer.Validated])     // HttpResponse -> Validated
+    .run()
+
+Await.result(result, 5.seconds)`;
+
+const httpOut = `--- listing 16.2 as printed: throttle(32, 1.second), mapAsync(100), fast server
+result after 3304 ms: accepted = 90 of 100
+--- no throttle, mapAsync(100), fast server
+result after 27 ms: akka.stream.BufferOverflowException: Exceeded configured
+  max-open-requests value of [32]. This means that the request queue of this pool ...`;
+
+const propsCode = `# JDBC settings
+db.containers.driver="org.postgresql.Driver"
+db.containers.url="jdbc:postgresql://localhost:5432/containers"
+db.containers.user="containers"
+db.containers.password="containers"
+
+# Connection Pool settings
+db.containers.poolFactoryName="commons-dbcp2"
+db.containers.poolInitialSize=5
+db.containers.poolMaxSize=100       # ไม่เปิดการเชื่อมต่อเกินที่ฐานข้อมูลรับไหว`;
+
+const dbCode = `implicit val ec: ExecutionContext =                 // ของผม: ชุดเธรดแยกให้งานฐานข้อมูล
+  ExecutionContext.fromExecutor(Executors.newFixedThreadPool(12))
+
+def myGetPersistenceId(seqNum: Int): Option[String] = {
+  val name: Option[String] = NamedDB(Symbol("containers")).readOnly {
+    implicit session =>
+      sql"select persistence_id from event_journal where sequence_number = \${seqNum}"
+        .map(rs => rs.string("persistence_id"))
+        .first                                      // แถวแรกถ้ามี
+        .apply()
+  }
+  name
+}
+
+DBs.setup(Symbol("containers"))                     // สร้าง pool จากค่าตั้ง
+val result = Source(1 to 100)
+  .mapAsync(100)(each => Future(myGetPersistenceId(each % 10)))
+  .map(println)
+  .run()
+Await.result(result, 5.seconds)
+DBs.close(Symbol("containers"))                     // ปิดการเชื่อมต่อทั้งหมด`;
+
+const dbOut = `Some(scontainer-type-key|11)      # sequence_number 1
+Some(scontainer-type-key|9)       # 2
+Some(scontainer-type-key|9)       # 3
+Some(scontainer-type-key|11)      # 4
+Some(scontainer-type-key|9)       # 5
+Some(scontainer-type-key|9)       # 6
+Some(scontainer-type-key|9)       # 7
+None                              # 8
+None                              # 9
+None                              # 0
+...                               # ซ้ำแบบนี้อีกเก้าชุด รวม Some 70 บรรทัด None 30 บรรทัด`;
+
+const listing163 = `object Cap {
+  case class Increment(increment: Int, replyTo: ActorRef[Int])   // protocol
+
+  def apply(current: Int, max: Int): Behavior[Increment] = {
+    Behaviors.receiveMessage { message =>
+      message match {
+        case Increment(increment, replyTo) =>
+          if (current + increment > max) {        // เกินเพดาน ตอบค่าเดิม
+            replyTo ! current
+            Behaviors.same
+          } else {
+            replyTo ! current + increment
+            apply(current + increment, max)
+          }
+      }
+    }
+  }
+}`;
+
+const listing164 = `implicit val timeout: Timeout = 3.seconds             // ผมเติม เพราะรันเป็น main
+
+val ref = spawn(Cap(0, 3))                             // แอคเตอร์ที่จะถาม
+
+val askFlow: Flow[Int, Int, NotUsed] =
+  ActorFlow.ask(ref)((elem: Int, replyTo: ActorRef[Int]) =>
+    Cap.Increment(elem, replyTo))
+
+val result: Future[Done] = Source(1 to 10)
+  .via(askFlow)
+  .map(println)
+  .run()
+
+Await.result(result, 1.seconds)`;
+
+const timeoutErr = `[error] could not find implicit value for parameter timeout: akka.util.Timeout`;
+
+const actorOut = `--- listing 16.4: Cap(0, 3)                      (ผมรวมสิบบรรทัดเป็นบรรทัดเดียว)
+1 3 3 3 3 3 3 3 3 3
+--- ActorFlow.ask(ref)(Cap.Increment) กับ Cap(0, 3) ตัวใหม่
+1 3 3 3 3 3 3 3 3 3
+--- ActorFlow.ask(10)(ref)(Cap.Increment) กับ Cap(0, 10)
+1 3 6 10 10 10 10 10 10 10`;
+
+const pekkoDiff = `-"com.typesafe.akka" %% "akka-http" % "10.2.9"
++"org.apache.pekko" %% "pekko-http" % "1.1.0"
+-"com.typesafe.akka" %% "akka-http-spray-json" % "10.2.9"
++"org.apache.pekko" %% "pekko-http-spray-json" % "1.1.0"
+-import akka.stream.typed.scaladsl.ActorFlow
++import org.apache.pekko.stream.typed.scaladsl.ActorFlow
+-import akka.util.Timeout
++import org.apache.pekko.util.Timeout
+ import spray.json.DefaultJsonProtocol._          // ไม่เปลี่ยน
+ import scalikejdbc.NamedDB                       // ไม่เปลี่ยน`;
+
+const pekkoOut = `# ลองรันจริง Pekko 1.7.1 + pekko-http 1.1.0
+Listing 16.2 ตามเล่ม                 เสร็จ 3065 ms  accepted = 90 of 100
+ไม่มี throttle + mapAsync(100)        ล้มที่ 38 ms
+  org.apache.pekko.stream.BufferOverflowException: Exceeded configured max-open-requests value of [32] ...
+ไม่มี throttle + mapAsync(32)         เสร็จ 124 ms
+บริการช้า + throttle + mapAsync(100)  ล้มที่ 1195 ms (ข้อความเดียวกัน)
+บริการช้า + mapAsync(32)              เสร็จ 25601 ms
+ฐานข้อมูล: Some 70 None 30 · แอคเตอร์: 1 3 3 ... และ 1 3 6 10 10 ... เหมือนฝั่ง Akka`;
+
+const TERMS = {
+  throttle: {
+    term: 'Throttle',
+    say: 'ทรอตเทิล',
+    meaning: 'ตัวคุมอัตรา ปล่อยของผ่านได้ไม่เกินกี่ชิ้นต่อช่วงเวลา ของที่มาเร็วกว่านั้นต้องรอ',
+    root: 'เดิมคือลิ้นที่คุมไอดีเข้าเครื่องยนต์ หรือคันเร่ง มาจากคำเก่าที่แปลว่าลำคอ เพราะมันบีบทางให้แคบลง',
+  },
+  hikari: {
+    term: 'HikariCP',
+    say: 'ฮิคาริ ซีพี',
+    meaning: 'library ทำ connection pool ของ Java ที่นิยมกันมาก CP ย่อมาจาก connection pool',
+    root: '<i>hikari</i> เป็นภาษาญี่ปุ่น แปลว่าแสง ผู้สร้างตั้งให้สื่อว่าเร็วและเบา',
+  },
+  windowing: {
+    term: 'Windowing',
+    say: 'วินโดว์อิง',
+    meaning: 'การจับของใน stream เป็นกลุ่ม ๆ ตามเงื่อนไข เช่นทุกชิ้นใน 1 นาที หรือตั้งแต่ชิ้นที่บอกว่าเริ่มจนถึงชิ้นที่บอกว่าจบ แล้วค่อยดูทั้งกลุ่ม',
+    root: '<i>window</i> คือหน้าต่าง เหมือนมองสายของที่ไหลผ่านช่องหน้าต่างทีละช่วง',
+  },
+  cap: {
+    term: 'Cap',
+    say: 'แคป',
+    meaning: 'เพดาน ค่าสูงสุดที่ไม่ยอมให้เกิน',
+    root: 'แปลตรงตัวว่าหมวกหรือฝาครอบ ของที่อยู่บนสุด',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  <a href="/reads/akka-in-action/chapter-16-1/">ตอนที่ 16.1</a> บริการภายนอกเป็นของปลอมที่ตอบหลังหนึ่งวินาทีเสมอ และรับคำขอได้ไม่อั้น บริการจริงไม่ใจดีขนาดนั้น เล่มบอกว่า stream แทบทุกตัวต้องเรียกอะไรสักอย่างระหว่างทาง HTTP, gRPC, ฐานข้อมูล, FTP
+  ตอนนี้ลองสามแบบ เรียก HTTP ถามฐานข้อมูลตรง ๆ และถามแอคเตอร์ ทั้งสามใช้ mapAsync จากตอนที่ 16.1 เป็นหลัก ยกเว้นแอคเตอร์ที่มีตัวช่วยของมันเอง
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่มที่ผมแก้ให้รันเป็นโปรแกรม main ได้ HTTP server, ฐานข้อมูล H2 ที่ใช้แทน Postgres และการทดลองเปลี่ยน throttle กับความเร็วของบริการเป็นของผม ผลรันทั้งหมดมาจากการรันจริง ภาพทุกภาพวาดใหม่ ส่วนที่เหลือเล่าตามเล่ม</p>
+
+<h2>เรียก HTTP จาก stream</h2>
+<p class="ak-where">Section 16.1.2 · p.330-332 · Listing 16.2</p>
+<p>
+  งานที่เจอบ่อยคือเอาของแต่ละชิ้นไปให้บริการ HTTP ตรวจหรือเติมข้อมูล เล่มใช้ server ของ Akka HTTP ที่มี endpoint เดียว <code>/validate?quantity=[x]</code> ตอบกลับเป็น <code>Validated(accepted: Boolean)</code> ว่าจำนวนนั้นเกินเกณฑ์หรือไม่ ตัว server อยู่ใน repository ของเล่ม ไม่ได้พิมพ์ ของผมตั้งเกณฑ์ไว้ที่มากกว่า 10
+</p>
+<CodeBlock lang="scala" title="HttpServer ของผม" code={serverCode} />
+<p>
+  ฝั่ง stream ต้องเป็น client ของ HTTP เล่มบอกว่าต้องมีสามอย่าง
+</p>
+<ul>
+  <li><a href="/reads/akka-in-action/chapter-11-2/">RootJsonFormat</a> ของ Validated (<code>jsonFormat1</code> เพราะมีช่องเดียว) เพื่อแปลง JSON ที่ได้กลับมา</li>
+  <li><code>Unmarshal</code> ตัวแปลง HttpResponse เป็น Validated (ขาแปลงกลับของ <a href="/reads/akka-in-action/chapter-11-2/">marshalling</a>)</li>
+  <li><ReadsTerm t={TERMS.throttle} text="throttle" /> เพราะ client ของ Akka HTTP รับคำขอที่ค้างอยู่ได้จำกัด ค่าตั้ง <code>max-open-requests</code> เป็น 32 มาจากไฟล์ reference.conf ของ akka-http-core (เล่มเขียนว่าเป็นเพดานของ server แต่ค่าตั้งนี้เป็นของฝั่ง client)</li>
+</ul>
+<p>
+  ตัวยิงคำขอคือ <code>Http().singleRequest(...)</code> ซึ่งคืน Future ของ HttpResponse ส่วนคำขอสร้างด้วย <code>Get(...)</code> ตัวช่วยสร้างคำขอแบบ GET จาก <code>RequestBuilding</code>
+</p>
+<CodeBlock lang="scala" title="Listing 16.2 (p.331)" code={listing162} />
+<p>
+  สองขั้นต่อกัน ขั้นแรกยิงคำขอ ขั้นที่สองแปลงคำตอบ ทั้งคู่เป็น mapAsync เพราะทั้งคู่คืน Future ผมรันกับ server ของผมที่พอร์ตของผม แล้วให้ปลายทางนับว่า accepted กี่ตัว
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 + akka-http 10.2.9 · client กับ server เครื่องเดียวกัน)" code={httpOut} />
+<p>
+  แบบของเล่ม stream เสร็จใน 3.3 วินาที และมี 90 จาก 100 ชิ้นที่ได้ accepted (คือ 11 ถึง 100) เวลานี้มาจาก throttle ล้วน ๆ ของ 100 ชิ้น ปล่อยวินาทีละ 32 ต้องใช้ราวสามวินาที ผมรันซ้ำอีกแปดรอบ (รวมเป็นเก้ารอบ) ก็เสร็จทุกรอบ (3.0-3.1 วินาที)
+</p>
+<p>
+  พอเอา throttle ออก stream ล้มใน 27 ms mapAsync(100) ยิงคำขอเข้าไปพร้อมกันทั้งร้อย คิวของ client รับได้ 32 ตัวที่เหลือล้น Akka HTTP ไม่ได้ให้รอ แต่โยน <code>BufferOverflowException</code> ทั้ง stream จึงจบด้วยความล้มเหลว
+</p>
+
+<h3>ถ้าบริการตอบช้า throttle ยังกันอยู่ไหม</h3>
+<p>
+  เล่มบอกให้ throttle ที่ 32 ต่อวินาที แต่ 32 ของ client คือจำนวนคำขอที่ค้างอยู่พร้อมกันโดยยังไม่ได้คำตอบ ส่วนที่ throttle คุมคือจำนวนที่ปล่อยออกต่อวินาที สองอย่างนี้เท่ากันก็ต่อเมื่อบริการตอบภายในวินาทีนั้น ผมจึงทำ server อีกตัวที่ตอบช้าหนึ่งวินาที แล้วลองหลายแบบ
+</p>
+<div class="ak-scroll">
+  <table class="ak-table">
+    <thead>
+      <tr><th>แบบ</th><th>บริการตอบเร็ว</th><th>บริการตอบช้า 1 วินาที</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>throttle(32, 1.second) + mapAsync(100) (Listing 16.2)</td><td>เสร็จใน 3,304 ms</td><td>ล้มที่ 950 ms</td></tr>
+      <tr><td>ไม่มี throttle + mapAsync(100)</td><td>ล้มที่ 27 ms</td><td>ไม่ได้ลอง</td></tr>
+      <tr><td>throttle(32, 1.second) + mapAsync(32)</td><td>เสร็จใน 3,052 ms</td><td>ไม่ได้ลอง</td></tr>
+      <tr><td>ไม่มี throttle + mapAsync(32)</td><td>เสร็จใน 139 ms</td><td>เสร็จใน 25,700 ms</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>
+  กับบริการช้า แบบของเล่มล้มก่อนครบวินาทีแรก คำขอชุดแรกยังไม่ได้คำตอบ throttle ก็ปล่อยชุดต่อมาเข้าไปเพิ่ม ค้างเกิน 32 เมื่อไรก็ล้น
+  ตัวที่คุมจำนวนค้างได้ตรง ๆ คือเลขใน mapAsync เอง ตั้งไว้ไม่เกิน 32 ก็ไม่มีวันค้างเกิน 32 ทั้งตอนบริการเร็วและช้า ไม่ต้องมี throttle ด้วยซ้ำ
+</p>
+<p>
+  แต่ไม่ล้มไม่ได้แปลว่าเร็ว กับบริการช้าใช้ถึง 25.7 วินาที เพราะ client เปิดการเชื่อมต่อไปที่ server เดียวกันได้แค่สี่เส้น (ค่า <code>max-connections</code> ปกติคือ 4 อยู่ใน reference.conf เดียวกัน) และเส้นหนึ่งส่งได้ทีละคำขอ (แบบของ HTTP/1.1) 100 คำขอ คำขอละหนึ่งวินาที แบ่งสี่เส้น ก็ราว 25 วินาที ส่วนอีก 28 ตัวที่เหลือแค่ต่อคิวรอ
+</p>
+<p>
+  ถ้าจะเร็วกว่านี้ต้องเพิ่มเส้นการเชื่อมต่อ ซึ่งสุดท้ายก็ขึ้นกับว่าบริการปลายทางรับไหวแค่ไหน ข้อนี้เล่มพูดไว้ใน<a href="/reads/akka-in-action/chapter-16-1/">ตอนที่ 16.1</a> ว่าอีกข้อจำกัดหนึ่งคือบริการรับคำขอพร้อมกันได้แค่ไหน
+</p>
+
+<h2>ถามฐานข้อมูลตรง ๆ</h2>
+<p class="ak-where">Section 16.1.2 · p.332-334</p>
+<p>
+  บางทีของที่ไหลมาต้องเติมข้อมูลจากฐานข้อมูล เล่มบอกว่าเรียกบริการที่ไปถามฐานข้อมูลต่ออีกทีอาจช้าเกิน จึงให้ stream ถามฐานข้อมูลเอง วิธีก็แบบเดิม ห่อการเรียกด้วย Future แล้วใส่ใน mapAsync
+</p>
+<p>
+  ตัวอย่างของเล่มใช้ตู้คอนเทนเนอร์จาก<a href="/reads/akka-in-action/chapter-9-4/">ตอนที่ 9.4</a> ทุกอย่างที่แอคเตอร์ตู้ทำถูกจดลงตาราง <code>event_journal</code> ใส่ของเข้าตู้หนึ่งครั้งได้หนึ่งแถว แต่ละแถวมี sequence_number (เลขลำดับของ event) กับ persistence_id (ชื่อของตู้ที่เป็นเจ้าของแถว)
+</p>
+<p>
+  คำถามคือ แถวที่มี sequence_number เท่านี้เป็นของตู้ไหน ข้อมูลในเล่ม (Table 16.1) มีเจ็ดแถว เป็นของตู้ 9 กับตู้ 11 แบบนี้
+</p>
+<div class="ak-scroll">
+  <table class="ak-table">
+    <thead>
+      <tr><th>sequence_number</th><td>1</td><td>2</td><td>3</td><td>4</td><td>5</td><td>6</td><td>7</td></tr>
+    </thead>
+    <tbody>
+      <tr><th>ตู้ (ท้าย persistence_id)</th><td>11</td><td>9</td><td>9</td><td>11</td><td>9</td><td>9</td><td>9</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>
+  การต่อฐานข้อมูลใช้ ScalikeJDBC เหมือน projection ใน<a href="/reads/akka-in-action/chapter-10-3/">ตอนที่ 10.3</a> เล่มบอกว่าตอนนั้นตัวทำ <a href="/reads/akka-in-action/chapter-15-1/">connection pool</a> (กองการเชื่อมต่อที่เปิดค้างไว้ให้หยิบใช้ ไม่ต้องเปิดใหม่ทุกครั้ง) คือ <ReadsTerm t={TERMS.hikari} text="HikariCP" />
+  ScalikeJDBC กำหนดวิธีใช้ แล้วเราเลือกตัวทำ pool จริงเอง เล่มเทียบว่าเหมือน SLF4J ที่กำหนดวิธีเขียน log แล้วให้เราเลือกตัวเขียนจริงอย่าง logback รอบนี้เล่มเลือก commons-dbcp2 ที่ ScalikeJDBC ใช้ได้อยู่แล้ว
+</p>
+<CodeBlock lang="properties" title="ค่าตั้งของฐานข้อมูล (p.333)" code={propsCode} />
+<p>
+  poolInitialSize คือจำนวนการเชื่อมต่อที่เปิดไว้ตั้งแต่แรก poolMaxSize คือเพดาน เล่มบอกว่าเลขนี้ต้องดูชนิดและค่าตั้งของฐานข้อมูล Postgres รับการเชื่อมต่อได้ 100 เส้นเป็นค่าปกติ ส่วน <code>db.containers</code> ทำให้ในโค้ดเรียกฐานข้อมูลนี้ด้วยชื่อสั้น ๆ <code>Symbol("containers")</code>
+</p>
+<CodeBlock lang="scala" title="myGetPersistenceId และเทสต์ (p.333-334)" code={dbCode} />
+<p>
+  <code>NamedDB(...).readOnly</code> เปิดการเชื่อมต่อแบบอ่านอย่างเดียว query เลือกเฉพาะ persistence_id ของแถวที่ sequence_number ตรงกัน แล้วเอาแค่แถวแรก (<code>.first</code>) เล่มบอกว่าเลขนี้มีได้แถวเดียวหรือไม่มีเลย ผลจึงเป็น <code>Option[String]</code> มีก็ <code>Some</code> ไม่มีก็ <code>None</code>
+  ก่อนเริ่มต้องสร้าง pool ด้วย <code>DBs.setup</code> และปิดด้วย <code>DBs.close</code> เมื่อเสร็จ
+</p>
+<p>
+  ผมไม่ได้เปิด Docker จึงใช้ H2 (ฐานข้อมูลที่อยู่ในหน่วยความจำของ JVM เอง) สร้างตาราง event_journal แล้วใส่เจ็ดแถวแบบในเล่ม โค้ด <code>myGetPersistenceId</code> รันได้ตามที่พิมพ์
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 + ScalikeJDBC 3.5.0 + H2 · คอมเมนต์ขวามือผมเติม)" code={dbOut} />
+<p>
+  <code>each % 10</code> ทำให้ 1 ถึง 100 กลายเป็น 1, 2, ..., 9, 0 วนสิบรอบ เลข 1 ถึง 7 เจอแถว 8, 9, 0 ไม่เจอ จึงได้ Some 70 กับ None 30 และเพราะเป็น mapAsync ผลจึงออกตามลำดับทุกชุด ตรงกับตัวอย่างผลใน p.334
+</p>
+<p>
+  ข้อที่เล่มไม่ได้พูดในหัวข้อนี้ JDBC เป็นแบบ <a href="/reads/akka-in-action/chapter-1-2/">blocking</a> (เธรดที่เรียกต้องนั่งรอจนฐานข้อมูลตอบ ทำอย่างอื่นไม่ได้ระหว่างนั้น) จึงควรให้ Future รันบนชุดเธรดแยกของมันเอง เหมือนที่<a href="/reads/akka-in-action/chapter-15-1/">ตอนที่ 15.1</a> ให้ projection เรียกฐานข้อมูลบน dispatcher แยก ในโปรแกรมของผมคือชุดเธรด 12 ตัวในบรรทัดแรกของโค้ดข้างบน
+</p>
+
+<h2>ถามแอคเตอร์จากกลาง stream</h2>
+<p class="ak-where">Section 16.2 · p.334-336 · Listings 16.3-16.4</p>
+<p>
+  เล่มยกตัวอย่าง session ของผู้ใช้ (ช่วงที่ผู้ใช้คนหนึ่งเข้ามาใช้งานต่อเนื่องกัน) stream ส่งการกระทำของผู้ใช้มาเรื่อย ๆ เราอยากจับการกระทำของคนเดียวกันเป็นกลุ่ม แล้วดูทั้งกลุ่ม เช่นวัดว่า session ยาวเท่าไร
+  กลุ่มแบบนี้ปิดได้สองแบบ ตามเหตุการณ์ (เจอการกระทำที่บอกว่าจบ) หรือตามเวลา (ไม่เจอตัวบอกจบเลยก็ปิดเมื่อหมดเวลา) การจับกลุ่มแบบนี้เรียกว่า <ReadsTerm t={TERMS.windowing} text="windowing" />
+</p>
+<p>
+  ใครต้องจำว่าตอนนี้แต่ละ session มีอะไรอยู่บ้าง เล่มให้แอคเตอร์ทำ เพราะแอคเตอร์ทำข้อความทีละข้อความ จึงไม่มี<a href="/reads/akka-in-action/chapter-12-1/">race condition</a> (สองฝ่ายแก้ค่าเดียวกันพร้อมกันจนค่าเพี้ยน) ให้ระวัง stream ส่งการกระทำไปถามแอคเตอร์ ตรรกะทั้งหมดอยู่ในแอคเตอร์
+</p>
+<p>
+  เล่มไม่ได้ทำตัวอย่าง session ให้ดู แต่ลดลงเหลือแค่แก่น คือแอคเตอร์ที่จำยอดสะสมและมี<ReadsTerm t={TERMS.cap} text="เพดาน" /> ซึ่งเล่มบอกว่าใช้กั้นไม่ให้เรียกบริการภายนอกเกินกำหนดได้ คล้าย throttle แก่นที่เหมือนกันคือ stream ถาม แอคเตอร์จำสถานะแล้วตอบ
+</p>
+<CodeBlock lang="scala" title="Listing 16.3 Cap (p.335)" code={listing163} />
+<p>
+  ทุก Increment แอคเตอร์ตอบค่าปัจจุบันที่บวกแล้ว ถ้าบวกแล้วเกินเพดานก็ไม่บวก ตอบค่าเดิม ตัวอย่างในเล่ม เพดาน 10 ค่าปัจจุบัน 8 ส่ง Increment(1) ได้ 9
+</p>
+<p>
+  ฝั่ง stream ใช้ <code>ActorFlow.ask</code> ส่วนแรก <code>ask(ref)</code> คือแอคเตอร์ที่จะถาม ส่วนที่สองเล่มบอกว่าไม่ง่ายนัก เป็นฟังก์ชันที่รับของหนึ่งชิ้นจาก stream (ที่นี่คือ Int) กับ ActorRef แล้วคืนข้อความของแอคเตอร์ ชนิดคือ <code>(Int, ActorRef[Int]) =&gt; Increment</code>
+</p>
+<p>
+  ActorRef ตัวนี้ไม่ใช่แอคเตอร์ Cap แต่เป็น<a href="/reads/akka-in-action/chapter-6-1/">ตัวแทน (proxy)</a> ที่ Akka สร้างไว้รับคำตอบแล้วส่งเข้า stream เหมือนตอน <a href="/reads/akka-in-action/chapter-3-3/">ask</a> ระหว่างแอคเตอร์สองตัว
+</p>
+<ZoomableDiagram caption="ActorFlow.ask ส่งของแต่ละชิ้นไปให้แอคเตอร์ แล้วคำตอบกลายเป็นของชิ้นถัดไปใน stream (ภาพประกอบ ตัวเลขจากผลรัน)">
+  <svg viewBox="0 0 720 302" role="img" aria-label="กล่อง Source เลข 1 ถึง 10 มีลูกศรไปกล่อง ActorFlow.ask ซึ่งข้างในมีกล่องตัวแทน replyTo แล้วมีลูกศรต่อไปกล่อง map println ที่พิมพ์ 1 3 3 ด้านล่างคือแอคเตอร์ Cap ที่เก็บค่าปัจจุบัน ลูกศรจาก ActorFlow ลงไปที่ Cap เขียนว่า Increment elem replyTo และลูกศรจาก Cap ขึ้นไปที่กล่องตัวแทนเขียนว่าตอบเป็น Int" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <defs>
+      <marker id="ak162-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+      <marker id="ak162-acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="20" y="45" width="150" height="60" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="95" y="70" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Source</text>
+    <text x="95" y="92" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">1 ถึง 10</text>
+
+    <rect x="240" y="20" width="240" height="120" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="360" y="45" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">ActorFlow.ask</text>
+    <rect x="285" y="70" width="150" height="46" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="5 4" />
+    <text x="360" y="98" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">ตัวแทน (replyTo)</text>
+
+    <rect x="550" y="45" width="150" height="60" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="625" y="70" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">map(println)</text>
+    <text x="625" y="92" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">1, 3, 3, ...</text>
+
+    <line x1="170" y1="75" x2="240" y2="75" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#ak162-arr)" />
+    <line x1="480" y1="75" x2="550" y2="75" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#ak162-arr)" />
+
+    <rect x="260" y="200" width="200" height="56" rx="10" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="360" y="224" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">แอคเตอร์ Cap(0, 3)</text>
+    <text x="360" y="245" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">จำค่าปัจจุบันไว้</text>
+
+    <line x1="300" y1="140" x2="300" y2="200" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#ak162-arr)" />
+    <text x="290" y="174" text-anchor="end" font-size="14" style="fill:var(--rd-ink)">Increment(elem, replyTo)</text>
+    <line x1="420" y1="200" x2="420" y2="116" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak162-acc)" />
+    <text x="430" y="174" font-size="14" style="fill:var(--rd-accent-text)">ตอบเป็น Int</text>
+  </svg>
+</ZoomableDiagram>
+<CodeBlock lang="scala" title="Listing 16.4 (p.336 · บรรทัดแรกผมเติม เพราะรันเป็น main)" code={listing164} />
+<p>
+  ask ทุกแบบต้องรู้ว่าจะรอคำตอบนานแค่ไหน จึงต้องมี <a href="/reads/akka-in-action/chapter-3-3/">timeout</a> แบบ implicit อยู่ในขอบเขต ในเล่มโค้ดนี้อยู่ใน spec ที่สืบมาจาก test kit ของ Akka ซึ่งมี timeout แบบ implicit ให้อยู่แล้ว จึงคอมไพล์ผ่านโดยไม่ต้องเขียนเพิ่ม
+  ผมรันเป็นโปรแกรม main ที่สร้าง <code>ActorTestKit</code> เอง ไม่มี timeout ให้ ต้องประกาศเอง ถ้าไม่ประกาศจะได้ error นี้ ผมใส่ไว้สามวินาที
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (main ของผม ก่อนเติม timeout)" code={timeoutErr} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 · ActorTestKit แทน spec)" code={actorOut} />
+<p>
+  เพดาน 3 ชิ้นแรก 0 + 1 = 1 ไม่เกิน ตอบ 1 ชิ้นที่สอง 1 + 2 = 3 ยังไม่เกิน ตอบ 3 ตั้งแต่ชิ้นที่สาม 3 + 3 = 6 เกินแล้ว แอคเตอร์จึงตอบ 3 ไปตลอด ส่วนเพดาน 10 ยอดสะสมเป็น 1, 3, 6, 10 แล้วติดเพดาน
+</p>
+<p>
+  เล่มมี TIP ข้อหนึ่ง ว่าเขียนสั้นได้ <code>ActorFlow.ask(ref)(Cap.Increment)</code> คอมไพเลอร์เดาส่วนที่เหลือจากตัวสร้างข้อความเอง เล่มเขียนแบบยาวให้เห็นว่าของในวงเล็บคือชิ้นจาก stream กับตัวแทน ผลรันของสองแบบเหมือนกัน
+</p>
+<p>
+  แล้วเล่มบอกต่อในเนื้อความว่า ask ส่งไปค้างพร้อมกันได้แค่สองข้อความเป็นค่าปกติ ถ้าข้อความหนัก (payload คือเนื้อข้อมูลที่ข้อความพกไป) ควรเพิ่มเลขนี้ โดยใส่ไว้ในวงเล็บแรก เช่น <code>ActorFlow.ask(10)(ref)(Cap.Increment)</code>
+  เล่มไม่ได้บอกเหตุผล ผมเข้าใจว่าข้อความหนักใช้เวลาส่งและทำนานขึ้น ถ้าค้างได้แค่สองข้อความ stream ก็ต้องหยุดรอบ่อย
+</p>
+<p>
+  ตอนใช้ ask(10) ผลรันก็ยังเป็นยอดสะสมเรียงกัน (1, 3, 6, 10) ทั้งที่ถามพร้อมกันได้สิบข้อความ เพราะแอคเตอร์ทำข้อความทีละข้อความตามลำดับที่เข้ากล่องจดหมาย สถานะข้างในจึงไม่มีวันปนกัน
+</p>
+<p>
+  ถ้าสถานะใช้แค่ใน stream เดียว Akka Streams ก็มี operator อย่าง <code>scan</code> ที่จำยอดสะสมได้เหมือนกัน ข้อนี้เล่มไม่ได้เทียบ ผมเข้าใจว่าแอคเตอร์ได้เปรียบเมื่อสถานะต้องอยู่นอก stream เช่นมีหลาย stream หรือส่วนอื่นของโปรแกรมมาถามแอคเตอร์ตัวเดียวกัน
+</p>
+
+<h3>ฝั่ง Pekko</h3>
+<p>
+  ทุกผลตรงกับฝั่ง Akka ตัวเลขเวลาต่างกันนิดหน่อย ข้อความของ exception เหมือนกันคำต่อคำ ต่างแค่ชื่อ package ข้างหน้า สิ่งที่ไม่ต้องเปลี่ยนคือ spray-json กับ ScalikeJDBC เพราะเป็น library ของคนอื่น ไม่ได้อยู่ใต้ชื่อ akka
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+<CodeBlock lang="text" title="ลองรันจริง (Pekko 1.7.1)" code={pekkoOut} />
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>HttpServer.scala ไม่ได้พิมพ์ในเล่ม ของผมตอบ accepted เมื่อจำนวนมากกว่า 10 มีอีกตัวที่หน่วงคำตอบหนึ่งวินาที และฟังที่พอร์ตช่วง 36xxx แทน 8080</li>
+    <li>ผมเติม <code>Sink.fold</code> (Sink ที่สะสมค่าไปทีละชิ้น) นับ accepted ท้าย Listing 16.2 ให้เห็นเนื้อของคำตอบ แต่ละการทดลองใช้ ActorSystem ใหม่ เพราะ pool ที่ล้มแล้วทำให้ stream ถัดไปในระบบเดิมล้มตามไปด้วยใน 5-33 ms</li>
+    <li>รอบแรกสุดที่ client กับ server ใช้ ActorSystem เดียวกัน Listing 16.2 ตามเล่มเคยล้มที่ 1,405 ms ด้วยข้อความเดียวกัน แต่หลังแยกระบบ เก้ารอบที่เล่าข้างบน (รอบแรกกับรอบซ้ำแปดรอบ) เสร็จหมด จึงน่าจะขึ้นกับจังหวะของเครื่อง</li>
+    <li>throttle แบบ <code>throttle(32, 1.second, 1, ThrottleMode.Shaping)</code> (ปล่อยทีละตัวเท่า ๆ กัน) กับ mapAsync(100) ก็เสร็จใน 3,099 ms กับบริการเร็ว</li>
+    <li>กับบริการช้าแบบ mapAsync(32) log มีบรรทัด <code>Request timeout encountered</code> สี่บรรทัด แต่คำตอบครบ 90 ตัว ผมไม่ได้ไล่ว่ามาจากฝั่งไหน</li>
+    <li>ฐานข้อมูลเป็น H2 ในหน่วยความจำแทน Postgres ใน Docker ใส่เจ็ดแถวเดียวกับ Table 16.1 ค่าตั้งเขียนใน application.conf แทน application.properties และ <code>DBs.close('containers)</code> ของเล่มผมเขียนเป็น <code>Symbol("containers")</code> เพราะแบบ <code>'containers</code> ถูกประกาศเลิกใช้ใน Scala 2.13 (ไม่ได้ลองว่ายังคอมไพล์ผ่านไหม)</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'เอา throttle ออกจาก Listing 16.2 (เหลือ mapAsync(100)) แล้ว stream ล้มใน 27 ms เพราะอะไร',
+      choices: ['server ปิดการเชื่อมต่อเพราะคำขอเยอะเกิน', 'Unmarshal แปลง JSON ไม่ทันจนคิวล้น', 'ร้อยคำขอเกิน max-open-requests 32 ของ client'],
+      answer: 2,
+      why: 'client ของ Akka HTTP เก็บคำขอค้างได้ 32 ตัว เกินแล้วไม่รอแต่โยน exception ตามข้อความ Exceeded configured max-open-requests value of [32]',
+    },
+    {
+      q: 'บริการตอบช้าหนึ่งวินาที แบบใดเสร็จโดยไม่ล้น',
+      choices: ['throttle(32, 1.second) กับ mapAsync(100) ตามเล่ม', 'ไม่มี throttle กับ mapAsync(32)', 'ไม่มี throttle กับ mapAsync(100)'],
+      answer: 1,
+      why: 'throttle คุมอัตราการเริ่ม ไม่ได้คุมจำนวนที่ยังค้าง คำขอวินาทีที่สองจึงซ้อนกับชุดแรกจนเกิน 32 ส่วน mapAsync(32) ไม่ยอมให้ค้างเกิน 32 เลย เสร็จแต่ใช้ 25.7 วินาที',
+    },
+    {
+      q: 'แอคเตอร์ Cap(0, 3) ถูกถามด้วยเลข 1 ถึง 10 ทำไมได้ 1, 3 แล้วเป็น 3 ไปตลอด',
+      choices: ['1 + 2 = 3 ยังไม่เกิน หลังจากนั้นบวกแล้วเกิน 3 ทุกครั้ง', 'ActorFlow.ask ส่งได้แค่สองข้อความแล้วหยุด', 'แอคเตอร์ถูก restart หลังข้อความที่สอง'],
+      answer: 0,
+      why: 'Cap บวกเฉพาะเมื่อไม่เกิน max ถ้าเกินก็ตอบ current เดิม 3 + 3 = 6 เกิน 3 แล้ว ทุกชิ้นหลังจากนั้นจึงได้ 3',
+    },
+    {
+      q: 'replyTo ที่ ActorFlow.ask ใส่ในข้อความ Increment คืออะไร',
+      choices: ['ActorRef ของแอคเตอร์ Cap เอง', 'ActorRef ของ ActorSystem', 'ตัวแทนที่ Akka สร้างไว้รับคำตอบ'],
+      answer: 2,
+      why: 'เล่มบอกว่า ActorRef ในคู่นั้นไม่ใช่แอคเตอร์ที่เราถาม แต่เป็น proxy ระหว่าง stream กับแอคเตอร์ เหมือนตอน ask ระหว่างแอคเตอร์',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+  .ak-scroll{
+    overflow-x:auto;
+    margin:1rem 0 0.4rem;
+  }
+  .ak-table{
+    border-collapse:collapse;
+    font-size:0.92rem;
+    color:var(--rd-ink);
+    min-width:34rem;
+  }
+  .ak-table th,
+  .ak-table td{
+    padding:0.5rem 0.9rem 0.5rem 0;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+  }
+  .ak-table th{
+    color:var(--rd-strong);
+    border-bottom-color:var(--rd-line-strong);
+  }
+</style>

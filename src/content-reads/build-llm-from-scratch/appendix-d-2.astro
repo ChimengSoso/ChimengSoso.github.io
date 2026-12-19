@@ -1,0 +1,432 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 29 ของ Build a Large Language Model (From Scratch) · ภาคผนวก D Section D.3-D.4 (p.317-321)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมดจากเลขที่รันได้จริง
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0)
+// รันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU, สองรอบฝึกรันคู่กัน รอบละ 6 thread ขณะเครื่องทำงานอื่นอยู่
+// ตรงกับเล่ม: 0.0411 / 0.0185, สี่บรรทัดแรกของ log, บรรทัดสุดท้าย 0.035 / 6.936 (เล่ม 6.938)
+// ของผมเอง: norm รวม 2.2213, norm ต่อก้าว, รอบเทียบกับ train_model_simple ที่ lr 0.001 คงที่ (seed เดียว)
+// matrix ตัวอย่าง [[1, 2], [2, 4]] เป็นของเล่ม (p.318: norm 5, ตัวคูณ max_norm/norm = 1/5) ข้อความ PDF ทำตัว matrix หล่น แต่ norm และตัวคูณยืนยันว่าเป็นตัวนี้
+// ข้อความที่บอกว่าตรงกับเรื่องสั้นทุกคำ ผมค้นใน the-verdict.txt แล้ว
+// แผนที่ความครบของภาคผนวกอยู่ที่ docs/reads/build-llm-from-scratch/coverage/appendix-d.md
+
+const gradCode = `torch.manual_seed(123)
+model = GPTModel(GPT_CONFIG_124M)
+model.to(device)
+loss = calc_loss_batch(input_batch, target_batch, model, device)
+loss.backward()                                # gradient อยู่ใน .grad ของทุก weight
+
+def find_highest_gradient(model):              # หาค่า gradient ที่มากที่สุดในทั้งโมเดล
+    max_grad = None
+    for param in model.parameters():
+        if param.grad is not None:
+            grad_values = param.grad.data.flatten()
+            max_grad_param = grad_values.max()
+            if max_grad is None or max_grad_param > max_grad:
+                max_grad = max_grad_param
+    return max_grad
+
+print(find_highest_gradient(model))
+torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+print(find_highest_gradient(model))`;
+
+const gradOut = `tensor(0.0411)
+tensor(0.0185)`;
+
+const trainCode = `def train_model(model, train_loader, val_loader, optimizer, device,
+                n_epochs, eval_freq, eval_iter, start_context, tokenizer,
+                warmup_steps, initial_lr=3e-05, min_lr=1e-6):
+    train_losses, val_losses, track_tokens_seen, track_lrs = [], [], [], []
+    tokens_seen, global_step = 0, -1
+
+    peak_lr = optimizer.param_groups[0]["lr"]            # ใหม่: ค่าสูงสุดอ่านจาก optimizer
+    total_training_steps = len(train_loader) * n_epochs  # ใหม่
+    lr_increment = (peak_lr - initial_lr) / warmup_steps # ใหม่
+
+    for epoch in range(n_epochs):
+        model.train()
+        for input_batch, target_batch in train_loader:
+            optimizer.zero_grad()
+            global_step += 1
+
+            if global_step < warmup_steps:               # ใหม่: warmup
+                lr = initial_lr + global_step * lr_increment
+            else:                                        # ใหม่: cosine decay
+                progress = ((global_step - warmup_steps) /
+                            (total_training_steps - warmup_steps))
+                lr = min_lr + (peak_lr - min_lr) * 0.5 * (
+                    1 + math.cos(math.pi * progress))
+            for param_group in optimizer.param_groups:
+                param_group["lr"] = lr
+            track_lrs.append(lr)
+
+            loss = calc_loss_batch(input_batch, target_batch, model, device)
+            loss.backward()
+
+            if global_step >= warmup_steps:              # ใหม่: clip หลัง warmup
+                torch.nn.utils.clip_grad_norm_(
+                    model.parameters(), max_norm=1.0)
+
+            optimizer.step()
+            tokens_seen += input_batch.numel()
+            # จากตรงนี้เหมือน train_model_simple: วัด loss ทุก eval_freq ก้าว
+            # และเขียนข้อความตัวอย่างตอนจบ epoch
+            ...
+    return train_losses, val_losses, track_tokens_seen, track_lrs`;
+
+const runCode = `torch.manual_seed(123)
+model = GPTModel(GPT_CONFIG_124M)
+model.to(device)
+peak_lr = 0.001
+optimizer = torch.optim.AdamW(model.parameters(), weight_decay=0.1)
+tokenizer = tiktoken.get_encoding("gpt2")
+
+n_epochs = 15
+train_losses, val_losses, tokens_seen, lrs = train_model(
+    model, train_loader, val_loader, optimizer, device, n_epochs=n_epochs,
+    eval_freq=5, eval_iter=1, start_context="Every effort moves you",
+    tokenizer=tokenizer, warmup_steps=warmup_steps,
+    initial_lr=1e-5, min_lr=1e-5
+)`;
+
+const logOut = `Ep 1 (Iter 000000): Train loss 10.934, Val loss 10.939
+Ep 1 (Iter 000005): Train loss 9.151, Val loss 9.461
+Every effort moves you,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+Ep 2 (Iter 000010): Train loss 7.949, Val loss 8.184
+Ep 2 (Iter 000015): Train loss 6.362, Val loss 6.876
+Every effort moves you,,,,,,,,,,,,,,,,,,, the,,,,,,,,, the,,,,,,,,,,, the,,,,,,,,
+...
+Ep 7 (Iter 000055): Train loss 2.191, Val loss 6.201
+Ep 7 (Iter 000060): Train loss 0.820, Val loss 6.342
+...
+Ep 8 (Iter 000070): Train loss 0.794, Val loss 6.390
+Every effort moves you?"  "Yes--quite insensible to the irony. She wanted him
+vindicated--and by me!"  He laughed again, and threw back his head to look up
+at the sketch of the donkey. "There were days when I
+...
+Ep 15 (Iter 000130): Train loss 0.035, Val loss 6.936
+Every effort moves you?"  "Yes--quite insensible to the irony. ...
+TOTAL training wall time 2189.7 s (36.50 min)`;
+
+// norm รวมของ gradient ก่อน clip ต่อก้าว (ก้าว 0-134) จากรอบ train_model ของผม
+const GN = [2.28, 2.3, 2.41, 2.34, 2.51, 2.86, 2.48, 2.61, 2.39, 2.38, 2.35, 2.33, 1.99, 1.87, 2.14, 1.49, 1.71, 1.41, 1.74, 1.69, 1.6, 1.71, 1.64, 3.05, 1.66, 2.42, 2.05, 2.04, 33.11, 7.56, 4.98, 2.58, 2.3, 2.3, 5.82, 5.21, 3.48, 2.11, 2.51, 2.1, 2.12, 2.03, 1.62, 1.74, 1.67, 1.48, 1.62, 1.51, 1.76, 1.69, 1.47, 1.67, 1.44, 1.5, 1.34, 1.48, 1.46, 1.52, 1.47, 1.29, 1.24, 1.51, 1.45, 1.13, 1.17, 1.37, 1.01, 1.1, 1.14, 1.08, 1.1, 1.01, 0.84, 0.85, 0.8, 0.95, 0.69, 0.91, 0.86, 0.84, 0.8, 0.64, 0.5, 0.62, 0.52, 0.65, 0.62, 0.48, 0.59, 0.6, 0.43, 0.53, 0.44, 0.42, 0.48, 0.5, 0.48, 0.39, 0.39, 0.42, 0.35, 0.27, 0.41, 0.35, 0.3, 0.33, 0.33, 0.38, 0.23, 0.27, 0.26, 0.31, 0.24, 0.25, 0.25, 0.28, 0.35, 0.28, 0.2, 0.17, 0.2, 0.21, 0.25, 0.19, 0.23, 0.21, 0.16, 0.19, 0.17, 0.21, 0.2, 0.16, 0.18, 0.18, 0.21];
+const nx = (s: number) => 80 + s * 3.9;
+const ny = (v: number) => 300 - Math.min(v, 8) * 30;
+
+// loss ที่ log ทุก 5 ก้าว (eval_iter=1) ของสองรอบ seed เดียวกัน
+const IMP_T = [10.934, 9.151, 7.949, 6.362, 5.851, 5.751, 4.617, 4.28, 3.184, 2.481, 2.639, 2.191, 0.82, 0.732, 0.794, 0.296, 0.226, 0.231, 0.137, 0.092, 0.057, 0.071, 0.039, 0.032, 0.032, 0.035, 0.035];
+const IMP_V = [10.939, 9.461, 8.184, 6.876, 6.607, 6.634, 6.713, 6.643, 6.321, 6.262, 6.262, 6.201, 6.342, 6.327, 6.39, 6.508, 6.647, 6.743, 6.823, 6.827, 6.881, 6.916, 6.937, 6.936, 6.931, 6.934, 6.936];
+const SIM_T = [9.644, 6.645, 6.329, 5.972, 5.816, 5.884, 5.143, 5.567, 5.698, 5.446, 5.618, 5.351, 5.015, 4.537, 4.9, 4.126, 3.836, 2.928, 2.866, 1.245, 2.014, 2.091, 0.674, 0.538, 0.537, 0.48, 0.42];
+const SIM_V = [9.665, 7.235, 6.697, 6.734, 6.672, 6.593, 6.65, 6.979, 6.893, 6.944, 6.88, 6.776, 6.65, 6.646, 6.618, 6.567, 6.61, 6.566, 6.663, 6.715, 6.797, 6.877, 6.951, 7.099, 7.315, 7.401, 7.504];
+const lx = (i: number) => 80 + i * 5 * 3.9;
+const ly = (v: number) => 300 - v * 22;
+const pts = (arr: number[]) => arr.map((v, i) => `${lx(i).toFixed(1)},${ly(v).toFixed(1)}`).join(' ');
+
+// ขั้นในหนึ่งก้าวของ train_model (ขั้นที่เพิ่มจาก train_model_simple มีป้าย "ใหม่")
+const FLOW = [
+  { t: 'zero_grad() ล้าง gradient เก่า', isNew: false },
+  { t: 'ตั้ง lr ตามก้าว (warmup หรือ cosine decay)', isNew: true },
+  { t: 'คิด loss แล้ว backward() หา gradient', isNew: false },
+  { t: 'clip_grad_norm_ (ตั้งแต่ก้าว 27)', isNew: true },
+  { t: 'step() ขยับ weight', isNew: false },
+  { t: 'ทุก 5 ก้าว พิมพ์ loss ชุดฝึกและชุดตรวจ', isNew: false },
+];
+
+// ศัพท์ใหม่ของตอนนี้ คำที่ตอนก่อนแกะแล้ว (gradient, exploding gradient, learning rate warmup, cosine decay,
+// overfitting, memorization, vector, matrix ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  clip: {
+    term: 'Gradient clipping',
+    say: 'เกรเดียนต์ คลิปปิง',
+    meaning: 'การย่อ gradient ทุกตัวลงด้วยตัวคูณเดียวกัน เมื่อความยาวรวมของมันเกินเพดานที่ตั้งไว้ ทิศทางคงเดิม แค่ก้าวสั้นลง ถ้าไม่เกินเพดานก็ไม่แตะ',
+    root: '<i>clip</i> คือตัดหรือเล็มให้สั้นลง แบบปัตตาเลี่ยนที่ภาษาอังกฤษเรียก <i>clipper</i>',
+  },
+  norm: {
+    term: 'Norm (L2 norm)',
+    say: 'นอร์ม (แอลทู นอร์ม)',
+    meaning: 'ตัวเลขตัวเดียวที่บอกความยาวของ vector หรือ matrix แบบ L2 คือยกกำลังสองทุกตัว บวกกัน แล้วถอดรากที่สอง เหมือนวัดระยะด้วยไม้บรรทัด',
+    root: 'L2 มาจากเลข 2 ของการยกกำลังสอง อีกชื่อคือ <i>Euclidean norm</i> (ยูคลิเดียน นอร์ม) ตามชื่อยูคลิด นักคณิตศาสตร์กรีกเจ้าของเรขาคณิตที่เราเรียนกันในโรงเรียน',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่แล้ว learning rate ขึ้นลงตามก้าวได้แล้ว แต่ทั้ง warmup และ cosine decay ไม่ได้ดูเลยว่า batch ตรงหน้าให้ gradient ขนาดไหน ถ้าบาง batch ให้ gradient ใหญ่ผิดปกติ ก้าวนั้นก็อาจขยับ weight แรงผิดปกติตามไปด้วย
+  อาการ gradient โตจนคุมไม่อยู่ เราเคยเจอชื่อมันในตอนที่ 19 คือ exploding gradient ที่ทำให้ weight ขยับแรงจนการฝึกแกว่งหรือพัง ตอนนี้ดูท่าที่สามที่คุมเรื่องนี้ แล้วฝึกโมเดลด้วยฟังก์ชันที่รวมทั้งสามท่า
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) ตรงไหนเป็นเลขของเล่มจะบอกไว้ ส่วนที่บอกว่าผมวัดหรือผมรันเพิ่ม เป็นของผม ภาพผมวาดเองจากเลขที่รันได้</p>
+
+<h2>gradient clipping: วัดความยาว แล้วย่อถ้าเกิน</h2>
+<p class="bl-where">Section D.3 · p.317-318</p>
+<p>
+  <ReadsTerm t={TERMS.clip} text="gradient clipping" /> ตั้งเพดานไว้ ถ้าขนาดของ gradient เกินเพดานก็ย่อลงให้พอดีเพดาน ในโค้ดใช้ฟังก์ชัน <code>clip_grad_norm_</code> ของ PyTorch ตั้ง <code>max_norm=1.0</code> คือเพดานเท่ากับ 1
+</p>
+<p>
+  ขนาดที่ว่าวัดด้วย <ReadsTerm t={TERMS.norm} text="L2 norm" /> ถ้ามี vector [3, 4] ยกกำลังสองได้ 9 กับ 16 รวมกันได้ 25 ถอดรากได้ 5 คือความยาวของลูกศรที่ชี้ไปสามช่องทางขวาและสี่ช่องขึ้นบน
+  กับ matrix ก็คิดแบบเดียวกัน เอาทุกตัวมายกกำลังสอง บวกกัน แล้วถอดราก
+</p>
+<p>
+  เล่มยกตัวอย่าง gradient matrix ขนาด 2 x 2 คือ [[1, 2], [2, 4]] (p.318) ยกกำลังสองแล้วบวกกันได้ 1 + 4 + 4 + 16 = 25 norm จึงเป็น 5 เกินเพดาน 1 ต้องย่อ ตัวคูณคือเพดานหารด้วย norm = 1/5
+  เหตุผลคือ ถ้าหารทุกตัวด้วย norm ของมันเอง ความยาวจะเหลือ 1 พอดี แล้วคูณด้วยเพดานก็ได้ความยาวเท่าเพดาน ทุกตัวคูณ 1/5 เหมือนกันหมด ได้ [[0.2, 0.4], [0.4, 0.8]] ซึ่งมี norm เท่ากับ 1 พอดี
+</p>
+
+<ZoomableDiagram caption="norm 5 เกินเพดาน 1 จึงคูณทุกตัวด้วย 1/5 สัดส่วนระหว่างตัวเลขคงเดิม (วาดเองจากตัวอย่างของเล่ม p.318)">
+  <svg viewBox="-10 0 640 270" style="display:block;margin:0 auto;max-width:768px" role="img" aria-label="matrix 1 2 2 4 มี norm 5 เกินเพดาน 1 คูณทุกตัวด้วย 1/5 ได้ matrix 0.2 0.4 0.4 0.8 ที่มี norm 1" font-family="Sarabun, sans-serif">
+    {[[1, 2], [2, 4]].map((row, r) => row.map((v, c) => (
+      <g>
+        <rect x={60 + c * 74} y={40 + r * 62} width="66" height="54" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={93 + c * 74} y={74 + r * 62} text-anchor="middle" font-size="18" style="fill:var(--rd-strong)">{v}</text>
+      </g>
+    )))}
+    <text x="130" y="196" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">gradient เดิม</text>
+    <text x="130" y="218" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-bad)">norm 5 (เกินเพดาน 1)</text>
+    <defs>
+      <marker id="dclip-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <line x1="232" y1="102" x2="396" y2="102" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#dclip-arrow)" />
+    <text x="314" y="90" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">คูณทุกตัว x 1/5</text>
+    <text x="314" y="128" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">(เพดาน 1 หาร norm 5)</text>
+    {[[0.2, 0.4], [0.4, 0.8]].map((row, r) => row.map((v, c) => (
+      <g>
+        <rect x={420 + c * 74} y={40 + r * 62} width="66" height="54" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+        <text x={453 + c * 74} y={74 + r * 62} text-anchor="middle" font-size="18" style="fill:var(--rd-strong)">{v}</text>
+      </g>
+    )))}
+    <text x="490" y="196" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">หลัง clip</text>
+    <text x="490" y="218" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-good)">norm 1 (พอดีเพดาน)</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ทุกตัวถูกคูณด้วยเลขเดียวกัน ตัวที่ใหญ่สุดยังใหญ่สุด ทิศทางที่ gradient ชี้ก็ยังเดิม แค่ก้าวสั้นลง และถ้า norm ไม่ถึงเพดาน ฟังก์ชันจะไม่แตะอะไรเลย
+  <code>clip_grad_norm_</code> คิด norm เดียวจาก gradient ของทั้งโมเดลรวมกัน แล้วใช้ตัวคูณเดียวกับทุก layer ส่วนที่ผมเติม: ถ้าย่อแต่ละ layer ด้วยตัวคูณต่างกัน ทิศทางรวมของการขยับจะเพี้ยนไป
+</p>
+
+<h2>ลองกับโมเดลจริง: 0.0411 เหลือ 0.0185</h2>
+<p class="bl-where">Section D.3 · p.318-319</p>
+<p>
+  เล่มสร้าง GPTModel ตัวใหม่ คิด loss ของ batch หนึ่ง (batch สุดท้ายที่ค้างมาจาก loop ตัวอย่างของตอนที่แล้ว รอบของผมได้ loss 10.98) แล้วสั่ง <code>backward()</code> ให้ gradient ไปอยู่ใน <code>.grad</code> ของ weight ทุกตัว แบบที่ตอนที่ 14 เล่าไว้
+  จากนั้นเขียนฟังก์ชัน <code>find_highest_gradient</code> ไล่หาค่า gradient ที่มากที่สุดในทั้งโมเดล เทียบก่อนและหลัง clip
+</p>
+
+<CodeBlock lang="python" title="หาค่า gradient สูงสุด ก่อนและหลัง clip" code={gradCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่มทั้งสองบรรทัด)" code={gradOut} />
+
+<p>
+  ค่าสูงสุดลดจาก 0.0411 เหลือ 0.0185 ทั้งที่ 0.0411 เองก็ไม่ได้เกิน 1 เลย เพราะเพดาน 1 ใช้กับ norm ของ gradient ทั้งโมเดลรวมกัน ไม่ได้ใช้กับตัวเลขทีละตัว ตัวเลขแต่ละตัวเล็ก แต่พอรวมกันร้อยกว่าล้านตัว ความยาวรวมก็เกิน 1 ได้
+</p>
+<p>
+  ผมวัดเพิ่ม norm รวมของ gradient ทุกตัวในโมเดลก่อน clip ได้ 2.2213 (เป็นค่าที่ <code>clip_grad_norm_</code> คืนกลับมาด้วย) ตัวคูณจึงเป็น 1 / 2.2213 = 0.450 และ 0.0411 × 0.450 = 0.0185 ตรงกับที่เห็น เหมือน matrix 2 x 2 ข้างบน แค่ทุกตัวในโมเดลหดด้วย 0.450 เท่ากันหมด
+</p>
+
+<h2>train_model: สามท่าในฟังก์ชันเดียว</h2>
+<p class="bl-where">Section D.4 · p.319-320</p>
+<p>
+  เล่มเอา <code>train_model_simple</code> ของตอนที่ 25 มาเพิ่มสามท่า ได้ฟังก์ชันใหม่ชื่อ <code>train_model</code> ส่วนที่เพิ่มมีแค่สองจุดในหนึ่งก้าว ก่อนคิด loss ตั้ง learning rate ตามก้าว (warmup หรือ cosine decay) และหลัง <code>backward()</code> สั่ง <code>clip_grad_norm_</code>
+  นอกจากบรรทัดเตรียมค่าตอนต้นกับการจด lr ทุกก้าวแล้ว ที่เหลือเหมือนเดิม และคืน <code>track_lrs</code> เพิ่มมาอีกตัว
+</p>
+
+<ZoomableDiagram caption="หนึ่งก้าวของ train_model สองขั้นที่มีป้าย ใหม่ คือส่วนที่เพิ่มจาก train_model_simple (วาดเอง)">
+  <svg viewBox="0 0 640 330" style="display:block;margin:0 auto;max-width:768px" role="img" aria-label={`หนึ่งก้าวของ train_model เรียงตามลำดับ ${FLOW.map((f, i) => `ขั้น ${i + 1} ${f.t}${f.isNew ? ' (ใหม่)' : ''}`).join(' ')}`} font-family="Sarabun, sans-serif">
+    {FLOW.map((f, i) => (
+      <g>
+        <rect x="70" y={14 + i * 44} width="500" height="36" rx="7" style={f.isNew ? 'fill:var(--rd-surface-2);stroke:var(--rd-accent)' : 'fill:var(--rd-surface);stroke:var(--rd-line-strong)'} stroke-width={f.isNew ? 2.5 : 1.5} />
+        <text x="90" y={38 + i * 44} font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">{i + 1}</text>
+        <text x="114" y={38 + i * 44} font-size="15" style={f.isNew ? 'fill:var(--rd-strong)' : 'fill:var(--rd-ink)'}>{f.t}</text>
+        {f.isNew && <text x="552" y={38 + i * 44} text-anchor="end" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">ใหม่</text>}
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<CodeBlock lang="python" title="train_model (ย่อ ส่วนท้ายเหมือน train_model_simple)" code={trainCode} />
+
+<p>
+  สังเกตสองอย่างในโค้ด อย่างแรก ค่าสูงสุด <code>peak_lr</code> ไม่ได้ส่งเข้าฟังก์ชันตรง ๆ ฟังก์ชันอ่านจาก learning rate ที่ตั้งไว้ใน optimizer ตอนสร้าง
+  อย่างที่สอง clip เฉพาะตั้งแต่ก้าวที่จบ warmup เป็นต้นไป เล่มเขียนไว้ว่า clip หลัง warmup เพื่อกัน exploding gradient ผมเดาว่าที่ไม่ clip ช่วง warmup เพราะ learning rate ช่วงนั้นต่ำอยู่แล้ว
+</p>
+
+<h2>ฝึก 15 epoch ด้วยฟังก์ชันใหม่</h2>
+<p class="bl-where">Section D.4 · p.320-321</p>
+
+<CodeBlock lang="python" title="เรียก train_model (ตามเล่ม)" code={runCode} />
+
+<p>
+  โค้ดของเล่มมีจุดที่ชวนงงอยู่หนึ่งจุด มีบรรทัด <code>peak_lr = 0.001</code> แต่ไม่ได้ส่งค่านี้เข้า AdamW เลย AdamW ที่ไม่ได้ระบุ lr จะใช้ค่าตั้งต้นของ PyTorch คือ 0.001 พอดี <code>train_model</code> จึงอ่าน peak ได้ 0.001 ตรงกับตัวแปรนั้นโดยบังเอิญ
+  ผมใส่ <code>lr=0.001</code> ให้ AdamW ตรง ๆ ในรอบที่รัน ค่าเท่ากันจึงได้ผลเหมือนกัน และเลขของผมก็ตรงกับเล่ม
+</p>
+<p>
+  รอบนี้จึงเริ่มที่ 0.00001 ขึ้นถึง 0.001 แล้วลงไปจบใกล้ 0.00001 ต่างจากตัวอย่างค่าสูงสุด 0.01 ของตอนที่แล้ว (ค่าตั้งต้นของ <code>initial_lr</code> กับ <code>min_lr</code> ในหัวฟังก์ชันไม่ได้ใช้ เพราะตอนเรียกส่ง 0.00001 มาเองทั้งคู่)
+  ส่วน <code>warmup_steps</code> คือ 27 ของตอนที่แล้ว เพราะยังฝึก 15 epoch บน 9 batch เท่าเดิม
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (ย่อ ตัดบางช่วงออก)" code={logOut} />
+
+<p>
+  สี่บรรทัดแรกของ log กับข้อความตัวอย่างสองชุดแรกตรงกับที่เล่มพิมพ์ทุกตัว บรรทัดสุดท้ายเล่มได้ 0.035 กับ 6.938 ของผมได้ 0.035 กับ 6.936 ต่างกันแค่หลักสุดท้าย
+  เล่มบอกว่าบน MacBook Air ใช้ราว 5 นาที บนเครื่องผมใช้ 36.5 นาที แต่ผมรันสองรอบคู่กัน (อีกรอบอยู่หัวข้อสุดท้าย) ขณะที่เครื่องทำงานอื่นอยู่ด้วย จึงอย่าใช้เลขนี้เทียบความเร็วเครื่อง
+</p>
+<p>
+  ผลออกมาแบบเดียวกับตอนที่ 25 loss ชุดฝึกลงไปถึง 0.035 แต่ชุดตรวจต่ำสุด 6.201 ที่ก้าว 55 แล้วกลับขึ้นไปจบที่ 6.936 คือ overfitting
+  เล่มเองก็ยอมรับว่า overfit และบอกว่าดูแค่ว่า loss ชุดฝึกลดลงก็พอรู้ว่าฟังก์ชันใหม่ทำงานถูก
+</p>
+<p>
+  ตั้งแต่ epoch 8 โมเดลเขียนข้อความชุดเดิมซ้ำทุก epoch ผมค้นในไฟล์เรื่องสั้นแล้ว ข้อความ "Yes--quite insensible to the irony ..." ถึง "There were days when I" ตรงกับเรื่องสั้นทุกคำ คือ memorization แบบที่ตอนที่ 25 เล่าไว้
+</p>
+
+<h2>clipping ทำงานตอนไหน</h2>
+<p class="bl-where">ผมวัดเพิ่ม · ไม่มีในเล่ม</p>
+<p>
+  ผมจด norm รวมของ gradient ก่อน clip ไว้ทุกก้าวของรอบนี้ อยากรู้ว่าเพดาน 1 ได้ทำงานจริงบ่อยแค่ไหน ช่วง warmup (ก้าว 0 ถึง 26) norm อยู่ระหว่าง 1.4 ถึง 3.1 เกิน 1 ทุกก้าว แต่ช่วงนั้นยังไม่ clip
+</p>
+
+<ZoomableDiagram caption="norm ของ gradient ก่อน clip ทุกก้าว ก้าว 27-71 เกิน 1 จึงถูกย่อ (ลองรันจริง วาดเอง)">
+  <svg viewBox="0 0 640 400" style="display:block;margin:0 auto;max-width:768px" role="img" aria-label="กราฟแท่ง norm ของ gradient ก้าว 0 ถึง 134 ช่วง warmup ก้าว 0 ถึง 26 อยู่ราว 1.4 ถึง 3.1 ไม่ clip ก้าว 28 สูงถึง 33.1 ล้นกรอบ ก้าว 27 ถึง 71 เกินเส้นเพดาน 1 จึงถูกย่อ ตั้งแต่ก้าว 72 ต่ำกว่า 1 ไม่ถูกแตะ" font-family="Sarabun, sans-serif">
+    <rect x={nx(0) - 2} y="60" width={nx(27) - nx(0)} height="240" style="fill:var(--rd-surface-2)" />
+    {[0, 2, 4, 6, 8].map((v) => (
+      <g>
+        <line x1="80" y1={ny(v)} x2="610" y2={ny(v)} style="stroke:var(--rd-line)" stroke-width="1" />
+        <text x="70" y={ny(v) + 5} text-anchor="end" font-size="14" style="fill:var(--rd-muted)">{v}</text>
+      </g>
+    ))}
+    {[0, 27, 72, 134].map((s) => (
+      <text x={nx(s)} y="322" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{s}</text>
+    ))}
+    <text x="345" y="348" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ก้าวที่</text>
+    <text x="20" y="40" font-size="14" style="fill:var(--rd-muted)">norm ก่อน clip</text>
+    {GN.map((v, s) => (
+      <rect x={nx(s) - 1.4} y={ny(v)} width="2.8" height={300 - ny(v)} style={s >= 27 && v > 1 ? 'fill:var(--rd-accent)' : 'fill:var(--rd-muted)'} />
+    ))}
+    <line x1={nx(28) - 5} y1="72" x2={nx(29) + 5} y2="66" style="stroke:var(--rd-surface)" stroke-width="3" />
+    <line x1="80" y1={ny(1)} x2="610" y2={ny(1)} style="stroke:var(--rd-bad)" stroke-width="2" stroke-dasharray="7 4" />
+    <text x="606" y={ny(1) - 8} text-anchor="end" font-size="14" style="fill:var(--rd-bad)">เพดาน max_norm 1</text>
+    <text x={(nx(0) + nx(27)) / 2} y="80" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">warmup</text>
+    <text x={(nx(0) + nx(27)) / 2} y="98" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ไม่ clip</text>
+    <text x={nx(29) + 14} y="76" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">ก้าว 28: 33.1 (ล้นกรอบ)</text>
+    <text x={nx(50)} y="200" font-size="14" style="fill:var(--rd-ink)">ก้าว 27-71 เกิน 1 ถูกย่อ</text>
+    <text x={nx(80)} y="236" font-size="14" style="fill:var(--rd-ink)">ตั้งแต่ก้าว 72 ต่ำกว่า 1 ไม่ถูกแตะ</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ช่วงที่ clip ทำงานคือก้าว 27 ถึง 71 ติดกัน 45 ก้าว จาก 108 ก้าวหลัง warmup ตั้งแต่ก้าว 72 ไป norm ต่ำกว่า 1 ทุกก้าว เพดานจึงไม่ได้แตะอะไรอีกเลย
+</p>
+<p>
+  ก้าว 28 คือก้าวที่ norm สูงสุด หนึ่งก้าวหลัง learning rate ขึ้นถึงค่าสูงสุด 0.001 ที่ก้าว 27 loss ของ batch กระโดดจาก 5.12 ที่ก้าว 27 เป็น 8.69 และ norm ขึ้นไป 33.1
+</p>
+<p>
+  ถ้าไม่ clip ก้าวนั้น optimizer จะได้ gradient ที่ยาวกว่าเพดาน 33 เท่าไปใช้ แต่ clip ย่อลงเหลือความยาว 1 และก้าวถัดมา loss ของ batch ก็กลับมาอยู่ที่ 5.66
+</p>
+<p>
+  ในรอบนี้ เพดานจึงทำงานหนักตรงช่วงที่ learning rate สูงที่สุดพอดี แต่ผมรันรอบเดียว แยกไม่ได้ว่า norm พุ่งเพราะ learning rate เพิ่งถึงค่าสูงสุด หรือเพราะ batch นั้นเอง จึงบอกได้แค่ว่าเห็นแบบนี้ในรอบนี้
+</p>
+
+<h2>เทียบกับ train_model_simple</h2>
+<p class="bl-where">ผมรันเพิ่ม · เล่มชวนให้ลองเทียบ (p.321)</p>
+<p>
+  เล่มปิดภาคผนวกด้วยการชวนให้ลองฝึกบนข้อมูลที่ใหญ่กว่านี้ แล้วเทียบผลของ <code>train_model</code> กับ <code>train_model_simple</code> เอง ผมยังไม่มีข้อมูลใหญ่ แต่ลองเทียบบน The Verdict ก่อน
+  รอบเทียบใช้ <code>train_model_simple</code> seed เดียวกัน 15 epoch learning rate 0.001 คงที่ตลอด ไม่มี warmup ไม่มี clip ที่ต่างจากรอบใหม่มีแค่สามท่านี้
+</p>
+
+<ZoomableDiagram caption="loss ของรอบสามท่ากับรอบธรรมดา seed เดียวกัน วัดทุก 5 ก้าว (ลองรันจริง วาดเอง)">
+  <svg viewBox="0 0 640 400" style="display:block;margin:0 auto;max-width:768px" role="img" aria-label="กราฟ loss สี่เส้น รอบสามท่า ชุดฝึกลงจาก 10.93 เหลือ 0.035 ชุดตรวจต่ำสุด 6.20 ที่ก้าว 55 จบ 6.94 รอบธรรมดา ชุดฝึกลงเร็วกว่าช่วงแรกแล้วจบที่ 0.42 ชุดตรวจต่ำสุด 6.57 จบ 7.50" font-family="Sarabun, sans-serif">
+    {[0, 2, 4, 6, 8, 10].map((v) => (
+      <g>
+        <line x1="80" y1={ly(v)} x2="586" y2={ly(v)} style="stroke:var(--rd-line)" stroke-width="1" />
+        <text x="70" y={ly(v) + 5} text-anchor="end" font-size="14" style="fill:var(--rd-muted)">{v}</text>
+      </g>
+    ))}
+    {[0, 27, 55, 85, 130].map((s) => (
+      <text x={80 + s * 3.9} y="322" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{s}</text>
+    ))}
+    <text x="340" y="348" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ก้าวที่</text>
+    <text x="20" y="40" font-size="14" style="fill:var(--rd-muted)">loss</text>
+    <polyline points={pts(SIM_T)} style="fill:none;stroke:var(--rd-note)" stroke-width="2.5" />
+    <polyline points={pts(SIM_V)} style="fill:none;stroke:var(--rd-note)" stroke-width="2.5" stroke-dasharray="7 4" />
+    <polyline points={pts(IMP_T)} style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" />
+    <polyline points={pts(IMP_V)} style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="7 4" />
+    <text x="592" y={ly(7.504) - 6} font-size="14" style="fill:var(--rd-ink)">7.50</text>
+    <text x="592" y={ly(6.936) + 18} font-size="14" style="fill:var(--rd-accent-text)">6.94</text>
+    <text x="592" y="278" font-size="14" style="fill:var(--rd-ink)">0.42</text>
+    <text x="592" y="300" font-size="14" style="fill:var(--rd-accent-text)">0.035</text>
+    <line x1="250" y1="34" x2="282" y2="34" style="stroke:var(--rd-accent)" stroke-width="2.5" />
+    <text x="290" y="39" font-size="14" style="fill:var(--rd-ink)">สามท่า ชุดฝึก</text>
+    <line x1="250" y1="58" x2="282" y2="58" style="stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="7 4" />
+    <text x="290" y="63" font-size="14" style="fill:var(--rd-ink)">สามท่า ชุดตรวจ</text>
+    <line x1="440" y1="34" x2="472" y2="34" style="stroke:var(--rd-note)" stroke-width="2.5" />
+    <text x="480" y="39" font-size="14" style="fill:var(--rd-ink)">ธรรมดา ชุดฝึก</text>
+    <line x1="440" y1="58" x2="472" y2="58" style="stroke:var(--rd-note)" stroke-width="2.5" stroke-dasharray="7 4" />
+    <text x="480" y="63" font-size="14" style="fill:var(--rd-ink)">ธรรมดา ชุดตรวจ</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ช่วงแรกรอบธรรมดานำ ก้าวที่ 5 loss ชุดฝึกได้ 6.65 ส่วนรอบสามท่ายังอยู่ที่ 9.15 เพราะรอบธรรมดาใช้ 0.001 ตั้งแต่ก้าวแรก ส่วน warmup เริ่มที่ 0.00001 ตั้งแต่ก้าว 25 loss ชุดฝึกของรอบสามท่าต่ำกว่าไปจนจบ
+</p>
+<p>
+  ชุดตรวจสลับกันนำ รอบสามท่าต่ำสุด 6.20 (ก้าว 55) รอบธรรมดาต่ำสุด 6.57 (ก้าว 85) ช่วงก้าว 80 ถึง 105 รอบธรรมดาต่ำกว่า แต่ช่วงท้ายขึ้นเร็วจนจบที่ 7.50 ส่วนรอบสามท่าจบที่ 6.94
+</p>
+<p>
+  สองรอบใช้เวลาพอ ๆ กัน (36.5 กับ 36.4 นาที) และส่วนที่เพิ่มเป็นแค่เลขคณิตกับการคิด norm หนึ่งครั้งต่อก้าว ซึ่งเล็กมากเมื่อเทียบกับการคิด loss
+  ผมจด norm ของรอบธรรมดาไว้ด้วย (วัดอย่างเดียว ไม่ได้ clip) ขึ้นไปสูงสุด 12.3 ที่ก้าว 34 ซึ่งไม่มีอะไรคอยย่อ
+  แต่อย่าอ่านเกินจากนี้ ผมรันแค่ seed เดียวบนเรื่องสั้น 5,145 token ทั้งสองรอบ overfit หมด ผลนี้เป็นแค่เบาะแส ยังพิสูจน์ไม่ได้ว่าสามท่าดีกว่าเสมอ
+</p>
+<p>
+  ส่วนก้าวที่ 20 ที่ loss กระโดดไป 11 ในตอนที่ 25 รอบนั้นใช้ learning rate 0.0004 ฝึก 10 epoch ตั้งค่าต่างจากรอบนี้ ผมจึงสรุปไม่ได้ว่า warmup จะกันอาการนั้นได้ไหม
+  ใครอยากเทียบบนข้อมูลใหญ่ตามที่เล่มชวน ตอนที่ 24 เล่าถึงโค้ดเสริมของเล่มที่เตรียมหนังสือจาก Project Gutenberg ไว้แล้ว และ README ของโค้ดเสริมนั้นใน repo ของผู้เขียนก็แนะนำให้ใส่สามท่านี้เข้าไปใน <code>train_model_simple</code> เป็นหนึ่งในทางปรับปรุง
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'gradient มีค่า 1, 2, 2, 4 ตั้ง max_norm=1.0 หลัง clip เป็นอะไร',
+      choices: ['1, 1, 1, 1', '0.2, 0.4, 0.4, 0.8', '1, 2, 2, 4 (ไม่เปลี่ยน)', '0.25, 0.5, 0.5, 1'],
+      answer: 1,
+      why: 'norm = รากที่สองของ 1 + 4 + 4 + 16 = 5 เกินเพดาน 1 ทุกตัวจึงคูณ 1/5 ส่วน 1, 1, 1, 1 ตัดทีละตัวจนสัดส่วนเสีย และ 0.25, 0.5, 0.5, 1 หารด้วยตัวที่ใหญ่สุดแทน norm',
+    },
+    {
+      q: 'ค่า gradient สูงสุดคือ 0.0411 ซึ่งไม่ถึง 1 ทำไมหลัง clip_grad_norm_(max_norm=1.0) ยังลดเหลือ 0.0185',
+      choices: [
+        'เพดานใช้กับ norm รวมทั้งโมเดล (2.22)',
+        'clip ตัดทุกตัวให้เหลือครึ่งเสมอ',
+        'เพราะ find_highest_gradient คิดผิด',
+      ],
+      answer: 0,
+      why: 'norm รวมของ gradient ทุกตัวในโมเดลเป็น 2.2213 เกินเพดาน ทุกตัวจึงคูณ 1 / 2.2213 = 0.450 เท่ากันหมด 0.0411 × 0.450 = 0.0185',
+    },
+    {
+      q: 'ใน train_model ขั้นไหนเพิ่มเข้ามาจาก train_model_simple',
+      choices: ['zero_grad() กับ step()', 'วัด loss ทุก 5 ก้าว', 'เขียนข้อความตัวอย่างตอนจบ epoch', 'ตั้ง lr ตามก้าว และ clip_grad_norm_'],
+      answer: 3,
+      why: 'ส่วนที่เพิ่มคือคิด lr แบบ warmup หรือ cosine decay ก่อนคิด loss กับสั่ง clip_grad_norm_ หลัง backward ตั้งแต่ก้าวที่ 27 ที่เหลือเหมือนเดิม',
+    },
+    {
+      q: 'ในรอบที่ผมรัน clip ทำงานจริงช่วงไหน',
+      choices: ['ทุกก้าวตั้งแต่ก้าวแรก', 'ก้าว 27 ถึง 71', 'เฉพาะช่วงท้ายที่โมเดลท่องจำแล้ว'],
+      answer: 1,
+      why: 'ช่วง warmup ยังไม่ clip ก้าว 27 ถึง 71 norm เกิน 1 จึงถูกย่อ (ก้าว 28 สูงถึง 33.1) ตั้งแต่ก้าว 72 norm ต่ำกว่า 1 เพดานจึงไม่แตะ',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

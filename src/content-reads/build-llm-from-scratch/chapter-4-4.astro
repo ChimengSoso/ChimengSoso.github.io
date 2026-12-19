@@ -1,0 +1,388 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 21 ของ Build a Large Language Model (From Scratch) · บทที่ 4 Section 4.5-4.6 กับ Exercise 4.1-4.2 (p.113-122)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0) ผลรันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU
+// MultiHeadAttention ที่ Listing 4.6 import มาจากบทที่ 3 ใช้ตัวใน repo ของผู้เขียน ผลทุกตัวที่เล่มพิมพ์ตรงกัน
+// ของผมเอง: ค่าเฉลี่ยการเปลี่ยนแปลงหลังผ่าน block, จำนวนพารามิเตอร์แยกตามส่วน, การผูก weight จริงแล้วนับใหม่,
+// ขนาดแบบ float16, คำตอบ Exercise 4.1-4.2 (medium กับ large เล่มไม่ได้พิมพ์ XL ตรงกับภาคผนวก C)
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-4.md
+
+const blockCode = `from chapter03 import MultiHeadAttention
+
+class TransformerBlock(nn.Module):
+    def __init__(self, cfg):
+        super().__init__()
+        self.att = MultiHeadAttention(
+            d_in=cfg["emb_dim"],
+            d_out=cfg["emb_dim"],
+            context_length=cfg["context_length"],
+            num_heads=cfg["n_heads"],
+            dropout=cfg["drop_rate"],
+            qkv_bias=cfg["qkv_bias"])
+        self.ff = FeedForward(cfg)
+        self.norm1 = LayerNorm(cfg["emb_dim"])
+        self.norm2 = LayerNorm(cfg["emb_dim"])
+        self.drop_shortcut = nn.Dropout(cfg["drop_rate"])
+
+    def forward(self, x):
+        shortcut = x                 # ช่วงที่ 1: attention
+        x = self.norm1(x)
+        x = self.att(x)
+        x = self.drop_shortcut(x)
+        x = x + shortcut
+
+        shortcut = x                 # ช่วงที่ 2: feed forward
+        x = self.norm2(x)
+        x = self.ff(x)
+        x = self.drop_shortcut(x)
+        x = x + shortcut
+        return x
+
+torch.manual_seed(123)
+x = torch.rand(2, 4, 768)          # [batch_size, num_tokens, emb_dim]
+block = TransformerBlock(GPT_CONFIG_124M)
+output = block(x)
+print("Input shape:", x.shape)
+print("Output shape:", output.shape)`;
+
+const blockOut = `Input shape: torch.Size([2, 4, 768])
+Output shape: torch.Size([2, 4, 768])`;
+
+const gptCode = `class GPTModel(nn.Module):
+    def __init__(self, cfg):
+        super().__init__()
+        self.tok_emb = nn.Embedding(cfg["vocab_size"], cfg["emb_dim"])
+        self.pos_emb = nn.Embedding(cfg["context_length"], cfg["emb_dim"])
+        self.drop_emb = nn.Dropout(cfg["drop_rate"])
+        self.trf_blocks = nn.Sequential(
+            *[TransformerBlock(cfg) for _ in range(cfg["n_layers"])])
+        self.final_norm = LayerNorm(cfg["emb_dim"])
+        self.out_head = nn.Linear(
+            cfg["emb_dim"], cfg["vocab_size"], bias=False
+        )
+
+    def forward(self, in_idx):
+        batch_size, seq_len = in_idx.shape
+        tok_embeds = self.tok_emb(in_idx)
+        pos_embeds = self.pos_emb(
+            torch.arange(seq_len, device=in_idx.device)
+        )
+        x = tok_embeds + pos_embeds
+        x = self.drop_emb(x)
+        x = self.trf_blocks(x)
+        x = self.final_norm(x)
+        logits = self.out_head(x)
+        return logits
+
+torch.manual_seed(123)
+model = GPTModel(GPT_CONFIG_124M)
+out = model(batch)                 # batch สองประโยคจากตอนที่ 18
+# เล่มพิมพ์ batch ซ้ำตรงนี้ด้วย ผมตัดออก (เห็นแล้วในตอนที่ 18)
+print("Output shape:", out.shape)
+print(out)`;
+
+const gptOut = `Output shape: torch.Size([2, 4, 50257])
+tensor([[[ 0.3613,  0.4222, -0.0711,  ...,  0.3483,  0.4661, -0.2838],
+         [-0.1792, -0.5660, -0.9485,  ...,  0.0477,  0.5181, -0.3168],
+         [ 0.7120,  0.0332,  0.1085,  ...,  0.1018, -0.4327, -0.2553],
+         [-1.0076,  0.3418, -0.1190,  ...,  0.7195,  0.4023,  0.0532]],
+
+        [[-0.2564,  0.0900,  0.0335,  ...,  0.2659,  0.4454, -0.6806],
+         ... (อีกสองแถว) ...
+         [-0.1565,  0.3926,  0.3288,  ...,  1.2630, -0.1858,  0.0388]]],
+       grad_fn=<UnsafeViewBackward0>)`;
+
+const countCode = `total_params = sum(p.numel() for p in model.parameters())
+print(f"Total number of parameters: {total_params:,}")
+
+print("Token embedding layer shape:", model.tok_emb.weight.shape)
+print("Output layer shape:", model.out_head.weight.shape)
+
+total_params_gpt2 = (
+    total_params - sum(p.numel() for p in model.out_head.parameters())
+)
+print(f"Number of trainable parameters "
+      f"considering weight tying: {total_params_gpt2:,}")
+
+total_size_bytes = total_params * 4        # float32 ตัวละ 4 ไบต์
+total_size_mb = total_size_bytes / (1024 * 1024)
+print(f"Total size of the model: {total_size_mb:.2f} MB")`;
+
+const countOut = `Total number of parameters: 163,009,536
+Token embedding layer shape: torch.Size([50257, 768])
+Output layer shape: torch.Size([50257, 768])
+Number of trainable parameters considering weight tying: 124,412,160
+Total size of the model: 621.83 MB`;
+
+// พารามิเตอร์ของ GPTModel แยกตามส่วน (ลองรันจริง ผมแยกเอง)
+const PARTS = [
+  { name: 'token embedding', n: 38597376, label: '38.6 ล้าน' },
+  { name: 'positional embedding', n: 786432, label: '0.8 ล้าน' },
+  { name: 'transformer block x 12', n: 85026816, label: '85.0 ล้าน' },
+  { name: 'out_head', n: 38597376, label: '38.6 ล้าน' },
+];
+const BAR_MAX = 360;
+const MAX_N = 85026816;
+
+// Exercise 4.2 (ลองรันจริง) ขนาดอื่นเหมือน 124M ทุกค่า
+const SIZES = [
+  { name: 'small', emb: '768', layers: '12', heads: '12', total: '163.0 ล้าน', tied: '124.4 ล้าน', mb: '621.83' },
+  { name: 'medium', emb: '1,024', layers: '24', heads: '16', total: '406.2 ล้าน', tied: '354.7 ล้าน', mb: '1,549.58' },
+  { name: 'large', emb: '1,280', layers: '36', heads: '20', total: '838.2 ล้าน', tied: '773.9 ล้าน', mb: '3,197.56' },
+  { name: 'XL', emb: '1,600', layers: '48', heads: '25', total: '1,637.8 ล้าน', tied: '1,557.4 ล้าน', mb: '6,247.68' },
+];
+
+const ex42Code = `GPT_CONFIG = GPT_CONFIG_124M.copy()     # ค่าอื่นเหมือนตัวเล็กทุกอย่าง
+GPT_CONFIG["emb_dim"] = 1600
+GPT_CONFIG["n_layers"] = 48
+GPT_CONFIG["n_heads"] = 25
+model = GPTModel(GPT_CONFIG)
+# นับด้วยโค้ดชุดเดียวกับข้างบน`;
+
+const ex42Out = `Total number of parameters: 1,637,792,000
+Number of trainable parameters considering weight tying: 1,557,380,800
+Total size of the model: 6247.68 MB`;
+
+// ศัพท์ใหม่ของตอนนี้ คำที่ตอนก่อนแกะแล้ว (transformer, multi-head attention, dropout, overfitting, context vector,
+// layer normalization, feed forward network, shortcut connection, embedding layer, logits ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  preLn: {
+    term: 'Pre-LayerNorm / Post-LayerNorm',
+    say: 'พรี เลเยอร์นอร์ม / โพสต์ เลเยอร์นอร์ม',
+    meaning: 'ตำแหน่งของ layer normalization ใน block Pre วางก่อน attention และก่อน feed forward แบบที่ GPT-2 ใช้ Post วางหลังสองส่วนนั้น แบบของ transformer ต้นฉบับ',
+    root: '<i>pre</i> คือก่อน <i>post</i> คือหลัง',
+  },
+  tying: {
+    term: 'Weight tying',
+    say: 'เวต ไทอิง',
+    meaning: 'การใช้ตาราง weight ชุดเดียวกันในสองที่ ใน GPT-2 คือตาราง token embedding ขาเข้ากับ layer ขาออก ประหยัดพารามิเตอร์ไปหนึ่งตารางเต็ม',
+    root: '<i>tie</i> คือผูกเข้าด้วยกัน',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ชิ้นส่วนครบแล้ว ทั้ง multi-head attention, layer normalization, GELU, feed forward และ shortcut ตอนนี้ประกอบเป็น block หนึ่งก้อน ซ้อน 12 ก้อนเป็น GPT แล้วนับดูว่าได้กี่พารามิเตอร์
+  ผลนับออกมาไม่ตรงกับ 124 ล้านที่ตั้งใจไว้ และที่มาของส่วนเกินก็น่าสนใจ
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) ส่วนที่บอกว่าผมนับเองหรือผมลองเอง เป็นของผม ภาพผมวาดเอง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>transformer block: สองช่วง ช่วงละหนึ่งทางลัด</h2>
+<p class="bl-where">Section 4.5 · Listing 4.6 · p.113-115</p>
+<p>
+  transformer block แบ่งเป็นสองช่วง ช่วงแรกเป็น layer normalization แล้ว masked multi-head attention แล้ว dropout แล้วบวกอินพุตกลับด้วย shortcut ช่วงที่สองซ้ำแบบเดิม แต่เปลี่ยน attention เป็น feed forward
+  ใน GPT-2 ตัวเล็กสุด block แบบนี้ซ้ำกัน 12 ครั้ง
+</p>
+<p>
+  สองช่วงทำงานต่างกัน attention ดูความสัมพันธ์ระหว่าง token ในประโยค เช่นคำว่า you ดึงข้อมูลจาก Every effort moves มาผสม ส่วน feed forward แปลง token ทีละตัว ไม่ดู token อื่นเลย
+  เล่มบอกว่าการใช้คู่กันแบบนี้ทำให้โมเดลรับมือกับรูปแบบที่ซับซ้อนในข้อมูลได้ดีขึ้น
+</p>
+
+<ZoomableDiagram caption="หนึ่ง transformer block: สองช่วง แต่ละช่วงมีทางลัดบวกอินพุตกลับ (ปรับจากรูป 4.13)">
+  <svg viewBox="96 0 442 586" style="display:block;margin:0 auto;max-width:530px" role="img" aria-label="ล่างขึ้นบน อินพุต 2, 4, 768 ผ่าน LayerNorm 1, masked multi-head attention, dropout แล้วบวกกับทางลัดจากอินพุต จากนั้นผ่าน LayerNorm 2, feed forward, dropout แล้วบวกกับทางลัดอีกเส้น ได้ผล 2, 4, 768" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl44-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <text x="240" y="26" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ผล (2, 4, 768)</text>
+    <line x1="240" y1="66" x2="240" y2="36" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl44-arr)" />
+    {[
+      { y: 452, t: 'LayerNorm 1' },
+      { y: 400, t: 'masked multi-head attention', hi: true },
+      { y: 348, t: 'dropout' },
+      { y: 216, t: 'LayerNorm 2' },
+      { y: 164, t: 'feed forward', hi: true },
+      { y: 112, t: 'dropout' },
+    ].map((b) => (
+      <g>
+        <rect x="120" y={b.y} width="240" height="38" rx="7" style={b.hi ? 'fill:var(--rd-surface);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width={b.hi ? 2 : 1.5} />
+        <text x="240" y={b.y + 25} text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{b.t}</text>
+        <line x1="240" y1={b.y + 52} x2="240" y2={b.y + 42} style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl44-arr)" />
+      </g>
+    ))}
+    <circle cx="240" cy="300" r="16" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="240" y="306" text-anchor="middle" font-size="18" font-weight="700" style="fill:var(--rd-accent-text)">+</text>
+    <line x1="240" y1="283" x2="240" y2="258" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl44-arr)" />
+    <circle cx="240" cy="84" r="16" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="240" y="90" text-anchor="middle" font-size="18" font-weight="700" style="fill:var(--rd-accent-text)">+</text>
+    <line x1="240" y1="348" x2="240" y2="320" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl44-arr)" />
+    <line x1="240" y1="112" x2="240" y2="104" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl44-arr)" />
+    <path d="M240 520 L240 504 M240 512 L440 512 L440 300 L260 300" style="fill:none;stroke:var(--rd-note)" stroke-width="2.5" marker-end="url(#bl44-arr)" />
+    <path d="M240 266 L440 266 L440 84 L260 84" style="fill:none;stroke:var(--rd-note)" stroke-width="2.5" marker-end="url(#bl44-arr)" />
+    <text x="452" y="400" font-size="14" style="fill:var(--rd-ink)">shortcut 1</text>
+    <text x="452" y="180" font-size="14" style="fill:var(--rd-ink)">shortcut 2</text>
+    <text x="240" y="540" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">อินพุต (2, 4, 768)</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  วาง layer normalization ไว้ก่อน attention และก่อน feed forward แบบนี้เรียกว่า <ReadsTerm t={TERMS.preLn} text="Pre-LayerNorm" /> transformer ต้นฉบับวางไว้หลังสองส่วนนั้น (Post-LayerNorm) ซึ่งเล่มบอกว่ามักฝึกได้แย่กว่า แต่ไม่ได้อธิบายว่าเพราะอะไร
+  dropout หลังแต่ละส่วนช่วยกัน overfitting ส่วน shortcut ช่วยให้ gradient ไหลถึงชั้นล่างแบบที่เห็นในตอนที่ 20
+</p>
+
+<CodeBlock lang="python" title="Listing 4.6 TransformerBlock แล้วลองกับอินพุตสุ่ม" code={blockCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={blockOut} />
+
+<h2>ขนาดเท่าเดิม เนื้อในเปลี่ยน</h2>
+<p class="bl-where">Section 4.5 · p.116-117</p>
+<p>
+  เข้า [2, 4, 768] ออก [2, 4, 768] เล่มบอกว่าการคงขนาดไว้เป็นความตั้งใจ แต่ละแถวที่ออกยังตรงกับ token เดิมหนึ่งต่อหนึ่ง และเหมือนกับ feed forward ในตอนที่ 20 ขนาดที่เท่ากันทำให้ซ้อน block ต่อกันได้เรื่อย ๆ
+  แต่ละแถวที่ออกกลายเป็น context vector ที่ผสมข้อมูลจาก token อื่นในประโยคเข้ามาแล้ว
+</p>
+<p>
+  ผมลองวัดดูว่าเปลี่ยนไปแค่ไหน เอาค่าที่ออกลบค่าที่เข้าทีละช่อง ตัดเครื่องหมายลบทิ้งแล้วเฉลี่ย ได้ 0.2453 ขณะที่อินพุตเป็นเลขสุ่มระหว่าง 0 ถึง 1 (เฉลี่ยราว 0.5) โดยเฉลี่ยจึงขยับไปราวครึ่งหนึ่งของขนาดอินพุต
+</p>
+
+<h2>Exercise 4.1: นับข้างใน block</h2>
+<p class="bl-where">Section 4.6 · Exercise 4.1 · p.121 (เฉลยภาคผนวก C)</p>
+<p>
+  โจทย์ให้นับพารามิเตอร์ของ feed forward กับของ multi-head attention ใน block หนึ่งแล้วเทียบกัน ผมรันได้ feed forward 4,722,432 ตัว attention 2,360,064 ตัว ตรงกับเฉลยในภาคผนวก C ซึ่งบอกว่า feed forward มีราวสองเท่า
+</p>
+<p>
+  attention มีตาราง 768 x 768 สี่ตาราง (Wq, Wk, Wv และ out_proj) = 2,359,296 บวก bias ของ out_proj อีก 768 เท่ากับตัวเลขของ Exercise 3.3 ในตอนที่ 12 พอดี
+  feed forward มีตาราง 768 x 3,072 สองตารางกับ bias ใหญ่กว่าเพราะขยายเป็น 4 เท่า บวก LayerNorm สองตัว ตัวละ 1,536 ได้ 7,085,568 ต่อ block (ผมนับเอง)
+</p>
+
+<h2>GPTModel: เปลี่ยนตัวแทนเป็นของจริง</h2>
+<p class="bl-where">Section 4.6 · Listing 4.7 · p.117-120</p>
+<p>
+  GPTModel คือ DummyGPTModel ของตอนที่ 18 ที่เปลี่ยนตัวแทนสองตัวเป็น <code>TransformerBlock</code> กับ <code>LayerNorm</code> ของจริง ที่เหลือเหมือนเดิมทุกบรรทัด เพราะงานหนักไปอยู่ใน block หมดแล้ว คลาสนี้จึงสั้น
+  ข้อมูลเข้าทาง embedding ผ่าน 12 block (ใน GPT-2 ตัวใหญ่สุดซ้อน 48 ชั้น) ผ่าน LayerNorm ตัวสุดท้าย แล้ว out_head แปลงเป็นคะแนน 50,257 ตัวต่อตำแหน่ง
+</p>
+
+<CodeBlock lang="python" title="Listing 4.7 GPTModel แล้วส่ง batch เดิมเข้าไป" code={gptCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่มทุกตัวที่พิมพ์ ย่อประโยคที่สอง)" code={gptOut} />
+
+<p>
+  ขนาดเท่ากับของ DummyGPTModel แต่ตัวเลขเปลี่ยน เพราะรอบนี้ block ทำงานจริง คะแนนทุกตัวยังมาจาก weight สุ่ม ตอนหน้าจะแปลงคะแนนพวกนี้เป็นคำ
+</p>
+
+<h2>163 ล้าน หรือ 124 ล้าน</h2>
+<p class="bl-where">Section 4.6 · p.120-121</p>
+<p>
+  นับพารามิเตอร์ด้วย <code>numel()</code> แบบในตอนที่ 15 ได้ 163,009,536 ไม่ใช่ 124 ล้าน ผมแยกดูว่ามาจากไหน ภาพข้างล่างเห็นชัดว่ามีสองตารางที่ใหญ่เท่ากันเป๊ะ คือ token embedding กับ out_head ตารางละ 50,257 x 768
+</p>
+
+<ZoomableDiagram caption="พารามิเตอร์ 163 ล้านของ GPTModel แยกตามส่วน (ลองรันจริง วาดเอง)">
+  <svg viewBox="29 0 639 304" style="display:block;margin:0 auto;max-width:767px" role="img" aria-label={`${PARTS.map((p) => `${p.name} ${p.label}`).join(' ')} LayerNorm ตัวสุดท้าย 1,536 รวม 163,009,536`} font-family="Sarabun, sans-serif">
+    {PARTS.map((p, i) => (
+      <g>
+        <text x="200" y={48 + i * 52} text-anchor="end" font-size="15" style="fill:var(--rd-ink)">{p.name}</text>
+        <rect x="214" y={28 + i * 52} width={Math.max((p.n / MAX_N) * BAR_MAX, 3)} height="30" rx="4" style={i === 0 || i === 3 ? 'fill:var(--rd-accent)' : 'fill:var(--rd-line-strong)'} />
+        <text x={224 + Math.max((p.n / MAX_N) * BAR_MAX, 3)} y={48 + i * 52} font-size="15" font-weight="700" style="fill:var(--rd-strong)">{p.label}</text>
+      </g>
+    ))}
+    <text x="200" y="256" text-anchor="end" font-size="14" style="fill:var(--rd-muted)">LayerNorm สุดท้าย</text>
+    <text x="214" y="256" font-size="14" style="fill:var(--rd-muted)">1,536</text>
+    <text x="340" y="250" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">รวม 163,009,536</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มอธิบายว่า GPT-2 ต้นฉบับใช้ <ReadsTerm t={TERMS.tying} text="weight tying" /> คือใช้ตาราง token embedding ซ้ำเป็น weight ของ layer ขาออก สองตารางมีขนาดเท่ากันจึงใช้ร่วมกันได้ หักตาราง out_head ออกได้ 124,412,160 ตรงกับ 124 ล้าน
+  ที่ใช้ร่วมกันได้เพราะทั้งสองตารางมีแถวละคำ แถวของคำหนึ่งในตาราง embedding แปลงคำนั้นเป็น vector ส่วนแถวของคำเดียวกันใน out_head ให้คะแนนว่าคำนั้นน่าจะมาต่อ
+</p>
+
+<CodeBlock lang="python" title="นับพารามิเตอร์ ดูขนาดสองตาราง และขนาดในหน่วยความจำ" code={countCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={countOut} />
+
+<p>
+  โค้ดข้างบนแค่ลบตัวเลขออก ไม่ได้ผูกจริง ผมเลยลองผูกจริงด้วยบรรทัดเดียว <code>model.out_head.weight = model.tok_emb.weight</code> แล้วนับใหม่ ได้ 124,412,160 เท่ากัน เพราะ <code>parameters()</code> ไม่นับตารางเดียวกันซ้ำ
+</p>
+<p>
+  ผูกแล้วเหลือตารางเดียว ขนาดก็ลดจาก 621.83 MB เหลือ 474.59 MB (ผมคิดเอง วิธีคิดอยู่ย่อหน้าถัดไป) ถึงจะประหยัดขนาดนี้ GPTModel ของเล่มก็ยังแยกสองตาราง ผู้เขียนให้เหตุผลว่าจากที่เคยฝึกมา แบบแยกได้ผลดีกว่า (p.121) ส่วนบทที่ 6 จะผูกจริงตอนโหลด weight ของ OpenAI
+</p>
+<p>
+  ขนาดในหน่วยความจำคิดจากพารามิเตอร์ละ 4 ไบต์แบบ float32 (ชนิดตัวเลขของตอนที่ 13) 163 ล้านตัวคูณ 4 หารด้วย 1,024 x 1,024 ได้ 621.83 MB ทั้งที่เป็น GPT-2 ตัวเล็กที่สุด
+  ผมคิดต่อเล่น ๆ ถ้าไม่ผูกแต่เก็บตัวละ 2 ไบต์ (float16) จะเหลือ 310.92 MB
+</p>
+
+<h2>Exercise 4.2: GPT-2 สี่ขนาดจากคลาสเดียว</h2>
+<p class="bl-where">Section 4.6 · Exercise 4.2 · p.122 (เฉลยภาคผนวก C)</p>
+<p>
+  โจทย์ให้สร้าง GPT-2 medium, large และ XL โดยไม่แก้โค้ด แก้แค่ config แล้วนับพารามิเตอร์ ผมสร้างครบทั้งสามขนาดบน CPU ตัว XL ใช้ RAM ราว 6.5 GB สร้างเสร็จในไม่ถึงครึ่งนาที
+</p>
+
+<CodeBlock lang="python" title="ลองรันจริง: เฉลย Exercise 4.2 ตัว XL จากภาคผนวก C" code={ex42Code} />
+<CodeBlock lang="text" title="ผล (ตรงกับเฉลยในภาคผนวก C)" code={ex42Out} />
+
+<ZoomableDiagram caption="GPT-2 สี่ขนาดจาก GPTModel คลาสเดียว ต่างกันแค่สามค่าใน config (ลองรันจริง วาดเอง)">
+  <svg viewBox="0 0 700 286" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label={SIZES.map((s) => `${s.name} emb ${s.emb} block ${s.layers} หัว ${s.heads} รวม ${s.total} ถ้าผูก weight ${s.tied} ${s.mb} MB`).join(' ')} font-family="Sarabun, sans-serif">
+    {['ขนาด', 'emb_dim', 'block', 'หัว', 'พารามิเตอร์', 'ผูก weight', 'MB'].map((h, c) => (
+      <text x={[20, 140, 230, 300, 360, 490, 610][c]} y="30" font-size="14" font-weight="700" style="fill:var(--rd-muted)">{h}</text>
+    ))}
+    <line x1="20" y1="42" x2="680" y2="42" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    {SIZES.map((s, r) => (
+      <g>
+        {[s.name, s.emb, s.layers, s.heads, s.total, s.tied, s.mb].map((v, c) => (
+          <text x={[20, 140, 230, 300, 360, 490, 610][c]} y={76 + r * 44} font-size="15" font-weight={c === 0 ? 700 : 400} style={c === 0 ? 'fill:var(--rd-accent-text)' : 'fill:var(--rd-ink)'}>{v}</text>
+        ))}
+        <line x1="20" y1={90 + r * 44} x2="680" y2={90 + r * 44} style="stroke:var(--rd-line)" stroke-width="1" />
+      </g>
+    ))}
+    <text x="20" y="238" font-size="14" style="fill:var(--rd-muted)">ค่าอื่นเหมือน 124M ทุกค่า · MB คิดแบบ float32 ไม่ผูก weight</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ภาคผนวก C พิมพ์เฉลยแค่ตัว XL และตรงกับที่ผมรันทุกหลัก ตัว medium กับ large เล่มไม่ได้พิมพ์ ผมแก้ config แบบเดียวกันแล้วนับเอง
+</p>
+<p>
+  ข้อสังเกตหนึ่ง ตอนต้นบทและในสรุปท้ายบท เล่มเรียกขนาดเหล่านี้ว่า 345, 762 และ 1,542 ล้าน ส่วนที่ผมนับแบบผูก weight ได้ 355, 774 และ 1,557 ล้าน ผมยังหาสาเหตุที่ต่างกันไม่เจอ และเล่มก็ไม่ได้อธิบายไว้ ตัวเลขในตารางข้างบนคือที่นับจากโค้ดจริง
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ใน TransformerBlock ของเล่ม LayerNorm อยู่ตรงไหน',
+      choices: ['หลัง attention และหลัง feed forward', 'ก่อน attention และก่อน feed forward', 'ก่อน embedding เท่านั้น'],
+      answer: 1,
+      why: 'โค้ดเรียก norm1 ก่อน att และ norm2 ก่อน ff แบบนี้คือ Pre-LayerNorm ส่วนการวางไว้หลังคือ Post-LayerNorm ของ transformer ต้นฉบับ',
+    },
+    {
+      q: 'ใน block ส่วนไหนผสมข้อมูลข้าม token',
+      choices: ['feed forward', 'LayerNorm', 'dropout', 'multi-head attention'],
+      answer: 3,
+      why: 'attention ดูความสัมพันธ์ระหว่าง token ในประโยค ส่วน feed forward แปลง token ทีละตัวโดยไม่ดูตัวอื่น',
+    },
+    {
+      q: 'ทำไม GPTModel นับได้ 163 ล้านพารามิเตอร์ ไม่ใช่ 124 ล้าน',
+      choices: [
+        'out_head ไม่ได้ใช้ตารางร่วมกับ token embedding',
+        'นับ dropout เป็นพารามิเตอร์ด้วย',
+        'ใช้ float32 แทน float16',
+        'มี block 16 ชั้นแทน 12',
+      ],
+      answer: 0,
+      why: 'สองตารางมีขนาด 50,257 x 768 เท่ากัน GPT-2 ใช้ weight tying หักตารางออกหนึ่งตารางเหลือ 124,412,160 ส่วน dropout ไม่มีพารามิเตอร์ และ float32 มีผลแค่กับขนาดเป็น MB',
+    },
+    {
+      q: 'Exercise 4.2 ทำ GPT-2 XL ได้ด้วยการแก้อะไร',
+      choices: ['เขียน TransformerBlock ใหม่', 'เพิ่มหัว attention ในโค้ด', 'แก้สามค่าใน config', 'เปลี่ยนตัวตัดคำ'],
+      answer: 2,
+      why: 'คลาสเดิมอ่านขนาดจาก config ตั้ง 1,600, 48, 25 แล้วได้ XL ที่มี 1,637,792,000 พารามิเตอร์ ตรงกับเฉลย',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

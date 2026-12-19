@@ -1,0 +1,312 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 41 ของ Build an AI Agent (From Scratch) · บทที่ 9 "Orchestrating multi-agent systems"
+// หัวข้อ 9.4 ถึง 9.4.4 หน้า 266-271 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// AgentTool เป็นของ repo ของเล่ม (scratch_agents/tools/agent_tool.py) ตรงกับ listing 9.8 ในเรื่องที่ใช้ในตอนนี้
+// นิยาม tool กับการทดสอบ context isolation มาจาก S0 (ไม่มีโมเดล, agent ปลอม)
+// รอบ S4 รันจริงด้วย llama3.2:3b ผ่าน Ollama (temperature 0, seed 7) บน Windows 11, Python 3.13 เมื่อ 18 ธ.ค. 2026
+//   ค้นด้วยตัวค้น Wikipedia ของผม (ไม่เกิน 2 หน้า หน้าละ 700 ตัวอักษร) แทน Tavily, coder รันโค้ดใน sandbox Docker ของผมแทน E2B
+// ภาพ adapter วาดเอง ภาพสาม context วาดเองจากผลรัน S4
+
+const TERMS = {
+  abstraction: {
+    term: 'Abstraction',
+    say: 'แอบสแตรกชัน',
+    meaning: 'ซ่อนรายละเอียดข้างใน ให้คนใช้เห็นแค่ว่าใส่อะไรเข้าไปแล้วได้อะไรออกมา',
+    root: 'ละติน <i>abs</i> (ออกจาก) กับ <i>trahere</i> (ดึง) คือดึงเอาแต่แก่นออกมา',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const toolDefs = `นิยาม tool ที่ coordinator ได้รับ (พิมพ์จากการรันของผม)
+{"name": "researcher",
+ "description": "Search the web and summarize findings on any topic",
+ "parameters": {"type": "object",
+                "properties": {"request": {"type": "string",
+                               "description": "The task or question to delegate"}},
+                "required": ["request"]}}
+{"name": "coder",
+ "description": "Write and execute Python code for data analysis and visualization",
+ "parameters": ... (request ตัวเดียวเหมือนกัน)}`;
+
+const listing98 = `class AgentTool(BaseTool):
+    """Adapter that wraps an Agent as a tool."""
+    def __init__(self, agent: Agent, input_schema: Optional[Type[BaseModel]] = None):
+        self.agent = agent
+        self.input_schema = input_schema
+        if input_schema:
+            parameters = input_schema.model_json_schema()   # ใช้ schema ของ Pydantic
+            parameters.pop("$defs", None); parameters.pop("title", None)
+        else:
+            parameters = {"type": "object",
+                          "properties": {"request": {"type": "string",
+                                         "description": "The task or question to delegate"}},
+                          "required": ["request"]}
+        tool_def = format_tool_definition(agent.name, agent.description, parameters)
+        super().__init__(name=agent.name, description=agent.description, tool_definition=tool_def)
+
+    async def execute(self, context: ExecutionContext, **kwargs) -> Any:
+        if self.input_schema:
+            request = self.input_schema.model_validate(kwargs).model_dump_json(exclude_none=True)
+        else:
+            request = kwargs.get("request", str(kwargs))
+        result = await self.agent.run(request)   # ไม่ส่ง context ไป: agent ลูกเริ่ม context ใหม่
+        return result.output                     # คืนแค่ผล ไม่มีขั้นกลาง`;
+
+const schemaRun = `ใส่ input_schema เป็นโมเดล Pydantic ที่มี topic (str) กับ max_sources (int หรือ None)
+  "parameters": {"properties": {"topic": {"title": "Topic", "type": "string"},
+                                "max_sources": {"anyOf": [{"type": "integer"}, {"type": "null"}],
+                                                "default": null, "title": "Max Sources"}},
+                 "required": ["topic"], "type": "object"}
+
+agent ที่ไม่ได้ใส่ description
+  {"name": "calc_agent", "description": "", "parameters": ... request ...}`;
+
+const isolationRun = `orchestrator เรียก AgentTool(agent ปลอม) ด้วย request "find the answer"
+
+agent ลูกได้รับ   user_input = "find the answer" · context = None (สร้างใหม่เอง)
+tool คืนกลับมา    SUB-RESULT: 42
+context ของ orchestrator  ก่อนเรียก 1 event · หลังเรียก 1 event (event ของ agent ลูกไม่ถูกก๊อปปี้กลับมา)`;
+
+const listing99 = `researcher = Agent(model=llm, name="researcher",
+    description="Search the web and summarize findings on any topic",
+    instructions="You are a research specialist. ...", tools=[search_web])
+
+coder = Agent(model=llm, name="coder",
+    description="Write and execute Python code for data analysis and visualization",
+    instructions="You are a Python expert. ...", code_execution="e2b")
+
+orchestrator = Agent(model=llm, name="coordinator",
+    instructions="""You are a project coordinator. ...
+    - Use 'researcher' for information gathering
+    - Use 'coder' for data analysis and visualization
+    Combine their results to fulfill the user's request.""",
+    tools=[AgentTool(researcher), AgentTool(coder)])`;
+
+const s4Run = `คำถาม: Find the area of Bangkok and of Chiang Mai in square kilometres, then use
+        Python to compute how many times larger Bangkok is.
+
+[coordinator] call researcher {"request": "Area of Bangkok and Chiang Mai in square kilometres"}
+[coordinator] call coder {"request": "import pandas as pd; import numpy as np;
+              bangkok_data = pd.read_csv('bangkok_data.csv'); ..."}
+[coordinator] ผลจาก researcher: "The area of Chiang Mai is approximately 25,380 square
+              kilometers. The area of Bangkok is approximately 1,568 square kilometers."
+[coordinator] ผลจาก coder: "The error message indicates that there is a syntax error ...
+              Here is the corrected code: ..."
+[coordinator] คำตอบสุดท้าย: โค้ด Python ที่อ่านไฟล์ bangkok_data.csv (ไม่ใช่ตัวเลข)
+
+ข้างใน researcher (coordinator ไม่เห็น)
+  call search_web {"query": "Area of Bangkok and Chiang Mai ...", "max_results": 10}
+  ได้สองหน้า "Chiang Mai province" กับ "Chiang Mai" (ทั้งสองหน้าไม่มีตัวเลขพื้นที่)
+ข้างใน coder (coordinator ไม่เห็น)
+  execute_python ได้โค้ดขาดกลางบรรทัด: import pandas as pd; ... pd.read_csv(
+  SyntaxError: '(' was never closed
+
+LLM 6 รอบ · 154.7 วินาที · events ของ coordinator 4 · ของ agent ลูก 4 + 4`;
+---
+<p>
+  เล่มยกสามคำขอ "เล่าเรื่องเทรนด์ AI ให้ฟังหน่อย" ต้องค้นอย่างเดียว "หาค่าเฉลี่ยของข้อมูลชุดนี้" ต้องรันโค้ดอย่างเดียว "วิเคราะห์เปเปอร์ AI ล่าสุดแล้ววาดกราฟความถี่ของคำสำคัญ" ต้องทั้งค้นและรันโค้ด ผู้เชี่ยวชาญที่ต้องใช้เปลี่ยนไปทุกคำขอ workflow ที่เขียนลำดับตายตัวไว้ไม่เหมาะกับงานแบบนี้
+</p>
+<p>
+  ทางของเล่มใช้ของที่ LLM ทำเป็นอยู่แล้ว มันเลือกเองได้ว่าเมื่อไรควรเรียก tool ไหน ถ้า agent กลายเป็น tool ได้ LLM ก็เลือกผู้เชี่ยวชาญเองได้ด้วยวิธีเดียวกัน
+</p>
+<p class="ag-tone">สามคำขอ โค้ดที่ติดเลข listing และโจทย์นักค้นกับนักเขียนโค้ดเป็นของเล่ม โจทย์ท้ายตอนกับส่วน "ลองรันจริง" เป็นของผม ตอนนี้ไม่มีช่วง "สมมุติ"</p>
+
+<h2>ในสายตา LLM agent ก็คือ tool ตัวหนึ่ง</h2>
+<p class="ag-where">Section 9.4-9.4.1 · p.266-267 · Figure 9.6</p>
+<p>
+  จากฝั่ง LLM tool มีแค่สามอย่าง ชื่อ คำอธิบาย และพารามิเตอร์ แล้วได้ผลกลับมาเมื่อเรียก ไม่ว่าเบื้องหลังเป็น <code>web_search</code> เครื่องคิดเลข หรือ agent อีกตัว หน้าตาก็เหมือนกัน นิยามข้างล่างจากการรันของผมแสดงว่าไม่มีช่องไหนบอกเลยว่า researcher เป็น agent
+</p>
+<p>
+  ในการรันของผม agent หลักชื่อ coordinator (ตัวที่เล่มเรียก orchestrator ใน<a href="/reads/build-ai-agent/chapter-9-1/">ตอนที่ 38</a>) มี researcher กับ coder เป็น tool นี่คือสิ่งที่มันเห็นจริง ๆ
+</p>
+<CodeBlock lang="json" title="ลองรันจริง · นิยาม tool สองตัวที่ coordinator ได้รับ" code={toolDefs} />
+<p>
+  ชื่อ tool คือชื่อของ agent คำอธิบายคือ <code>description</code> ของ agent และพารามิเตอร์มีตัวเดียวคือ <code>request</code> ข้อความบอกว่าจะให้ทำอะไร
+</p>
+
+<h2>AgentTool: adapter ที่ห่อ agent</h2>
+<p class="ag-where">Section 9.4.2 · p.267-269 · Listing 9.8</p>
+<p>
+  <code>AgentTool</code> เป็น <a href="/reads/build-ai-agent/chapter-4-2/">adapter</a> (ตัวแปลงหัวให้ของสองแบบต่อกันได้ จากตอนที่ 13) ห่อ <code>Agent</code> ให้มีหน้าตาแบบ <code>BaseTool</code> จึงใช้ปนกับ tool ธรรมดาได้เลย มีสองส่วน <code>__init__</code> สร้างนิยาม tool จากชื่อกับคำอธิบายของ agent และ <code>execute</code> รับข้อความ รัน agent แล้วคืนแค่ผล
+</p>
+<p>
+  ปกติมันรับพารามิเตอร์เดียวคือ <code>request</code> ถ้าอยากคุมละเอียดกว่านั้น เช่นบอก researcher ว่าค้นลึกแค่ไหนหรือเอากี่แหล่ง ก็ใส่ <code>input_schema</code> เป็นโมเดล <a href="/reads/build-ai-agent/chapter-2-2/">Pydantic</a> แบบ <code>Review</code> ใน<a href="/reads/build-ai-agent/chapter-9-3/">ตอนที่ 40</a>
+</p>
+<p>
+  พารามิเตอร์ของ tool จะกลายเป็น schema ของโมเดลนั้น ไม่ว่าแบบไหน agent ลูกได้รับเป็นข้อความเสมอ แบบ schema จะถูกตรวจด้วย Pydantic แล้วแปลงเป็นข้อความ JSON ก่อนส่ง
+</p>
+<CodeBlock lang="python" title="AgentTool (listing 9.8 ตัด docstring เติมคอมเมนต์ไทย)" code={listing98} />
+<CodeBlock lang="text" title="ลองรันจริง · พารามิเตอร์เมื่อใส่ input_schema และเมื่อ agent ไม่มี description (ไม่มี LLM)" code={schemaRun} />
+<p>
+  ข้อควรระวังที่ผมเสริม (ผมไม่พบในเล่ม): agent ที่ไม่ใส่ <code>description</code> กลายเป็น tool ที่คำอธิบายว่างเปล่า LLM เห็นแค่ชื่อ แล้วต้องเดาเองว่ามันทำอะไร
+</p>
+<p>
+  เล่มเรียก agent ที่ถือ agent ตัวอื่นไว้เป็น tool ว่า parent หรือ orchestrator ส่วนตัวที่ถูกเรียกเป็น child ผู้เชี่ยวชาญที่รับงานย่อยไปทำแล้วคืนผล
+</p>
+<p>
+  ดูที่ <code>execute</code> อีกที มันได้รับ <code>context</code> ของ parent มา แต่ไม่ได้ส่งต่อให้ child ส่งไปแค่ข้อความ <code>request</code> agent ลูกจึงเริ่มทำงานใน context ใหม่เปล่า ๆ เล่มเรียกสิ่งนี้ว่า context isolation (คอนเท็กซ์ ไอโซเลชัน) คือแยก context ให้ agent ลูกทำงานลำพัง <i>isolate</i> แปลว่าแยกให้โดดเดี่ยว
+</p>
+
+<ZoomableDiagram caption="ข้างนอกเป็น tool ข้างในเป็น agent ข้ามเส้นได้แค่ข้อความเข้าและผลออก (วาดเอง)">
+  <svg viewBox="0 0 720 351" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ซ้ายคือ orchestrator มี context ของตัวเอง ลูกศรส่ง request ซึ่งเป็นข้อความเข้าไปในกรอบ AgentTool ด้านนอกของกรอบเขียนว่า ชื่อ คำอธิบาย request ข้างในมี agent researcher กับ context ใหม่ของมัน ลูกศรกลับมาเป็น result.output ข้างล่างมีสองบรรทัด context ของ orchestrator ไม่ถูกส่งเข้า และ event ของ agent ลูกไม่ถูกส่งกลับ" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag94a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="20" y="40" width="200" height="190" rx="12" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="120" y="70" text-anchor="middle" font-size="15" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">orchestrator</text>
+    <rect x="40" y="90" width="160" height="120" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="120" y="116" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">context ของตัวเอง</text>
+    <text x="120" y="146" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">คำถามผู้ใช้</text>
+    <text x="120" y="172" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">การเรียก tool</text>
+    <text x="120" y="198" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ผลที่ได้กลับมา</text>
+
+    <rect x="330" y="20" width="370" height="230" rx="14" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" stroke-dasharray="7 5" />
+    <text x="346" y="46" font-size="15" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">AgentTool</text>
+    <text x="684" y="46" text-anchor="end" font-size="14" style="fill:var(--rd-muted)">ข้างนอก: ชื่อ คำอธิบาย request</text>
+    <rect x="370" y="66" width="300" height="164" rx="10" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="520" y="94" text-anchor="middle" font-size="15" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">researcher</text>
+    <rect x="392" y="110" width="256" height="100" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="520" y="136" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">context ใหม่</text>
+    <text x="520" y="164" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ค้นกี่ครั้ง เจอหน้าไหน</text>
+    <text x="520" y="190" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">คิดกี่รอบ</text>
+
+    <line x1="222" y1="110" x2="366" y2="110" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag94a-arr)" />
+    <text x="294" y="100" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-accent-text)">request</text>
+    <line x1="366" y1="180" x2="224" y2="180" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag94a-arr)" />
+    <text x="294" y="170" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-accent-text)">output</text>
+
+    <text x="20" y="276" font-size="14" style="fill:var(--rd-bad)">✕ context ของ orchestrator ไม่ถูกส่งเข้า</text>
+    <text x="20" y="300" font-size="14" style="fill:var(--rd-bad)">✕ event ของ agent ลูกไม่ถูกส่งกลับ มีแค่ output</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>แยก context ได้อะไร เสียอะไร</h2>
+<p class="ag-where">Section 9.4.3 · p.269-270 · Figure 9.7-9.8</p>
+<p>
+  ใน Sequential ของ<a href="/reads/build-ai-agent/chapter-9-2/">ตอนที่ 39</a> writer เห็นทั้งคำค้นและหน้าที่ researcher อ่าน เพราะทุกตัวใช้ context ก้อนเดียว ใน Agent as Tool ทุกอย่างนั้นอยู่ฝั่งลูก ตัวหลักได้แค่ข้อความที่ลูกส่งกลับ
+</p>
+<p>ผมลองกับ agent ปลอมให้เห็นว่าอะไรข้ามเส้นบ้าง</p>
+<CodeBlock lang="text" title="ลองรันจริง · AgentTool กับ agent ปลอม (ไม่มี LLM)" code={isolationRun} />
+<p>เล่มนับข้อดีไว้สามข้อ</p>
+<ul>
+  <li><strong><ReadsTerm t={TERMS.abstraction} text="Abstraction" /></strong> orchestrator ต้องการแค่ผลค้น ค้นกี่ครั้งหรือเข้า URL ไหนไม่ใช่เรื่องของมัน เหมือนเรียกฟังก์ชันโดยไม่ต้องรู้ว่าข้างในเขียนยังไง</li>
+  <li><strong>ประหยัด context</strong> agent ลูกจะเรียก tool สิบครั้งและคิดห้ารอบ ก็เพิ่มลง context ของ parent แค่ผลบรรทัดเดียว</li>
+  <li><strong>ไม่ลามถึงกัน</strong> agent ลูกจะใช้ tool อะไรหรือพลาดตรงไหน ก็ไม่กระทบ parent โดยตรง</li>
+</ul>
+<p>
+  เล่มก็บอกข้อเสียไว้ด้วย เวลาไล่หาจุดพังต้องเปิดดูข้างใน agent ลูกแยกต่างหาก และถ้างานต้องใช้ผลขั้นกลางร่วมกัน workflow เหมาะกว่า
+</p>
+
+<h2>ตัวอย่างของเล่ม: นักค้นกับนักเขียนโค้ด</h2>
+<p class="ag-where">Section 9.4.4 · p.270-271 · Listing 9.9</p>
+<p>
+  โจทย์ของเล่มคือ "ค้น framework สำหรับสร้าง AI agent ล่าสุด แล้วเขียนสคริปต์ Python เทียบจำนวนดาวบน GitHub" orchestrator ส่งงานค้นให้ researcher ที่มี tool ค้นเว็บ ส่งงานเขียนสคริปต์ให้ coder ที่รันโค้ดได้ แล้วรวมผลทั้งสองเป็นคำตอบ
+</p>
+<CodeBlock lang="python" title="researcher coder และ coordinator (listing 9.9 ย่อ instructions)" code={listing99} />
+<p>
+  สังเกตว่า <code>description</code> เขียนให้ LLM ของ coordinator อ่าน ส่วน <code>instructions</code> เขียนให้ agent ตัวนั้นอ่านเอง เล่มใช้ gpt-5 และไม่ได้พิมพ์ผลรันของโจทย์นี้
+</p>
+
+<h2>ลองรันจริง: พื้นที่กรุงเทพกับเชียงใหม่</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 9.4.4</p>
+<p>
+  ผมใช้ agent สามตัวตาม listing 9.9 เปลี่ยนแค่โมเดล ตัวค้น และที่รันโค้ด แล้วถามโจทย์ที่ต้องใช้ทั้งค้นและคำนวณ คือหาพื้นที่กรุงเทพกับเชียงใหม่ แล้วให้ Python คำนวณว่ากรุงเทพใหญ่กว่ากี่เท่า รันรอบเดียว
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · coordinator กับ agent สองตัวที่เป็น tool (ตัดให้สั้น)" code={s4Run} />
+<p>
+  coordinator เลือก tool ถูกทั้งสองตัว แต่ที่เหลือผิดเกือบหมด researcher ได้สองหน้าที่เกี่ยวกับเชียงใหม่ ซึ่งไม่มีตัวเลขพื้นที่เลย และไม่มีอะไรเกี่ยวกับกรุงเทพ ตัวเลขทั้งสองจึงมาจากความจำของโมเดล 1,568 ใกล้กับพื้นที่กรุงเทพมหานครจริง ส่วน 25,380 ไม่ตรงทั้งพื้นที่จังหวัดเชียงใหม่ (ราวสองหมื่นตารางกิโลเมตร) และตัวเมือง
+</p>
+<p>
+  coordinator ไม่ได้รอผลค้นก่อน มันเรียกทั้งสองตัวในคราวเดียว ทั้งที่ coder ต้องใช้ตัวเลขจาก researcher มันจึงแต่งคำขอเอง ส่งโค้ดที่อ่านไฟล์ซึ่งไม่มีอยู่จริงไปเป็น <code>request</code> ของ coder แทนที่จะส่งตัวเลข
+</p>
+<p>
+  โค้ดนั้นมาถึง <code>execute_python</code> แบบขาดกลางบรรทัด ได้ SyntaxError แล้ว coder ก็ตอบกลับว่าจะแก้โค้ดให้
+</p>
+<p>
+  สุดท้าย coordinator ตอบผู้ใช้เป็นโปรแกรม Python ไม่ใช่ตัวเลข
+</p>
+
+<ZoomableDiagram caption="coordinator เห็นสี่ event ส่วนอีกแปดอยู่ใน context ของ agent ลูก (วาดเองจากผลรัน)">
+  <svg viewBox="0 0 720 333" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="สามกรอบ ซ้ายคือ context ของ coordinator สี่ event คำถาม เรียก researcher และ coder ผลจาก researcher ผลจาก coder และคำตอบ กลางคือ context ของ researcher สี่ event คำขอ เรียก search_web ผลสองหน้าเชียงใหม่ และคำตอบ ขวาคือ context ของ coder สี่ event คำขอ เรียก execute_python SyntaxError และคำตอบ กรอบกลางกับขวาเป็นเส้นประ" font-family="Sarabun, sans-serif">
+    {[
+      { x: 20, t: 'coordinator', rows: ['คำถามผู้ใช้', 'เรียก researcher, coder', 'ผลจากสองตัว', 'คำตอบ: โค้ด Python'], solid: true },
+      { x: 255, t: 'researcher', rows: ['request', 'search_web', 'สองหน้าเชียงใหม่', 'ตอบ 25,380 / 1,568'], solid: false },
+      { x: 490, t: 'coder', rows: ['request (เป็นโค้ด)', 'execute_python', 'SyntaxError', 'ตอบว่าจะแก้โค้ด'], solid: false },
+    ].map((c) => (
+      <g>
+        <rect x={c.x} y="20" width="210" height="236" rx="12" style={c.solid ? 'fill:var(--rd-surface-2);stroke:var(--rd-accent)' : 'fill:var(--rd-surface);stroke:var(--rd-line-strong)'} stroke-width="1.5" stroke-dasharray={c.solid ? undefined : '6 4'} />
+        <text x={c.x + 105} y="48" text-anchor="middle" font-size="15" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">{c.t}</text>
+        {c.rows.map((r, i) => (
+          <g>
+            <rect x={c.x + 12} y={64 + i * 46} width="186" height="36" rx="6" style="fill:var(--rd-surface);stroke:var(--rd-line)" stroke-width="1" />
+            <text x={c.x + 105} y={87 + i * 46} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{r}</text>
+          </g>
+        ))}
+      </g>
+    ))}
+    <text x="125" y="284" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">4 event</text>
+    <text x="477" y="284" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">4 + 4 event ที่ coordinator ไม่เคยเห็น</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ด้านดีของการแยก context ก็เห็นชัดในรอบนี้ prompt ของ coordinator โตจาก 286 เป็น 336 token ทั้งที่ agent ลูกสองตัวเดินไปแปด event ในที่ของตัวเอง ด้านเสียก็เห็นชัดพอกัน coordinator ไม่รู้ว่าโค้ดของ coder ถูกตัดขาด หรือว่าตัวเลขของ researcher ไม่ได้มาจากหน้าที่ค้นได้ มันได้แค่ข้อความสรุปที่ agent ลูกเลือกส่งกลับ จึงแก้ปัญหาไม่ได้
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'AgentTool(researcher) ที่ไม่ได้ใส่ input_schema LLM ของ orchestrator เห็น tool ตัวนี้มีพารามิเตอร์อะไร',
+      choices: [
+        'ทุกพารามิเตอร์ของ tool ที่ researcher มี เช่น query กับ max_results ของ search_web',
+        'ไม่มีพารามิเตอร์ เรียกเปล่า ๆ',
+        'request ตัวเดียว เป็นข้อความบอกงานที่จะมอบ',
+      ],
+      answer: 2,
+      why: 'ค่าเริ่มต้นของ AgentTool คือ request ชนิด string ตัวเดียว tool ข้างใน researcher อยู่ใน context ของมันเอง orchestrator ไม่เห็น',
+    },
+    {
+      q: 'agent ลูกที่ถูกเรียกผ่าน AgentTool ได้อะไรจาก orchestrator บ้าง',
+      choices: [
+        'ข้อความ request เท่านั้น แล้วเริ่ม context ใหม่ของตัวเอง',
+        'context ทั้งก้อนของ orchestrator พร้อมคำถามผู้ใช้',
+        'คำถามผู้ใช้ต้นฉบับกับรายชื่อ tool ของ orchestrator',
+      ],
+      answer: 0,
+      why: 'execute เรียก self.agent.run(request) โดยไม่ส่ง context การรันกับ agent ปลอมยืนยันว่ามันได้ context เป็น None และสร้างใหม่เอง',
+    },
+    {
+      q: 'จากการรันพื้นที่กรุงเทพกับเชียงใหม่ ข้อไหนเป็นผลของการแยก context',
+      choices: [
+        'researcher ตอบตัวเลขพื้นที่ที่ไม่มีอยู่ในหน้าที่ค้นได้',
+        'prompt ของ coordinator โตนิดเดียว แต่มันไม่รู้ว่าโค้ดของ coder ขาด',
+        'coder ได้ SyntaxError เพราะ sandbox ไม่มี pandas',
+      ],
+      answer: 1,
+      why: 'ขั้นกลางของ agent ลูกไม่เข้า context ของ coordinator prompt จึงเล็ก แต่มันก็มองไม่เห็นว่าข้างในพังตรงไหน ตัวเลขที่ไม่มีที่มาเป็นเรื่องของโมเดลตอนสรุปผลค้น และ SyntaxError มาจากโค้ดที่ขาดกลางบรรทัด',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

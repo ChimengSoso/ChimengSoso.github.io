@@ -1,0 +1,354 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 14.2 ของ Akka in Action (2nd ed.) · บทที่ 14 หัวข้อ 14.1.3 ถึง 14.1.4 หน้า 290-293 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 + akka-stream-kafka 3.0.1 และ Pekko 1.7.1 + pekko-connectors-kafka 1.1.0
+//   Java 22, Windows 11, Kafka = apache/kafka:3.7.0 เครื่องเดียวใน Docker, topic มี partition เดียว
+//   ฝั่ง Akka ได้ผลจากสามรอบที่รันไม่ครบ ฝั่ง Pekko รันครบรอบเดียว · ดู .reads-src/akka-in-action/ch14-run.md
+
+const autoCode = `val consumerSettings: ConsumerSettings[String, String] =
+  ConsumerSettings(config, new StringDeserializer(), new StringDeserializer())
+    .withBootstrapServers("127.0.0.1:9092")
+    .withGroupId("group01")
+    .withProperty(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "true")   // commit เองทุก 5 วินาที (ค่าเริ่มต้น)`;
+
+const autoRun = `# Pekko 1.7.1 · plainSource + enable.auto.commit = true
+AUTO round 1 received = Buffer(a, b)
+          (รอ 8 วินาที แล้วถาม Kafka ว่า group นี้ commit ถึงไหน)
+GROUP   TOPIC  PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG
+g-auto  test   0          7               7               0
+          (หยุด stream · ส่ง c · เปิดใหม่ด้วย group เดิม)
+AUTO round 2 (restart) received = Buffer(c)`;
+
+const lossRun = `# Pekko 1.7.1 · L1 L2 L3 อยู่ใน topic แล้ว · งานละ 12 วินาที · ถาม Kafka ที่วินาทีที่ 9
+GROUP       TOPIC      PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG
+g-autoloss  test-loss  0          3               3               0
+AUTOLOSS processed so far = Buffer() (stopping now, like a crash)`;
+
+const committableCode = `import akka.kafka.scaladsl.Committer
+import akka.kafka.scaladsl.Consumer.DrainingControl
+import akka.kafka.CommitterSettings
+import akka.kafka.ConsumerMessage.CommittableMessage
+
+val committerSettings = CommitterSettings(system)              // ค่าเริ่มต้นจาก reference.conf
+
+val drainingControl: DrainingControl[_] =
+  Consumer
+    .committableSource(consumerSettings, Subscriptions.topics("test2"))
+    .map { msg: CommittableMessage[String, String] =>
+      println(s"\${msg.record.key} => \${msg.record.value.toUpperCase}")
+      msg.committableOffset                                    // ส่งแค่ offset ต่อไป
+    }
+    .via(Committer.flow(committerSettings.withMaxBatch(100)))  // commit ทุก 100 ตัว หรือทุก 10 วินาที
+    .toMat(Sink.seq)(DrainingControl.apply)                    // ได้ตัวคุมที่รอของค้างก่อนหยุด
+    .run()
+
+// ตอนจะหยุด ส่ง ExecutionContext ให้ด้วย
+drainingControl.drainAndShutdown()(system.executionContext)`;
+
+const flowSig = `package akka.kafka.scaladsl
+
+object Committer {
+  def flow(settings: CommitterSettings): Flow[Committable, Done, NotUsed]
+}`;
+
+const committableRun = `# Pekko 1.7.1 · topic test2 มี m1 m2 m3 · auto.offset.reset = earliest
+COMMITTABLE null => M1
+COMMITTABLE null => M2
+COMMITTABLE null => M3
+          (วินาทีที่ 6 ถาม Kafka)
+GROUP     TOPIC  PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG
+g-commit  test2  0          -               3               -
+          (drainAndShutdown แล้วถามอีกครั้ง)
+g-commit  test2  0          3               3               0
+          (ส่ง m4 · เปิดใหม่ด้วย group เดิม)
+COMMITTABLE null => M4
+COMMITTABLE round 2 (restart) received = Buffer(m4)`;
+
+const shutdownRun = `SHUTDOWN took ms 30527
+SHUTDOWN took ms 30215
+SHUTDOWN took ms 30063
+SHUTDOWN took ms 30570
+...                          (ทุกครั้งในการรันทั้งสองฝั่ง อยู่ระหว่าง 30.0 ถึง 30.6 วินาที)`;
+
+const stopTimeoutConf = `# reference.conf ของ akka-stream-kafka 3.0.1 (ใต้ akka.kafka.consumer)
+# The stage will delay stopping the internal actor to allow processing of
+# messages already in the stream (required for successful committing).
+# This can be set to 0 for streams using \`DrainingControl\`.
+stop-timeout = 30s`;
+
+const sinkCode = `Consumer.committableSource(...)
+  .map( ... )
+  .toMat(Committer.sink(committerSettings))(DrainingControl.apply)
+  .run()`;
+
+const pekkoDiff = `-import akka.kafka.scaladsl.Committer
+-import akka.kafka.ConsumerMessage.CommittableMessage
++import org.apache.pekko.kafka.scaladsl.Committer
++import org.apache.pekko.kafka.ConsumerMessage.CommittableMessage
+-akka.kafka.consumer.stop-timeout = 30s
++pekko.kafka.consumer.stop-timeout = 30s`;
+
+const TERMS = {
+  autoCommit: {
+    term: 'Auto-commit',
+    say: 'ออโต้ คอมมิต',
+    meaning: 'ให้ client ของ Kafka commit offset เองเป็นรอบ ๆ ตามเวลา โดยไม่ดูว่าโปรแกรมทำงานกับ record เสร็จหรือยัง',
+  },
+  atLeastOnce: {
+    term: 'At-least-once',
+    say: 'แอท ลีสต์ วันซ์',
+    meaning: 'รับประกันว่าทุก record ถูกประมวลอย่างน้อยหนึ่งครั้ง ไม่หาย แต่อาจถูกประมวลซ้ำ',
+    note: 'คู่ของ at-most-once ที่เจอในตอนที่ 3.3 ซึ่งไม่ซ้ำแต่อาจหาย',
+  },
+  committableMessage: {
+    term: 'CommittableMessage',
+    say: 'คอมมิตเทเบิล เมสเสจ',
+    meaning: 'record ของ Kafka ที่พก committableOffset มาด้วย คือตัวที่เอาไป commit ทีหลังได้ว่าอ่านถึงตัวนี้แล้ว',
+    root: '<i>committable</i> แปลว่าเอาไป commit ได้',
+  },
+  batch: {
+    term: 'Batch',
+    say: 'แบตช์',
+    meaning: 'การรวมของหลายชิ้นแล้วทำทีเดียว ในที่นี้คือรวม offset หลายตัวแล้ว commit ครั้งเดียว',
+    root: 'เดิมหมายถึงขนมปังหนึ่งเตาที่อบพร้อมกัน',
+  },
+  drain: {
+    term: 'Drain',
+    say: 'เดรน',
+    meaning: 'หยุดรับของใหม่ แล้วรอให้ของที่อยู่ในท่อไหลออกจนหมดก่อนปิด',
+    root: 'แปลว่าระบายน้ำออก เหมือนปล่อยน้ำออกจากอ่างให้หมด',
+  },
+  telemetry: {
+    term: 'Telemetry',
+    say: 'เทเลเมทรี',
+    meaning: 'ข้อมูลที่โปรแกรมส่งออกไปให้ระบบเฝ้าดู เช่นจำนวนข้อความต่อวินาที เวลาที่ใช้ หรือ error',
+    root: 'กรีก <i>tele</i> ไกล กับ <i>metron</i> การวัด คือวัดจากที่ไกล',
+  },
+} satisfies Record<string, ReadTerm>;
+
+// ภาพเส้นเวลาของ auto-commit ที่ทำของหาย
+const tx = (t: number) => 90 + t * 48;
+---
+<p>
+  ใน<a href="/reads/akka-in-action/chapter-14-1/">ตอนที่แล้ว</a> two กับ three หายไปเพราะ plainSource ไม่ commit เปิดใหม่ทีไรก็เริ่มที่ปลายสาย
+  ตอนนี้ลองสองวิธีที่ทำให้อ่านต่อจากที่ค้างไว้ได้ วิธีแรกง่ายแต่มีช่องโหว่ให้ข้อความหาย วิธีที่สองปิดช่องโหว่นั้น แล้วแถมเรื่องหนึ่งที่เล่มไม่ได้เตือน
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่ม ผมแก้ให้คอมไพล์ได้และรันกับ Kafka ในเครื่องผม ส่วนงานช้า 12 วินาทีที่ใช้ทำให้ข้อความหาย การถาม Kafka ว่า commit ถึงไหน ภาพวาด และผลรันเป็นของผม ที่เหลือเล่าตามเล่ม</p>
+
+<h2>auto-commit: ให้ Kafka จำเองทุก 5 วินาที</h2>
+<p class="ak-where">Section 14.1.3 · p.290</p>
+<p>
+  วิธีแรกคือเปิด <ReadsTerm t={TERMS.autoCommit} text="auto-commit" /> ค่าเริ่มต้นปิดอยู่ (ผมพิมพ์ค่าตั้งของ Alpakka ดู ได้ <code>enable.auto.commit = false</code> ตามที่เล่มบอก) พอเปิด client ของ Kafka จะ commit ให้เป็นรอบ ๆ
+  ระยะห่างของรอบตั้งด้วย <code>auto.commit.interval.ms</code> ค่าเริ่มต้น 5 วินาที เปิดได้ด้วยบรรทัดเดียวใน ConsumerSettings ผ่าน <code>withProperty</code> ทางเดียวกับที่ใช้ตั้งค่าอื่นของ Kafka
+</p>
+<CodeBlock lang="scala" title="auto-commit (p.290)" code={autoCode} />
+<p>
+  ผมใช้ plainSource ตัวเดิม เปิด auto-commit แล้วส่ง a กับ b รอ 8 วินาทีให้เลยรอบ 5 วินาที แล้วถาม Kafka ด้วย kafka-consumer-groups.sh แบบตอนที่แล้ว
+  คำสั่งนี้พิมพ์ตารางที่มีสามคอลัมน์สำคัญ ตำแหน่งที่ group commit ไว้ (CURRENT-OFFSET) ปลายสายของ partition (LOG-END-OFFSET) และส่วนต่างของสองค่านั้น (LAG)
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Pekko 1.7.1 ตัดเลขท้ายชื่อ group และข้อความ ตัดคอลัมน์ท้ายของตาราง)" code={autoRun} />
+<p>
+  LAG เป็น 0 แปลว่า commit ทันปลายสายแล้ว (topic test มี record จากเทสต์ก่อนหน้าด้วย ปลายสายจึงอยู่ที่ 7)
+  เปิดใหม่ก็ได้แค่ c ที่ส่งตอนปิด ไม่ได้ a กับ b ซ้ำ และไม่ข้าม c แบบรอบที่แล้ว ฝั่ง Akka ได้ผลเดียวกัน
+</p>
+
+<h2>ช่องโหว่ของ auto-commit: commit ก่อนงานเสร็จ</h2>
+<p class="ak-where">ลองรันจริง · Section 14.1.3 · p.290</p>
+<p>
+  เล่มเล่าปัญหาไว้ แอปอ่านข้อความแล้วเริ่มทำงาน แต่ auto-commit ทำงานก่อนงานเสร็จ ถ้าแอปล้มตรงนั้นแล้วกลับขึ้นมา มันจะไม่ทำข้อความนั้นอีก เพราะถือว่า commit ไปแล้ว ข้อความจึงหาย
+</p>
+<p>
+  ผมทำให้เห็นด้วยงานที่ช้า ใส่ L1, L2, L3 ไว้ใน topic ก่อน ให้แต่ละตัวใช้เวลาทำ 12 วินาที เปิด auto-commit และให้เริ่มอ่านจากต้นสาย พอถึงวินาทีที่ 9 ผมถาม Kafka แล้วหยุด stream เหมือนแอปล้ม
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Pekko 1.7.1 ตัดคอลัมน์ท้าย)" code={lossRun} />
+<p>
+  Kafka จำว่า group นี้อ่านถึง 3 แล้ว คือครบทั้งสามตัว ทั้งที่ ณ วินาทีที่ 9 ยังไม่มีงานไหนเสร็จ (ตัวแรกต้องใช้ 12 วินาที)
+  เปิดใหม่ group นี้จะเริ่มที่ offset 3 ตัวที่ยังทำไม่เสร็จจึงไม่ถูกทำอีกเลย
+</p>
+
+<ZoomableDiagram caption="auto-commit บันทึกสิ่งที่ poll มาแล้ว ไม่ใช่สิ่งที่ทำเสร็จ (ลองรันจริง)">
+  <svg viewBox="11 0 760 290" role="img" aria-label="เส้นเวลาจาก 0 ถึง 12 วินาที แถวบน poll ได้ L1 L2 L3 มาทั้งสามตัวตั้งแต่ต้น แถวกลางแถบยาวคือประมวล L1 ใช้ 12 วินาที เส้นประสีแดงที่วินาทีที่ 9 เขียนว่า Kafka จำว่าอ่านถึง 3 แต่ยังไม่มีงานไหนเสร็จ" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:912px">
+    <text x={tx(0)} y="50" font-size="14" style="fill:var(--rd-muted)">poll: ได้ทั้งสามตัวมาเก็บไว้ตั้งแต่ต้น</text>
+    {['L1', 'L2', 'L3'].map((l, i) => (
+      <g>
+        <rect x={tx(0) + i * 52} y="60" width="44" height="30" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={tx(0) + i * 52 + 22} y="80" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{l}</text>
+      </g>
+    ))}
+    <text x={tx(0)} y="122" font-size="14" style="fill:var(--rd-muted)">ประมวล L1 (ใช้ 12 วินาที)</text>
+    <rect x={tx(0)} y="130" width={tx(12) - tx(0)} height="28" rx="6" style="fill:var(--rd-surface-3);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x={tx(3)} y="149" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">L1 กำลังทำ</text>
+    <line x1={tx(9)} y1="44" x2={tx(9)} y2="206" style="stroke:var(--rd-bad)" stroke-width="2" stroke-dasharray="6 4" />
+    <rect x={tx(9) - 170} y="166" width="340" height="28" rx="6" style="fill:var(--rd-bad-soft)" />
+    <text x={tx(9)} y="185" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">Kafka จำว่าอ่านถึง 3 · งานที่เสร็จ 0</text>
+    <line x1={tx(0)} y1="214" x2={tx(12)} y2="214" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+    {[0, 9, 12].map((t) => (
+      <g>
+        <line x1={tx(t)} y1="208" x2={tx(t)} y2="220" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+        <text x={tx(t)} y="238" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{t} วิ</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ทำไม commit ทั้งที่ยังไม่เสร็จ client ของ Kafka ดึง record มาเป็นชุด ทั้งสามตัวมาตั้งแต่ poll แรก แล้ว auto-commit ก็ commit ตำแหน่งของสิ่งที่ดึงมาแล้ว มันไม่รู้ว่า stream ข้างหลังทำถึงไหน
+  บทสรุปของเล่ม (p.305) จึงบอกว่า auto-commit เก็บ offset ได้ ตราบใดที่แอปไม่ล้มกลางงาน ทางที่ปลอดภัยกว่าคือ commit หลังงานเสร็จ
+</p>
+
+<h2>committable source: commit หลังทำเสร็จ</h2>
+<p class="ak-where">Section 14.1.4 · p.290-292</p>
+<p>
+  Source ตัวที่สองชื่อ <code>committableSource</code> เล่มบอกว่ามันให้ <ReadsTerm t={TERMS.atLeastOnce} text="at-least-once" /> เพราะเราเป็นคนบอกเองว่าเมื่อไรจะ commit จึงแน่ใจได้ว่าทุกข้อความทำเสร็จก่อน offset ของมันจะถูก commit
+</p>
+<p>
+  สิ่งที่มันปล่อยออกมาเป็น <ReadsTerm t={TERMS.committableMessage} text="CommittableMessage" /> ข้างในมี <code>record</code> (ConsumerRecord ตัวเดิม) กับ <code>committableOffset</code> ในโค้ดของเล่ม map ใช้ record แค่พิมพ์ แล้วส่ง committableOffset ไปขั้นถัดไป ซึ่งในงานจริงคือตรงที่เราทำงานกับ record ให้เสร็จก่อน
+</p>
+<p>
+  ขั้นถัดไปคือ <code>Committer.flow</code> ถ้า commit ทีละข้อความ stream จะช้ามาก เล่มจึงให้ commit เป็น <ReadsTerm t={TERMS.batch} text="batch" /> <code>withMaxBatch(100)</code> คือ commit ทุก 100 ตัว หรือทุก 10 วินาทีถ้ายังไม่ครบ 100
+  ค่าตั้งของมันโหลดจาก ActorSystem ด้วย <code>CommitterSettings(system)</code> และ signature ของ flow บอกว่ารับอะไร
+</p>
+<CodeBlock lang="scala" title="signature ของ Committer.flow (p.291)" code={flowSig} />
+<p>
+  flow นี้รับของที่เป็น <code>Committable</code> คือชนิดกว้างของทุกอย่างที่เอาไป commit ได้ CommittableOffset (offset ของ record หนึ่งตัว) เป็นชนิดย่อยของมัน จึงส่งเข้าไปได้
+  มันปล่อย <code>Done</code> ออกมาเมื่อ commit แล้ว และไม่มี <a href="/reads/akka-in-action/chapter-10-1/">materialized value</a> (NotUsed) ค่าที่ปรับได้มีสามตัว
+</p>
+<ul>
+  <li><code>maxBatch</code> จำนวนข้อความสูงสุดใน commit หนึ่งครั้ง ค่าเริ่มต้น 1000</li>
+  <li><code>maxInterval</code> ระยะห่างสูงสุดระหว่างสอง commit ค่าเริ่มต้น 10 วินาที</li>
+  <li><code>maxParallelism</code> จำนวน commit ที่ส่งไปพร้อมกันได้ ค่าเริ่มต้น 100</li>
+</ul>
+<p>
+  ผมพิมพ์ค่าเริ่มต้นออกมาดู ได้ maxBatch=1000, maxInterval=10 วินาที, parallelism=100 ตรงกับเล่มทั้งสามตัว
+</p>
+<p>
+  เล่มยกสองกรณีของค่าเริ่มต้น กรณีข้อความมาช้า 100 ข้อความใช้เวลา 20 วินาที ชุดยังไม่ถึง 1,000 แต่ครบ 10 วินาที (maxInterval) ก่อน จึง commit เท่าที่มีโดยไม่รอ
+  กรณีข้อความมาเร็ว วินาทีละ 2,000 ข้อความ ชุดเต็ม 1,000 (maxBatch) ทุกครึ่งวินาที ได้สองชุดต่อวินาที และส่ง commit ของสองชุดนั้นพร้อมกันได้ (maxParallelism)
+</p>
+
+<h3>DrainingControl: รอของค้างก่อนปิด</h3>
+<p>
+  ประกอบทุกชิ้นแล้วได้แบบนี้ ดูบรรทัด <code>toMat</code> เป็นพิเศษ
+</p>
+<CodeBlock lang="scala" title="committable source ครบทุกชิ้น (p.292 แก้ให้คอมไพล์ได้)" code={committableCode} />
+<p>
+  <code>toMat</code> เลือกว่าจะเก็บค่าอะไรจากการรัน แบบ Keep ใน<a href="/reads/akka-in-action/chapter-10-1/">ตอนที่ 10.1</a> ที่นี่ใช้ <code>DrainingControl.apply</code> รวมสองอย่างเป็นตัวคุมตัวเดียว คือ Control ของ source กับ Future ของ <code>Sink.seq</code> ที่เสร็จเมื่อ stream จบ
+  ตัวคุมนี้สั่ง <code>drainAndShutdown</code> ได้ คือหยุดรับข้อความใหม่ แล้ว<ReadsTerm t={TERMS.drain} text="drain" />ให้ข้อความที่อยู่ระหว่างทางทำและ commit ให้เสร็จก่อนปิด
+</p>
+<p>
+  <code>Sink.seq</code> เก็บทุกอย่างที่ไหลมาถึงไว้จนกว่า stream จบ ที่นี่ของที่มาถึงคือ Done ซึ่งไม่ได้ใช้ต่อ เล่มใส่ไว้เพื่อให้มี Future ให้ตัวคุมรอ หัวข้อ Committer.sink ข้างล่างคือแบบที่ไม่ต้องมีมัน
+  ส่วน <code>drainAndShutdown</code> ต้องการ <a href="/reads/akka-in-action/chapter-10-1/">execution context</a> (ตัวบอกว่างานที่รอ Future จะรันบนเธรดชุดไหน) ผมส่ง <code>system.executionContext</code> ให้
+</p>
+<p>
+  ผมรันโค้ดนี้กับ topic test2 ที่มี m1, m2, m3 อยู่ก่อน ตั้ง auto.offset.reset เป็น earliest ให้รอบแรกอ่านตั้งแต่ต้น แล้วถาม Kafka สองครั้ง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Pekko 1.7.1 ตัดเลขท้าย ตัดคอลัมน์ท้าย)" code={committableRun} />
+<p>
+  ที่วินาทีที่ 6 ทำครบสามตัวแล้ว แต่ CURRENT-OFFSET ยังเป็น - คือยังไม่ commit อะไรเลย เพราะสามตัวยังไม่ถึง 100 และยังไม่ครบ 10 วินาที commit จึงรออยู่ จนผมสั่ง drainAndShutdown offset จึงเป็น 3
+  เปิดใหม่ได้แค่ m4 ไม่หายและไม่ซ้ำ ฝั่ง Akka รอบแรกได้หกตัว เพราะ topic test2 ยังมี m1 ถึง m3 จากรอบก่อนที่รันไม่จบ และ earliest อ่านตั้งแต่ต้น ที่เหลือเหมือนกัน
+</p>
+<p>
+  ถ้าตัดแอปทิ้งที่วินาทีที่ 6 ซึ่งยังไม่มีอะไร commit เปิดใหม่ก็ต้องอ่าน m1 ถึง m3 ซ้ำ ยังเข้ากับ at-least-once (ซ้ำได้ ไม่หาย) แต่ทำงานซ้ำเปล่า ๆ เล่มบอกว่า drain มีไว้กันกรณีนี้
+</p>
+
+<h3>ปิด stream ทีไรรอ 30 วินาที</h3>
+<p>
+  ระหว่างรัน ผมจับเวลาการปิด stream ทุกครั้ง ทั้ง <code>shutdown()</code> (คำสั่งหยุด consumer โดยไม่ drain ที่ผมใช้ในเทสต์ของตอนที่แล้ว) และ <code>drainAndShutdown</code> ในตอนนี้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Pekko 1.7.1 ทั้งสองฝั่งได้ 30.0 ถึง 30.6 วินาที)" code={shutdownRun} />
+<p>
+  ทุกครั้งใช้ราว 30 วินาทีพอดี ทั้งที่ log ขึ้น Completing (stream กำลังจบ) ไปก่อนแล้ว เลขนี้ตรงกับค่า <code>stop-timeout</code> ของ consumer ใน reference.conf
+</p>
+<CodeBlock lang="hcl" title="reference.conf ของ akka-stream-kafka 3.0.1" code={stopTimeoutConf} />
+<p>
+  คำอธิบายในไฟล์บอกว่ามันหน่วงการหยุดไว้ให้ข้อความที่ค้างใน stream ได้ทำและ commit ทัน และบอกว่าตั้งเป็น 0 ได้ถ้าใช้ DrainingControl ซึ่งรอของค้างให้อยู่แล้ว (ผมยังไม่ได้ลองตั้งเป็น 0)
+  เล่มไม่ได้พูดถึงเรื่องนี้ ใครรันตัวอย่างของเล่มแล้วกด Enter จะเห็นโปรแกรมค้างราวครึ่งนาทีก่อนออก
+</p>
+
+<h2>Committer.sink: เมื่อ commit เป็นขั้นสุดท้าย</h2>
+<p class="ak-where">Section 14.1.4 · p.293</p>
+<p>
+  ถ้า commit เป็นสิ่งสุดท้ายที่ต้องทำ เล่มแนะนำ <code>Committer.sink</code> แทน flow แล้วไม่ต้องมี Sink.seq ต่อท้าย
+</p>
+<CodeBlock lang="scala" title="Committer.sink (p.293)" code={sinkCode} />
+<p>
+  ส่วน flow เหมาะเมื่อยังมีอะไรต่อหลัง commit ที่มีก็ดีแต่ไม่จำเป็นกับแอป เล่มยกตัวอย่าง <ReadsTerm t={TERMS.telemetry} text="telemetry" /> วางไว้หลัง Committer.flow ได้ ผมเข้าใจว่าเหตุผลคือ commit เกิดก่อนถึงส่วนนั้น ถ้าส่วนนั้นพังก็ไม่ทำให้ต้องอ่านข้อความซ้ำ
+  ผมลอง Committer.sink กับ topic test2 เดิม หลัง drain offset ของ group เป็น 4 เท่าปลายสาย (สามตัวเดิมกับ m4) ทั้งสองฝั่ง
+</p>
+
+<h3>ฝั่ง Pekko</h3>
+<p>
+  committableSource, Committer.flow, Committer.sink, CommitterSettings และ DrainingControl ชื่อเดิมทุกตัว ค่าเริ่มต้นเท่ากัน รวมทั้ง stop-timeout 30 วินาที ซึ่งฝั่ง Pekko ก็ปิดช้า 30 วินาทีเหมือนกัน
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>ผมเขียน <code>drainAndShutdown()(ec)</code> ส่ง ExecutionContext ให้ชัดทุกครั้ง ไม่ได้ลองคอมไพล์แบบที่เล่มพิมพ์ใน Listing 14.3 (ไม่มีวงเล็บ และพึ่ง <code>implicit val ec</code> ที่ประกาศไว้)</li>
+    <li>p.293 พิมพ์ <code>.toMat(Committer.sink(committerSettings)(DrainingControl.apply))</code> วงเล็บปิดผิดที่ ที่ถูกคือ <code>.toMat(Committer.sink(committerSettings))(DrainingControl.apply)</code></li>
+    <li>รายการใน 14.3 (p.299) และบทสรุป (p.305) สะกด <code>commitableSource</code> (m ตัวเดียว) ชื่อจริงคือ <code>committableSource</code></li>
+    <li>ในรอบที่ทำของหาย ฝั่ง Akka บรรทัดสุดท้ายได้ <code>Buffer(L1)</code> แทน <code>Buffer()</code> เพราะบรรทัดนี้พิมพ์หลังคำสั่งถาม Kafka ซึ่งใช้เวลาไม่เท่ากันแต่ละรอบ รอบนั้น L1 ทันเสร็จก่อนพิมพ์ offset ที่ commit เป็น 3 ทั้งสองฝั่ง เปิดใหม่ L2 กับ L3 จึงหายทั้งคู่ ส่วน L1 หายเฉพาะฝั่ง Pekko</li>
+    <li>ไม่ได้รัน: เปิดแอปรอบสามหลังทำของหายด้วย auto-commit (ตาราง offset บอกแล้วว่าจะเริ่มที่ 3) การตัดแอปทิ้งก่อน commit ของ committable source การตั้ง stop-timeout เป็น 0 และ commit เป็นชุดที่ข้อความเยอะจริง (1,000 หรือ 2,000 ต่อวินาที)</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'เปิด auto-commit แล้วงานแต่ละชิ้นใช้ 12 วินาที วินาทีที่ 9 แอปล้ม ตอนนั้น Kafka จำว่าอ่านถึงไหน',
+      choices: ['ถึงตัวที่ทำเสร็จแล้วเท่านั้น', 'ถึงทุกตัวที่ poll มาแล้ว แม้ยังทำไม่เสร็จ', 'ยังไม่จำอะไรเลยจนกว่างานแรกจะเสร็จ'],
+      answer: 1,
+      why: 'ตารางที่วินาทีที่ 9 บอก CURRENT-OFFSET 3 ทั้งที่ยังไม่มีงานไหนเสร็จ auto-commit commit สิ่งที่ดึงมาแล้ว เปิดใหม่จึงข้าม L2 กับ L3',
+    },
+    {
+      q: 'committable source กับ Committer.flow(withMaxBatch(100)) ทำครบสามข้อความแล้ว ที่วินาทีที่ 6 offset ที่ commit คือเท่าไร',
+      choices: ['3 เพราะทำครบทั้งสามตัวแล้ว', 'ยังไม่มี เพราะยังไม่ถึงรอบ commit', '1 เพราะ Committer commit ทีละตัว'],
+      answer: 1,
+      why: 'ผลรันขึ้น - ที่วินาทีที่ 6 commit เกิดเมื่อครบ maxBatch หรือครบ maxInterval 10 วินาที หรือเมื่อ drainAndShutdown ซึ่งได้ 3 ทีหลัง',
+    },
+    {
+      q: 'drainAndShutdown ทำอะไรที่การตัด stream ทิ้งเฉย ๆ ไม่ทำ',
+      choices: ['ทำและ commit ของที่ค้างให้เสร็จก่อนปิด', 'ลบ offset ของ group ทิ้งก่อนปิด ให้เริ่มใหม่', 'ย้อนไปอ่าน topic ตั้งแต่ต้นอีกรอบ'],
+      answer: 0,
+      why: 'drain คือหยุดรับของใหม่แล้วรอของที่ค้างในท่อ ในผลรัน offset เป็น 3 หลัง drain เปิดใหม่จึงไม่ต้องอ่าน m1 ถึง m3 ซ้ำ',
+    },
+    {
+      q: 'ทำไมการปิด stream ทุกครั้งในการรันใช้ราว 30 วินาที',
+      choices: ['broker ใน Docker ตอบช้า', 'ค่า stop-timeout ของ consumer เป็น 30 วินาที', 'Committer.flow รอครบ maxInterval สามรอบ'],
+      answer: 1,
+      why: 'เวลา 30.0 ถึง 30.6 วินาทีตรงกับ stop-timeout = 30s ใน reference.conf ซึ่งหน่วงการหยุดไว้ให้ข้อความค้างได้ commit (ไม่ได้ลองตั้งเป็น 0)',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

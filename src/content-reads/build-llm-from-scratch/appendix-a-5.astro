@@ -1,0 +1,356 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 17 ของ Build a Large Language Model (From Scratch) · ภาคผนวก A Section A.8-A.9 และสรุปท้ายภาคผนวก (p.278-288)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพดัดแปลงจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0) รันจริงบน Windows 11, Python 3.12, torch 2.15.0 CPU
+// เครื่องนี้ไม่มี GPU: ส่วนที่ต้องใช้ GPU (.to("cuda"), เวลา GPU ใน Exercise A.4, DDP แบบ nccl) เล่าตามที่เล่มพิมพ์ พร้อมเลขหน้า
+// ของผมเอง: ขนาดไฟล์และชื่อตารางใน model.pth, ข้อความ error ตอนสั่ง .to("cuda"), loop แบบเลือก device ที่รันบน CPU,
+// เวลาคูณตารางบน CPU, และ DDP สองโปรเซสบน CPU (backend gloo แทน nccl ข้อมูล 8 แถวของผม) ในโฟลเดอร์ code ของภาคผนวก
+// แผนที่ความครบของภาคผนวกอยู่ที่ docs/reads/build-llm-from-scratch/coverage/appendix-a.md
+
+const saveCode = `torch.save(model.state_dict(), "model.pth")
+
+model = NeuralNetwork(2, 2)     # โครงต้องตรงกับตอนที่บันทึก
+model.load_state_dict(torch.load("model.pth", weights_only=True))`;
+
+const saveOut = `<All keys matched successfully>`;
+
+// ของใน state_dict ของ NeuralNetwork(2, 2) (ลองรันจริง)
+const KEYS = [
+  { k: 'layers.0.weight', s: '30 x 2' },
+  { k: 'layers.0.bias', s: '30' },
+  { k: 'layers.2.weight', s: '20 x 30' },
+  { k: 'layers.2.bias', s: '20' },
+  { k: 'layers.4.weight', s: '2 x 20' },
+  { k: 'layers.4.bias', s: '2' },
+];
+
+const deviceCode = `tensor_1 = torch.tensor([1., 2., 3.])
+tensor_2 = torch.tensor([4., 5., 6.])
+print(tensor_1 + tensor_2)
+
+tensor_1 = tensor_1.to("cuda")
+tensor_2 = tensor_2.to("cuda")
+print(tensor_1 + tensor_2)`;
+
+const deviceOut = `tensor([5., 7., 9.])
+AssertionError: Torch not compiled with CUDA enabled`;
+
+const loopCode = `torch.manual_seed(123)
+model = NeuralNetwork(num_inputs=2, num_outputs=2)
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")  # ใหม่ 1
+print("device:", device)
+model.to(device)                                                       # ใหม่ 2
+optimizer = torch.optim.SGD(model.parameters(), lr=0.5)
+
+for epoch in range(3):
+    model.train()
+    for batch_idx, (features, labels) in enumerate(train_loader):
+        features, labels = features.to(device), labels.to(device)      # ใหม่ 3
+        logits = model(features)
+        loss = F.cross_entropy(logits, labels)
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+        ...`;
+
+const loopOut = `device: cpu
+Epoch: 001/003 | Batch 001/002 | Train/Val Loss: 0.75
+Epoch: 001/003 | Batch 002/002 | Train/Val Loss: 0.65
+Epoch: 002/003 | Batch 001/002 | Train/Val Loss: 0.44
+Epoch: 002/003 | Batch 002/002 | Train/Val Loss: 0.13
+Epoch: 003/003 | Batch 001/002 | Train/Val Loss: 0.03
+Epoch: 003/003 | Batch 002/002 | Train/Val Loss: 0.00
+train acc 1.0
+test acc 1.0`;
+
+const timeOut = `ตาราง n x n คูณ n x n บน CPU (ค่าที่เร็วที่สุดจาก 5 รอบ, 10 เธรด)
+  100 x 100     0.135 ms
+  200 x 200     0.592 ms
+  500 x 500     3.71 ms
+ 1000 x 1000   19.5 ms
+ 2000 x 2000   69.6 ms`;
+
+const ddpCode = `def ddp_setup(rank, world_size):
+    os.environ["MASTER_ADDR"] = "localhost"
+    os.environ["MASTER_PORT"] = "12345"
+    init_process_group(backend="nccl", rank=rank, world_size=world_size)
+    torch.cuda.set_device(rank)
+
+def main(rank, world_size, num_epochs):
+    ddp_setup(rank, world_size)
+    train_loader = DataLoader(train_ds, batch_size=2, shuffle=False,
+                              pin_memory=True, drop_last=True,
+                              sampler=DistributedSampler(train_ds))
+    model = NeuralNetwork(num_inputs=2, num_outputs=2).to(rank)
+    optimizer = torch.optim.SGD(model.parameters(), lr=0.5)
+    model = DDP(model, device_ids=[rank])
+    for epoch in range(num_epochs):
+        train_loader.sampler.set_epoch(epoch)
+        ...                          # ฝึกแบบเดิม ย้ายข้อมูลด้วย .to(rank)
+    destroy_process_group()
+
+if __name__ == "__main__":
+    world_size = torch.cuda.device_count()
+    mp.spawn(main, args=(world_size, 3), nprocs=world_size)`;
+
+// ภาพ DDP สองโปรเซส (ตัวเลขจากที่ผมรันบน CPU)
+const PROCS = [
+  { name: 'โปรเซส 0', rows: 'แถวชุดหนึ่ง', loss: '0.66, 0.24' },
+  { name: 'โปรเซส 1', rows: 'อีกชุด ไม่ซ้ำกัน', loss: '0.67, 0.34' },
+];
+
+// ศัพท์ของตอนนี้ เรียงตามลำดับที่โผล่ ครั้งแรกที่โผล่เท่านั้นที่เป็น <ReadsTerm>
+// คำที่ตอนก่อนแกะแล้ว (CUDA, GPU, tensor, dtype, epoch, batch, DataLoader, optimizer, gradient, worker process,
+// nn.Module, parameter, Exercise ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  stateDict: {
+    term: 'state_dict',
+    say: 'สเตต ดิกต์',
+    meaning: 'dictionary ของ Python ที่จับคู่ชื่อของแต่ละ layer กับตัวเลขที่ฝึกได้ของมัน (weight และ bias) คือ "สิ่งที่โมเดลเรียนมา" ทั้งหมด แยกออกจากโค้ดของคลาส',
+    root: '<i>state</i> คือสถานะ <i>dict</i> ย่อจาก dictionary',
+  },
+  device: {
+    term: 'Device',
+    say: 'ดีไวซ์',
+    meaning: 'ที่ที่ tensor อยู่และที่ที่การคำนวณเกิดขึ้น เช่น cpu หรือ cuda:0 (GPU ตัวแรก) การคำนวณระหว่าง tensor สองตัวต้องเกิดบน device เดียวกัน',
+    root: 'แปลว่าอุปกรณ์',
+  },
+  ddp: {
+    term: 'DistributedDataParallel (DDP)',
+    say: 'ดิสทริบิวเต็ด เดตา พาราเรล',
+    meaning: 'วิธีฝึกบนหลาย GPU ของ PyTorch ทุก GPU มีโมเดลชุดเดียวกันคนละชุด ได้ข้อมูลคนละส่วน แล้วเฉลี่ย gradient ร่วมกันก่อนขยับ weight ทุกชุดจึงเหมือนกันตลอด',
+    root: '<i>distributed</i> คือกระจาย <i>data parallel</i> คือแบ่งข้อมูลไปทำพร้อมกัน',
+  },
+  rank: {
+    term: 'rank / world size',
+    say: 'แรงก์ / เวิลด์ ไซซ์',
+    meaning: 'world size คือจำนวนโปรเซสทั้งหมดที่ฝึกร่วมกัน rank คือเลขประจำตัวของแต่ละโปรเซส เริ่มที่ 0 ในเล่มใช้เป็นเลขของ GPU ด้วย',
+  },
+  sampler: {
+    term: 'DistributedSampler',
+    say: 'ดิสทริบิวเต็ด แซมเพลอร์',
+    meaning: 'ตัวเลือกแถวที่แบ่งข้อมูลให้แต่ละโปรเซสได้แถวไม่ซ้ำกัน ใช้แทน shuffle ของ DataLoader และสลับให้ใหม่ทุก epoch เมื่อเรียก set_epoch',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  โมเดลในตอนที่แล้วทายถูกหมด แต่ถ้าปิดโปรแกรมตอนนี้ ตัวเลขที่ฝึกมาจะหายไปด้วย ตอนนี้เริ่มจากเก็บมันลงไฟล์ แล้วไปดูว่าการย้ายงานไป GPU ตัวเดียวและหลายตัวต้องแก้โค้ดตรงไหน
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม รันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) เครื่องนี้ไม่มี GPU ผลที่ต้องใช้ GPU จึงเล่าตามเล่มพร้อมเลขหน้า ส่วนที่บอกว่าผมลองเองเป็นของผม ภาพผมวาดเอง บางภาพดัดแปลงจากรูปในเล่ม (บอกไว้ใต้ภาพ) ที่เหลือเล่าตามเล่ม</p>
+
+<h2>เก็บโมเดลลงไฟล์ แล้วโหลดกลับ</h2>
+<p class="bl-where">Section A.8 · p.278-279</p>
+<p>
+  สิ่งที่ต้องเก็บคือ <ReadsTerm t={TERMS.stateDict} text="state_dict" /> ของโมเดล เล่มบันทึกด้วย <code>torch.save</code> ลงไฟล์ชื่อ model.pth ชื่อกับนามสกุลตั้งอะไรก็ได้ แต่ .pth กับ .pt ใช้กันมากที่สุด
+  ผมเปิดดูไฟล์ที่ได้ มีขนาด 5,885 ไบต์ ข้างในมีหกรายการ คือ weight กับ bias ของ Linear สามตัว
+  ตัวเลข 752 ตัว ตัวละ 4 ไบต์ (float32) คิดเป็น 3,008 ไบต์ ที่เหลือคือข้อมูลกำกับ เช่นชื่อและขนาดของแต่ละตาราง กับโครงของไฟล์เอง (ผมคิดเอง)
+</p>
+
+<ZoomableDiagram caption="state_dict ของ NeuralNetwork(2, 2) ชื่อมาจากตำแหน่งใน Sequential (ลองรันจริง วาดเอง)">
+  <svg viewBox="0 0 700 260" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label={`กล่อง model.pth มีหกแถว ${KEYS.map((k) => `${k.k} ขนาด ${k.s}`).join(' ')} ไม่มีรายการของ ReLU ที่ตำแหน่ง 1 และ 3`} font-family="Sarabun, sans-serif">
+    <rect x="120" y="14" width="460" height="196" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="140" y="38" font-size="15" font-weight="700" style="fill:var(--rd-strong)">model.pth · 5,885 ไบต์</text>
+    {KEYS.map((k, i) => (
+      <g>
+        <rect x="140" y={50 + i * 25} width="420" height="22" rx="4" style={k.k.includes('weight') ? 'fill:var(--rd-surface);stroke:var(--rd-accent)' : 'fill:var(--rd-surface);stroke:var(--rd-line)'} stroke-width="1" />
+        <text x="154" y={66 + i * 25} font-size="14" style="fill:var(--rd-ink)" font-family="ui-monospace, monospace">{k.k}</text>
+        <text x="546" y={66 + i * 25} text-anchor="end" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">{k.s}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เลข 0, 2, 4 ในชื่อคือตำแหน่งของ Linear ใน Sequential ตำแหน่ง 1 กับ 3 เป็น ReLU ซึ่งไม่มีอะไรให้เก็บ
+  ตอนโหลด ต้องสร้างโมเดลโครงเดียวกันขึ้นมาก่อน แล้วเทตัวเลขจากไฟล์ใส่ <code>torch.load</code> อ่านไฟล์กลับเป็น dictionary ส่วน <code>load_state_dict</code> เอาตัวเลขไปใส่ในโมเดล
+  โครงต้องตรงกันเป๊ะ (p.279) เช่นถ้าสร้าง NeuralNetwork(50, 3) แล้วโหลดไฟล์นี้ ตารางจะขนาดไม่ตรงกัน (ตัวอย่างของผม)
+</p>
+
+<CodeBlock lang="python" title="บันทึกและโหลด state_dict" code={saveCode} />
+<CodeBlock lang="text" title="ลองรันจริง" code={saveOut} />
+
+<p>
+  ในเล่มเรียก <code>torch.load("model.pth")</code> เฉย ๆ โค้ดใน repo เติม <code>weights_only=True</code> ให้โหลดแค่ตัวเลข บนเครื่องผมแบบของเล่มก็ยังทำงานได้
+  ที่ควรเติมไว้ (ข้อนี้ผมเติม เล่มไม่ได้พูดถึง) เพราะไฟล์ .pth ซ่อนโค้ด Python ที่จะถูกรันตอนโหลดได้ ถ้าบอกให้โหลดแค่ตัวเลข ไฟล์ที่คนอื่นส่งมาก็สั่งรันอะไรแปลก ๆ บนเครื่องเราไม่ได้ ส่วนโมเดลที่โหลดกลับมาทายชุดทดสอบได้ [0, 1] ถูกทั้งสองแถวเหมือนก่อนบันทึก
+</p>
+
+<h2>tensor อยู่บน device ไหน</h2>
+<p class="bl-where">Section A.9-A.9.1 · p.279-280</p>
+<p>
+  ใน PyTorch ทุก tensor อยู่บน <ReadsTerm t={TERMS.device} text="device" /> ใด device หนึ่ง และการคำนวณของมันเกิดบน device นั้น ค่าตั้งต้นคือ CPU
+  ย้ายไป GPU ด้วย <code>.to("cuda")</code> ซึ่งเป็นเมธอดเดียวกับที่ใช้เปลี่ยน dtype ในตอนที่ 13
+</p>
+
+<CodeBlock lang="python" title="บวกบน CPU แล้วย้ายไป GPU" code={deviceCode} />
+<CodeBlock lang="text" title="ลองรันจริงบนเครื่องที่ไม่มี GPU (บรรทัดแรกตรงกับเล่ม บรรทัดสองคือ error ของเครื่องผม)" code={deviceOut} />
+
+<p>
+  บนเครื่องที่มี GPU เล่มได้ <code>tensor([5., 7., 9.], device='cuda:0')</code> คือผลอยู่บน GPU ตัวแรก ถ้าเครื่องมีหลายตัวก็เลือกด้วย <code>"cuda:0"</code>, <code>"cuda:1"</code> ไปเรื่อย ๆ (p.280)
+  แต่ถ้าย้ายตัวหนึ่งกลับมา CPU แล้วบวกกับอีกตัวที่ยังอยู่บน GPU จะล้มด้วย RuntimeError ข้อความในเล่มขึ้นต้นว่า "Expected all tensors to be on the same device" (p.280)
+  ย้ายทุกตัวที่ต้องคำนวณด้วยกันไปไว้ที่เดียวกัน ที่เหลือ PyTorch จัดการเอง
+</p>
+
+<h2>ฝึกบน GPU ตัวเดียว: แก้สามบรรทัด</h2>
+<p class="bl-where">Section A.9.2 · Listing A.11 · Exercise A.4 · p.280-282</p>
+<p>
+  วงวนการฝึกจากตอนที่แล้วย้ายไป GPU ได้โดยแก้สามบรรทัด ตั้งตัวแปร <code>device</code> ย้ายโมเดลด้วย <code>model.to(device)</code> และย้ายแต่ละ batch ด้วย <code>.to(device)</code>
+  ในเล่มตั้ง <code>torch.device("cuda")</code> ตรง ๆ แล้วแนะนำให้เขียนแบบเลือกเอง ใช้ GPU ถ้ามี ไม่มีก็ใช้ CPU โค้ดเดียวกันจึงรันได้ทุกเครื่อง ซึ่งถือเป็นแนวที่ดีเวลาแชร์โค้ดให้คนอื่น (p.281)
+</p>
+
+<CodeBlock lang="python" title="Listing A.11 แบบเลือก device เอง (ส่วนพิมพ์ผลกับประเมินผลย่อไว้)" code={loopCode} />
+<CodeBlock lang="text" title="ลองรันจริง: เครื่องผมเลือก cpu (loss เท่ากับที่เล่มพิมพ์จาก GPU ทุกตัว)" code={loopOut} />
+
+<p>
+  เครื่องผมไม่มี GPU โค้ดจึงเลือก cpu เอง ได้ loss หกตัวเท่ากับในเล่มที่รันบน GPU (p.281) ฟังก์ชันวัดความแม่นในโค้ดของ repo ก็รับ device เพิ่มแล้วย้ายแต่ละ batch แบบเดียวกัน
+  เล่มเตือนว่าโมเดลเล็กขนาดนี้ไม่น่าจะเร็วขึ้นบน GPU เพราะเวลาที่เสียไปกับการก๊อปปี้ข้อมูลจาก CPU ไป GPU แต่กับ LLM จะเร็วขึ้นมาก
+  ใครใช้ Mac ชิป Apple Silicon เปลี่ยน <code>"cuda"</code> ในบรรทัดเลือก device เป็น <code>"mps"</code> และเช็กด้วย <code>torch.backends.mps.is_available()</code> แทน (p.282)
+</p>
+<p>
+  Exercise A.4 ให้จับเวลาคูณตารางบน CPU เทียบกับ GPU แล้วหาว่าขนาดไหน GPU เริ่มชนะ เฉลยในภาคผนวก C (p.311-312) คูณตาราง 100 x 200 กับ 200 x 300 บน GPU V100 ของ Google Colab ได้ CPU 63.8 ไมโครวินาที GPU 13.8 ไมโครวินาที เล่มสรุปว่าเร็วกว่าราวสี่เท่า แม้ตารางยังเล็ก
+</p>
+<p>
+  ฟังดูขัดกับย่อหน้าก่อนที่บอกว่าโมเดลเล็กไม่เร็วขึ้น แต่สองเรื่องนี้วัดคนละอย่าง เฉลยย้ายตารางไป GPU ก่อนแล้วค่อยจับเวลา จึงนับแค่การคูณ ส่วนการฝึกจริงต้องก๊อปปี้ทุก batch ไป GPU ด้วย ซึ่งเป็นเวลาที่เล่มบอกว่ากินกำไรของโมเดลเล็กไปหมด
+</p>
+<p>
+  ฝั่ง GPU ผมทำไม่ได้ ผมจับได้แค่ฝั่ง CPU บนโน้ตบุ๊ก ขนาดเดียวกับเฉลยได้ราว 161 ถึง 219 ไมโครวินาที แล้วแต่จำนวนเธรด (thread คืองานย่อยที่ CPU แบ่งทำพร้อมกันได้) ช้ากว่าเครื่องในเฉลย ต่างเครื่องกันจึงเอามาเทียบกันตรง ๆ ไม่ได้
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง: Exercise A.4 ฝั่ง CPU อย่างเดียว (ของผม)" code={timeOut} />
+
+<p>
+  บน CPU ผม ตารางกว้างขึ้นสิบเท่า จาก 100 เป็น 1,000 เวลาเพิ่มราว 140 เท่า จาก 0.135 เป็น 19.5 มิลลิวินาที ส่วน GPU จะเริ่มชนะตั้งแต่ขนาดไหนบนเครื่องนี้ ผมตอบไม่ได้ เพราะไม่มี GPU ให้วัด
+</p>
+
+<h2>หลาย GPU: แบ่งข้อมูล แล้วเฉลี่ย gradient</h2>
+<p class="bl-where">Section A.9.3 · Listing A.12-A.13 · p.282-286</p>
+<p>
+  เล่มบอกว่าเนื้อหาในเล่มไม่ต้องใช้หลาย GPU หัวข้อนี้มีไว้ให้คนที่อยากรู้ว่ามันทำงานยังไง (p.282) แบบที่ง่ายที่สุดคือ <ReadsTerm t={TERMS.ddp} text="DistributedDataParallel" /> หรือ DDP
+  PyTorch เปิดหนึ่งโปรเซสต่อหนึ่ง GPU แต่ละโปรเซสมีโมเดลชุดเดียวกันคนละชุด ได้ batch คนละส่วนของข้อมูล คำนวณ logits และ gradient ของตัวเอง
+  จากนั้น gradient ของทุกโปรเซสถูกเฉลี่ยรวมกันก่อนขยับ weight ทุกชุดเริ่มจาก weight เดียวกัน และขยับด้วย gradient เฉลี่ยตัวเดียวกันทุกก้าว โมเดลทุกชุดจึงไม่แยกทางกัน
+</p>
+<p>
+  ผมลองแบบนี้บน CPU ด้วยสองโปรเซส (เปลี่ยน backend ที่ใช้คุยระหว่างโปรเซส จาก nccl ซึ่งใช้กับ GPU ของ NVIDIA เป็น gloo ที่ใช้กับ CPU ได้ และใช้ข้อมูล 8 แถวของผมเอง) แต่ละโปรเซสได้แถวไม่ซ้ำกัน loss ของ epoch แรกต่างกัน แต่หลังฝึกเสร็จ ผลรวม weight ของ layer แรกออกมาเท่ากันทั้งสองโปรเซสถึงทศนิยมหกตำแหน่ง คือ 0.591846
+</p>
+
+<ZoomableDiagram caption="แต่ละโปรเซสได้ข้อมูลคนละส่วน เฉลี่ย gradient แล้ว weight ตรงกัน (วาดเองโดยดัดแปลงจากรูป A.12-A.13 ในเล่ม p.283)">
+  <svg viewBox="0 0 700 390" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="บนสุดคือข้อมูล 8 แถว DistributedSampler แบ่งให้สองโปรเซส โปรเซส 0 ได้แถวชุดหนึ่ง loss epoch แรก 0.66 และ 0.24 โปรเซส 1 ได้อีกชุดไม่ซ้ำกัน loss 0.67 และ 0.34 ตรงกลางคือเฉลี่ย gradient ล่างสุดทั้งสองโปรเซสได้ผลรวม weight layer แรก 0.591846 เท่ากัน" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bla5-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="230" y="14" width="240" height="46" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="350" y="34" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ข้อมูล 8 แถว</text>
+    <text x="350" y="52" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">DistributedSampler แบ่ง</text>
+    {PROCS.map((p, i) => {
+      const x = i === 0 ? 60 : 400;
+      return (
+        <g>
+          <line x1={i === 0 ? 300 : 400} y1="62" x2={x + 120} y2="94" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bla5-arr)" />
+          <rect x={x} y="98" width="240" height="104" rx="9" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+          <text x={x + 120} y="122" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{p.name} · โมเดลหนึ่งชุด</text>
+          <text x={x + 120} y="146" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{p.rows}</text>
+          <text x={x + 120} y="170" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">loss epoch แรก {p.loss}</text>
+          <text x={x + 120} y="192" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">gradient ของตัวเอง</text>
+          <line x1={x + 120} y1="204" x2={x + 120} y2="296" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bla5-arr)" />
+          <rect x={x + 30} y="300" width="180" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-good)" stroke-width="2" />
+          <text x={x + 120} y="325" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ผลรวม weight 0.591846</text>
+        </g>
+      );
+    })}
+    <rect x="240" y="232" width="220" height="40" rx="20" style="fill:var(--rd-accent)" />
+    <text x="350" y="258" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-ink)">เฉลี่ย gradient ร่วมกัน</text>
+    <line x1="182" y1="252" x2="236" y2="252" style="stroke:var(--rd-accent)" stroke-width="2" />
+    <line x1="464" y1="252" x2="518" y2="252" style="stroke:var(--rd-accent)" stroke-width="2" />
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ในทางทฤษฎี สอง GPU ช่วยให้หนึ่ง epoch เสร็จในครึ่งเวลา แปด GPU ก็เร็วขึ้นแปดเท่า ลบเวลาที่ GPU คุยกันออกไปเล็กน้อย (p.283-284)
+  เล่มเตือนว่า DDP ต้องรันเป็นสคริปต์ ใช้ใน Jupyter notebook ไม่ได้ เพราะแต่ละโปรเซสต้องมี Python ของตัวเอง
+</p>
+<p>
+  ของที่เพิ่มเข้ามาใน Listing A.12-A.13 มีสี่อย่าง
+</p>
+<ul>
+  <li><code>mp.spawn</code> เปิดโปรเซสเท่าจำนวน GPU ทุกตัวเรียกฟังก์ชัน <code>main</code> โดย PyTorch ส่ง <ReadsTerm t={TERMS.rank} text="rank" /> (เลขประจำโปรเซส คนละความหมายกับ rank ของ tensor ในตอนที่ 13) ให้เป็นอาร์กิวเมนต์แรกเอง</li>
+  <li><code>ddp_setup</code> บอกที่อยู่กับพอร์ตที่โปรเซสใช้คุยกัน (<code>localhost</code> คือเครื่องตัวเอง <code>12345</code> คือเลขพอร์ตที่เลือกมา ขอแค่ไม่ชนกับโปรแกรมอื่น) แล้วเปิดกลุ่มโปรเซสด้วย <code>init_process_group</code> โดยใช้ nccl (ไลบรารีสื่อสารระหว่าง GPU ของ NVIDIA) พอจบก็ปิดด้วย <code>destroy_process_group</code></li>
+  <li>DataLoader ใช้ <ReadsTerm t={TERMS.sampler} text="DistributedSampler" /> แทน shuffle ให้แต่ละโปรเซสได้แถวไม่ซ้ำกัน ส่วน <code>pin_memory=True</code> ช่วยให้ก๊อปปี้ข้อมูลไป GPU เร็วขึ้น</li>
+  <li>ห่อโมเดลด้วย <code>DDP(model, device_ids=[rank])</code> ตัวนี้แหละที่เฉลี่ย gradient ระหว่างโปรเซสให้ และย้ายโมเดลกับข้อมูลด้วย <code>.to(rank)</code> คือ GPU ตามเลขโปรเซส</li>
+</ul>
+
+<CodeBlock lang="python" title="ส่วนหลักของ Listing A.13 (ย่อและจัดใหม่ ตัดส่วนเตรียมข้อมูลและวัดผล)" code={ddpCode} />
+
+<details class="expander">
+  <summary>ผลที่เล่มพิมพ์จาก GPU หนึ่งและสองตัว และเรื่องเลือก GPU</summary>
+  <div class="expander-body">
+    <p>
+      สคริปต์เต็มของ Listing A.13 ผมรันบนเครื่องนี้ได้แค่บรรทัดหัว คือรุ่น PyTorch, CUDA available: False และ Number of GPUs available: 0 แล้วจบเลย เพราะจำนวนโปรเซสที่จะเปิด (world size) เป็น 0 ที่เหลือข้างล่างเล่าตามเล่ม
+    </p>
+    <p>
+      บนเครื่อง GPU ตัวเดียว ผลออกมาคล้ายการฝึกในหัวข้อก่อน (เล่มบอกว่าเป็นการเช็กว่าโค้ดถูก) บนเครื่องสองตัว บางบรรทัดขึ้นต้นด้วย [GPU0] บางบรรทัดด้วย [GPU1] และบรรทัดความแม่นพิมพ์ซ้ำสองรอบ เพราะแต่ละโปรเซสพิมพ์ของตัวเอง ถ้าไม่อยากเห็นซ้ำ ให้พิมพ์เฉพาะเมื่อ <code>rank == 0</code> (p.287)
+    </p>
+    <p>
+      ถ้าเครื่องมีหลาย GPU แต่อยากใช้บางตัว ตั้งตัวแปร <code>CUDA_VISIBLE_DEVICES</code> ตอนสั่งรัน เช่น <code>CUDA_VISIBLE_DEVICES=0,2 python some_script.py</code> ใช้แค่ตัวแรกกับตัวที่สาม ไม่ต้องแก้สคริปต์ (p.286)
+      ถ้าอยากได้ทางที่ง่ายกว่า DDP เล่มแนะนำไลบรารี Fabric (แฟบริก) ซึ่งเป็นโอเพนซอร์ส (p.288)
+    </p>
+  </div>
+</details>
+
+<h2>ปิดภาคผนวก A</h2>
+<p class="bl-where">Summary · p.288</p>
+<p>
+  เล่มสรุปว่าฝึกบน CPU หรือ GPU ตัวเดียวง่ายที่สุด และถ้ามีหลาย GPU, DDP คือทางที่ง่ายที่สุดใน PyTorch ที่จะเร่งความเร็ว ตอนหน้าเข้าบทที่ 4 ประกอบ GPT ทั้งตัวด้วยของทั้งหมดนี้
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'โหลด model.pth กลับมาใช้ ต้องทำอะไรก่อนเรียก load_state_dict',
+      choices: ['ฝึกโมเดลใหม่หนึ่ง epoch', 'สร้างโมเดลโครงเดียวกับตอนบันทึก', 'ย้ายโมเดลไป GPU'],
+      answer: 1,
+      why: 'ไฟล์เก็บแค่ตัวเลขตามชื่อ layer ต้องมีโมเดลโครงเดียวกันรอรับ เช่น NeuralNetwork(2, 2) ถ้าโครงต่าง ขนาดตารางจะไม่ตรง',
+    },
+    {
+      q: 'tensor ตัวหนึ่งอยู่บน cpu อีกตัวอยู่บน cuda:0 แล้วสั่งบวกกัน จะเกิดอะไร',
+      choices: ['PyTorch ย้ายให้เองแล้วบวก', 'ได้ผลบน cpu', 'ได้ผลบน cuda:0', 'ล้มด้วย RuntimeError'],
+      answer: 3,
+      why: 'การคำนวณต้องเกิดบน device เดียว เล่มแสดงว่าล้มด้วย RuntimeError ต้องย้ายทุกตัวไปที่เดียวกันก่อน',
+    },
+    {
+      q: 'ใน DDP อะไรทำให้โมเดลทุกชุดมี weight เท่ากันตลอด',
+      choices: ['เฉลี่ย gradient ก่อนขยับ weight', 'ทุกโปรเซสได้ข้อมูลชุดเดียวกัน', 'ตั้ง seed เดียวกัน'],
+      answer: 0,
+      why: 'แต่ละโปรเซสได้ข้อมูลไม่ซ้ำกันจึงได้ gradient ต่างกัน DDP เฉลี่ยให้ทุกรอบ ผมลองบน CPU ได้ผลรวม weight 0.591846 เท่ากันทั้งสองโปรเซส',
+    },
+    {
+      q: 'บรรทัด device = torch.device("cuda" if torch.cuda.is_available() else "cpu") มีข้อดีอะไร',
+      choices: ['ทำให้ทุกเครื่องเร็วเท่ากัน', 'บังคับให้ใช้ GPU เสมอ', 'รันได้ทั้งเครื่องที่มีและไม่มี GPU', 'ทำให้ไม่ต้องย้าย batch'],
+      answer: 2,
+      why: 'ถ้าไม่มี GPU ก็ใช้ CPU แทน บนเครื่องผมเลือก cpu เองและได้ loss เท่ากับเล่ม แต่ยังต้องย้ายทั้งโมเดลและ batch ด้วย .to(device) เหมือนเดิม',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

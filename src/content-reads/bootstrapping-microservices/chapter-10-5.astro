@@ -1,0 +1,415 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+
+// ตอนที่ 5 ของบทที่ 10 หัวข้อ 10.8 ถึง 10.12 และ Summary หน้า 332-343 ของเล่ม (Kubernetes บนเครื่อง, ขึ้น production ด้วยมือ, pipeline CD แยกตามเซอร์วิส, FlixTube วันหน้า, ฝึกต่อ)
+// ยังไม่ได้รัน Kubernetes อาชัวร์ และ GitHub Actions เล่าตามเล่ม เช็กกับเอกสารทางการที่ .reads-src/bootstrapping-microservices/ch10-web-check.md
+// ชื่อตอน คำโปรย วันที่ เวลาอ่าน อยู่ใน src/data/reads.ts ที่เดียว
+
+const localDeploy = `cd chapter-10/scripts/local-kub
+./deploy.sh`;
+
+const checkCmd = `kubectl get pods
+kubectl get deploy
+kubectl get services`;
+
+const deleteCmd = `./delete.sh`;
+
+const prodDeploy = `export CONTAINER_REGISTRY=<url-to-your-container-registry>
+docker login $CONTAINER_REGISTRY
+
+cd chapter-10/scripts/production-kub
+./deploy.sh`;
+
+const infraCmd = `cd chapter-10
+./scripts/cd/infrastructure.sh`;
+
+const gatewayYaml = `name: Deploy gateway
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - gateway/**
+
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    env:
+      VERSION: \${{ github.sha }}
+      CONTAINER_REGISTRY: \${{ secrets.CONTAINER_REGISTRY }}
+      REGISTRY_UN: \${{ secrets.REGISTRY_UN }}
+      REGISTRY_PW: \${{ secrets.REGISTRY_PW }}
+      NAME: gateway
+      DIRECTORY: gateway
+
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Build
+        run: ./scripts/cd/build-image.sh
+
+      - name: Publish
+        run: ./scripts/cd/push-image.sh
+
+      - uses: tale/kubectl-action@v1
+        with:
+          base64-kube-config: \${{ secrets.KUBE_CONFIG }}
+          kubectl-version: v1.24.2
+
+      - name: Deploy
+        run: ./scripts/cd/deploy.sh`;
+
+const helloLine = `console.log("Hello world");`;
+
+const SECRETS: [string, string][] = [
+  ['CONTAINER_REGISTRY', 'URL ของ registry'],
+  ['REGISTRY_UN', 'username ของ registry'],
+  ['REGISTRY_PW', 'รหัสผ่านของ registry'],
+  ['KUBE_CONFIG', 'ไฟล์ตั้งค่าของ kubectl ที่แปลงเป็น Base64 (ตอน 8.4)'],
+];
+
+const FUTURE: [string, string][] = [
+  ['เซอร์วิสบัญชีผู้ใช้', 'จัดการผู้ใช้และบัญชีของแต่ละคน'],
+  ['เซอร์วิสแนะนำ กดถูกใจ และรายการโปรด', 'แนะนำวิดีโอจากประวัติการดูของผู้ใช้'],
+  ['เซอร์วิสโฆษณา', 'หารายได้จากแอป'],
+  ['gateway หลายตัว', 'แยกทางเข้าของเว็บลูกค้ากับแอปมือถือ (backends for frontends จากตอน 10.3)'],
+  ['เซิร์ฟเวอร์ฐานข้อมูลนอกคลัสเตอร์', 'ให้คลัสเตอร์ไม่ต้องเก็บข้อมูลเอง'],
+  ['video-storage ที่ห่อที่เก็บหลายแบบ', 'มีทั้ง azure-storage และ AWS-storage อยู่ข้างหลัง เซอร์วิสอื่นเรียกผ่านตัวกลางตัวเดียว'],
+];
+---
+<p>
+  FlixTube รันบนเครื่องได้ เทสต์ผ่าน และเรารู้แล้วว่าข้างในทำงานยังไง เหลือขั้นสุดท้ายคือส่งขึ้นใช้งานจริง Davis ไม่ให้กระโดดไปที่ pipeline เลย แต่ให้ไต่ขึ้นทีละขั้น จากง่ายไปยาก
+</p>
+<p>
+  ขั้นแรก deploy ขึ้น Kubernetes บนเครื่องตัวเอง ขั้นที่สอง deploy ขึ้นคลัสเตอร์บนอาชัวร์ด้วยมือ ขั้นสุดท้ายให้ GitHub Actions deploy ให้เองทุกครั้งที่ push ถ้าขั้นไหนพัง ให้ถอยกลับไปซ้อมขั้นก่อนหน้า
+</p>
+<p class="bm-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" แต่งให้เห็นภาพ ส่วน Kubernetes อาชัวร์ และ GitHub Actions ในตอนนี้ยังไม่ได้ลองรันเอง เล่าตามเล่มและเช็กกับเอกสารทางการ ตอนนี้อาจปรับปรุงอีกทีเมื่อได้ลองรันจริง</p>
+<!-- RUN-PENDING: BM 10.5 local Kubernetes deploy (local-kub/deploy.sh, get pods/deploy/services, NodePort, delete.sh), manual AKS deploy (CONTAINER_REGISTRY, docker login, production-kub/deploy.sh, gateway IP, delete.sh), infrastructure.sh + per-service CD on a fork (secrets, push under gateway/**, workflow_dispatch, current checkout and kubectl versions) (see bm10 gpu-rows.md rows 5-7) -->
+
+<h2>ซ้อมบน Kubernetes ในเครื่องก่อน</h2>
+<p class="bm-where">Section 10.8-10.8.4 · p.332-334</p>
+<p>
+  Davis บอกตรง ๆ ว่าปกติเขาไม่รัน FlixTube บน Kubernetes ในเครื่องเพื่อพัฒนาหรือเทสต์ เพราะ Docker Compose เปิด ปิด และเปิดใหม่ทั้งแอปง่ายกว่ามาก (เหตุผลเดียวกับตอน 6.3)
+  แต่มันคือที่ซ้อม deploy ที่ดี ก่อนไปเจอของจริงบนคลาวด์ ใครใจร้อนจะข้ามไปขั้นถัดไปเลยก็ได้ แค่ถ้าไปติดบนคลาวด์ ให้กลับมาซ้อมตรงนี้ เพราะง่ายกว่า
+</p>
+<p>
+  Kubernetes ในเครื่องก็ใช้ mock-storage แทน azure-storage จะได้ไม่ต้องต่อ FlixTube กับ Azure Storage ให้วุ่น Docker ใช้ build อิมเมจของแต่ละเซอร์วิส แล้ว kubectl ส่งขึ้น Kubernetes ใน Docker Desktop
+</p>
+<p>ต้องเตรียมไว้ก่อน</p>
+<ul class="bm-steps">
+  <li>Docker Desktop ที่เปิด Kubernetes แล้ว และ kubectl ที่ต่อกับคลัสเตอร์ในเครื่อง (ทั้งหมดอยู่ในตอน 6.2) ตามเอกสารของ Docker ตอนนี้เปิดจากหน้า Kubernetes ของ Docker Desktop ด้วยปุ่ม Create cluster ไม่ใช่ช่องติ๊กในหน้าตั้งค่าแบบที่เล่มเล่าในบทที่ 6</li>
+  <li>เล่มบอกว่าบนเครื่องไม่ต้องมี registry (ตอน 6.2 เล่าเหตุผลไว้ว่าคลัสเตอร์โหนดเดียวบนเครื่องเห็นอิมเมจที่ build ไว้แล้ว)</li>
+</ul>
+<p>repo มีสคริปต์ deploy ให้แล้ว คนใช้ Windows ต้องรันในเทอร์มินัล Linux ของ WSL2 (ตอน 3.1) เพราะ shell script พวกนี้รันในเทอร์มินัลปกติของ Windows ไม่ได้</p>
+<CodeBlock lang="bash" title="เทอร์มินัล WSL2 หรือ Linux/macOS (p.333)" code={localDeploy} />
+<p>
+  สคริปต์นี้เขียนชื่อทุกเซอร์วิสตายตัวไว้ในไฟล์ บรรทัดซ้ำกันเยอะ Davis ยอมรับว่าไม่ใช่ตัวอย่างที่ดีนัก แต่ตั้งใจให้อ่านง่าย เปิดดูใน VS Code จะเห็นว่ามันทำสองอย่าง
+</p>
+<ol class="bm-steps">
+  <li><code>docker build</code> อิมเมจของแต่ละเซอร์วิส (ตอน 3.2 และ 6.2)</li>
+  <li><code>kubectl apply</code> ส่งไฟล์ YAML ของแต่ละเซอร์วิส (เช่น <code>gateway.yaml</code>) ขึ้น Kubernetes (ตอน 6.3)</li>
+</ol>
+<p>deploy เสร็จแล้วเช็กว่าทุกอย่างขึ้นครบด้วยสามคำสั่งที่คุ้นเคย ดู pod, Deployment (<code>deploy</code> คือชื่อย่อ) และ Service</p>
+<CodeBlock lang="bash" title="เทอร์มินัล (p.334)" code={checkCmd} />
+<p>
+  ในผลของ <code>kubectl get services</code> ให้หาเลข NodePort ของ gateway เล่มบอกว่าจะเป็นเลขตั้งแต่ 30000 ขึ้นไป (เอกสารของ Kubernetes บอกว่าช่วงตั้งต้นคือ 30000-32767 ตามที่ตอน 6.2 เล่า) แล้วเปิด <code>http://localhost:&lt;เลข port&gt;</code> ไม่ใช่ 4000 แบบตอนใช้ Compose ลองใช้หน้าเว็บดูว่าทำงานครบ
+</p>
+<p>
+  เลิกใช้แล้วสั่ง <code>./delete.sh</code> ซึ่งเรียก <code>kubectl delete</code> ทีละเซอร์วิส หรือจะรีเซ็ต Kubernetes ใน Docker Desktop ทิ้งทั้งก้อนแบบตอน 6.2 ก็ได้
+  แล้วอย่าลืมปิด Kubernetes ในเครื่องเมื่อไม่ใช้ ประหยัดทั้งเครื่องและแบตเตอรี่ถ้าใช้โน้ตบุ๊ก
+</p>
+<CodeBlock lang="bash" title="เทอร์มินัล (p.334)" code={deleteCmd} />
+
+<h2>ขึ้น production ด้วยมือ</h2>
+<p class="bm-where">Section 10.9-10.9.4 · p.334-337</p>
+<p>
+  ก่อนจะให้เครื่องทำอัตโนมัติ เราต้องทำด้วยมือให้ได้ก่อน ไม่อย่างนั้นจะเอาอะไรไปให้เครื่องทำ (กฎเดียวกับตอน 8.3) ขั้นนี้ยากกว่าบนเครื่อง ถ้าติด ให้กลับไปซ้อมขั้นที่แล้ว
+</p>
+<p>
+  ภาพรวมคือใช้ Docker build และ push อิมเมจขึ้น registry แล้วใช้ kubectl deploy ขึ้นคลัสเตอร์บนอาชัวร์ ซึ่งดึงอิมเมจจาก registry มารัน
+  ที่น่าสังเกตคือขั้นนี้ยังใช้ mock-storage บน production ด้วย Davis บอกว่าแค่เพราะทำให้ทำงานได้ง่ายกว่า ถ้าขึ้นจริงจัง ต้องใช้ azure-storage
+  (สังเกตเพิ่ม ตัวปลอมเก็บวิดีโอไว้ในคลัสเตอร์เอง ซึ่งขัดกับหลักคลัสเตอร์ stateless ของตอน 4.2 อีกเหตุผลที่ไม่ควรใช้จริง)
+</p>
+<p>ต้องมีสี่อย่างพร้อมก่อน</p>
+<ul class="bm-steps">
+  <li>registry สำหรับเก็บอิมเมจ สร้างในหน้าเว็บของอาชัวร์แบบตอน 3.4 หรือด้วย Terraform แบบตอน 7.4 จด URL, username และรหัสผ่านไว้</li>
+  <li>คลัสเตอร์ Kubernetes สร้างในหน้าเว็บแบบตอน 6.4 หรือด้วย Terraform แบบตอน 7.5</li>
+  <li>ผูก registry เข้ากับคลัสเตอร์แบบตอน 6.5 ไม่อย่างนั้นคลัสเตอร์จะดึงอิมเมจไม่ได้</li>
+  <li>kubectl ที่ยืนยันตัวกับคลัสเตอร์แล้ว แบบตอน 6.4</li>
+</ul>
+<p>
+  เอกสารของ Microsoft วันนี้ต่างจากเล่มสองเรื่อง เรื่องแรก AKS (Kubernetes บนอาชัวร์) ไม่มี Kubernetes 1.25 ให้เลือกแล้ว รุ่นที่ซัพพอร์ตตอนนี้อยู่ราว 1.35-1.37 และคลัสเตอร์ที่สร้างใหม่ได้รุ่นรองจากล่าสุดหนึ่งรุ่น
+  เอกสารยังบอกว่าตั้งแต่ 1 มิถุนายน 2027 คลัสเตอร์ที่ค้างอยู่บนรุ่นที่หมดซัพพอร์ตเกิน 60 วัน จะถูกอัปเกรดให้เอง
+</p>
+<p>
+  เรื่องที่สอง การผูกด้วย <code>az aks --attach-acr</code> ยังใช้ได้ ยกเว้น registry ที่เปิดโหมดคุมสิทธิ์ราย repository ของอิมเมจแบบ ABAC ซึ่งเอกสารให้ตั้ง role ให้คลัสเตอร์ดึงอิมเมจเองแทน
+</p>
+<p>
+  ตั้ง environment variable ชื่อ <code>CONTAINER_REGISTRY</code> ให้สคริปต์ใช้ แล้วใช้ตัวแปรเดียวกันนี้ login เข้า registry ใส่ username กับรหัสผ่านตอนมันถาม จากนั้นรันสคริปต์ในเทอร์มินัลเดิม (คนใช้ Windows ใช้ WSL2 เหมือนเดิม)
+</p>
+<CodeBlock lang="bash" title="เทอร์มินัล (p.336)" code={prodDeploy} />
+<p>
+  สคริปต์นี้ก็ยังเขียนชื่อทุกเซอร์วิสตายตัวและซ้ำเยอะเหมือนเดิม ลองเปิดเทียบกับสคริปต์ของเครื่องจะเห็นสองจุดที่ต่าง
+</p>
+<ul class="bm-steps">
+  <li>push อิมเมจขึ้น registry ด้วย เพราะคลัสเตอร์บนคลาวด์มองไม่เห็นอิมเมจในเครื่องเรา</li>
+  <li>ไฟล์ตั้งค่าของแต่ละเซอร์วิสเป็นแม่แบบ ใช้ <code>envsubst</code> (ตอน 8.3) เติมค่า <code>CONTAINER_REGISTRY</code> ลงไป แล้ว pipe ผลที่ได้ให้ kubectl deploy</li>
+</ul>
+<p>
+  เช็กด้วย <code>kubectl get pods</code>, <code>get deploy</code> และ <code>get services</code> เหมือนเดิม ต่างตรงที่คราวนี้หาที่อยู่ IP ของ gateway ในผลของ <code>kubectl get services</code> (ช่อง EXTERNAL-IP แบบตอน 6.5 เพราะบนคลาวด์ gateway เป็น LoadBalancer ตัวเดียว เซอร์วิสที่เหลือเป็น ClusterIP ใช้กันแค่ข้างใน) แล้วเปิด <code>http://&lt;ที่อยู่ IP&gt;</code>
+  ลองเล่นจนพอใจแล้วสั่ง <code>./delete.sh</code> ในโฟลเดอร์เดียวกัน ลบทุกเซอร์วิสออกจากคลัสเตอร์
+</p>
+
+<h2>ให้ pipeline deploy ทีละเซอร์วิส</h2>
+<p class="bm-where">Section 10.10-10.10.5 · p.337-340</p>
+<p>
+  ทำด้วยมือผ่านแล้ว ก็ถึงเวลาเปิด pipeline CD ขั้นนี้อาจยากที่สุด ถ้าพังให้ถอยไปขั้นบนเครื่องหรือขั้นทำมือเพื่อหาสาเหตุ
+  เครื่องมือยังเป็น GitHub Actions แบบบทที่ 8 Davis ย้ำคำเดิมว่า pipeline CD ก็คือการรัน shell script แบบหรูขึ้นมาหน่อย ย้ายไปใช้เจ้าอื่นก็ไม่ยาก
+</p>
+<p>
+  ภาพของ pipeline เหมือนบทที่ 8 นักพัฒนา commit ในเครื่อง push ขึ้น GitHub การ push ไปสั่งให้ GitHub Actions รัน Docker กับ kubectl ซึ่ง build, push อิมเมจ และ deploy เซอร์วิสขึ้น Kubernetes การ deploy จึงถูกคุมด้วยการเปลี่ยนโค้ดล้วน ๆ
+</p>
+<p>
+  ต้องมีบัญชี GitHub (สมัครฟรีได้) registry กับคลัสเตอร์จากขั้นที่แล้ว และไฟล์ตั้งค่าของ kubectl ที่แปลงเป็น Base64 ไว้แล้วตามตอน 8.4
+  แล้ว fork repo chapter-10 มาไว้ในบัญชีของเรา ใส่ GitHub secrets สี่ตัวใน fork นั้นแบบตอน 8.4
+</p>
+<div class="bm-scroll">
+  <table class="bm-table">
+    <thead><tr><th>ชื่อ secret</th><th>ค่า</th></tr></thead>
+    <tbody>
+      {SECRETS.map(([name, value]) => (
+        <tr><td><code>{name}</code></td><td>{value}</td></tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+<p>
+  ก่อนใช้ pipeline ต้องลงของที่แอปพึ่งไว้ก่อน คือ MongoDB กับ RabbitMQ ลงด้วยมือครั้งเดียวพอ เพราะมันไม่เปลี่ยนบ่อยเหมือนโค้ดของเรา จึงไม่ต้องมี CD สคริปต์ข้างล่างแค่เรียก <code>kubectl apply</code> กับไฟล์ตั้งค่าของทั้งสองตัว
+</p>
+<CodeBlock lang="bash" title="เทอร์มินัล (p.338)" code={infraCmd} />
+<p>
+  Davis เตือนว่านี่ขัดกับที่เขาแนะนำไว้ในบทที่ 4 ให้คลัสเตอร์เป็น stateless (ไม่เก็บข้อมูลเอง ตอน 4.2) และย้ายฐานข้อมูลไปไว้นอกคลัสเตอร์ (ตอน 4.4)
+  ที่ให้ลง MongoDB ในคลัสเตอร์เพราะง่ายกว่าสำหรับผู้อ่านเท่านั้น แอปจริงควรใช้ managed database (ฐานข้อมูลที่ผู้ให้บริการดูแลให้) ซึ่งเขาบอกว่าค้นคำว่า managed MongoDB ก็เจอให้เลือกเยอะ
+</p>
+<p>
+  ในโฟลเดอร์ <code>.github/workflows</code> มี workflow แยกไฟล์ละเซอร์วิส ตัวอย่างคือของ gateway ทั้งไฟล์
+</p>
+<CodeBlock lang="yaml" title="chapter-10/.github/workflows/gateway.yaml (listing 10.16, p.339)" code={gatewayYaml} />
+<p>
+  เกือบทุกบรรทัดเหมือน workflow ในตอน 8.4 ต่างกันสองจุด จุดแรกใน <code>env</code> มี <code>NAME</code> กับ <code>DIRECTORY</code> บอกว่ากำลัง deploy เซอร์วิสไหน สามสคริปต์ใน <code>scripts/cd</code> จึงใช้ชุดเดียวกันได้ทุกเซอร์วิส
+</p>
+<p>
+  จุดที่สองสำคัญที่สุดของ listing นี้ คือ <code>paths: - gateway/**</code> ใต้ <code>push</code> มันบอกให้ workflow นี้รันเฉพาะเมื่อ push ที่มีไฟล์ในโฟลเดอร์ <code>gateway</code> เปลี่ยน
+  ส่วน <code>workflow_dispatch</code> ยังให้กดรันเองจากหน้า Actions ได้ (เอกสารของ GitHub บอกว่าปุ่มนี้ใช้ได้เมื่อไฟล์ workflow อยู่บน branch หลักของ repo)
+</p>
+
+<ZoomableDiagram caption="แต่ละ workflow ฟังเฉพาะโฟลเดอร์ของตัวเอง push ที่แก้แค่ gateway จึง deploy แค่ gateway (ภาพประกอบจาก listing 10.16)">
+  <svg viewBox="0 0 760 326" role="img" aria-label="ซ้ายคือกล่อง push ที่แก้ไฟล์ gateway/src/index.js ลูกศรไปที่สามกล่อง workflow เรียงบนลงล่าง gateway.yaml ฟัง gateway/** เป็นสีเน้นและเขียนว่ารัน ส่วน workflow ของ metadata ฟัง metadata/** กับ workflow ของ history ฟัง history/** เป็นสีจางและเขียนว่าไม่รัน จาก gateway.yaml มีลูกศรไปที่คลัสเตอร์ทางขวาเขียนว่า deploy gateway" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:912px">
+    <defs>
+      <marker id="bm105-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+      <marker id="bm105-dim" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="20" y="114" width="180" height="76" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="110" y="144" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">push ที่แก้</text>
+    <text x="110" y="170" text-anchor="middle" font-size="14" font-family="ui-monospace, Consolas, monospace" style="fill:var(--rd-ink)">gateway/src/index.js</text>
+
+    <rect x="270" y="30" width="230" height="68" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="385" y="58" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">gateway.yaml · รัน</text>
+    <text x="385" y="82" text-anchor="middle" font-size="14" font-family="ui-monospace, Consolas, monospace" style="fill:var(--rd-accent-text)">paths: gateway/**</text>
+
+    <rect x="270" y="118" width="230" height="68" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line)" stroke-width="2" stroke-dasharray="6 5" />
+    <text x="385" y="146" text-anchor="middle" font-size="15" style="fill:var(--rd-muted)">workflow ของ metadata · ไม่รัน</text>
+    <text x="385" y="170" text-anchor="middle" font-size="14" font-family="ui-monospace, Consolas, monospace" style="fill:var(--rd-muted)">paths: metadata/**</text>
+
+    <rect x="270" y="206" width="230" height="68" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line)" stroke-width="2" stroke-dasharray="6 5" />
+    <text x="385" y="234" text-anchor="middle" font-size="15" style="fill:var(--rd-muted)">workflow ของ history · ไม่รัน</text>
+    <text x="385" y="258" text-anchor="middle" font-size="14" font-family="ui-monospace, Consolas, monospace" style="fill:var(--rd-muted)">paths: history/**</text>
+
+    <line x1="202" y1="140" x2="268" y2="70" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm105-arr)" />
+    <line x1="202" y1="152" x2="268" y2="152" style="stroke:var(--rd-line-strong)" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#bm105-dim)" />
+    <line x1="202" y1="164" x2="268" y2="234" style="stroke:var(--rd-line-strong)" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#bm105-dim)" />
+
+    <rect x="600" y="30" width="140" height="68" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-good)" stroke-width="2" />
+    <text x="670" y="70" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">คลัสเตอร์</text>
+    <line x1="502" y1="64" x2="598" y2="64" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm105-arr)" />
+    <text x="550" y="88" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">deploy</text>
+    <text x="550" y="105" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">gateway</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  สมมุติวันเดียวกันอีกคนแก้ history แล้ว push ก็จะมีแค่ workflow ของ history ที่รัน แต่ละเซอร์วิสจึงมีจังหวะ deploy เป็นของตัวเอง
+  แต่ละเซอร์วิสจึง deploy แยกกันได้ ทั้งที่อยู่ใน monorepo เดียวกัน (ตอน 10.1)
+</p>
+<p>สองบรรทัดใน listing นี้เก่าไปแล้วเมื่อเทียบกับเอกสารวันนี้</p>
+<ul class="bm-steps">
+  <li><code>actions/checkout@v3</code> หน้า README ของ actions/checkout ตอนนี้ใช้ <code>@v7</code></li>
+  <li><code>tale/kubectl-action@v1</code> ยังรับ <code>base64-kube-config</code> เหมือนเดิม แต่ <code>kubectl-version: v1.24.2</code> เก่ามาก เอกสารของ Kubernetes บอกว่า kubectl ใช้ได้กับคลัสเตอร์ที่รุ่นห่างกันไม่เกินหนึ่งรุ่นย่อย จึงควรตั้งให้ใกล้กับรุ่นของคลัสเตอร์ (ตอน 8.4)</li>
+</ul>
+<p>
+  สามสคริปต์ใน <code>scripts/cd</code> ใช้คำสั่งที่น่าจะคุ้นแล้ว <code>build-image.sh</code> ใช้ Docker build อิมเมจ <code>push-image.sh</code> push ขึ้น registry และ <code>deploy.sh</code> ใช้ <code>envsubst</code> เติมแม่แบบแล้วให้ kubectl deploy ถ้าอยากเห็นก็เปิดใน VS Code ได้
+</p>
+<p>
+  สองเรื่องที่เราสังเกตเพิ่ม (เล่มไม่ได้พูด) workflow นี้ไม่มีขั้นรันเทสต์ ทั้งที่ตอน 9.6 เล่าว่าควรให้ <code>npm test</code> เป็นด่านก่อน deploy
+  และถ้าแก้แค่สคริปต์ที่ใช้ร่วมใน <code>scripts/cd</code> จะไม่มี workflow ไหนรันเอง เพราะไม่มีไฟล์ใต้โฟลเดอร์ของเซอร์วิสไหนเปลี่ยน ต้องกดรันเองด้วย <code>workflow_dispatch</code>
+</p>
+<p>
+  ทดสอบ pipeline ได้สองทาง (fork กับ secret ต้องพร้อมก่อน) ทางแรกแก้โค้ดใน branch main ของ fork เช่นเติมบรรทัดข้างล่างใน gateway แล้ว push pipeline ของ gateway จะ build, push และ deploy ให้เอง
+  ทางที่สองกดรันเองที่หน้า Actions ของ GitHub แบบตอน 8.2
+</p>
+<CodeBlock lang="js" title="เติมในโค้ดของ gateway (p.340)" code={helloLine} />
+<p>
+  ถ้าผ่าน ให้สั่ง pipeline ของทุกเซอร์วิส ก็จะได้ FlixTube ขึ้นครบทั้งแอป เช็กด้วยคำสั่ง kubectl ชุดเดิมและหาที่อยู่ IP ของหน้าเว็บ
+  จากนี้ไปแก้โค้ดเมื่อไร เซอร์วิสที่แก้ก็ขึ้น production เอง ที่เหลือคือโฟกัสที่ฟีเจอร์ที่ลูกค้าใช้
+</p>
+
+<h2>FlixTube วันหน้า</h2>
+<p class="bm-where">Section 10.11 · p.340-341</p>
+<p>
+  ถ้าทำตามมาถึงตรงนี้ FlixTube ก็รันอยู่บน production แล้ว แก้โค้ด เทสต์บนเครื่อง แล้วส่งขึ้นต่อได้เรื่อย ๆ จะพามันไปทางไหนต่อ บทที่ 12 จะคุยเรื่องทางเทคนิคของอนาคตสองข้อ
+  ผู้ใช้เยอะขึ้นจะรองรับยังไง และทีมกับแอปที่ใหญ่ขึ้นจะพัฒนาและ deploy ยังไงให้ไม่ติดขัด
+</p>
+<p>Davis ร่างหน้าตา FlixTube ที่โตขึ้นไว้เป็นไอเดีย (รูป 10.17) สรุปเป็นตารางได้แบบนี้</p>
+<div class="bm-scroll">
+  <table class="bm-table">
+    <thead><tr><th>สิ่งที่อาจเพิ่ม</th><th>ไว้ทำอะไร</th></tr></thead>
+    <tbody>
+      {FUTURE.map(([what, why]) => (
+        <tr><td>{what}</td><td>{why}</td></tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+
+<h2>ทบทวน และฝึกต่อ</h2>
+<p class="bm-where">Section 10.12, Summary · p.341-343</p>
+<p>
+  Davis ปิดบทว่าอ่านอย่างเดียวพาไปได้แค่ระดับหนึ่ง ทักษะติดตัวจากการฝึกซ้ำ ลองแก้โค้ด เพิ่มฟีเจอร์ เพิ่มเซอร์วิส หรือลองทำ FlixTube พังเพื่อดูว่าเกิดอะไรขึ้น
+  ติดเครื่องมือตัวไหนก็กลับไปอ่านบทของมัน ถ้ายังไม่พอค่อยไปหาแหล่งที่ลึกกว่า
+</p>
+<p>
+  บทที่เหลือของเล่มเป็นแนวทางสำหรับทางข้างหน้า บทที่ 11 ว่าด้วยการดูแลให้แอปที่ขึ้นไปแล้วแข็งแรง ส่วนบทที่ 12 คือการขยายทั้งแอปและทีม
+</p>
+<details class="expander">
+  <summary>เกร็ด: อ่านต่อที่ไหน</summary>
+  <div class="expander-body">
+    <p>เรื่องทำหน้าเว็บ Davis แนะนำหนังสือของ Manning สี่เล่ม</p>
+    <ul class="bm-steps">
+      <li>React Quickly ฉบับที่ 2 ของ Morten Barklund กับ Azat Mardan</li>
+      <li>Angular in Action ของ Jeremy Wilken</li>
+      <li>Getting MEAN with Mongo, Express, Angular, and Node ฉบับที่ 2 ของ Simon D. Holmes กับ Clive Harber</li>
+      <li>Micro Frontends in Action ของ Michael Geers</li>
+    </ul>
+    <p>เรื่องไมโครเซอร์วิส แนะนำอีกเจ็ดเล่ม</p>
+    <ul class="bm-steps">
+      <li>Designing Microservices ของ S. Ramesh</li>
+      <li>Microservices: A Practical Guide ฉบับที่ 2 ของ Eberhard Wolff</li>
+      <li>Microservices in Action ของ Morgan Bruce กับ Paulo A. Pereira</li>
+      <li>Microservices Patterns ของ Chris Richardson</li>
+      <li>The Tao of Microservices ของ Richard Rodger</li>
+      <li>Microservices in .NET ฉบับที่ 2 ของ Christian Horsdal Gammelgaard</li>
+      <li>Microservice APIs ของ José Haro Peralta</li>
+    </ul>
+  </div>
+</details>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'deploy ขึ้น Kubernetes บนเครื่องเสร็จ จะเปิดหน้าเว็บของ FlixTube ได้ที่ไหน',
+      choices: [
+        'http://localhost:4000 แบบตอนใช้ Compose',
+        'ที่อยู่ IP ในช่อง EXTERNAL-IP ของ gateway',
+        'localhost ตามด้วยเลข NodePort ของ gateway',
+      ],
+      answer: 2,
+      why: 'บนเครื่อง gateway เปิดออกมาเป็น NodePort เลขตั้งแต่ 30000 ขึ้นไป ส่วนที่อยู่ IP ภายนอกใช้กับคลัสเตอร์บนอาชัวร์ และ 4000 คือ port ของ Compose',
+    },
+    {
+      q: 'สคริปต์ deploy ของ production ต่างจากของเครื่องตรงไหน',
+      choices: [
+        'push อิมเมจขึ้น registry และใช้ envsubst เติมแม่แบบ',
+        'ไม่ต้อง build อิมเมจ เพราะคลัสเตอร์บนคลาวด์ build ให้เอง',
+        'ใช้ docker compose แทน kubectl ในการ deploy',
+      ],
+      answer: 0,
+      why: 'คลัสเตอร์บนคลาวด์มองไม่เห็นอิมเมจในเครื่องเรา จึงต้อง push ขึ้น registry และไฟล์ตั้งค่าต้องรู้ URL ของ registry ซึ่ง envsubst เติมจาก CONTAINER_REGISTRY',
+    },
+    {
+      q: 'ทำไม MongoDB กับ RabbitMQ ไม่มี pipeline CD ของตัวเอง',
+      choices: [
+        'เพราะ GitHub Actions deploy ฐานข้อมูลไม่ได้',
+        'เพราะไม่ค่อยเปลี่ยน ลงด้วยมือครั้งเดียวก็พอ',
+        'เพราะสองตัวนี้รันนอกคลัสเตอร์อยู่แล้ว',
+      ],
+      answer: 1,
+      why: 'infrastructure.sh ลงทั้งสองตัวในคลัสเตอร์ครั้งเดียว Davis บอกว่าแอปจริงควรย้ายฐานข้อมูลไปเป็น managed database นอกคลัสเตอร์ แต่ในบทนี้ลงในคลัสเตอร์เพราะง่ายกว่า',
+    },
+    {
+      q: 'บรรทัดไหนใน gateway.yaml ทำให้แก้ metadata แล้ว push จะไม่ deploy gateway',
+      choices: [
+        'workflow_dispatch',
+        'runs-on: ubuntu-latest',
+        'paths: - gateway/**',
+      ],
+      answer: 2,
+      why: 'paths จำกัดให้ workflow รันเฉพาะเมื่อไฟล์ใต้ gateway เปลี่ยน workflow_dispatch แค่เพิ่มปุ่มกดรันเอง',
+    },
+  ]}
+/>
+
+<style>
+  .bm-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bm-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  /* layout ให้พื้น expander เป็นสีตายตัวของ vault จึงชี้กลับมาที่ token ของเล่ม */
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  .bm-steps{
+    padding-left:1.375rem;
+    font-size:0.97rem;
+    color:var(--rd-ink);
+  }
+  .bm-scroll{
+    margin:1rem 0 0.4rem;
+    overflow-x:auto;
+  }
+  .bm-table{
+    border-collapse:collapse;
+    font-size:0.95rem;
+    color:var(--rd-ink);
+  }
+  .bm-table th,
+  .bm-table td{
+    padding:0.45rem 1.1rem 0.45rem 0;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+  }
+  .bm-table th{
+    font-weight:700;
+    color:var(--rd-strong);
+  }
+</style>

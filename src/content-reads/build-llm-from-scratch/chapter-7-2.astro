@@ -1,0 +1,301 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 38 ของ Build a Large Language Model (From Scratch) · บทที่ 7 Section 7.3 ช่วงแรก (p.211-218)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0)
+// รันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU (SCRATCH/bllm7/run-notes/run.md) ผล draft 1 และ draft 2 ตรงกับเล่มทุกตัว
+// ของผมเอง: ความยาวคู่ที่ยาวที่สุดในชุดข้อมูล (91 token) และความกว้าง batch 57 ถึง 91 (นับจาก loader ของ Listing 7.6)
+// เลข token 21106, 318, 281, 12064 ... ของประโยคแนะนำมาจากรูป 7.7 ของเล่ม และตรงกับ notebook ใน repo
+
+const datasetCode = `import torch
+from torch.utils.data import Dataset
+
+class InstructionDataset(Dataset):
+    def __init__(self, data, tokenizer):
+        self.data = data
+        self.encoded_texts = []
+        for entry in data:                                   # แปลงทุกคู่เป็น token ID ไว้ก่อนเลย
+            instruction_plus_input = format_input(entry)
+            response_text = f"\\n\\n### Response:\\n{entry['output']}"
+            full_text = instruction_plus_input + response_text
+            self.encoded_texts.append(tokenizer.encode(full_text))
+
+    def __getitem__(self, index):
+        return self.encoded_texts[index]                     # คืนลิสต์ token ID ยาวเท่าไรก็เท่านั้น
+
+    def __len__(self):
+        return len(self.data)`;
+
+const eotCode = `import tiktoken
+tokenizer = tiktoken.get_encoding("gpt2")
+print(tokenizer.encode("<|endoftext|>", allowed_special={"<|endoftext|>"}))`;
+
+const eotOut = `[50256]`;
+
+const draft1Code = `def custom_collate_draft_1(batch, pad_token_id=50256, device="cpu"):
+    batch_max_length = max(len(item) + 1 for item in batch)   # ยาวสุดใน batch นี้ บวกหนึ่ง
+    inputs_lst = []
+    for item in batch:
+        new_item = item.copy()
+        new_item += [pad_token_id]                            # ต่อ 50256 หนึ่งตัวก่อน
+        padded = new_item + [pad_token_id] * (batch_max_length - len(new_item))   # เติมจนยาวเท่ากัน
+        inputs = torch.tensor(padded[:-1])                    # ตัดช่องสุดท้ายทิ้ง
+        inputs_lst.append(inputs)
+    inputs_tensor = torch.stack(inputs_lst).to(device)        # ซ้อนเป็น tensor เดียว แล้วย้ายไปที่ device
+    return inputs_tensor
+
+inputs_1 = [0, 1, 2, 3, 4]
+inputs_2 = [5, 6]
+inputs_3 = [7, 8, 9]
+batch = (inputs_1, inputs_2, inputs_3)
+print(custom_collate_draft_1(batch))`;
+
+const draft1Out = `tensor([[    0,     1,     2,     3,     4],
+        [    5,     6, 50256, 50256, 50256],
+        [    7,     8,     9, 50256, 50256]])`;
+
+const draft2Code = `def custom_collate_draft_2(batch, pad_token_id=50256, device="cpu"):
+    batch_max_length = max(len(item) + 1 for item in batch)
+    inputs_lst, targets_lst = [], []
+    for item in batch:
+        new_item = item.copy()
+        new_item += [pad_token_id]
+        padded = new_item + [pad_token_id] * (batch_max_length - len(new_item))
+        inputs = torch.tensor(padded[:-1])    # ตัดช่องสุดท้ายทิ้ง
+        targets = torch.tensor(padded[1:])    # ตัดช่องแรกทิ้ง เป้า = input ที่เลื่อนไปหนึ่งช่อง
+        inputs_lst.append(inputs)
+        targets_lst.append(targets)
+    inputs_tensor = torch.stack(inputs_lst).to(device)
+    targets_tensor = torch.stack(targets_lst).to(device)
+    return inputs_tensor, targets_tensor
+
+inputs, targets = custom_collate_draft_2(batch)
+print(inputs)
+print(targets)`;
+
+const draft2Out = `tensor([[    0,     1,     2,     3,     4],
+        [    5,     6, 50256, 50256, 50256],
+        [    7,     8,     9, 50256, 50256]])
+tensor([[    1,     2,     3,     4, 50256],
+        [    6, 50256, 50256, 50256, 50256],
+        [    8,     9, 50256, 50256, 50256]])`;
+
+// ห้าขั้นย่อยของการจัด batch (ปรับจากรูป 7.6)
+const SUBSTEPS = [
+  ['2.1', 'เรียงตามแบบฟอร์ม Alpaca', 'ตอนนี้'],
+  ['2.2', 'แปลงเป็น token ID', 'ตอนนี้'],
+  ['2.3', 'เติม 50256 ให้ยาวเท่ากัน', 'ตอนนี้'],
+  ['2.4', 'สร้างเป้า (เลื่อนหนึ่งช่อง)', 'ตอนนี้'],
+  ['2.5', 'เปลี่ยน 50256 ส่วนเกินเป็น -100', 'ตอนที่ 39'],
+];
+
+// ตาราง toy batch จากผลรันจริง: 50256 คือ E
+const INPUTS = [
+  [0, 1, 2, 3, 4],
+  [5, 6, 'E', 'E', 'E'],
+  [7, 8, 9, 'E', 'E'],
+];
+const TARGETS = [
+  [1, 2, 3, 4, 'E'],
+  [6, 'E', 'E', 'E', 'E'],
+  [8, 9, 'E', 'E', 'E'],
+];
+const CW = 52;
+
+const TERMS = {
+  collate: {
+    term: 'Collate function',
+    say: 'คอลเลต ฟังก์ชัน',
+    meaning: 'ฟังก์ชันที่ DataLoader เรียกเพื่อรวมตัวอย่างหลายชิ้นเป็น batch เดียว ตัวที่ติดมากับ PyTorch ซ้อน tensor ที่ยาวเท่ากันเข้าด้วยกัน ถ้าตัวอย่างยาวไม่เท่ากันต้องเขียนเอง',
+    root: '<i>collate</i> แปลว่าเก็บมาเรียงรวมกันให้เป็นชุด แบบเรียงหน้ากระดาษที่ถ่ายเอกสารแยกแผ่นให้กลับมาเป็นเล่ม',
+  },
+  pretokenize: {
+    term: 'Pretokenize',
+    say: 'พรี โทเคไนซ์',
+    meaning: 'แปลงข้อความเป็น token ID ไว้ครั้งเดียวตอนสร้าง dataset ตอนฝึกจะได้หยิบตัวเลขไปใช้ได้เลย ไม่ต้องแปลงซ้ำทุก epoch',
+    root: '<i>pre-</i> คือทำไว้ก่อน',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  คู่คำสั่งแต่ละคู่ยาวไม่เท่ากัน แต่การฝึกต้องซ้อนหลายคู่เป็นตารางเดียว (batch) ทุกแถวจึงต้องยาวเท่ากัน บทที่ 6 แก้ด้วยการเติมทุกข้อความให้ยาวเท่าข้อความที่ยาวที่สุดของทั้งชุด
+</p>
+<p>
+  ถ้าทำแบบนั้นกับข้อมูลชุดนี้ ผมไล่นับแล้ว คู่ที่ยาวที่สุดยาว 91 token ทุก batch จะกว้าง 91 แต่ batch แรกที่ผมหยิบออกมาดู คู่ที่ยาวที่สุดยาวแค่ 61 อีก 30 ช่องของทุกแถวจะเป็นตัวเติมล้วน ๆ
+</p>
+<p>
+  ตอนนี้เขียนตัวจัด batch แบบใหม่ ที่เติมแค่เท่าที่ batch นั้นต้องการ แล้วสร้างเป้าที่โมเดลต้องทายไปพร้อมกัน
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) ตรงกับเล่มทุกตัว ตัวเลขที่ผมนับเพิ่มจะมีคำว่า "ผม" นำหน้า ภาพผมวาดเองจากผลที่รันได้</p>
+
+<h2>collate function ตัวที่ต้องเขียนเอง</h2>
+<p class="bl-where">Section 7.3 · Figure 7.5-7.6 · p.211-212</p>
+<p>
+  บทที่ 6 ให้ DataLoader จัด batch เองทั้งหมด เพราะทุกข้อความถูกเติมให้ยาว 120 ไว้ก่อนแล้ว ฟังก์ชันที่ DataLoader ใช้รวมตัวอย่างหลายชิ้นเป็น batch เรียกว่า <ReadsTerm t={TERMS.collate} text="collate function" /> ตัวที่ติดมากับ PyTorch แค่ซ้อน tensor ที่ยาวเท่ากัน บทนี้ตัวอย่างยาวไม่เท่ากัน จึงต้องเขียนเอง
+</p>
+<p>
+  เล่มแตกขั้นย่อยที่ 2 (จัดเป็น batch) ออกเป็นห้าขั้น ตอนนี้ทำถึงขั้น 2.4
+</p>
+
+<ZoomableDiagram caption="ห้าขั้นย่อยของการจัด batch (ปรับจากรูป 7.6)">
+  <svg viewBox="0 0 640 322" style="display:block;margin:0 auto;max-width:768px" role="img" aria-label={SUBSTEPS.map(([n, t, e]) => `${n} ${t} (${e})`).join(' · ')} font-family="Sarabun, sans-serif">
+    {SUBSTEPS.map(([n, t, e], i) => (
+      <g>
+        <rect x="40" y={14 + i * 46} width="560" height="38" rx="7" style={i === 4 ? 'fill:var(--rd-surface);stroke:var(--rd-line);stroke-dasharray:5 4' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width="1.3" />
+        <text x="58" y={39 + i * 46} font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">{n}</text>
+        <text x="104" y={39 + i * 46} font-size="15" style="fill:var(--rd-ink)">{t}</text>
+        <text x="584" y={39 + i * 46} text-anchor="end" font-size="14" style={i === 4 ? 'fill:var(--rd-muted)' : 'fill:var(--rd-strong)'}>{e}</text>
+      </g>
+    ))}
+    <text x="320" y="268" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">2.1-2.2 ทำใน InstructionDataset · 2.3-2.5 ทำใน collate function</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>InstructionDataset: แปลงเป็นตัวเลขไว้ก่อน</h2>
+<p class="bl-where">Section 7.3 · Listing 7.4 · Figure 7.7 · p.212-213</p>
+<p>
+  ขั้น 2.1 กับ 2.2 อยู่ใน <code>__init__</code> ของ <code>InstructionDataset</code> แต่ละคู่ถูกเรียงด้วย <code>format_input</code> ต่อท้ายด้วยป้าย <code>### Response:</code> กับคำตอบ แล้วแปลงเป็น token ID เก็บไว้ทั้งหมดตั้งแต่ต้น การแปลงไว้ก่อนแบบนี้เรียกว่า <ReadsTerm t={TERMS.pretokenize} text="pretokenize" /> คล้าย SpamDataset ของตอนที่ 31 แต่ยังไม่เติมอะไร แต่ละคู่ยาวเท่าเนื้อของมันเอง
+</p>
+<p>
+  ทุกคู่ขึ้นต้นด้วยประโยคแนะนำเดียวกัน token ID ช่วงต้นของทุกคู่จึงซ้ำกันหมด คือ 21106, 318, 281, 12064, ... (Below is an instruction ...) ตามรูป 7.7 ของเล่ม
+</p>
+
+<CodeBlock lang="python" title="Listing 7.4 InstructionDataset" code={datasetCode} />
+
+<h2>เติมด้วย 50256 เท่าที่ batch นี้ต้องการ</h2>
+<p class="bl-where">Section 7.3 · Figure 7.8 · p.214-215</p>
+<p>
+  ตัวเติมใช้ token <code>&lt;|endoftext|&gt;</code> แบบเดียวกับบทที่ 6 เล่มไม่ต่อคำนี้เข้าไปในข้อความ แต่ต่อ token ID ของมันเข้าไปในลิสต์ตัวเลขเลย ผมเช็กเลขด้วย tiktoken ได้ 50256
+</p>
+
+<CodeBlock lang="python" title="token ID ของ <|endoftext|>" code={eotCode} />
+<CodeBlock lang="text" title="ลองรันจริง" code={eotOut} />
+
+<p>
+  <code>custom_collate_draft_1</code> หาว่าใน batch นี้ลิสต์ไหนยาวสุด แล้วเติมลิสต์อื่นให้ยาวเท่านั้น batch ถัดไปยาวสุดเท่าไรก็เติมเท่านั้น batch แต่ละ batch จึงกว้างไม่เท่ากัน เล่มทดสอบกับ batch ของเล่นสามแถว [0, 1, 2, 3, 4] กับ [5, 6] กับ [7, 8, 9]
+</p>
+
+<CodeBlock lang="python" title="draft 1: เติมให้ยาวเท่าแถวที่ยาวสุดใน batch" code={draft1Code} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม p.215)" code={draft1Out} />
+
+<p>
+  โค้ดมีท่าแปลกอยู่หนึ่งท่า คือบวกหนึ่งตอนหาความยาว ต่อ 50256 หนึ่งตัวทุกแถว แล้วตัดช่องสุดท้ายทิ้ง ใน batch ของเล่น แถวที่ยาวสุดคือ [0, 1, 2, 3, 4] ยาว 5 ลองไล่แถว [5, 6] ทีละขั้น
+</p>
+<ol>
+  <li>ความยาวที่ต้องการคือ 5 + 1 = 6</li>
+  <li>ต่อ 50256 หนึ่งตัว ได้ [5, 6, 50256]</li>
+  <li>เติมจนยาว 6 ได้ [5, 6, 50256, 50256, 50256, 50256]</li>
+  <li>ตัดช่องสุดท้ายทิ้ง เหลือ [5, 6, 50256, 50256, 50256]</li>
+</ol>
+<p>
+  ผลเท่ากับเติมตรง ๆ ให้ยาว 5 ส่วนช่องที่เกินมาหนึ่งช่องรอใช้ตอนสร้างเป้าในหัวข้อถัดไป
+</p>
+
+<h2>เป้าคือ input ที่เลื่อนไปหนึ่งช่อง</h2>
+<p class="bl-where">Section 7.3 · Figure 7.9-7.10 · p.216-218</p>
+<p>
+  ตอนฝึกต้องมีเป้า (target) คู่กับ input ด้วย หลักการเดียวกับหน้าต่างเลื่อนของตอนที่ 6 และการ pretrain ในบทที่ 5 ช่องที่ i ของเป้าคือ token ที่ตามหลังช่องที่ i ของ input
+</p>
+<p>
+  <code>custom_collate_draft_2</code> ได้เป้ามาเกือบฟรี เพราะมีลิสต์ที่ยาวเกินมาหนึ่งช่องอยู่แล้ว input ตัดช่องสุดท้ายทิ้ง (<code>padded[:-1]</code>) เป้าตัดช่องแรกทิ้ง (<code>padded[1:]</code>) ลองแถวแรก ลิสต์ที่เติมแล้วคือ [0, 1, 2, 3, 4, 50256] input ได้ [0, 1, 2, 3, 4] เป้าได้ [1, 2, 3, 4, 50256] เล่มเรียกว่าเลื่อนไปทางขวาหนึ่งช่อง (p.216) ในตารางข้างล่างตัวเลขดูเหมือนขยับไปทางซ้าย สองแบบคือเรื่องเดียวกัน ช่องที่ i ของเป้าคือ token ที่ i+1 ของ input
+</p>
+
+<CodeBlock lang="python" title="draft 2: คืนทั้ง input และเป้า" code={draft2Code} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม p.218)" code={draft2Out} />
+
+<ZoomableDiagram caption="batch ของเล่นหลังผ่าน draft 2 ช่อง E คือ 50256 (ลองรันจริง ปรับจากรูป 7.8 และ 7.10)">
+  <svg viewBox="-15 0 720 300" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ตารางซ้าย input สามแถว 0 1 2 3 4 แถวสอง 5 6 E E E แถวสาม 7 8 9 E E ตารางขวา เป้า แถวแรก 1 2 3 4 E แถวสอง 6 E E E E แถวสาม 8 9 E E E โดย E คือ 50256 เป้าคือ input ที่เลื่อนไปหนึ่งช่อง และ E ตัวแรกของแต่ละแถวบอกว่าข้อความจบตรงนี้" font-family="Sarabun, sans-serif">
+    <text x={70 + 2.5 * CW} y="30" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">input</text>
+    <text x={410 + 2.5 * CW} y="30" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">เป้า (target)</text>
+    {INPUTS.map((row, r) => (
+      <g>
+        <text x="40" y={76 + r * 58} text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">แถว {r + 1}</text>
+        {row.map((v, c) => (
+          <g>
+            <rect x={70 + c * CW} y={50 + r * 58} width={CW - 4} height="42" rx="6" style={v === 'E' ? 'fill:var(--rd-surface);stroke:var(--rd-line)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width="1.3" />
+            <text x={70 + c * CW + (CW - 4) / 2} y={77 + r * 58} text-anchor="middle" font-size="15" style={v === 'E' ? 'fill:var(--rd-muted)' : 'fill:var(--rd-ink)'}>{v}</text>
+          </g>
+        ))}
+      </g>
+    ))}
+    {TARGETS.map((row, r) => (
+      <g>
+        {row.map((v, c) => {
+          const firstEnd = v === 'E' && row.indexOf('E') === c;
+          return (
+            <g>
+              <rect x={410 + c * CW} y={50 + r * 58} width={CW - 4} height="42" rx="6" style={firstEnd ? 'fill:var(--rd-good-soft);stroke:var(--rd-good)' : v === 'E' ? 'fill:var(--rd-surface);stroke:var(--rd-line)' : 'fill:var(--rd-surface-2);stroke:var(--rd-accent)'} stroke-width={firstEnd ? 2 : 1.3} />
+              <text x={410 + c * CW + (CW - 4) / 2} y={77 + r * 58} text-anchor="middle" font-size="15" style={v === 'E' && !firstEnd ? 'fill:var(--rd-muted)' : 'fill:var(--rd-ink)'}>{v}</text>
+            </g>
+          );
+        })}
+      </g>
+    ))}
+    <text x="360" y="232" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">E = 50256 · ช่องเขียวคือ E ตัวแรกของแต่ละแถวในเป้า: "ข้อความจบตรงนี้"</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  E ตัวแรกในแต่ละแถวของเป้ามีความหมาย แถวแรกบอกว่าหลัง 4 ข้อความจบ แถวสองบอกว่าหลัง 6 ข้อความจบ ถ้าโมเดลเรียนจากเป้าแบบนี้ มันจะเรียนว่าตอบเสร็จแล้วต้องเขียน 50256 ออกมา ซึ่ง <code>generate</code> ของตอนที่ 26 ใช้เป็นสัญญาณให้หยุดได้ (ผ่าน <code>eos_id</code>)
+</p>
+<p>
+  ส่วน E ตัวที่สองเป็นต้นไปเป็นตัวเติมล้วน ๆ แถวสองมี 5 ช่อง เป็นตัวเติม 3 ช่อง ถ้าคิด loss ทุกช่อง โมเดลจะถูกให้คะแนนว่าทายตัวเติมได้แม่นแค่ไหนไปด้วย ตอนหน้าแก้เรื่องนี้ด้วยเลข -100
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ทำไมบทนี้ต้องเขียน collate function เอง',
+      choices: [
+        'DataLoader ของ PyTorch ใช้กับข้อความไม่ได้',
+        'ตัวอย่างยาวไม่เท่ากัน ตัวที่ติดมาซ้อนได้แค่ tensor ที่ยาวเท่ากัน',
+        'ต้องการสุ่มลำดับข้อมูลเอง',
+      ],
+      answer: 1,
+      why: 'InstructionDataset คืนลิสต์ token ID ยาวเท่าเนื้อของแต่ละคู่ collate function ที่ติดมาซ้อนลิสต์ยาวไม่เท่ากันไม่ได้ เราจึงเติม 50256 ให้ยาวเท่ากันเองทีละ batch การสุ่มลำดับ DataLoader ทำให้อยู่แล้ว',
+    },
+    {
+      q: 'batch [5, 6] กับ [7, 8, 9] (ไม่มีแถวอื่น) ผ่าน draft 1 ได้ tensor ขนาดเท่าไร',
+      choices: ['2 x 3', '2 x 5', '2 x 4'],
+      answer: 0,
+      why: 'แถวที่ยาวสุดใน batch นี้ยาว 3 จึงเติมทุกแถวให้ยาว 3 ([5, 6, 50256] กับ [7, 8, 9]) ความยาว 5 ของตัวอย่างในเล่มมาจาก [0, 1, 2, 3, 4] ซึ่งไม่อยู่ใน batch นี้',
+    },
+    {
+      q: 'แถว [0, 1, 2, 3, 4] ผ่าน draft 2 ได้เป้าเป็นอะไร',
+      choices: ['[0, 1, 2, 3, 4]', '[50256, 0, 1, 2, 3]', '[1, 2, 3, 4, 50256]'],
+      answer: 2,
+      why: 'ลิสต์ที่เติมแล้วคือ [0, 1, 2, 3, 4, 50256] เป้าตัดช่องแรกทิ้ง (padded[1:]) จึงได้ token ที่ตามหลังแต่ละช่องของ input และปิดท้ายด้วย 50256',
+    },
+    {
+      q: 'E ตัวแรกในแต่ละแถวของเป้า สอนอะไรโมเดล',
+      choices: [
+        'ไม่สอนอะไร เป็นตัวเติมเหมือน E ตัวอื่น',
+        'ว่าคำตอบจบตรงนี้ ต้องเขียน 50256 ออกมา',
+        'ว่าแถวนั้นเป็นแถวที่สั้นที่สุด',
+      ],
+      answer: 1,
+      why: 'E ตัวแรกอยู่หลัง token สุดท้ายของเนื้อจริง โมเดลจึงเรียนว่าจบคำตอบแล้วให้เขียน 50256 ซึ่ง generate ใช้หยุดผ่าน eos_id ส่วน E ตัวที่สองเป็นต้นไปเป็นแค่ตัวเติม',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

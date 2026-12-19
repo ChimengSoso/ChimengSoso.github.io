@@ -1,0 +1,539 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 5 ของ Build a Large Language Model (From Scratch) · บทที่ 2 Section 2.3-2.5 (p.24-35)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0) ผลรันทุกบรรทัดรันจริง:
+// Windows 11, Python 3.12, tiktoken 0.14.0 (เล่มใช้ 0.7.0) ข้อมูล the-verdict.txt
+// ชิ้น token ของประโยค BPE, ' the' กับ 'the', และคำไทย มาจากสคริปต์เสริมของผม (code/extra.py ใน scratch ของบท)
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-2.md
+
+// encode/decode ของประโยคจากเรื่องสั้น: token กับ ID จริงจากคลังคำ 1,130 คำ (6 ตัวแรกจาก 21)
+const ROUND = [
+  { tok: '"', id: 1 },
+  { tok: 'It', id: 56 },
+  { tok: "'", id: 2 },
+  { tok: 's', id: 850 },
+  { tok: 'the', id: 988 },
+  { tok: 'last', id: 602 },
+];
+const ROUND_X = ROUND.map((_, i) => 150 + i * 82);
+
+// เอกสารสมมุติสามชิ้นต่อกันด้วย <|endoftext|>
+const DOCS = ['...ใส่น้ำปลาแล้วชิมรสอีกที', '...พรุ่งนี้ฝนตกหนักบางพื้นที่', '...กาแฟหอมดี แต่ที่จอดรถน้อย'];
+
+// Exercise 2.1: "Akwirw ier" ผ่าน BPE ของ GPT-2 (ปรับจากรูป 2.11 ลองรันจริง)
+const AKW = [
+  { t: 'Ak', id: 33901 },
+  { t: 'w', id: 86 },
+  { t: 'ir', id: 343 },
+  { t: 'w', id: 86 },
+  { t: '␣', id: 220 },
+  { t: 'ier', id: 959 },
+];
+const AKW_X = AKW.map((_, i) => 115 + i * 82);
+
+// สาม tokenizer เจอคำว่า Hello (ลองรันจริงทั้งสามแบบ)
+const THREE = [
+  { name: 'SimpleTokenizerV1', out: "KeyError: 'Hello'", bad: true },
+  { name: 'SimpleTokenizerV2', out: '<|unk|> = 1131', bad: false },
+  { name: 'BPE ของ GPT-2', out: 'Hello = 15496', bad: false },
+];
+
+const vocabCode = `all_words = sorted(set(preprocessed))
+vocab_size = len(all_words)
+print(vocab_size)
+
+vocab = {token: integer for integer, token in enumerate(all_words)}
+for i, item in enumerate(vocab.items()):
+    print(item)
+    if i >= 50:
+        break`;
+
+const vocabOut = `1130
+('!', 0)
+('"', 1)
+("'", 2)
+('(', 3)
+...
+('Her', 49)
+('Hermia', 50)`;
+
+const v1Code = `class SimpleTokenizerV1:
+    def __init__(self, vocab):
+        self.str_to_int = vocab                              # สตริง -> เลข
+        self.int_to_str = {i: s for s, i in vocab.items()}   # เลข -> สตริง (คลังกลับด้าน)
+
+    def encode(self, text):
+        preprocessed = re.split(r'([,.?_!"()\\']|--|\\s)', text)
+        preprocessed = [item.strip() for item in preprocessed if item.strip()]
+        ids = [self.str_to_int[s] for s in preprocessed]
+        return ids
+
+    def decode(self, ids):
+        text = " ".join([self.int_to_str[i] for i in ids])
+        text = re.sub(r'\\s+([,.?!"()\\'])', r'\\1', text)   # ลบช่องว่างหน้าเครื่องหมาย
+        return text`;
+
+const v1Out = `[1, 56, 2, 850, 988, 602, 533, 746, 5, 1126, 596, 5, 1, 67, 7, 38, 851, 1108, 754, 793, 7]
+" It' s the last he painted, you know," Mrs. Gisburn said with pardonable pride.`;
+
+const v1Err = `>>> tokenizer.encode("Hello, do you like tea?")
+KeyError: 'Hello'`;
+
+const v2Vocab = `all_tokens = sorted(list(set(preprocessed)))
+all_tokens.extend(["<|endoftext|>", "<|unk|>"])
+vocab = {token: integer for integer, token in enumerate(all_tokens)}
+print(len(vocab.items()))`;
+
+const v2VocabOut = `1132
+('younger', 1127)
+('your', 1128)
+('yourself', 1129)
+('<|endoftext|>', 1130)
+('<|unk|>', 1131)`;
+
+const v2Diff = `# ใน encode ของ SimpleTokenizerV2 เพิ่มบรรทัดนี้ก่อนแปลงเป็นเลข
+preprocessed = [item if item in self.str_to_int
+                else "<|unk|>" for item in preprocessed]`;
+
+const v2Run = `text1 = "Hello, do you like tea?"
+text2 = "In the sunlit terraces of the palace."
+text = " <|endoftext|> ".join((text1, text2))
+tokenizer = SimpleTokenizerV2(vocab)
+print(tokenizer.encode(text))
+print(tokenizer.decode(tokenizer.encode(text)))`;
+
+const v2Out = `[1131, 5, 355, 1126, 628, 975, 10, 1130, 55, 988, 956, 984, 722, 988, 1131, 7]
+<|unk|>, do you like tea? <|endoftext|> In the sunlit terraces of the <|unk|>.`;
+
+const bpeCode = `import tiktoken
+tokenizer = tiktoken.get_encoding("gpt2")
+
+text = (
+    "Hello, do you like tea? <|endoftext|> In the sunlit terraces"
+    "of someunknownPlace."
+)
+integers = tokenizer.encode(text, allowed_special={"<|endoftext|>"})
+print(integers)
+print(tokenizer.decode(integers))`;
+
+const bpeOut = `[15496, 11, 466, 345, 588, 8887, 30, 220, 50256, 554, 262, 4252, 18250, 8812, 2114, 1659, 617, 34680, 27271, 13]
+Hello, do you like tea? <|endoftext|> In the sunlit terracesof someunknownPlace.`;
+
+const bpePieces = `# เติมช่องว่างเป็น "terraces of" แล้วถอดทีละ token
+['Hello', ',', ' do', ' you', ' like', ' tea', '?', ' ', '<|endoftext|>', ' In', ' the',
+ ' sun', 'lit', ' terr', 'aces', ' of', ' some', 'unknown', 'Place', '.']`;
+
+const spaceOut = `'the'  -> [1169]      ' the' -> [262]
+'The'  -> [464]       ' The' -> [383]
+'HAD'  -> [39, 2885]  ' HAD' -> [367, 2885]`;
+
+const thaiOut = `แมว     6 token   [31479, 223, 19567, 94, 19567, 100]
+สวัสดี  12 token   [19567, 103, 19567, 100, 19567, 109, 19567, 103, 19567, 242, 19567, 113]`;
+
+// ศัพท์ของตอนนี้ เรียงตามลำดับที่โผล่ ครั้งแรกที่โผล่เท่านั้นที่เป็น <ReadsTerm>
+// คำที่ตอนก่อนแกะแล้ว (token, token ID, embedding, tokenize/tokenizer, regex, vector ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  vocabulary: {
+    term: 'Vocabulary',
+    say: 'โวแคบิวลารี',
+    meaning: 'คลังคำของ tokenizer ตารางที่จับ token ทุกแบบที่รู้จักคู่กับ token ID ของมัน',
+    root: 'มาจากละติน <i>vocabulum</i> แปลว่าคำ ชื่อเรียก',
+  },
+  encode: {
+    term: 'Encode / Decode',
+    say: 'เอ็นโค้ด / ดีโค้ด',
+    meaning: 'encode คือแปลงข้อความเป็นเลข decode คือแปลงเลขกลับเป็นข้อความ',
+    root: '<i>code</i> คือรหัส เติม <i>en-</i> (ใส่เข้าไป) เป็นเข้ารหัส เติม <i>de-</i> (เอาออก) เป็นถอดรหัส',
+  },
+  specialToken: {
+    term: 'Special token',
+    say: 'สเปเชียล โทเคน',
+    meaning: 'token ที่ไม่ได้มาจากข้อความจริง แต่ใส่เพิ่มเพื่อบอกบริบทให้โมเดล เช่นคำที่ไม่รู้จัก หรือรอยต่อระหว่างเอกสาร',
+  },
+  padding: {
+    term: 'Padding',
+    say: 'แพดดิง',
+    meaning: 'การเติม token ให้ข้อความที่สั้นกว่ายาวเท่าข้อความอื่นในชุดเดียวกัน',
+    root: '<i>pad</i> คือแผ่นรองหรือของที่ยัดให้เต็ม แบบฟองน้ำที่เสริมไหล่เสื้อ',
+  },
+  bpe: {
+    term: 'Byte pair encoding (BPE)',
+    say: 'ไบต์ แพร์ เอ็นโค้ดดิง (บีพีอี)',
+    meaning: 'วิธีหั่นข้อความที่สร้างคลังคำจากชิ้นที่เจอบ่อย คำที่ไม่รู้จักถูกหั่นเป็นชิ้นเล็กลงจนถึงตัวอักษรเดี่ยว จึงไม่ต้องมีโทเคนแทนคำที่ไม่รู้จัก',
+    root: 'เดิมเป็นวิธีบีบอัดข้อมูลที่จับคู่ไบต์ (<i>byte pair</i>) ที่เจอบ่อยมารวมกัน',
+  },
+  tiktoken: {
+    term: 'tiktoken',
+    say: 'ทิก โทเคน',
+    meaning: 'ไลบรารี Python แบบโอเพนซอร์สของ OpenAI ที่ทำ BPE ได้เร็วมาก เพราะแกนเขียนด้วยภาษา Rust',
+  },
+  subword: {
+    term: 'Subword',
+    say: 'ซับเวิร์ด',
+    meaning: 'ชิ้นที่เล็กกว่าคำ แต่อาจใหญ่กว่าตัวอักษรเดียว เช่น un, aces, ing',
+    root: '<i>sub-</i> แปลว่าย่อย หรืออยู่ใต้ แบบ subway ทางใต้ดิน',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่แล้วเราหั่นเรื่องสั้นได้ 4,690 token แต่ทั้งหมดยังเป็นสตริง ตอนนี้จะให้แต่ละ token มีเลขประจำตัว แล้วดูว่าจะเกิดอะไรขึ้นเมื่อเจอคำที่ไม่เคยเห็น
+  ทางแก้มีสองรุ่น รุ่นแรกเราเขียนเอง รุ่นที่สองคือวิธีเดียวกับที่ GPT ใช้จริง
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันทุกชุดรันจริงบนเครื่องผม (Python 3.12, tiktoken 0.14.0) เอกสารที่ขึ้นต้นว่า "สมมุติ" การถอด token ทีละชิ้น และการลองกับคำไทยผมทำเอง ภาพทุกภาพผมวาดเอง บางภาพปรับจากรูปในเล่มและบอกเลขรูปไว้ใต้ภาพ ที่เหลือเล่าตามเล่ม</p>
+
+<h2>คลังคำ: ให้ token ทุกแบบมีเลขประจำตัว</h2>
+<p class="bl-where">Section 2.3 · p.24-26 · Listing 2.2</p>
+<p>
+  ใน 4,690 token มีคำซ้ำเยอะมาก ผมนับดู คอมมาโผล่ 229 ครั้ง "the" โผล่ 168 ครั้ง พอตัดตัวซ้ำทิ้งเหลือ token ที่ไม่ซ้ำกัน 1,130 แบบ
+  เอาทั้ง 1,130 แบบมาเรียงตามตัวอักษร แล้วให้เลขตามลำดับ 0, 1, 2, ... ตารางที่ได้คือ <ReadsTerm t={TERMS.vocabulary} text="vocabulary" /> หรือคลังคำ
+</p>
+
+<CodeBlock lang="python" title="Listing 2.2 สร้างคลังคำ" code={vocabCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม ละบรรทัดกลางไว้)" code={vocabOut} />
+
+<p>
+  เครื่องหมายได้เลขต้น ๆ เพราะ Python เรียงตามรหัสตัวเลขที่คอมพิวเตอร์ใช้แทนแต่ละตัวอักษร (ASCII) ซึ่งเครื่องหมายมาก่อนตัวพิมพ์ใหญ่ และตัวพิมพ์ใหญ่มาก่อนตัวพิมพ์เล็ก
+  "The" จึงได้ 93 ส่วน "the" ได้ 988 สองคำนี้เป็นคนละ token กันตามที่ตอนที่แล้วตั้งใจเก็บตัวพิมพ์ใหญ่ไว้
+</p>
+<p>
+  ผมลองเปิดคลังหาสี่คำแรกของเรื่องสั้น I, HAD, always, thought ได้ 53, 44, 149 และ 1003 ซึ่งคือเลขในภาพแรกของตอนที่แล้ว
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง ([vocab[t] for t in ['I', 'HAD', 'always', 'thought']])" code={`[53, 44, 149, 1003]`} />
+
+<h2>encode ไปทาง decode กลับ</h2>
+<p class="bl-where">Section 2.3 · p.26-28 · Listing 2.3</p>
+<p>
+  tokenizer ที่ใช้ได้จริงต้องทำได้สองทาง ทางไปคือ <ReadsTerm t={TERMS.encode} text="encode" /> หั่นข้อความแล้วเปิดคลังคำหาเลข
+  ทางกลับคือ decode ใช้ตอนโมเดลตอบออกมาเป็นเลขแล้วเราอยากอ่าน ทางนี้ต้องมีคลังคำกลับด้าน คือตารางจากเลขไปหาสตริง
+  คลังคำสร้างจากข้อมูลฝึกครั้งเดียว แล้วเอาไปใช้กับข้อความใหม่ได้เรื่อย ๆ เล่มรวมทั้งสองทางไว้ในคลาสเดียวชื่อ <code>SimpleTokenizerV1</code>
+</p>
+
+<CodeBlock lang="python" title="Listing 2.3 tokenizer รุ่นแรก" code={v1Code} />
+
+<p>
+  ผมลอง encode ประโยคหนึ่งจากเรื่องสั้น <code>"It's the last he painted, you know," Mrs. Gisburn said with pardonable pride.</code> แล้ว decode กลับ
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (ID ตรงกับเล่มทั้ง 21 ตัว)" code={v1Out} />
+
+<ZoomableDiagram caption="encode เปิดคลังคำหาเลข decode เปิดคลังกลับด้านหาคำ (ปรับจากรูป 2.8)">
+  <svg viewBox="-16 0 700 300" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label={`สามแถว แถวบนคือ token หกตัวแรกของประโยค ${ROUND.map((r) => r.tok).join(' ')} ลูกศรลงเขียนว่า encode ไปแถวกลางคือ token ID ${ROUND.map((r) => r.id).join(' ')} ลูกศรลงเขียนว่า decode ไปแถวล่างได้ token เดิมกลับมา`} font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl22-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <text x="20" y="45" font-size="15" font-weight="700" style="fill:var(--rd-strong)">token</text>
+    <text x="20" y="139" font-size="15" font-weight="700" style="fill:var(--rd-strong)">token ID</text>
+    <text x="20" y="233" font-size="15" font-weight="700" style="fill:var(--rd-strong)">token</text>
+    {ROUND.map((r, i) => (
+      <g>
+        <rect x={ROUND_X[i]} y="20" width="70" height="40" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={ROUND_X[i] + 35} y="46" text-anchor="middle" font-size="17" style="fill:var(--rd-ink)">{r.tok}</text>
+        <line x1={ROUND_X[i] + 35} y1="62" x2={ROUND_X[i] + 35} y2="110" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl22-arr)" />
+        <rect x={ROUND_X[i]} y="114" width="70" height="40" rx="6" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x={ROUND_X[i] + 35} y="140" text-anchor="middle" font-size="17" font-weight="700" style="fill:var(--rd-accent-text)">{r.id}</text>
+        <line x1={ROUND_X[i] + 35} y1="156" x2={ROUND_X[i] + 35} y2="204" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl22-arr)" />
+        <rect x={ROUND_X[i]} y="208" width="70" height="40" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={ROUND_X[i] + 35} y="234" text-anchor="middle" font-size="17" style="fill:var(--rd-ink)">{r.tok}</text>
+      </g>
+    ))}
+    <text x="648" y="92" text-anchor="end" font-size="15" style="fill:var(--rd-accent-text)">encode</text>
+    <text x="648" y="186" text-anchor="end" font-size="15" style="fill:var(--rd-accent-text)">decode</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ข้อความที่ได้กลับมาเกือบเหมือนต้นฉบับ ต่างกันที่ช่องว่างสองจุด คือหลังเครื่องหมายคำพูดตัวเปิด กับใน <code>It' s</code>
+  เพราะตอน encode ช่องว่างถูกทิ้งไปแล้ว ตอน decode จึงต้องเดาว่าควรเว้นตรงไหน และกฎลบช่องว่างของรุ่นนี้ลบได้แค่ช่องว่างหน้าเครื่องหมาย
+  เล่มพิมพ์ผลแบบเดียวกันและถือว่าถอดกลับได้สำเร็จ ส่วนผมว่าช่องว่างที่เพี้ยนนี่แหละเป็นอีกเหตุผลที่ tokenizer จริงเก็บช่องว่างไว้
+</p>
+
+<h2>คำที่ไม่อยู่ในคลัง</h2>
+<p class="bl-where">Section 2.3 · p.28-29</p>
+<p>
+  ทีนี้ลองประโยคที่ไม่ได้มาจากเรื่องสั้นดูบ้าง
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={v1Err} />
+
+<p>
+  พังทันทีด้วย <code>KeyError</code> (Python หาคำนี้ในคลังคำไม่เจอ) เพราะ "The Verdict" ไม่มีคำว่า Hello เลย คลังคำที่สร้างจากเรื่องสั้นเรื่องเดียวจึงรู้จักแค่คำในเรื่องนั้น
+  เล่มสรุปบทเรียนข้อนี้ว่า งาน LLM ต้องใช้ข้อมูลฝึกที่ใหญ่และหลากหลาย คลังคำจะได้ครอบคำให้มากที่สุด
+  ถึงอย่างนั้น คลังใหญ่แค่ไหนก็ยังเจอคำใหม่ได้ tokenizer จึงต้องมีทางรับมือ
+</p>
+
+<h2>token พิเศษ: &lt;|unk|&gt; กับ &lt;|endoftext|&gt;</h2>
+<p class="bl-where">Section 2.4 · p.29-32 · Listing 2.4</p>
+<p>
+  ทางแก้แรกคือเพิ่ม <ReadsTerm t={TERMS.specialToken} text="special token" /> สองตัวท้ายคลังคำ ตัวแรก <code>&lt;|unk|&gt;</code> (ย่อจาก unknown) ใช้แทนคำไหนก็ได้ที่ไม่อยู่ในคลัง
+  ตัวที่สอง <code>&lt;|endoftext|&gt;</code> ใช้คั่นระหว่างข้อความที่ไม่เกี่ยวกัน
+</p>
+<p>
+  ตัวคั่นมีไว้ทำไม สมมุติเราฝึกด้วยข้อความจากสามแหล่ง สูตรอาหาร พยากรณ์อากาศ และรีวิวร้านกาแฟ ตอนฝึกเราเอามาต่อกันเป็นสายยาวสายเดียว
+  ถ้าไม่มีอะไรคั่น โมเดลอาจเข้าใจผิดว่าพยากรณ์อากาศเป็นขั้นต่อไปของสูตรอาหาร การใส่ <code>&lt;|endoftext|&gt;</code> ไว้หน้าข้อความชิ้นใหม่ทุกชิ้นบอกโมเดลว่าตรงนี้เริ่มเรื่องใหม่
+</p>
+
+<ZoomableDiagram caption="สมมุติเอกสารสามชิ้นต่อกันเป็นสายเดียว คั่นด้วย <|endoftext|> (ปรับจากรูป 2.10)">
+  <svg viewBox="0 0 700 300" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label={`สามกล่องเอกสารเรียงลงมาทางซ้าย ${DOCS.join(' ')} ลูกศรพาทั้งสามไปต่อกันเป็นแถบเดียวด้านขวา มีกล่อง endoftext คั่นระหว่างเอกสาร`} font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl22-arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    {DOCS.map((d, i) => (
+      <g>
+        <rect x="20" y={20 + i * 80} width="300" height="56" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="34" y={45 + i * 80} font-size="14" style="fill:var(--rd-muted)">เอกสาร {i + 1}</text>
+        <text x="34" y={66 + i * 80} font-size="15" style="fill:var(--rd-ink)">{d}</text>
+        <line x1="324" y1={48 + i * 80} x2="406" y2={38 + i * 92} style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl22-arr2)" />
+      </g>
+    ))}
+    <rect x="410" y="14" width="270" height="226" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="424" y="44" font-size="15" style="fill:var(--rd-ink)">เอกสาร 1 ...</text>
+    <rect x="424" y="58" width="150" height="30" rx="6" style="fill:var(--rd-accent)" />
+    <text x="499" y="79" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">&lt;|endoftext|&gt;</text>
+    <text x="424" y="116" font-size="15" style="fill:var(--rd-ink)">เอกสาร 2 ...</text>
+    <rect x="424" y="130" width="150" height="30" rx="6" style="fill:var(--rd-accent)" />
+    <text x="499" y="151" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">&lt;|endoftext|&gt;</text>
+    <text x="424" y="188" font-size="15" style="fill:var(--rd-ink)">เอกสาร 3 ...</text>
+    <text x="545" y="224" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">สายเดียวที่ใช้ฝึก</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เพิ่มสองตัวนี้เข้าไป คลังคำโตจาก 1,130 เป็น 1,132 สองตัวใหม่ได้เลขท้ายสุด
+</p>
+
+<CodeBlock lang="python" title="เพิ่ม special token เข้าคลังคำ" code={v2Vocab} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={v2VocabOut} />
+
+<p>
+  ตัว tokenizer รุ่นสอง <code>SimpleTokenizerV2</code> แก้จากรุ่นแรกนิดเดียว คือก่อนแปลงเป็นเลข ถ้าคำไหนไม่อยู่ในคลังก็เปลี่ยนเป็น <code>&lt;|unk|&gt;</code> (ส่วน regex ของรุ่นนี้รู้จัก <code>:</code> กับ <code>;</code> ด้วย)
+</p>
+
+<CodeBlock lang="python" title="ส่วนที่เพิ่มใน Listing 2.4" code={v2Diff} />
+<CodeBlock lang="python" title="ลองกับสองประโยคที่ไม่เกี่ยวกัน" code={v2Run} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={v2Out} />
+
+<p>
+  ไม่พังแล้ว 1130 คือตัวคั่น ส่วน 1131 โผล่สองครั้ง แทน Hello กับ palace ซึ่งเรื่องสั้นไม่มีทั้งคู่
+  แต่ข้อเสียก็เห็นชัดตอน decode ทั้งสองคำกลายเป็น <code>&lt;|unk|&gt;</code> เหมือนกันหมด โมเดลไม่มีทางรู้ว่าคำเดิมคืออะไร
+</p>
+<p>
+  โมเดลอื่นอาจใช้ special token ชุดอื่น เล่มยกมาสามตัว
+</p>
+<ul>
+  <li><code>[BOS]</code> (beginning of sequence): บอกว่าข้อความเริ่มตรงนี้</li>
+  <li><code>[EOS]</code> (end of sequence): บอกว่าข้อความจบตรงนี้ ใช้คั่นข้อความที่เอามาต่อกันได้ ทำหน้าที่คล้าย <code>&lt;|endoftext|&gt;</code></li>
+  <li><code>[PAD]</code>: ใช้ทำ <ReadsTerm t={TERMS.padding} text="padding" /> เติมข้อความสั้นให้ยาวเท่าข้อความที่ยาวที่สุดในกลุ่มที่ส่งเข้าไปพร้อมกัน จำเป็นเมื่อข้อความแต่ละชิ้นยาวไม่เท่ากัน ส่วนข้อมูลฝึกของบทนี้จะถูกตัดเป็นชิ้นยาวเท่ากันหมด (ตอนหน้า) จึงไม่ต้องเติม</li>
+</ul>
+<p>
+  tokenizer ของ GPT ไม่ใช้สักตัว มีแค่ <code>&lt;|endoftext|&gt;</code> ตัวเดียว และใช้ตัวนี้เติมแทน <code>[PAD]</code> ด้วย
+  เติมด้วยอะไรก็ไม่สำคัญ เพราะบทหลัง ๆ จะใช้หน้ากาก (<i>mask</i>) ปิดไม่ให้โมเดลสนใจตำแหน่งที่เติม
+  GPT ไม่ใช้ <code>&lt;|unk|&gt;</code> ด้วย เพราะมันมีวิธีที่ไม่ทำให้คำหายเลย
+</p>
+
+<h2>BPE: หั่นคำแปลกเป็นชิ้นที่รู้จัก</h2>
+<p class="bl-where">Section 2.5 · p.33-34</p>
+<p>
+  วิธีนั้นคือ <ReadsTerm t={TERMS.bpe} text="byte pair encoding (BPE)" /> ที่ใช้ฝึก GPT-2, GPT-3 และโมเดลแรกของ ChatGPT ชื่อมาจากวิธีสร้างคลังคำ ที่จับคู่ชิ้นที่อยู่ติดกันบ่อยมารวมเป็นชิ้นใหม่ (เล่าในหัวข้อถัดไป)
+  เขียน BPE เองค่อนข้างยุ่ง เล่มจึงใช้ไลบรารี <ReadsTerm t={TERMS.tiktoken} text="tiktoken" /> ติดตั้งด้วย <code>pip install tiktoken</code> (เล่มใช้รุ่น 0.7.0 ผมรันด้วย 0.14.0)
+</p>
+
+<CodeBlock lang="python" title="BPE ของ GPT-2 ผ่าน tiktoken" code={bpeCode} />
+<CodeBlock lang="text" title="ลองรันจริง (tiktoken 0.14.0)" code={bpeOut} />
+
+<p>
+  ผลนี้ต่างจากที่เล่มพิมพ์หนึ่งจุด และไม่ได้เกิดจากรุ่นของ tiktoken โค้ดที่เล่มพิมพ์ขาดช่องว่างระหว่าง <code>"...terraces"</code> กับ <code>"of someunknownPlace."</code> สองท่อนจึงติดกันเป็น <code>terracesof</code>
+  ส่วนผลที่เล่มพิมพ์อ่านได้ <code>terraces of</code> แบบมีช่องว่าง ซึ่งเป็นแบบที่ควรจำ ผมเติมช่องว่างแล้วรันใหม่ ได้ ID ตรงกับเล่มครบ 20 ตัว แล้วถอดออกมาดูทีละ token
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (ถอดทีละ token ด้วย tokenizer.decode([id]))" code={bpePieces} />
+
+<p>
+  ดูคำที่ไม่มีในพจนานุกรมอย่าง <code>someunknownPlace</code> ก่อน มันไม่หาย แต่ถูกหั่นเป็น <code> some</code>, <code>unknown</code> และ <code>Place</code> ซึ่งเป็นชิ้นที่คลังรู้จัก
+  decode กลับมาก็ได้คำเดิมครบ ไม่ต้องมี <code>&lt;|unk|&gt;</code> เลย นี่คือวิธีที่ไม่ทำให้คำหายที่พูดถึงไว้
+</p>
+<p>
+  ถัดมา <code>&lt;|endoftext|&gt;</code> ได้เลข 50256 ซึ่งเป็นเลขสุดท้าย เพราะคลังคำของ BPE ชุดนี้มีทั้งหมด 50,257 ตัว (เลข 0 ถึง 50256)
+  ต้องบอก <code>allowed_special</code> ด้วย tiktoken ถึงจะยอมแปลงสตริงนี้เป็น special token ถ้าไม่บอกมันจะแจ้งข้อผิดพลาด กันไม่ให้ข้อความธรรมดาที่บังเอิญมีสตริงนี้กลายเป็นตัวคั่นโดยไม่ตั้งใจ
+</p>
+<p>
+  สุดท้าย ช่องว่างไม่ได้ถูกทิ้งแล้ว มันติดไปกับ token ตัวถัดไป <code> the</code> (มีช่องว่างนำหน้า) กับ <code>the</code> (ไม่มี) จึงเป็นคนละ token กัน
+  ช่องว่างที่ยืนเดี่ยว ๆ หน้า <code>&lt;|endoftext|&gt;</code> ก็เป็น token ของตัวเอง (220) decode จึงได้ข้อความเดิมเป๊ะ ไม่ต้องเดาช่องว่างแบบรุ่นแรก
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (คำเดียวกัน ต่างกันที่ช่องว่างกับตัวพิมพ์)" code={spaceOut} />
+
+<p>
+  บรรทัดล่างเป็นคำแรก ๆ ของเรื่องสั้น "HAD" ที่ตัวพิมพ์ใหญ่หมดไม่มีอยู่ในคลังทั้งคำ เลยถูกหั่นเป็น <code> H</code> กับ <code>AD</code> เราจะเจอสองเลขนี้ (367 กับ 2885) อีกในตอนหน้า
+</p>
+
+<h2>ทำไม BPE ไม่เจอคำที่ไม่รู้จัก</h2>
+<p class="bl-where">Section 2.5 · p.34-35 · Exercise 2.1</p>
+<p>
+  เพราะถ้าหาชิ้นใหญ่ไม่เจอ BPE จะหั่นให้เล็กลงไปเรื่อย ๆ จนเหลือ <ReadsTerm t={TERMS.subword} text="subword" /> หรือตัวอักษรเดี่ยว ซึ่งอยู่ในคลังครบทุกตัว
+  Exercise 2.1 ให้ลองกับคำที่แต่งขึ้นมั่ว ๆ "Akwirw ier" ผมรันแล้วได้ตรงกับรูป 2.11 ของเล่ม
+  สังเกตว่ามันไม่ได้หั่นถึงตัวอักษรทุกตัว BPE รวมตัวอักษรเป็นชิ้นที่ใหญ่ที่สุดเท่าที่คลังมีกฎให้รวมได้ อย่าง Ak กับ ir ตัวอักษรเดี่ยวเหลือแค่ตรงที่รวมต่อไม่ได้ อย่าง w
+</p>
+
+<ZoomableDiagram caption="คำมั่ว ๆ ถูกหั่นเป็นชิ้นที่คลังคำรู้จัก ไม่มีคำไหนหลุด (ปรับจากรูป 2.11 ลองรันจริง)">
+  <svg viewBox="0 0 700 220" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label={`บรรทัดบนคือคำ Akwirw ier ลูกศรลงไปหกกล่อง ${AKW.map((a) => `${a.t === '␣' ? 'ช่องว่าง' : a.t} ${a.id}`).join(' ')}`} font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl22-arr3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="270" y="14" width="160" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="350" y="40" text-anchor="middle" font-size="17" style="fill:var(--rd-ink)">Akwirw ier</text>
+    {AKW.map((a, i) => (
+      <g>
+        <line x1="350" y1="56" x2={AKW_X[i] + 35} y2="86" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl22-arr3)" />
+        <rect x={AKW_X[i]} y="90" width="70" height="40" rx="6" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x={AKW_X[i] + 35} y="116" text-anchor="middle" font-size="17" font-weight="700" style="fill:var(--rd-accent-text)">{a.t}</text>
+        <text x={AKW_X[i] + 35} y="156" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{a.id}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  กล่อง ␣ คือช่องว่างหนึ่งตัว decode ทั้งหกเลขกลับมาได้ "Akwirw ier" ครบ
+  ความสามารถนี้ทำให้ tokenizer และ LLM ที่ฝึกด้วยมัน รับข้อความอะไรก็ได้ แม้มีคำที่ไม่เคยอยู่ในข้อมูลฝึก
+</p>
+<p>
+  แล้วคลังคำ 50,257 ตัวนี้มาจากไหน เล่มเล่าแค่หลักการ ส่วนตัวอย่างนี้ผมยกจาก BPE ตัวจิ๋วที่เคยรันเอง
+  ป้อนคำอย่าง eating, singing, king ให้มัน ตอนแรกคลังมีแค่ตัวอักษรเดี่ยว มันนับว่าคู่ไหนอยู่ติดกันบ่อยสุด ได้ i ตามด้วย n (11 ครั้ง) ก็รวมเป็นชิ้นใหม่ in แล้วนับใหม่ รอบถัดไปได้ ing
+  ทำซ้ำแบบนี้จนคู่ที่เหลือเจอน้อยกว่าเกณฑ์ที่ตั้งไว้ ชิ้นที่รวมได้ทั้งหมดคือคลังคำ ดูการรวมทีละรอบได้ในหัวข้อ "BPE: ให้เครื่องหาชิ้นที่เจอบ่อยเอง" ของ <a href="/reads/how-llms-work/chapter-2-1/">How Large Language Models Work ตอนที่ 3</a>
+</p>
+
+<details class="expander">
+  <summary>ผมลองกับภาษาไทย: แมว 3 ตัวอักษร ได้ 6 token</summary>
+  <div class="expander-body">
+    <p>
+      ไบต์ (byte) คือหน่วยเก็บข้อมูลเล็ก ๆ ของคอมพิวเตอร์ หนึ่งไบต์เก็บเลขได้ 0 ถึง 255 ไฟล์ข้อความเก็บตัวอักษรเป็นไบต์ตามมาตรฐานชื่อ UTF-8 (ที่ <code>encoding="utf-8"</code> ในโค้ดตอนที่แล้วอ้างถึง)
+      BPE ของ GPT-2 หั่นที่ระดับไบต์ ไม่ใช่ตัวอักษร ภาษาอังกฤษหนึ่งตัวอักษรเท่ากับหนึ่งไบต์ เลยดูเหมือนหั่นถึงตัวอักษร แต่อักษรไทยหนึ่งตัวใช้ 3 ไบต์ คลังของ GPT-2 แทบไม่มีชิ้นภาษาไทย ผลจึงออกมาแบบนี้
+    </p>
+    <CodeBlock lang="text" title="ลองรันจริง (tiktoken 0.14.0, gpt2)" code={thaiOut} />
+    <p>
+      แมวสามตัวอักษรกลายเป็น 6 token ตัวอักษรละสองชิ้น ผมเปิดดูไบต์แล้ว 19567 คือสองไบต์แรก (เขียนแบบเลขฐานสิบหกได้ E0 B8) ที่อักษรไทยส่วนใหญ่ใช้ร่วมกัน อีกชิ้นคือไบต์สุดท้ายของแต่ละตัว ส่วน แ เริ่มด้วย E0 B9 จึงได้เลข 31479 แทน
+      decode กลับมาก็ยังได้คำเดิมครบ เพราะไบต์ทุกค่ามีอยู่ในคลัง ไม่มีอะไรหาย แต่เปลือง token มาก
+      เรื่องภาษาไทยเปลือง token มีเล่าไว้พร้อมตัวเลขในหัวข้อ "ภาษาไทยจ่ายแพงกว่า" ของ <a href="/reads/how-llms-work/chapter-2-2/">How Large Language Models Work ตอนที่ 4</a>
+    </p>
+  </div>
+</details>
+
+<p>
+  ภาพล่างเอาคำว่า Hello ไปให้ทั้งสามรุ่นลอง รุ่นสองกับ BPE ไม่พังทั้งคู่ แต่ต่างกันตรงที่รุ่นสองยอมทิ้งคำเดิม BPE ไม่ทิ้ง
+</p>
+
+<ZoomableDiagram caption="tokenizer สามรุ่นเจอคำที่ไม่อยู่ในเรื่องสั้น (ลองรันจริงทั้งสามรุ่น)">
+  <svg viewBox="0 0 700 250" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label={`สามแถว ${THREE.map((t) => `${t.name} ได้ ${t.out}`).join(' ')}`} font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl22-arr4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    {THREE.map((t, i) => (
+      <g>
+        <rect x="40" y={20 + i * 64} width="90" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="85" y={48 + i * 64} text-anchor="middle" font-size="16" style="fill:var(--rd-ink)">Hello</text>
+        <line x1="132" y1={42 + i * 64} x2="166" y2={42 + i * 64} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#bl22-arr4)" />
+        <rect x="170" y={20 + i * 64} width="210" height="44" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="275" y={48 + i * 64} text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{t.name}</text>
+        <line x1="382" y1={42 + i * 64} x2="416" y2={42 + i * 64} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#bl22-arr4)" />
+        <rect x="420" y={20 + i * 64} width="240" height="44" rx="8" style={t.bad ? 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)' : 'fill:var(--rd-good-soft);stroke:var(--rd-good)'} stroke-width="2" />
+        <text x="540" y={48 + i * 64} text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-ink)">{t.out}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  token ID พร้อมแล้ว ตอนหน้าเอา 5,145 token ของเรื่องสั้นทั้งเรื่องที่ได้จาก BPE มาตัดเป็นโจทย์ฝึกให้ LLM ทายคำถัดไป
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'เรื่องสั้นมี 4,690 token แต่คลังคำมีแค่ 1,130 ตัว เพราะอะไร',
+      choices: [
+        'คลังคำเก็บ token แต่ละแบบไว้ครั้งเดียว',
+        'tokenizer ทิ้งคำที่ยาวเกินไปออกจากคลัง',
+        'คลังคำเก็บแค่คำที่ขึ้นต้นด้วยตัวพิมพ์ใหญ่',
+      ],
+      answer: 0,
+      why: 'คลังคำคือรายการ token ที่ไม่ซ้ำกัน เช่น "the" โผล่ 168 ครั้งแต่ได้เลข 988 เลขเดียว',
+    },
+    {
+      q: 'SimpleTokenizerV2 แก้ปัญหา KeyError ของรุ่นแรกได้ แต่ยังมีข้อเสียอะไร',
+      choices: [
+        'มันช้ากว่ารุ่นแรกหลายเท่าเพราะต้องค้นคลังคำสองรอบ',
+        'คำที่ไม่รู้จักกลายเป็น <|unk|> ตัวเดียวกันหมด',
+        'มันแยกเครื่องหมายวรรคตอนไม่ได้แล้ว',
+        'มันใช้กับข้อความที่มี <|endoftext|> ไม่ได้',
+      ],
+      answer: 1,
+      why: 'Hello กับ palace กลายเป็น 1131 ทั้งคู่ decode กลับมาก็ได้ <|unk|> โมเดลไม่รู้ว่าคำเดิมคืออะไร',
+    },
+    {
+      q: 'ทำไมต้องใส่ <|endoftext|> ระหว่างเอกสารที่เอามาต่อกันตอนฝึก',
+      choices: [
+        'เพื่อให้ไฟล์ข้อมูลฝึกเล็กลง',
+        'เพื่อแทนคำที่ไม่อยู่ในคลังคำ',
+        'เพื่อให้แต่ละเอกสารยาวเท่ากัน',
+        'เพื่อบอกว่าตรงนี้เริ่มเรื่องใหม่',
+      ],
+      answer: 3,
+      why: 'ตอนฝึกเอกสารหลายชิ้นถูกต่อเป็นสายเดียว ตัวคั่นบอกว่าเรื่องใหม่เริ่มตรงนี้ การแทนคำที่ไม่รู้จักเป็นงานของ <|unk|> ส่วนเติมให้ยาวเท่ากันคือ padding',
+    },
+    {
+      q: 'BPE ของ GPT-2 จัดการคำว่า someunknownPlace ยังไง',
+      choices: [
+        'แทนด้วย <|unk|> เหมือน SimpleTokenizerV2 เพราะคำนี้ไม่อยู่ในคลังคำ',
+        'โยน KeyError',
+        'หั่นเป็นชิ้นที่คลังรู้จัก คือ " some", "unknown", "Place"',
+      ],
+      answer: 2,
+      why: 'BPE หั่นคำที่ไม่มีในคลังเป็น subword ไปจนถึงตัวอักษรหรือไบต์เดี่ยวได้ จึงไม่ต้องมี <|unk|> และ decode กลับได้คำเดิม',
+    },
+    {
+      q: 'ใน BPE ของ GPT-2 ทำไม " the" (มีช่องว่างนำหน้า) กับ "the" ได้เลขต่างกัน',
+      choices: [
+        'เพราะ BPE แปลงคำเป็นตัวพิมพ์เล็กไม่ครบ',
+        'เพราะช่องว่างติดไปกับ token ถัดไป',
+        'เพราะ tiktoken รุ่นใหม่เปลี่ยนเลขทุกครั้งที่รัน',
+      ],
+      answer: 1,
+      why: 'BPE ไม่ทิ้งช่องว่าง มันรวมไว้ในชิ้นถัดไป " the" ได้ 262 ส่วน "the" ได้ 1169 decode จึงได้ข้อความเดิมเป๊ะ และเลขพวกนี้ไม่เปลี่ยนระหว่างรอบ',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+</style>

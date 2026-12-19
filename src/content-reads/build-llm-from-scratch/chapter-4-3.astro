@@ -1,0 +1,375 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 20 ของ Build a Large Language Model (From Scratch) · บทที่ 4 Section 4.3-4.4 (p.105-113)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0) ผลรันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU
+// ผลตรงกับที่เล่มพิมพ์ gradient แบบมี shortcut ต่างจากเล่มแค่หลักที่ 7-8 ในสามบรรทัด (ลำดับการคำนวณทศนิยม)
+// ของผมเอง: ค่า GELU และความชันที่จุดต่าง ๆ, ความต่างของสูตรประมาณกับสูตรเต็ม, จำนวนพารามิเตอร์ของ FeedForward,
+// อัตราส่วน gradient ชั้นสุดท้ายต่อชั้นแรก และการเช็กว่าสองโมเดลเริ่มจาก weight เดียวกัน
+// กราฟ GELU กับ ReLU ในหน้านี้วาดจากสูตรใน Listing 4.3 (คำนวณตอน build) ไม่ได้ใช้รูปจากเล่ม
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-4.md
+
+const geluCode = `class GELU(nn.Module):
+    def __init__(self):
+        super().__init__()
+
+    def forward(self, x):
+        return 0.5 * x * (1 + torch.tanh(
+            torch.sqrt(torch.tensor(2.0 / torch.pi)) *
+            (x + 0.044715 * torch.pow(x, 3))
+        ))`;
+
+const ffCode = `class FeedForward(nn.Module):
+    def __init__(self, cfg):
+        super().__init__()
+        self.layers = nn.Sequential(
+            nn.Linear(cfg["emb_dim"], 4 * cfg["emb_dim"]),   # 768 -> 3072
+            GELU(),
+            nn.Linear(4 * cfg["emb_dim"], cfg["emb_dim"]),   # 3072 -> 768
+        )
+
+    def forward(self, x):
+        return self.layers(x)
+
+ffn = FeedForward(GPT_CONFIG_124M)
+x = torch.rand(2, 3, 768)     # 2 ประโยค ประโยคละ 3 token
+out = ffn(x)
+print(out.shape)`;
+
+const ffOut = `torch.Size([2, 3, 768])`;
+
+const deepCode = `class ExampleDeepNeuralNetwork(nn.Module):
+    def __init__(self, layer_sizes, use_shortcut):
+        super().__init__()
+        self.use_shortcut = use_shortcut
+        self.layers = nn.ModuleList([
+            nn.Sequential(nn.Linear(layer_sizes[0], layer_sizes[1]), GELU()),
+            nn.Sequential(nn.Linear(layer_sizes[1], layer_sizes[2]), GELU()),
+            nn.Sequential(nn.Linear(layer_sizes[2], layer_sizes[3]), GELU()),
+            nn.Sequential(nn.Linear(layer_sizes[3], layer_sizes[4]), GELU()),
+            nn.Sequential(nn.Linear(layer_sizes[4], layer_sizes[5]), GELU())
+        ])
+
+    def forward(self, x):
+        for layer in self.layers:
+            layer_output = layer(x)
+            if self.use_shortcut and x.shape == layer_output.shape:
+                x = x + layer_output      # shortcut: บวกอินพุตกลับเข้าไป
+            else:
+                x = layer_output
+        return x
+
+def print_gradients(model, x):
+    output = model(x)
+    target = torch.tensor([[0.]])
+    loss = nn.MSELoss()
+    loss = loss(output, target)
+    loss.backward()
+    for name, param in model.named_parameters():
+        if 'weight' in name:
+            print(f"{name} has gradient mean of {param.grad.abs().mean().item()}")
+
+layer_sizes = [3, 3, 3, 3, 3, 1]
+sample_input = torch.tensor([[1., 0., -1.]])
+
+torch.manual_seed(123)
+model_without_shortcut = ExampleDeepNeuralNetwork(layer_sizes, use_shortcut=False)
+print_gradients(model_without_shortcut, sample_input)
+
+torch.manual_seed(123)
+model_with_shortcut = ExampleDeepNeuralNetwork(layer_sizes, use_shortcut=True)
+print_gradients(model_with_shortcut, sample_input)`;
+
+const deepOut = `layers.0.0.weight has gradient mean of 0.00020173587836325169
+layers.1.0.weight has gradient mean of 0.0001201116101583466
+layers.2.0.weight has gradient mean of 0.0007152041653171182
+layers.3.0.weight has gradient mean of 0.001398873864673078
+layers.4.0.weight has gradient mean of 0.005049646366387606
+layers.0.0.weight has gradient mean of 0.22169791162014008
+layers.1.0.weight has gradient mean of 0.20694105327129364
+layers.2.0.weight has gradient mean of 0.32896989583969116
+layers.3.0.weight has gradient mean of 0.2665732204914093
+layers.4.0.weight has gradient mean of 1.3258541822433472`;
+
+// เส้น GELU (สูตรประมาณของ Listing 4.3) กับ ReLU ช่วง -3 ถึง 3 คำนวณตอน build
+const gelu = (x: number): number => 0.5 * x * (1 + Math.tanh(Math.sqrt(2 / Math.PI) * (x + 0.044715 * x ** 3)));
+const GX0 = 70;
+const GY0 = 250;
+const GS = 60; // พิกเซลต่อ 1 หน่วย
+const toX = (x: number): number => GX0 + (x + 3) * GS;
+const toY = (y: number): number => GY0 - y * GS;
+const geluPath = Array.from({ length: 121 }, (_, i) => -3 + i * 0.05)
+  .map((x, i) => `${i === 0 ? 'M' : 'L'}${toX(x).toFixed(1)} ${toY(gelu(x)).toFixed(1)}`)
+  .join(' ');
+const reluPath = `M${toX(-3)} ${toY(0)} L${toX(0)} ${toY(0)} L${toX(3)} ${toY(3)}`;
+
+// gradient เฉลี่ยของแต่ละชั้น (ลองรันจริง ตรงกับเล่ม)
+const GRAD = [
+  { l: 'ชั้น 1', no: '0.0002', yes: '0.22' },
+  { l: 'ชั้น 2', no: '0.0001', yes: '0.21' },
+  { l: 'ชั้น 3', no: '0.0007', yes: '0.33' },
+  { l: 'ชั้น 4', no: '0.0014', yes: '0.27' },
+  { l: 'ชั้น 5', no: '0.0050', yes: '1.33' },
+];
+
+// ศัพท์ใหม่ของตอนนี้ คำที่ตอนก่อนแกะแล้ว (ReLU, activation function, gradient, loss, backpropagation, nn.Linear,
+// nn.Sequential, sigmoid, layer normalization, vanishing gradient, activation ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  gelu: {
+    term: 'GELU',
+    say: 'เจลู',
+    meaning: 'activation function ที่หน้าตาคล้าย ReLU แต่โค้งนุ่มไม่มีมุมหัก ค่าติดลบไม่ถูกตัดเป็น 0 ทั้งหมด ยังเหลือค่าลบเล็ก ๆ',
+    root: 'ย่อจาก <i>Gaussian error linear unit</i> ตั้งตามการแจกแจงแบบเกาส์ (Gaussian ตามชื่อ Carl Friedrich Gauss คาร์ล ฟรีดริช เกาส์) ที่อยู่ในสูตร',
+  },
+  swiglu: {
+    term: 'SwiGLU',
+    say: 'สวิกลู',
+    meaning: 'activation function อีกแบบที่ LLM รุ่นหลังใช้ ใช้ sigmoid เป็นตัวคุมว่าจะให้ค่าผ่านมากน้อยแค่ไหน',
+    root: 'ย่อจาก <i>Swish-gated linear unit</i> <i>gate</i> คือประตูที่เปิดมากเปิดน้อยได้',
+  },
+  ffn: {
+    term: 'Feed forward network',
+    say: 'ฟีด ฟอร์เวิร์ด เน็ตเวิร์ก',
+    meaning: 'neural network เล็ก ๆ ที่ข้อมูลไหลทางเดียวจากอินพุตไปเอาต์พุต ไม่มีวนกลับ ใน transformer block ทำงานกับ token ทีละตัวแยกกัน',
+    root: '<i>feed forward</i> คือป้อนไปข้างหน้า',
+  },
+  shortcut: {
+    term: 'Shortcut connection (skip / residual connection)',
+    say: 'ชอร์ตคัต คอนเนกชัน',
+    meaning: 'ทางลัดที่เอาอินพุตของ layer ไปบวกกับเอาต์พุตของมัน ข้อมูลและ gradient จึงมีทางที่ไม่ต้องผ่าน layer นั้น',
+    root: '<i>shortcut</i> คือทางลัด <i>skip</i> คือข้าม <i>residual</i> คือส่วนที่เหลือ เพราะ layer เรียนแค่ส่วนที่ต้องเพิ่มจากอินพุตเดิม',
+  },
+  resnet: {
+    term: 'Residual network (ResNet)',
+    say: 'เรซิดวล เน็ตเวิร์ก / เรสเน็ต',
+    meaning: 'network สำหรับงานภาพที่เสนอ shortcut connection เป็นครั้งแรก ทำให้ฝึก network ลึกเป็นร้อยชั้นได้',
+  },
+  mse: {
+    term: 'MSE (mean squared error)',
+    say: 'เอ็มเอสอี',
+    meaning: 'loss ที่เอาผลต่างระหว่างค่าที่ทายกับค่าเป้าหมายมายกกำลังสอง แล้วเฉลี่ย ทายห่างเป้ามาก loss ก็โตเร็ว',
+    root: 'แปลตรงตัวว่าค่าเฉลี่ยของความผิดพลาดยกกำลังสอง',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่ 15 เราคั่น layer ด้วย ReLU ซึ่งตัดค่าลบทิ้งเป็น 0 ป้อน -1 ได้ 0 ป้อน -0.5 ก็ได้ 0 แต่ GPT-2 ไม่ได้ใช้ ReLU ป้อน -1 เข้าตัวที่ GPT-2 ใช้ จะได้ -0.1588
+  ตอนนี้ทำสามชิ้นถัดไป คือ activation function ตัวนั้น network เล็กที่ใช้มัน และทางลัดที่ช่วยให้ network ลึก ๆ ฝึกได้
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) ส่วนที่บอกว่าผมลองเองหรือผมเติม เป็นของผม ภาพผมวาดเอง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>GELU: ReLU ที่โค้งนุ่ม</h2>
+<p class="bl-where">Section 4.3 · Listing 4.3 · p.105-106</p>
+<p>
+  ชิ้นที่ 3 คือ activation function ตัวใหม่ ReLU ใช้กันมากใน deep learning เพราะง่ายและได้ผล แต่ใน LLM มี activation function อื่นที่ซับซ้อนกว่า เล่มยกสองตัวคือ <ReadsTerm t={TERMS.gelu} text="GELU" /> กับ <ReadsTerm t={TERMS.swiglu} text="SwiGLU" /> ซึ่งโค้งนุ่มทั้งคู่ และบอกว่าให้ผลดีกว่า ReLU ใน deep learning บทนี้ไม่ได้ทดลองเทียบให้ดู แต่ให้เหตุผลไว้สองข้อ ซึ่งจะเล่าในหัวข้อถัดไป
+</p>
+<p>
+  สูตรเต็มของ GELU คือ x คูณตัวเลขระหว่าง 0 ถึง 1 ที่ยิ่ง x มากยิ่งเข้าใกล้ 1 และยิ่ง x ติดลบมากยิ่งเข้าใกล้ 0 ค่า x บวกเยอะ ๆ จึงผ่านไปเกือบทั้งตัว ค่าติดลบเยอะ ๆ เหลือเกือบ 0
+  ตัวคูณนี้มาจากการแจกแจงปกติมาตรฐาน (กราฟรูประฆังคว่ำที่ค่าเฉลี่ย 0 ส่วนเบี่ยงเบนมาตรฐาน 1) คือโอกาสที่ค่าสุ่มจากระฆังนี้จะน้อยกว่า x
+</p>
+<p>
+  ที่ใช้กันจริงคือสูตรประมาณที่คิดเร็วกว่า ใช้ tanh (ฟังก์ชันที่บีบตัวเลขใด ๆ ให้อยู่ระหว่าง -1 ถึง 1) เล่มบอกว่าสูตรนี้ได้มาจากการปรับเส้นโค้งให้ทับสูตรเต็ม และ GPT-2 เองก็ฝึกด้วยสูตรประมาณนี้
+  ผมลองเทียบสองสูตรในช่วง -3 ถึง 3 ต่างกันมากสุดแค่ 0.00047
+</p>
+
+<CodeBlock lang="python" title="Listing 4.3 GELU (สูตรประมาณด้วย tanh)" code={geluCode} />
+
+<p>
+  เล่มวาดกราฟสองฟังก์ชันคู่กันด้วย matplotlib (ไลบรารีวาดกราฟของ Python) ผมรันโค้ดวาดของเล่มได้ภาพตรงตามที่เล่มบรรยาย แล้ววาดใหม่ข้างล่างจากสูตรเดียวกัน ทับกันในกราฟเดียวให้เทียบง่าย
+</p>
+
+<ZoomableDiagram caption="GELU โค้งนุ่มและลงต่ำกว่า 0 เล็กน้อย ReLU หักมุมที่ 0 (ปรับจากรูป 4.8 วาดจากสูตรใน Listing 4.3)">
+  <svg viewBox="28 0 430 380" style="display:block;margin:0 auto;max-width:516px" role="img" aria-label="กราฟ x จาก -3 ถึง 3 ReLU เป็น 0 ทางซ้ายแล้วหักมุมขึ้นเป็นเส้นตรงที่ 0 GELU โค้งนุ่ม ลงต่ำสุดราว -0.17 ที่ x ประมาณ -0.75 แล้วโค้งขึ้นใกล้ ReLU ทางขวา" font-family="Sarabun, sans-serif">
+    {[-3, -2, -1, 0, 1, 2, 3].map((v) => (
+      <g>
+        <line x1={toX(v)} y1={toY(-0.5)} x2={toX(v)} y2={toY(3)} style="stroke:var(--rd-line)" stroke-width="1" />
+        <text x={toX(v)} y={toY(-0.5) + 24} text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{v}</text>
+      </g>
+    ))}
+    {[0, 1, 2, 3].map((v) => (
+      <g>
+        <line x1={toX(-3)} y1={toY(v)} x2={toX(3)} y2={toY(v)} style="stroke:var(--rd-line)" stroke-width="1" />
+        <text x={toX(-3) - 10} y={toY(v) + 5} text-anchor="end" font-size="14" style="fill:var(--rd-muted)">{v}</text>
+      </g>
+    ))}
+    <line x1={toX(-3)} y1={toY(0)} x2={toX(3)} y2={toY(0)} style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <line x1={toX(0)} y1={toY(-0.5)} x2={toX(0)} y2={toY(3)} style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <path d={reluPath} style="fill:none;stroke:var(--rd-muted)" stroke-width="3" stroke-dasharray="8 5" />
+    <path d={geluPath} style="fill:none;stroke:var(--rd-accent)" stroke-width="3" />
+    <circle cx={toX(-0.75)} cy={toY(gelu(-0.75))} r="4.5" style="fill:var(--rd-accent)" />
+    <text x={toX(-0.75)} y={toY(gelu(-0.75)) + 19} text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">ต่ำสุด -0.17 ที่ x ≈ -0.75</text>
+    <rect x="90" y="40" width="150" height="62" rx="6" style="fill:var(--rd-surface);stroke:var(--rd-line)" stroke-width="1" />
+    <line x1="102" y1="60" x2="140" y2="60" style="stroke:var(--rd-accent)" stroke-width="3" />
+    <text x="150" y="65" font-size="15" style="fill:var(--rd-ink)">GELU</text>
+    <line x1="102" y1="86" x2="140" y2="86" style="stroke:var(--rd-muted)" stroke-width="3" stroke-dasharray="8 5" />
+    <text x="150" y="91" font-size="15" style="fill:var(--rd-ink)">ReLU</text>
+    <text x={toX(3) - 4} y={toY(-0.5) + 44} text-anchor="end" font-size="14" style="fill:var(--rd-muted)">x</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>โค้งนุ่มดีกว่ายังไง</h2>
+<p class="bl-where">Section 4.3 · p.106</p>
+<p>
+  ฝั่งบวก GELU ใกล้ ReLU มาก ผมลองป้อนค่าดู ที่ 2 ได้ 1.9546 (ReLU ได้ 2) ที่ 3 ได้ 2.9964 ฝั่งลบต่างกันชัด ReLU เป็น 0 หมด ส่วน GELU ได้ค่าลบเล็ก ๆ เช่น -0.1588 ที่ -1 และค่อย ๆ กลับเข้าหา 0 ที่ -3 (-0.0036)
+</p>
+<p>
+  เล่มให้เหตุผลสองข้อ ข้อแรก เส้นที่นุ่มให้โมเดลปรับ weight ได้ละเอียดกว่า ส่วน ReLU มีมุมหักที่ 0 ซึ่งบางครั้งทำให้ฝึกยากใน network ที่ลึกมาก
+  ข้อสอง ค่าลบไม่ถูกตัดเป็น 0 หมด หน่วยที่ได้อินพุตติดลบจึงยังมีส่วนในการเรียนอยู่บ้าง แม้น้อยกว่าหน่วยที่ได้อินพุตเป็นบวก
+</p>
+<p>
+  ผมเติมอีกมุมหนึ่ง คือความชันของเส้น (ก็คือ gradient ตรงจุดนั้น) ถ้าความชันเป็น 0 gradient ที่ไล่ย้อนผ่านจุดนั้นก็เป็น 0 weight ที่อยู่ก่อนหน้าจึงไม่ขยับเลย
+  ผมลองให้ PyTorch คิดความชันดู ReLU ได้ 0 ทุกจุดที่ติดลบ ส่วน GELU ได้ -0.083 ที่ -1 และ 0.1326 ที่ -0.5 มีจุดเดียวที่ความชันเกือบเป็น 0 คือแถว -0.75 (ได้ 0.0011) ซึ่งเป็นก้นของเส้นโค้งในภาพ ตรงกับที่เล่มบอกว่า gradient ไม่เป็นศูนย์แทบทุกจุด ยกเว้นราว x = -0.75
+</p>
+
+<h2>FeedForward: ขยายสี่เท่าแล้วหดกลับ</h2>
+<p class="bl-where">Section 4.3 · Listing 4.4 · p.107-108</p>
+<p>
+  ชิ้นที่ 4 ซึ่งใช้ GELU คือ <ReadsTerm t={TERMS.ffn} text="feed forward network" /> network เล็กที่มี <code>nn.Linear</code> สองตัว คั่นด้วย GELU ตัวแรกขยาย token ละ 768 ค่าเป็น 3,072 ค่า (4 เท่า) ตัวที่สองหดกลับเป็น 768
+</p>
+
+<CodeBlock lang="python" title="Listing 4.4 FeedForward แล้วลองกับอินพุตสุ่ม" code={ffCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={ffOut} />
+
+<ZoomableDiagram caption="token ละ 768 ค่าขยายเป็น 3,072 ผ่าน GELU แล้วหดกลับเป็น 768 (ปรับจากรูป 4.9 และ 4.10)">
+  <svg viewBox="0 0 640 360" style="display:block;margin:0 auto;max-width:768px" role="img" aria-label="ล่างขึ้นบน อินพุต 2, 3, 768 ผ่าน Linear ตัวแรกเป็น 2, 3, 3072 ผ่าน GELU ยังเป็น 2, 3, 3072 ผ่าน Linear ตัวที่สองกลับเป็น 2, 3, 768" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl43-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    {[
+      { y: 240, w: 280, t: 'อินพุต · (2, 3, 768)', s: 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)' },
+      { y: 168, w: 520, t: 'Linear ตัวแรก → (2, 3, 3072)', s: 'fill:var(--rd-surface);stroke:var(--rd-accent)' },
+      { y: 96, w: 520, t: 'GELU → (2, 3, 3072)', s: 'fill:var(--rd-surface);stroke:var(--rd-accent)' },
+      { y: 24, w: 280, t: 'Linear ตัวที่สอง → (2, 3, 768)', s: 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)' },
+    ].map((b, i) => (
+      <g>
+        <rect x={320 - b.w / 2} y={b.y} width={b.w} height="44" rx="8" style={b.s} stroke-width="1.8" />
+        <text x="320" y={b.y + 28} text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{b.t}</text>
+        {i > 0 && <line x1="320" y1={b.y + 70} x2="320" y2={b.y + 48} style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl43-arr)" />}
+      </g>
+    ))}
+    <text x="320" y="312" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">2 ประโยค · ประโยคละ 3 token · token ละ 768 ค่า</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เข้า 768 ออก 768 ทั้งที่ข้างในขยายเป็น 3,072 เล่มบอกว่าการขยายไปพื้นที่ที่ใหญ่ขึ้นแล้วผ่าน GELU ทำให้โมเดลเก็บรูปแบบในข้อมูลได้หลากหลายขึ้น
+  เล่มไม่ได้บอกว่าทำไมต้อง 4 เท่า ผมเติมว่าอัตรานี้ตรงกับ transformer ต้นฉบับ ซึ่งขยาย 512 เป็น 2,048
+  ส่วนการที่ขนาดเข้าเท่ากับขนาดออก ทำให้ซ้อนหลายชั้นต่อกันได้โดยไม่ต้องปรับขนาดระหว่างชั้น จำนวนประโยคกับจำนวน token เปลี่ยนได้ตามใจ มีแค่ 768 ที่ตายตัวตั้งแต่สร้าง weight
+</p>
+<p>
+  ผมนับพารามิเตอร์ของ FeedForward ตัวนี้ได้ 4,722,432 ตัว คือ 768 x 3,072 + 3,072 (bias) ของตัวแรก บวก 3,072 x 768 + 768 ของตัวที่สอง ตัวเลขนี้กลับมาอีกทีใน Exercise 4.1 ตอนหน้า
+</p>
+
+<h2>gradient ที่หายไประหว่างทาง</h2>
+<p class="bl-where">Section 4.4 · Listing 4.5 · p.109-112</p>
+<p>
+  ชิ้นที่ 5 คือ <ReadsTerm t={TERMS.shortcut} text="shortcut connection" /> เดิมเสนอไว้ใน <ReadsTerm t={TERMS.resnet} text="residual network" /> ของงานด้าน computer vision เพื่อแก้ vanishing gradient
+  ตอนไล่ย้อน gradient จากชั้นท้ายมาชั้นแรก ค่ามันอาจเล็กลงทุกชั้นจนชั้นต้น ๆ แทบไม่ได้เรียนอะไร
+</p>
+<p>
+  เล่มสร้าง network ทดลอง 5 ชั้น แต่ละชั้นเป็น <code>nn.Linear</code> ต่อ GELU สี่ชั้นแรกรับ 3 ค่าส่งออก 3 ค่า ชั้นสุดท้ายส่งออกค่าเดียว ป้อน [1, 0, -1] ตั้งเป้าหมายเป็น 0 (ให้ผลออกมาใกล้ 0 ที่สุด) แล้ววัด loss ด้วย <ReadsTerm t={TERMS.mse} text="MSE" />
+</p>
+<p>
+  เรียก <code>loss.backward()</code> ให้ PyTorch คิด gradient ของทุก weight แล้วพิมพ์ค่าเฉลี่ยของขนาด gradient ทีละชั้น (ตาราง 3 x 3 มี gradient 9 ตัว เอามาเฉลี่ยเหลือตัวเดียวให้เทียบง่าย)
+</p>
+<p>
+  สร้างสองรอบด้วย seed เดียวกัน ต่างกันแค่ <code>use_shortcut</code> ผมเช็กแล้วว่าสองโมเดลเริ่มจาก weight ชุดเดียวกันจริง
+</p>
+
+<CodeBlock lang="python" title="Listing 4.5 network ทดลอง กับ print_gradients" code={deepCode} />
+<CodeBlock lang="text" title="ลองรันจริง ห้าบรรทัดแรกไม่มี shortcut ห้าบรรทัดหลังมี (ตรงกับเล่ม ต่างที่หลักที่ 7-8 สามบรรทัด)" code={deepOut} />
+
+<p>
+  ไม่มี shortcut ชั้นสุดท้ายได้ 0.0050 แล้วโดยรวมเล็กลงจนชั้นต้น ๆ เหลือแค่ราว 0.0001-0.0002 ชั้นแรกได้ 0.0002 ผมหารดูได้ 25 เท่า ชั้นแรกจึงขยับช้ากว่าชั้นท้ายมาก นี่คือ vanishing gradient ที่เห็นกับตา
+</p>
+
+<h2>บวกอินพุตกลับเข้าไป</h2>
+<p class="bl-where">Section 4.4 · p.109-113</p>
+<p>
+  shortcut ในโค้ดมีบรรทัดเดียว <code>x = x + layer_output</code> คือเอาอินพุตของชั้นบวกกับเอาต์พุตของชั้น gradient จึงมีทางลัดที่ไม่ต้องผ่าน layer
+  ผมเติมเหตุผลทางคณิตศาสตร์สั้น ๆ ไว้ตรงนี้ ความชันของ x + f(x) เทียบกับ x คือ 1 + ความชันของ f ต่อให้ส่วนของ f เล็กแค่ไหน ยังเหลือ 1 ส่งย้อนไปถึงชั้นก่อนหน้า เช่นถ้าความชันของ f เหลือแค่ 0.001 ความชันรวมก็ยังเป็น 1.001
+</p>
+
+<ZoomableDiagram caption="gradient เฉลี่ยรายชั้น ไม่มี shortcut ชั้นแรกเหลือ 0.0002 มี shortcut ยังได้ 0.22 (ปรับจากรูป 4.12 เลขจากการรันจริง)">
+  <svg viewBox="0 0 620 348" style="display:block;margin:0 auto;max-width:744px" role="img" aria-label={`ตารางห้าชั้น ${GRAD.map((g) => `${g.l} ไม่มี shortcut ${g.no} มี shortcut ${g.yes}`).join(' ')}`} font-family="Sarabun, sans-serif">
+    <text x="250" y="30" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ไม่มี shortcut</text>
+    <text x="470" y="30" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">มี shortcut</text>
+    {GRAD.slice().reverse().map((g, i) => (
+      <g>
+        <text x="60" y={74 + i * 46} font-size="15" style="fill:var(--rd-ink)">{g.l}</text>
+        <rect x="170" y={50 + i * 46} width="160" height="36" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.3" />
+        <text x="250" y={74 + i * 46} text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{g.no}</text>
+        <rect x="390" y={50 + i * 46} width="160" height="36" rx="6" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x="470" y={74 + i * 46} text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">{g.yes}</text>
+      </g>
+    ))}
+    <text x="60" y="300" font-size="14" style="fill:var(--rd-muted)">ชั้น 5 / ชั้น 1</text>
+    <text x="250" y="300" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">25 เท่า</text>
+    <text x="470" y="300" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">6 เท่า</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  พอเปิด shortcut ชั้นสุดท้ายยังได้ gradient มากที่สุด (1.33) แต่ชั้นอื่นนิ่งอยู่แถว 0.2 ถึง 0.3 ไม่หดลงจนแทบเป็น 0 ห่างกันแค่ราว 6 เท่า
+  shortcut ทำงานแค่ตอนขนาดอินพุตกับเอาต์พุตเท่ากัน ในตัวอย่างนี้จึงมีแค่สี่ชั้นแรก ชั้นสุดท้ายที่ส่ง 3 ค่าออกเป็นค่าเดียวบวกกันไม่ได้ (ผมพิมพ์เช็กดูแล้ว)
+</p>
+<p>
+  เล่มสรุปว่า shortcut เป็นชิ้นหลักของโมเดลใหญ่อย่าง LLM และจะช่วยให้ gradient ไหลสม่ำเสมอทุกชั้นตอนฝึก GPT ในบทที่ 5 ตอนหน้าจะเอาชิ้นที่ 2 ถึง 5 ทั้งหมดมาประกอบเป็น transformer block
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ป้อน x = -1 ให้ ReLU กับ GELU ได้ค่าอะไรตามลำดับ',
+      choices: ['-1 กับ -1', '0 กับ -0.1588', '0 กับ 0', '1 กับ 0.8412'],
+      answer: 1,
+      why: 'ReLU ตัดค่าลบเป็น 0 ส่วน GELU เหลือค่าลบเล็ก ๆ ผมรันได้ -0.1588 (0.8412 คือค่าของ GELU ที่ x = 1)',
+    },
+    {
+      q: 'FeedForward รับอินพุต (2, 3, 768) ข้างในขยายเป็นเท่าไร และคืนผลขนาดเท่าไร',
+      choices: [
+        'ขยายเป็น (2, 3, 1536) คืน (2, 3, 1536)',
+        'ขยายเป็น (2, 3, 3072) คืน (2, 3, 3072)',
+        'ไม่ขยาย คืน (2, 3, 768)',
+        'ขยายเป็น (2, 3, 3072) คืน (2, 3, 768)',
+      ],
+      answer: 3,
+      why: 'Linear ตัวแรกขยาย 4 เท่าเป็น 3,072 ผ่าน GELU แล้ว Linear ตัวที่สองหดกลับเป็น 768 ขนาดเข้ากับออกจึงเท่ากัน',
+    },
+    {
+      q: 'ใน network ทดลองที่ไม่มี shortcut ชั้นไหนได้ gradient เฉลี่ยเล็กที่สุด',
+      choices: ['ชั้นต้น ๆ (ชั้น 1-2)', 'ชั้นสุดท้าย', 'ทุกชั้นเท่ากัน'],
+      answer: 0,
+      why: 'gradient เล็กลงตอนไล่ย้อนจากชั้นท้าย ชั้นแรกได้ 0.0002 ชั้นสองได้ 0.0001 ส่วนชั้นสุดท้ายได้ 0.0050',
+    },
+    {
+      q: 'shortcut ในโค้ดคือบรรทัดไหน',
+      choices: ['x = layer_output', 'loss.backward()', 'x = x + layer_output', 'nn.ModuleList([...])'],
+      answer: 2,
+      why: 'บวกอินพุตของชั้นเข้ากับเอาต์พุต gradient จึงมีทางผ่าน "+" ที่ไม่ต้องผ่าน layer ส่วน x = layer_output คือแบบไม่มี shortcut',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

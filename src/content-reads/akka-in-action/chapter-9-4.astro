@@ -1,0 +1,459 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 9.4 ของ Akka in Action (2nd ed.) · บทที่ 9 หัวข้อ 9.3 ถึง Summary หน้า 186-191 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 (Scala 2.13.16) และ Pekko 1.7.1 (Scala 2.13.18), Java 22, Windows 11
+//   journal และ snapshot ในหน่วยความจำของ persistence test kit ไม่ได้รัน Postgres ของ chapter09b บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch09-run.md
+// สูตรระยะรอของ restartWithBackoff อ่านจาก akka-actor-typed 2.6.20 (internal/Supervision.scala calculateDelay):
+//   min(maxBackoff, minBackoff * 2^ครั้งที่) * (1 + สุ่ม * randomFactor)
+
+const backoffCode = `EventSourcedBehavior[Command, Event, State](
+  persistenceId = ...,
+  emptyState = ...,
+  commandHandler = ...,
+  eventHandler = ...
+).onPersistFailure(
+  SupervisorStrategy.restartWithBackoff(
+    minBackoff = 10.seconds,
+    maxBackoff = 60.seconds,
+    randomFactor = 0.1))`;
+
+const failureOut = `SIGNAL RecoveryCompleted with state 0
+ERROR e.p.FailureDemo$ - Supervisor RestartSupervisor saw failure [1]: Failed to persist event type
+      [example.persistence.FailureDemo$Ev] with sequence number [2] for persistenceId [f-1]
+akka.persistence.typed.internal.JournalFailureException: Failed to persist event type ...
+SIGNAL RecoveryCompleted with state 5
+FAILURE Get sent during backoff; answer = 5 after 1071 ms
+FAILURE Add after restart: persisted
+FAILURE journal = Vector(Ev(5), Ev(1))`;
+
+const rejectOut = `ERROR a.a.SupervisorStrategy - Rejected event, persistenceId [f-2], sequenceNr [1]
+akka.persistence.typed.EventRejectedException: Rejected event, persistenceId [f-2], sequenceNr [1]
+REJECT actor was stopped by the rejected event`;
+
+const signalCode = `EventSourcedBehavior[Command, Event, State](...)
+  .receiveSignal {
+    case (state, RecoveryCompleted) =>
+      context.log.info(s"container $containerId recovered with \${state.cargos.size} cargos")
+    case (_, RecoveryFailed(failure)) =>
+      context.log.error(s"container $containerId recovery failed: $failure")
+  }`;
+
+const snapCode = `EventSourcedBehavior[Command, Event, State](...)
+  .snapshotWhen {
+    case (state, QuarterReached(_), sequenceNumber) => true    // ถ่ายทุกครั้งที่เจอ event นี้
+    case (state, event, sequenceNumber)             => false
+  }
+  .withRetention(
+    RetentionCriteria.snapshotEvery(numberOfEvents = 100, keepNSnapshots = 2))`;
+
+const snapOut = `SNAP run1 SnapshotCompleted seqNr=5
+SNAP run1 SnapshotCompleted seqNr=10
+SNAP run1 applied QuarterReached()
+SNAP run1 SnapshotCompleted seqNr=13
+SNAP run1 applied Added(100)
+SNAP snapshots kept in storage (retention keepNSnapshots=2): Vector(5, 10, 13)
+SNAP journal size = 14
+SNAP --- respawn with snapshots
+SNAP run2 applied Added(100)
+SNAP state after recovery with snapshot = 178
+SNAP --- respawn ignoring snapshots (SnapshotSelectionCriteria.none)
+SNAP run3 applied Added(1)
+   ... (Added(2) ถึง Added(12), QuarterReached())
+SNAP run3 applied Added(100)
+SNAP state after recovery without snapshot = 178`;
+
+const noSnapCode = `import akka.persistence.typed.SnapshotSelectionCriteria   // ต้องเป็นตัวใน akka.persistence.typed
+import akka.persistence.typed.scaladsl.Recovery
+
+EventSourcedBehavior[Command, Event, State](...)
+  .withRecovery(Recovery.withSnapshotSelectionCriteria(SnapshotSelectionCriteria.none))`;
+
+const tagCode = `.withTagger {
+  case event: CargoAdded => Set("container-tag-" + containerId.toInt % 3, "CargoAdded")
+  case _                 => Set("container-tag-" + containerId.toInt % 3)
+}`;
+
+const evolutionOut = `EVOLUTION serializer id=33 (JacksonCborSerializer), manifest=example.persistence.CargoAddedV1, 47 bytes
+EVOLUTION V1 -> V2 (Option)  = CargoAddedV2(9,Cargo(456,sack,22),None)
+EVOLUTION V1 -> V2Plain      = CargoAddedV2Plain(9,Cargo(456,sack,22),null)
+EVOLUTION serializer id=33 (JacksonCborSerializer), manifest=example.persistence.CargoAddedV2, 62 bytes
+EVOLUTION V2 -> V1 (field removed) = CargoAddedV1(9,Cargo(456,sack,22))`;
+
+const evolutionCode = `// รุ่นเก่าที่อยู่ใน journal
+final case class CargoAddedV1(containerId: String, cargo: Cargo) extends CborSerializable
+// รุ่นใหม่ เพิ่มว่าใครเป็นคนบรรจุ (คนหรือหุ่นยนต์)
+final case class CargoAddedV2(containerId: String, cargo: Cargo, loadedBy: Option[String]) extends CborSerializable
+final case class CargoAddedV2Plain(containerId: String, cargo: Cargo, loadedBy: String) extends CborSerializable
+
+// แปลงรุ่นเก่าเป็นไบต์ แล้วให้ serializer อ่านกลับเป็นคลาสรุ่นใหม่
+val bytes = ser.toBinary(CargoAddedV1("9", Cargo("456", "sack", 22)))
+ser.fromBinary(bytes, classOf[CargoAddedV2].getName)`;
+
+const runningCode = `object SPContainer {
+  ...
+    .withTagger {
+      case _ => Set("container-tag-" + containerId.toInt % 3)
+    }
+    .withRetention(RetentionCriteria.snapshotEvery(numberOfEvents = 100, keepNSnapshots = 2))
+    .onPersistFailure(
+      SupervisorStrategy.restartWithBackoff(
+        minBackoff = 10.seconds,
+        maxBackoff = 60.seconds,
+        randomFactor = 0.1))
+  ...
+}`;
+
+const runningOut = `# ข้อความสามชุดแบบใน p.190 (9 456 sack 22 · 9 459 bigbag 15 · 11 499 barrel 120) ส่งผ่าน entityRefFor
+SHARDPERSIST journal 9  = Vector(CargoAdded(9,Cargo(456,sack,22)), CargoAdded(9,Cargo(459,bigbag,15)))
+SHARDPERSIST journal 11 = Vector(CargoAdded(11,Cargo(499,barrel,120)))
+SHARDPERSIST waiting 4s so idle passivation stops the entities
+INFO  e.p.SPContainer$ - container 9 event handler applies cargo 456
+INFO  e.p.SPContainer$ - container 9 event handler applies cargo 459
+INFO  e.p.SPContainer$ - container 9 recovered with 2 cargos
+SHARDPERSIST container 9 after passivation = List(Cargo(459,bigbag,15), Cargo(456,sack,22))`;
+
+const pekkoDiff = `-import akka.actor.typed.SupervisorStrategy
+-import akka.persistence.typed.{ RecoveryCompleted, RecoveryFailed, SnapshotSelectionCriteria }
+-import akka.persistence.typed.scaladsl.{ Recovery, RetentionCriteria }
++import org.apache.pekko.actor.typed.SupervisorStrategy
++import org.apache.pekko.persistence.typed.{ RecoveryCompleted, RecoveryFailed, SnapshotSelectionCriteria }
++import org.apache.pekko.persistence.typed.scaladsl.{ Recovery, RetentionCriteria }
+-FAILURE Get sent during backoff; answer = 5 after 1071 ms
++FAILURE Get sent during backoff; answer = 5 after 1121 ms`;
+
+// 14 event ของการทดลอง snapshot: 1-12 คือ Added(1..12), 13 คือ QuarterReached, 14 คือ Added(100)
+const events = Array.from({ length: 14 }, (_, i) => i + 1);
+const snapAt = [5, 10, 13];
+const bx = (n: number) => 24 + (n - 1) * 48;
+
+const TERMS = {
+  docker: {
+    term: 'Docker',
+    say: 'ด็อกเกอร์',
+    meaning: 'โปรแกรมที่รันซอฟต์แวร์แยกอยู่ในกล่องของตัวเอง (container) ติดตั้งและลบทิ้งได้โดยไม่เลอะเครื่อง',
+    root: 'แปลว่าคนงานขนสินค้าที่ท่าเรือ คู่กับตู้คอนเทนเนอร์',
+  },
+  recovery: {
+    term: 'Recovery',
+    say: 'รีคัฟเวอรี',
+    meaning: 'ช่วงที่แอคเตอร์แบบ persistent อ่าน snapshot และ event จาก journal เพื่อสร้างสถานะกลับมา ก่อนจะรับ command ใหม่',
+    root: 'แปลว่าการฟื้นตัว',
+  },
+  snapshot: {
+    term: 'Snapshot',
+    say: 'สแนปช็อต',
+    meaning: 'สำเนาของสถานะ ณ event ลำดับหนึ่ง ตอนฟื้นโหลดสำเนานี้แล้วเล่นซ้ำแค่ event ที่ตามหลังมัน',
+    root: 'เดิมคือการยิงปืนเร็ว ๆ แบบไม่เล็ง ต่อมาใช้เรียกภาพถ่ายที่กดชัตเตอร์ทันที',
+  },
+  retention: {
+    term: 'Retention',
+    say: 'รีเทนชัน',
+    meaning: 'กติกาว่าจะเก็บของไว้นานแค่ไหนหรือกี่ชิ้น ในที่นี้คือถ่าย snapshot ทุกกี่ event และเก็บไว้กี่ชุด',
+    root: 'ละติน <i>retinere</i> แปลว่ายึดไว้',
+  },
+  tag: {
+    term: 'Tag',
+    say: 'แท็ก',
+    meaning: 'ป้ายสั้น ๆ ที่ติดให้ event ตอนเก็บ คนที่อ่าน journal ทีหลังใช้ป้ายนี้คัดเฉพาะ event ที่ตัวเองสนใจ',
+    root: 'แปลว่าป้ายที่ผูกติดกับของ เช่นป้ายราคา',
+  },
+  serde: {
+    term: 'SerDe',
+    say: 'เซอร์ดี',
+    meaning: 'ตัวที่ทำทั้งสองขา แปลง object เป็นไบต์ (serialize) และแปลงไบต์กลับเป็น object (deserialize)',
+    root: 'ย่อจาก <i>serializer/deserializer</i>',
+  },
+  manifest: {
+    term: 'Manifest',
+    say: 'แมนิเฟสต์',
+    meaning: 'ข้อความกำกับที่เก็บไปพร้อมไบต์ บอกว่าไบต์ชุดนี้ต้องแปลงกลับเป็นคลาสอะไร Jackson ของ Akka ใช้ชื่อคลาสเป็น manifest',
+    root: 'เดิมคือใบรายการสินค้าที่แนบไปกับเรือหรือตู้สินค้า',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตู้แบบ persistent จากตอนที่แล้วยังมีคำถามค้าง ถ้าฐานข้อมูลเขียนไม่ได้กลางทางจะเกิดอะไร ตู้ที่มี event เป็นแสนรายการต้องเล่นซ้ำทุกรายการทุกครั้งที่ฟื้นไหม และถ้าวันหนึ่งเปลี่ยนรูปร่างของ event แล้ว event เก่าใน journal ยังอ่านออกหรือเปล่า
+</p>
+<p class="ak-tone">ส่วนของผม: แก้โค้ดของเล่มให้คอมไพล์ผ่าน แอคเตอร์ทดลองเรื่องล้ม snapshot และการอ่าน event รุ่นเก่า ผลรันทุกชุด และภาพวาดใหม่ ที่เหลือเล่าตามเล่ม</p>
+
+<h2>ถ้า persist ล้ม</h2>
+<p class="ak-where">Sections 9.3-9.3.1 · p.186</p>
+<p>
+  ผมใช้ test kit สั่งให้ journal ล้มตอนเก็บ event ถัดไป แอคเตอร์ทดลองนี้เก็บเลขรวม รับ Add(n) แล้วเก็บ event ชื่อ Ev(n) มันมีสถานะ 5 อยู่แล้ว ผมส่ง Add(7) ซึ่งเก็บไม่สำเร็จ แล้วส่ง Get ตามไปทันทีระหว่างที่แอคเตอร์ยังพังอยู่
+  แอคเตอร์ตั้ง <code>onPersistFailure</code> ไว้แบบในเล่ม แต่ผมย่อเวลารอจาก 10 วินาทีเหลือ 1 วินาที (สูงสุด 5 วินาที) ให้เทสต์ไม่ต้องรอนาน
+</p>
+<CodeBlock lang="scala" title="ตั้งการรับมือเมื่อ persist ล้ม (p.186)" code={backoffCode} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 minBackoff 1 วินาที ตัด stack trace)" code={failureOut} />
+<p>
+  Add(7) หายไปเลย ไม่มีคำตอบ ไม่มีใน journal แอคเตอร์ถูกรีสตาร์ตหลังราวหนึ่งวินาที อ่าน journal ได้สถานะ 5 กลับมา แล้วตอบ Get ที่ส่งไประหว่างรอ (1071 ms หลังส่ง)
+  Get ฉบับนั้นไม่หาย ตรงกับที่เล่มบอกว่าวิธีนี้เก็บ command ที่พักไว้ให้แอคเตอร์ตัวที่เริ่มใหม่ใช้ต่อ หลังจากนั้นทุกอย่างปกติ Add(1) เก็บได้ journal มี Ev(5) กับ Ev(1)
+</p>
+<p>
+  การรอก่อนรีสตาร์ตคือการถอยไปรอ (<a href="/reads/akka-in-action/chapter-5-3/">backoff</a>) ที่ตอนที่ 5.3 เล่าไว้ ฐานข้อมูลที่เพิ่งล้มจะได้มีเวลาฟื้น ไม่โดนแอคเตอร์รุมเขียนซ้ำทันที
+  เล่มเขียนว่าครั้งแรก 10 วินาที แล้ว 20, 30, 40, 50 จนถึง 60
+</p>
+<p>
+  แต่ในโค้ดของ akka-actor-typed 2.6.20 สูตรคือ minBackoff คูณ 2 ยกกำลังครั้งที่รีสตาร์ต ไม่เกิน maxBackoff แล้วบวกสุ่มเพิ่มไม่เกิน 10% (randomFactor 0.1)
+  จึงได้ 10, 20, 40, 60, 60 วินาที โตแบบคูณ (ผมวัดแค่ครั้งแรก)
+</p>
+
+<h3>journal ปฏิเสธ event ไม่เหมือน journal ล้ม</h3>
+<p>
+  test kit มีอีกแบบคือให้ journal ปฏิเสธ event (เช่น event ใหญ่เกินที่ฐานข้อมูลรับ) ผมลองแบบนั้นกับแอคเตอร์ตัวเดิม ผลต่างกันมาก
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 rejectNextPersisted)" code={rejectOut} />
+<p>
+  แอคเตอร์หยุดไปเลย ไม่ถูกรีสตาร์ต <code>onPersistFailure</code> รับมือแค่กรณีเขียน journal ไม่ได้ ส่วน event ที่ถูกปฏิเสธไปตาม supervision ค่าปกติซึ่งคือหยุด เรื่องนี้เล่มไม่ได้พูดถึง ฝั่ง Pekko ได้ผลเดียวกันทั้งสองกรณี
+</p>
+
+<h2>สัญญาณเมื่อฟื้นเสร็จ</h2>
+<p class="ak-where">Section 9.3.2 · p.186-187</p>
+<p>
+  ผลรันของการทดลองข้างบนมีสองบรรทัดนี้ <code>SIGNAL RecoveryCompleted with state 0</code> ตอนเริ่มครั้งแรกที่ journal ยังว่าง และ <code>SIGNAL RecoveryCompleted with state 5</code> หลังรีสตาร์ต
+  ช่วงอ่าน journal ตอนเริ่มคือการฟื้นที่ตอนที่แล้วเล่าไว้ ชื่อในโค้ดคือ<ReadsTerm t={TERMS.recovery} text="recovery" /> เล่มบอกว่าทุกครั้งที่แอคเตอร์เริ่มหรือรีสตาร์ต มันได้สัญญาณ <code>RecoveryCompleted</code> หลังอ่านจบ ไม่ว่าจะมีอะไรให้อ่านหรือไม่
+</p>
+<p>
+  ใช้ทำอะไรได้ เช่นบอกแอคเตอร์อื่นว่าพร้อมรับงานแล้ว หรือส่งสัญญาณออกไปให้คนดูแลระบบเห็น รับด้วย <code>receiveSignal</code> เหมือน<a href="/reads/akka-in-action/chapter-5-2/">สัญญาณ</a>อื่น ตู้ในตัวอย่างที่ประกอบท้ายตอนพิมพ์ log ตอนฟื้นเสร็จแบบนี้
+</p>
+<CodeBlock lang="scala" title="รับสัญญาณ recovery (p.187 เติม log ของผม)" code={signalCode} />
+<p>
+  ถ้าอ่าน journal ไม่สำเร็จ แอคเตอร์ได้ <code>RecoveryFailed</code> สาเหตุถูกเขียนลง log แล้วเกิด <code>JournalFailureException</code> ที่หยุดแอคเตอร์ หรือรีสตาร์ตถ้าตั้ง restartWithBackoff ไว้
+  เล่มยกสาเหตุที่พบบ่อย คือไบต์ของ event เสียมาตั้งแต่ในฐานข้อมูลหรือเสียระหว่างส่ง (อ่านกลับเป็นคลาสไม่ได้) และแอคเตอร์รุ่นใหม่อ่าน event รุ่นเก่าไม่ได้ (ผมไม่ได้ทำให้เกิด RecoveryFailed)
+</p>
+
+<h2>snapshot: ไม่ต้องเล่นซ้ำตั้งแต่ต้น</h2>
+<p class="ak-where">Section 9.3.3 · p.187</p>
+<p>
+  ยิ่งแอคเตอร์มีประวัติยาว ยิ่งฟื้นช้า เพราะต้องเล่นทุก event ซ้ำ ทางแก้คือถ่าย<ReadsTerm t={TERMS.snapshot} text="snapshot" /> ของสถานะไว้เป็นระยะ เล่มให้สองเงื่อนไข เจอ event บางชนิด หรือเก็บ event ครบจำนวนที่กำหนด
+  ตัวอย่างของเล่มเพิ่ม event <code>QuarterReached</code> ที่ตู้เก็บเมื่อเต็มหนึ่งในสี่
+</p>
+<CodeBlock lang="scala" title="ถ่ายตาม event และตามจำนวน (p.187)" code={snapCode} />
+<p>
+  ผมลองแบบเดียวกันแต่ตั้งทุก 5 event แทน 100 แอคเตอร์ทดลองเก็บผลรวมของเลขที่ได้ ส่ง Added(1) ถึง Added(12) ตามด้วย QuarterReached แล้ว Added(100) รวม 14 event สถานะคือ 1+2+...+12 = 78 บวก 100 ได้ 178
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 snapshotEvery 5 ตัดบรรทัด applied ที่ซ้ำ ๆ)" code={snapOut} />
+
+<ZoomableDiagram caption="snapshot ที่ 5, 10 และ 13 ทำให้การฟื้นเล่นซ้ำแค่ event ที่ 14 แทนทั้ง 14 ตัว (ลองรันจริง Akka 2.6.20)">
+  <svg viewBox="0 0 720 342" role="img" aria-label="แถวกล่อง event หมายเลข 1 ถึง 14 กล่อง 13 คือ QuarterReached มีธงบอกว่าถ่าย snapshot ที่ event 5, 10 และ 13 ใต้แถวมีแถบสองแถบ แถบแรกคลุมแค่ event 14 คือการฟื้นแบบมี snapshot ซึ่งโหลด snapshot ที่ 13 แล้วเล่นซ้ำ event เดียว แถบที่สองคลุม 1 ถึง 14 คือการฟื้นแบบสั่งไม่ใช้ snapshot ซึ่งเล่นซ้ำทั้ง 14 ตัว ทั้งสองแบบได้สถานะ 178" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    {snapAt.map((n) => (
+      <g>
+        <line x1={bx(n) + 20} y1="30" x2={bx(n) + 20} y2="62" style="stroke:var(--rd-accent)" stroke-width="2" />
+        <rect x={bx(n) + 20} y="22" width="40" height="20" rx="3" style="fill:var(--rd-accent)" />
+        <text x={bx(n) + 40} y="37" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">{`S${n}`}</text>
+      </g>
+    ))}
+    {events.map((n) => (
+      <g>
+        <rect x={bx(n)} y="64" width="42" height="42" rx="6" style={n === 13 ? 'fill:var(--rd-surface-2);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width={n === 13 ? 2 : 1.2} />
+        <text x={bx(n) + 21} y="91" text-anchor="middle" font-size="15" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">{n === 13 ? 'Q' : `${n}`}</text>
+      </g>
+    ))}
+    <text x="24" y="132" font-size="14" style="fill:var(--rd-muted)">event ใน journal (Q คือ QuarterReached ที่ลำดับ 13)</text>
+
+    <text x="24" y="172" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ฟื้นแบบมี snapshot: โหลด S13 แล้วเล่นซ้ำ 1 ตัว</text>
+    <rect x={bx(14)} y="182" width="42" height="22" rx="4" style="fill:var(--rd-accent)" />
+    <rect x={bx(1)} y="182" width={bx(13) + 42 - bx(1)} height="22" rx="4" style="fill:var(--rd-surface-3);stroke:var(--rd-line)" stroke-width="1" />
+    <text x={bx(7) + 21} y="198" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">อยู่ใน S13 แล้ว</text>
+
+    <text x="24" y="236" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ฟื้นโดยไม่ใช้ snapshot: เล่นซ้ำทั้ง 14 ตัว</text>
+    <rect x={bx(1)} y="246" width={bx(14) + 42 - bx(1)} height="22" rx="4" style="fill:var(--rd-muted)" />
+    <text x="24" y="292" font-size="14" style="fill:var(--rd-ink)">ทั้งสองแบบได้สถานะ 178</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ในภาพ แถบสีจางคือ event ที่อยู่ใน snapshot แล้ว ไม่ต้องเล่นซ้ำ แถบสีเข้มคือ event ที่ต้องเล่นซ้ำ
+  snapshot ถูกถ่ายที่ event 5 และ 10 ตามจำนวน และที่ 13 เพราะเจอ QuarterReached ตอนสร้างแอคเตอร์ใหม่ มันโหลด snapshot ล่าสุด (13) แล้วเล่นซ้ำแค่ Added(100) ได้ 178 เท่าเดิม ถ้าประวัติเป็นแสน ก็ประหยัดเวลาฟื้นได้มาก
+</p>
+<p>
+  <code>withRetention</code> คือ<ReadsTerm t={TERMS.retention} text="กติกาการเก็บ" /> (<i>retention</i>) เล่มบอกว่า <code>keepNSnapshots = 2</code> แปลว่าลบ snapshot เก่าทิ้งเหลือแค่สองชุดล่าสุด เผื่อชุดล่าสุดมีปัญหา
+  แต่ในการรันของผม หลัง 14 event ยังมี snapshot ครบสามชุด (5, 10, 13)
+</p>
+<p>
+  โค้ดของ Akka 2.6.20 อธิบายได้ การลบเกิดหลังถ่าย snapshot ตามจำนวน (ทุก 5) เท่านั้น และลบชุดที่ลำดับไม่เกิน "ลำดับ snapshot ลบ 2 × 5"
+  ที่ 5 และ 10 ได้ 5 − 10 กับ 10 − 10 ซึ่งไม่เกิน 0 จึงยังไม่มีอะไรถูกลบ ส่วน snapshot ที่ 13 มาจาก snapshotWhen ซึ่งไม่สั่งลบ
+  ครั้งแรกที่จะลบคือตอนถ่ายที่ 15 (ลบชุดที่ 5) keepNSnapshots = 2 จึงเก็บช่วงย้อนหลัง 2 × 5 event ไม่ใช่สองชุดล่าสุดตรงตัว (ผมไม่ได้รันเกิน 14 event)
+</p>
+<p>
+  ค่าปกติตอนฟื้นจะอ่าน snapshot ล่าสุดถ้ามี ส่วนการถ่ายต้องตั้งเงื่อนไขเอง ถ้าถ่ายไม่สำเร็จ แอคเตอร์ได้สัญญาณ <code>SnapshotFailed</code> แต่ไม่หยุด แค่เขียน log (ผมไม่ได้ทำให้เกิด)
+  ถ้ารู้ว่า snapshot เสีย หรือใช้กับแอคเตอร์รุ่นใหม่ไม่ได้ สั่งให้ฟื้นโดยไม่อ่าน snapshot ได้
+</p>
+<CodeBlock lang="scala" title="ฟื้นโดยไม่ใช้ snapshot (p.187 แก้ import กับวงเล็บ)" code={noSnapCode} />
+<p>
+  ผลรันแบบนี้คือบรรทัด run3 ข้างบน เล่นซ้ำตั้งแต่ Added(1) ถึง Added(100) ครบ 14 ตัว ได้ 178 เหมือนกัน
+  หลังเล่นซ้ำจบ แอคเตอร์ถ่าย snapshot ใหม่ที่ลำดับ 14 ทั้งที่ 14 ไม่ใช่ QuarterReached และไม่ใช่ทวีคูณของ 5 โค้ดของ Akka 2.6.20 บอกเหตุผล ถ้าตอนฟื้นต้องเล่นซ้ำ event ไม่น้อยกว่าระยะถ่ายที่ตั้ง (14 ≥ 5) มันถ่าย snapshot ทันที ให้ครั้งหน้าฟื้นเร็วขึ้น
+</p>
+
+<h2>tag: ป้ายให้โปรแกรมที่อ่าน journal</h2>
+<p class="ak-where">Section 9.3.4 · p.188</p>
+<p>
+  journal ก็คือตารางในฐานข้อมูล โปรแกรมอื่นอ่านได้ เรียกโปรแกรมพวกนี้ว่า reader (ตัวอ่าน journal) ตอนเก็บ event จึงมักติด<ReadsTerm t={TERMS.tag} text="tag" /> ไว้ให้ reader คัดเฉพาะที่สนใจ ใช้ <code>.withTagger</code> ซึ่งรับ event แล้วคืนชุดของป้าย
+</p>
+<p>
+  อีกงานของ tag คือแบ่งงานอ่านให้ reader หลายตัวทำพร้อมกัน แบบ<a href="/reads/akka-in-action/chapter-6-3/">partition</a> (แบ่งงานเป็นส่วน) ตู้ในเล่มเอา id ตู้หาร 3 เอาเศษ ตู้ 9 ได้ container-tag-0 และตู้ 11 ได้ container-tag-2 reader สามตัวจึงแบ่งกันตัวละป้าย
+  และติดป้าย CargoAdded เพิ่มให้ event ชนิดนั้น reader ที่สนใจแค่การเพิ่มของจะได้อ่านเฉพาะส่วนนี้
+</p>
+<CodeBlock lang="scala" title="ติดป้ายตามเศษของ id และตามชนิด event (p.188)" code={tagCode} />
+<p>
+  โค้ดแบบนี้คอมไพล์และรันได้ทั้งสองฝั่ง แต่ journal ในหน่วยความจำของ test kit คืนแค่ตัว event ไม่โชว์ป้าย ผมจึงเห็นป้ายจริงไม่ได้ และระวัง <code>containerId.toInt</code> ถ้า id ไม่ใช่ตัวเลขจะโยน <code>NumberFormatException</code> (id ในตัวอย่างเป็นตัวเลขทั้งหมด ถ้า id เป็นข้อความ ใช้ <code>abs(containerId.hashCode) % 3</code> แบบสูตรของ shard ในตอนที่ 9.1 แทนได้)
+  การอ่าน journal ตามป้ายอยู่ในบทที่ 10
+</p>
+
+<h2>event รุ่นเก่ากับคลาสรุ่นใหม่</h2>
+<p class="ak-where">Section 9.3.5 · p.188-189</p>
+<p>
+  ทุกอย่างที่ลงดิสก์ต้อง serialize เหมือน<a href="/reads/akka-in-action/chapter-8-5/">ข้อความที่ข้าม JVM</a> ตอนฟื้น Akka ใช้ตัวแปลงตัวเดิม (เล่มเรียก<ReadsTerm t={TERMS.serde} text="SerDe" />) แปลงไบต์กลับเป็น event ตู้ของเราใช้ jackson-cbor ผ่าน CborSerializable
+  ปัญหามาตอนโครงของ event เปลี่ยน ซึ่งเป็น<a href="/reads/akka-in-action/chapter-8-5/">schema evolution</a> ที่ตอนที่ 8.5 เกริ่นไว้ แอปที่โตแล้วแทบทุกตัวเจอ ฟิลด์เพิ่ม ฟิลด์หาย event แตกเป็นหลายตัว หรือหลายตัวรวมเป็นตัวเดียว
+</p>
+<p>
+  ตัวอย่างของเล่ม บริษัทอยากรู้ว่าใครบรรจุของลงตู้ คนหรือหุ่นยนต์ จึงเพิ่มฟิลด์ <code>loadedBy</code> ให้ทั้ง AddCargo และ CargoAdded แล้ว deploy รุ่นใหม่ แต่ event เก่าใน journal ไม่มีฟิลด์นี้
+  ทางหนึ่งคือไล่แก้ทุกแถวใน journal ใส่ค่าอย่าง "ไม่มีข้อมูล" แต่เล่มบอกว่าเสียข้อดีของ event sourcing ไป เพราะ event คือเรื่องที่เกิดไปแล้ว ไม่ควรย้อนไปแก้ และถ้าเป็นการลบฟิลด์ ลบใน journal ไปแล้วก็เอาคืนไม่ได้
+</p>
+<p>
+  ทางที่เล่มแนะนำมีสองข้อ
+</p>
+<ol>
+  <li>ให้ serializer อ่าน event ได้หลายรุ่น Jackson และ Protocol Buffers (serializer อีกตัวของ Google) มีกติกาที่ถ้าทำตาม ก็เพิ่ม ลบ แก้ฟิลด์ได้อย่างปลอดภัย ถ้าเขียน serializer เอง ต้องมีตัวแปลงหลายตัวแล้วเลือกตามรุ่นของ event</li>
+  <li>ให้ฟิลด์ใหม่ได้ค่าตั้งต้นตอนอ่าน event เก่า (การเติมค่าอย่าง "ไม่มีข้อมูล" ตอนโหลดต้องใช้ตัวแปลงอีกชั้นที่เรียกว่า event adapter ซึ่งเล่มบอกว่าเกินขอบเขตของบท)</li>
+</ol>
+<p>
+  ผมอยากเห็นว่า Jackson ทำอะไรให้เอง จึงแปลง event รุ่นเก่าเป็นไบต์ แล้วสั่งให้อ่านกลับเป็นคลาสรุ่นใหม่ ซึ่งคือสิ่งเดียวกับที่เกิดตอนฟื้นจาก journal เพราะแถวใน journal เก็บไบต์ไว้คู่กับ<ReadsTerm t={TERMS.manifest} text="manifest" /> (ชื่อคลาส)
+</p>
+<CodeBlock lang="scala" title="การทดลองของผม (ตัด setup)" code={evolutionCode} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 Pekko ได้ผลเหมือนกัน)" code={evolutionOut} />
+<p>
+  <code>Option[String]</code> ใน Scala คือช่องที่อาจมีข้อความหรือไม่มีก็ได้ (ไม่มีเขียนว่า <code>None</code>) เพิ่มฟิลด์แบบนี้แล้วอ่าน event เก่า ได้ <code>None</code> นี่คือค่าตั้งต้นแบบที่เล่มพูดถึง ได้มาฟรี ๆ แต่ถ้าฟิลด์เป็น <code>String</code> ธรรมดา ได้ <code>null</code> ซึ่งรอให้โค้ดที่ใช้มันพังทีหลัง
+  ฝั่งลบฟิลด์ คลาสเก่าอ่าน event ที่มีฟิลด์เกินมาได้โดยไม่บ่น แค่ทิ้งฟิลด์นั้นไป
+</p>
+
+<h2>ประกอบทุกอย่างเข้าด้วยกัน</h2>
+<p class="ak-where">Section 9.4 · p.189-191 · Tables 9.1, 9.2</p>
+<p>
+  โปรเจกต์ chapter09b ของเล่มเติม tag, snapshot และการรับมือเมื่อ persist ล้ม ให้ SPContainer ทั้งหมด และเล่มบอกว่าควรใส่สามอย่างนี้ในทุกแอป
+  เล่มรันชุดนี้บน Postgres ส่วนผมรันบน journal ในหน่วยความจำ (เล่าข้างล่าง)
+</p>
+<CodeBlock lang="scala" title="SPContainer ของตัวอย่างที่ประกอบแล้ว (p.189)" code={runningCode} />
+<p>
+  ด้วยค่าพวกนี้ ตู้ถ่าย snapshot ทุก 100 event ถ้า persist ล้มก็ถอยไปรอ 10 ถึง 60 วินาทีแล้วรีสตาร์ต และ event แบ่งเป็นสามป้ายให้ reader สามตัวอ่านพร้อมกันได้
+</p>
+<p>
+  โปรเจกต์ของเล่มมีฐานข้อมูล Postgres ที่เริ่มด้วย <code>docker-compose up</code> (คำสั่งเปิดโปรแกรมหลายตัวใน <ReadsTerm t={TERMS.docker} text="Docker" /> พร้อมกัน) พร้อมสคริปต์ SQL สร้างสามตาราง ใน p.189 ชื่อ event_journal, event_tags และ snapshots (หน้าอื่นของเล่มสะกดต่างไปบ้าง) วิธีอยู่ใน README ของโปรเจกต์ แล้วรันด้วย <code>sbt chapter09b/run</code>
+  จากนั้นพิมพ์ลงใน sbt shell (หน้าจอพิมพ์คำสั่งของ sbt) ได้เลย เป็นสี่ค่าคั่นด้วยเว้นวรรค: id ตู้ id สินค้า ชนิด และขนาด เช่น <code>9 459 bigbag 15</code> เล่มบอกว่านี่ไม่ใช่วิธีคุยกับคลัสเตอร์จากข้างนอกจริง ๆ ทำไว้ให้เล่นเท่านั้น วิธีจริงผ่าน HTTP และ gRPC อยู่ในบทที่ 11
+</p>
+<p>
+  ผมไม่ได้รัน Postgres กับ console นี้ แต่ส่งข้อความสามชุดเดียวกับใน p.190 ให้ SPContainer ผ่าน <code>entityRefFor</code> บน journal ในหน่วยความจำ ตั้งให้พักตู้หลัง 2 วินาที แล้วรอ 4 วินาทีก่อนถามตู้ 9
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 journal ในหน่วยความจำ)" code={runningOut} />
+<p>
+  journal ของตู้ 9 กับตู้ 11 แยกกันตาม persistence id ซึ่งในการรันคือ <code>spcontainer-type-key|9</code> และ <code>spcontainer-type-key|11</code> หน้าตาแบบเดียวกับคอลัมน์ persistence_id ในตารางของเล่ม (ชื่อ key ต่อด้วย <code>|</code> และ id ตู้)
+  หลังถูกพัก ตู้ 9 เล่น event สองตัวซ้ำแล้วได้ของคืน ต่างจากตู้ธรรมดาในตอนที่ 9.2 ที่ถูกพักแล้วว่างเปล่า
+</p>
+
+<h3>ตารางในฐานข้อมูลของเล่ม</h3>
+<p>
+  ตาราง 9.1 ของเล่มแสดงแถวใน journal หลังส่งสามข้อความ แถวละหนึ่ง event มีคอลัมน์หลัก ๆ ดังนี้ (ผมเล่าจากตาราง ไม่ได้รันเอง)
+</p>
+<ul>
+  <li><code>ordering</code> เลขเรียงของทั้งตาราง และ <code>sequence_number</code> ซึ่งเล่มบอกว่าเป็นเลขเรียงที่เพิ่มขึ้นของแต่ละ entity</li>
+  <li><code>persistence_id</code> ชื่อ key ต่อด้วย id ตู้</li>
+  <li><code>deleted</code> ไว้ติดป้ายว่าลบ เพราะบางครั้งต้องลบข้อมูลด้วยเหตุผลด้านกฎหมายหรือความปลอดภัย ใน event sourcing ข้อมูลไม่ถูกลบจริง แค่ติดป้าย</li>
+  <li><code>event_payload</code> ตัว CargoAdded เก็บเป็น CBOR จึงเป็นไบต์ที่อ่านด้วยตาไม่ได้ ถ้าผูกกับ jackson-json แทนจะเปิดอ่านในตารางได้</li>
+  <li><code>event_ser_id</code> เลขของ serializer ที่ใช้ 0 ถึง 40 เป็นของโมดูล Akka เอง เช่น 33 คือ jackson-cbor (ตรงกับ serializer id=33 ในการทดลองของผมข้างบน) serializer ที่เขียนเองต้องใช้เลขเกิน 40</li>
+  <li>เลขของ Akka ทั้งหมดดูได้จาก <code>akka.actor.serialization-identifiers</code> ใน reference.conf</li>
+</ul>
+<p>
+  ตาราง 9.2 คือตารางป้าย จับคู่ event กับป้าย event ที่ 1 และ 2 (ตู้ 9) ได้ container-tag-0 ส่วน event ที่ 3 (ตู้ 11) ได้ container-tag-2 ตรงกับเลขที่คิดไว้ในหัวข้อ tag
+  นำไป join (ต่อสองตารางด้วยคอลัมน์ที่ค่าตรงกัน) กับ journal ด้วย <code>event_tag.event_id = event_journal.ordering</code> reader จึงดึงเฉพาะป้ายของตัวเองได้
+</p>
+<p>
+  ฝั่ง Pekko ทุกอย่างในตอนนี้ได้ผลเดียวกัน ต่างแค่ import และตัวเลขเวลา
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+
+<details class="expander">
+  <summary>บทสรุปของเล่ม</summary>
+  <p>สรุปท้ายบท (p.191) มีห้าข้อ ตรงกับที่เล่ามาแล้ว</p>
+  <ul>
+    <li>sharding กระจายแอคเตอร์ให้เท่า ๆ กันและเรียกด้วย id (<a href="/reads/akka-in-action/chapter-9-1/">ตอนที่ 9.1</a>, <a href="/reads/akka-in-action/chapter-9-2/">9.2</a>)</li>
+    <li>persistence เก็บสถานะแบบต่อท้ายเป็นประวัติแทนการเขียนทับ (<a href="/reads/akka-in-action/chapter-9-3/">ตอนที่ 9.3</a>)</li>
+    <li>command handler กับ event handler รับทุกข้อความ (ตอนที่ 9.3)</li>
+    <li>ควรติด tag ตั้ง retention ของ snapshot และตั้งการรับมือเมื่อ persist ล้ม (ตอนนี้)</li>
+    <li>event ต้อง serialize ได้ ไม่อย่างนั้นอ่าน journal กลับไม่ได้ (หัวข้อ event รุ่นเก่า)</li>
+  </ul>
+</details>
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>p.186 และ p.189 ให้ลำดับระยะรอ 10, 20, 30, 40, 50 ถึง 60 วินาที แต่สูตรในโค้ดของ Akka 2.6.20 คูณสองทุกครั้ง (10, 20, 40, 60) ผมวัดจริงแค่ครั้งแรกที่ minBackoff 1 วินาที</li>
+    <li><code>SnapshotSelectionCriteria</code> ต้อง import จาก <code>akka.persistence.typed</code> ตัวใน <code>akka.persistence</code> แบบเก่าคอมไพล์ไม่ผ่าน และโค้ดใน p.187 ขาดวงเล็บปิดหนึ่งตัว</li>
+    <li>ในการรัน snapshot ผมตั้ง <code>snapshotEvery(5)</code> แทน 100 และใน failure ตั้ง 1 ถึง 5 วินาทีแทน 10 ถึง 60 ให้เทสต์เสร็จเร็ว</li>
+    <li>ไม่ได้รัน: Postgres, akka-persistence-jdbc, docker-compose และสคริปต์ SQL ของ chapter09b, console ของ <code>sbt chapter09b/run</code>, ตาราง 9.1 และ 9.2 จริง, ป้ายใน journal, RecoveryFailed, SnapshotFailed, JacksonMigration, event adapter, Protocol Buffers</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'persist ของ Add(7) ล้ม แล้วส่ง Get ตามไประหว่างที่แอคเตอร์รอรีสตาร์ต เกิดอะไรในการรันจริง',
+      choices: ['ทั้ง Add(7) และ Get หายไปพร้อมกับแอคเตอร์ตัวเก่าที่พัง', 'Add(7) ถูกส่งไปเก็บซ้ำเองหลังรีสตาร์ต สถานะกลายเป็น 12', 'Add(7) หาย แต่ Get ได้คำตอบ 5 หลังรีสตาร์ต'],
+      answer: 2,
+      why: 'command ที่ persist ไม่สำเร็จไม่มีคำตอบและไม่ลง journal ส่วน Get ที่มาระหว่างรอถูกเก็บไว้ให้แอคเตอร์ตัวที่เริ่มใหม่ ผลรันตอบ 5 หลัง 1071 ms',
+    },
+    {
+      q: 'ตั้ง restartWithBackoff(10 s, 60 s, 0.1) ตามสูตรในโค้ดของ Akka 2.6.20 ระยะรอของสามครั้งแรกประมาณเท่าไหร่',
+      choices: ['10, 20, 40 วินาที บวกสุ่มไม่เกิน 10%', '10, 20, 30 วินาที พอดีทุกครั้ง', '10, 10, 10 วินาที จนครบ 60'],
+      answer: 0,
+      why: 'สูตรคือ minBackoff คูณ 2 ยกกำลังครั้งที่ ไม่เกิน maxBackoff แล้วคูณ (1 + สุ่ม x 0.1) ลำดับที่เล่มพิมพ์ (20, 30, 40, 50) ไม่ตรงกับโค้ด',
+    },
+    {
+      q: 'แอคเตอร์ที่มี snapshot ที่ 5, 10, 13 และ event ใน journal 14 ตัว ฟื้นแล้วเล่น event ซ้ำกี่ตัว',
+      choices: ['14 ตัว เพราะ snapshot ใช้แค่ตอนสั่งเอง', '1 ตัว คือ event ที่ 14', '4 ตัว คือ 11 ถึง 14'],
+      answer: 1,
+      why: 'ผลรันรอบสองมีแค่บรรทัด applied Added(100) และได้ 178 เท่าเดิม ถ้าสั่ง SnapshotSelectionCriteria.none ถึงจะเล่นซ้ำครบ 14',
+    },
+    {
+      q: 'เพิ่มฟิลด์ loadedBy ให้ event แล้วอ่าน event เก่าที่ไม่มีฟิลด์นี้ด้วย Jackson ฟิลด์แบบไหนปลอดภัยกว่า',
+      choices: ['String เพราะ Jackson ใส่ข้อความว่างให้อัตโนมัติเมื่อไม่มีฟิลด์', 'ไม่มีแบบไหนอ่านได้ ต้องไล่แก้ทุกแถวใน journal ก่อน deploy', 'Option[String] ได้ None ส่วน String ได้ null'],
+      answer: 2,
+      why: 'ผลรัน V1 -> V2 ได้ None และ V1 -> V2Plain ได้ null ซึ่งพังทีหลังตอนใช้ การแก้แถวใน journal เล่มบอกว่าเสียข้อดีของ event sourcing',
+    },
+    {
+      q: 'ทำไมตู้ 9 กับตู้ 11 ได้ป้าย container-tag-0 กับ container-tag-2',
+      choices: ['ป้ายคือ id ตู้หาร 3 เอาเศษ 9 เหลือ 0 และ 11 เหลือ 2', 'Akka สุ่มป้ายให้กระจายเท่า ๆ กันทุกครั้งที่สร้างตู้', 'ป้ายเรียงตามลำดับที่ตู้ถูกสร้าง'],
+      answer: 0,
+      why: 'withTagger ของตัวอย่างคือ "container-tag-" + containerId.toInt % 3 ป้ายแบ่งงานให้ reader สามตัวอ่าน journal พร้อมกัน',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

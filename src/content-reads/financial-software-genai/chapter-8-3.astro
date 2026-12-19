@@ -1,0 +1,337 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 3 ของบทที่ 8 · หัวข้อ 8.6-8.6.1 หน้า 256-263 ของเล่ม
+// รันจริงบน Windows 11, Python 3.13.9, FastAPI 0.166.0, Pydantic 2.14.4, pytest-bdd 9.0.1, PostgreSQL ใน Docker
+// (SCRATCH fin8/run-notes/run.md ข้อ 0.5 และ 1 ส่วน 8.6, run-logs c1, d1, d2)
+// route /files/exceptions (ทั้งหมด) และ route ดึงบรรทัดต้นเหตุเป็นของเรา เล่มทิ้ง route หลังไว้ทำในบทที่ 9
+
+const scenario818 = `# listing 8.18 (p.256-257)
+Scenario: I should get a file even when it has an exception
+    Given that I have a clean database
+    And that I have posted the file "invalid_file_id.ach"
+    When I request a list of files
+    Then I should have a file that includes the file "invalid_file_id.ach"`;
+
+const joinRuns = `ลองรันจริง: listing 8.19 และ 8.20 บนฐานข้อมูลทดลอง
+1) listing 8.19 ตามที่พิมพ์
+SyntaxError syntax error at or near "FROM"   LINE 8:     FROM ach_files AS af
+
+2) ลบจุลภาคก่อน FROM ออก ยังเป็น INNER JOIN
+[('sample.ach', 'ORIGIN NAME')]
+
+3) listing 8.20 เปลี่ยนสองตารางที่แกะแล้วเป็น LEFT JOIN
+[('sample.ach', 'ORIGIN NAME', '230.00', '0.00'),
+ ('invalid_file_id.ach', None, '521.00', '0.00')]`;
+
+const redGreen = `ลองรันจริง: scenario ของ listing 8.18 กับ query สองแบบ
+INNER JOIN: AssertionError: Expected invalid_file_id.ach in []   1 failed
+LEFT JOIN:  1 passed`;
+
+const feature821 = `# listing 8.21 (p.258 ย่อ)
+Scenario: I get a list of exceptions for a file
+    Given that I have a clean database
+    And that I have posted the file "invalid_file_id.ach"
+    When I request a list of exceptions for the file "invalid_file_id.ach"
+    Then I should receive an error of "004" and a message of "Invalid File ID Modifier"`;
+
+const then823 = `# listing 8.23 (p.260 ย่อ)
+assert any(error_code == response["exception_code"]
+           for response in api_response["response"]), ...
+assert any(error_message == response["description"]
+           for response in api_response["response"]), ...`;
+
+const sql825 = `-- listing 8.25 (p.260-261 ย่อ)
+SELECT afe.ach_exceptions_id AS id, afe.ach_files_id AS file_id,
+       afe.ach_records_type_5_id AS batch_id, afe.ach_records_type_6_id AS entry_id,
+       afe.record_number, afe.exception_code, aec.exception_description AS description
+FROM ach_exceptions AS afe
+INNER JOIN ach_exception_codes AS aec USING (exception_code)
+-- ถ้าส่ง ach_files_id มา ต่อท้ายด้วย WHERE afe.ach_files_id = %s`;
+
+const noneRuns = `ลองรันจริง (ตัด UUID ให้สั้น)
+ค่าที่ query คืน (listing 8.26):
+{'id': '4d7b...', 'file_id': 'd533...', 'batch_id': None, 'entry_id': None,
+ 'record_number': 1, 'exception_code': '004', 'description': 'Invalid File ID Modifier'}
+
+ลองใช้ COALESCE(afe.ach_records_type_5_id, '') AS batch_id:
+InvalidTextRepresentation invalid input syntax for type uuid: ""
+
+ใส่ response_model_exclude_none=True (listing 8.27) แล้ว API ตอบ 200:
+[{'id': '4d7b...', 'file_id': 'd533...', 'record_number': 1,
+  'exception_code': '004', 'description': 'Invalid File ID Modifier'}]`;
+
+const route422 = `ลองรันจริง: router ทดลองที่ประกาศ /{file_id} ก่อน /exceptions
+GET /api/v1/files/exceptions
+422 {"detail": [{"type": "uuid_parsing", "loc": ["path", "file_id"],
+     "msg": "Input should be a valid UUID, invalid character: found \`x\` at 1",
+     "input": "exceptions", ...}]}`;
+
+const unparsed = `# listing 8.28-8.29 (p.262-263 ย่อ)
+When I request the unparsed record for the exception code "004"
+Then I should receive an unparsed record of "1...i...XXXXX"
+
+response = client.get("/api/v1/files/")                       # 1) หา id ของไฟล์
+response = client.get(f"/api/v1/files/{file_id}/exceptions")   # 2) หา id ของ exception
+response = client.get(f"/api/v1/files/{file_id}/exceptions/{exception_id}")  # 3)
+assert response.status_code == 200, response.text`;
+
+const unparsedRun = `ลองรันจริง: เทสต์ของ listing 8.28-8.29
+ยังไม่มี route:   404
+มี route ของผม:   200
+บรรทัดที่ได้คืนของ short_record.ach (exception 001 บรรทัดที่ 2): 5200SHORT`;
+
+const TERMS = {
+  breakpoint: {
+    term: 'Breakpoint',
+    say: 'เบรกพอยต์',
+    meaning: 'จุดที่สั่งให้โปรแกรมหยุดรอเมื่อรันใน debugger แล้วเราดูค่าตัวแปร หรือเดินโค้ดทีละบรรทัดต่อจากตรงนั้นได้',
+    root: 'จุด (<i>point</i>) ที่ให้เบรก (<i>break</i>)',
+  },
+  pyAny: {
+    term: 'any() (Python)',
+    say: 'เอนี',
+    meaning: 'ฟังก์ชันที่คืน True ถ้ามีอย่างน้อยหนึ่งตัวในชุดที่เงื่อนไขเป็นจริง ไม่สนลำดับ เหมาะกับคำตอบที่เป็น list ที่เราไม่รู้ว่าแถวที่ต้องการอยู่ตรงไหน',
+  },
+  scrape: {
+    term: 'Scrape',
+    say: 'สเครป',
+    meaning: 'การดึงข้อมูลจากข้อความหรือหน้าจอที่ไม่ได้ทำไว้ให้โปรแกรมอ่าน เช่นใช้โค้ดอ่าน log แล้วหาคำบางคำ ถ้าข้อความเปลี่ยน โค้ดนั้นพัง',
+    root: 'แปลว่าขูด เหมือนขูดเอาของที่ติดอยู่บนผิวออกมา',
+  },
+  coalesce: {
+    term: 'COALESCE',
+    say: 'โคอะเลส',
+    meaning: 'ฟังก์ชัน SQL ที่คืนค่าแรกที่ไม่ใช่ NULL เช่น COALESCE(x, \'\') ได้ x ถ้า x มีค่า ไม่อย่างนั้นได้ข้อความว่าง',
+    root: 'แปลว่ารวมตัวกัน หลายทางเลือกรวมเหลือค่าเดียว',
+  },
+  excludeNone: {
+    term: 'response_model_exclude_none',
+    say: 'เรสปอนส์ โมเดล เอ็กซ์คลูด นัน',
+    meaning: 'ตัวเลือกของ route ใน FastAPI ที่ตัดช่องซึ่งเป็น None ทิ้งก่อนแปลงเป็น JSON ช่องนั้นจึงไม่ปรากฏในคำตอบเลย',
+  },
+  pathParam: {
+    term: 'Path parameter',
+    say: 'พาธ พารามิเตอร์',
+    meaning: 'ส่วนของ URL ที่เป็นตัวแปร เช่น {file_id} ใน /files/{file_id}/exceptions FastAPI อ่านค่าจากตรงนั้นแล้วแปลงเป็นชนิดที่ประกาศไว้ เช่น UUID',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตัวแกะผ่านเทสต์ครบ ถึงเวลาดูของบนหน้าจอ เล่มชวนลองโหลดไฟล์ที่มี exception ผ่าน dashboard แล้วไฟล์นั้นก็ไม่โผล่ในรายการไฟล์ของหน้าแรก (Recent ACH Uploads) ไฟล์หายไปไหน ตอนนี้ตามหาคำตอบ แล้วสร้าง API ที่หน้าจอต้องใช้ดู exception
+</p>
+<p class="fs-tone">
+  ส่วนที่เป็นของผมบอกไว้ทุกที่ด้วยคำว่า "ลองรันจริง" หรือ "วาดเอง" รอบนี้ route ดึง exception ทั้งหมดและ route ดึงบรรทัดต้นเหตุก็เป็นของผม เพราะเล่มไม่ได้พิมพ์
+</p>
+
+<h2>ไฟล์ที่หายไปจากรายการ</h2>
+<p class="fs-where">Section 8.6 · p.256-258 · Listings 8.18-8.20</p>
+<p>
+  เล่มเริ่มจากเทสต์ ประโยค BDD ของ API ไฟล์มีครบตั้งแต่<a href="/reads/financial-software-genai/chapter-7-2/">ตอนที่ 30</a> ฉากใหม่จึงไม่ต้องเขียนโค้ดเพิ่มสักบรรทัด แค่ต่อประโยคเดิม เล่มยกเป็นข้อดีของ BDD ที่ประโยคยืดหยุ่น
+</p>
+<CodeBlock lang="gherkin" title="listing 8.18 (p.256-257)" code={scenario818} />
+<p>
+  เทสต์ล้มตามคาด ข้อดีอีกข้อของการมีเทสต์คือวาง <ReadsTerm t={TERMS.breakpoint} text="breakpoint" /> ไว้ใน <a href="/reads/financial-software-genai/chapter-3-3/">endpoint</a> (ที่อยู่หนึ่งของ API) แล้วรันเทสต์ในโหมด debug (ให้ debugger คุมการรัน) ได้ เดินทีละบรรทัดจะเห็นว่า query คืนผลว่างเปล่า
+</p>
+<p>
+  ต้นเหตุคือ query ของ /files ใช้ <a href="/reads/financial-software-genai/chapter-7-6/">INNER JOIN</a> (ต่อสองตารางด้วยคีย์ เก็บเฉพาะแถวที่หาคู่เจอ ส่วน LEFT JOIN เก็บแถวฝั่งซ้ายไว้ทุกแถว หาคู่ไม่เจอก็ใส่ค่าว่าง) ไปถึงตาราง ach_file_headers กับ ach_file_control_records ซึ่งเก็บแถวที่แกะแล้ว header ของ invalid_file_id.ach แกะไม่ผ่าน จึงไม่มีแถวในตารางแกะแล้ว และ INNER JOIN ก็ทิ้งไฟล์นั้นทั้งแถว
+  ใน<a href="/reads/financial-software-genai/chapter-7-6/">ตอนที่ 34</a> เราเคยสังเกตว่า INNER JOIN ใน query นี้ทำให้ไฟล์บางแบบไม่ขึ้นในรายการ คราวนี้เจอจริง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={joinRuns} />
+<p>
+  listing 8.19 กับ 8.20 มีตัวพิมพ์ผิดเล็ก ๆ (จุลภาคเกินก่อน FROM และ "sd" หลงท้ายบรรทัด) ลบแล้วความคิดของเล่มใช้ได้ INNER JOIN เห็นแค่ sample.ach ส่วน LEFT JOIN ได้ไฟล์ที่หายกลับมา ชื่อผู้ส่งเป็น None เพราะไม่มี header ที่แกะแล้วให้อ่าน
+</p>
+
+<ZoomableDiagram caption="INNER JOIN เทียบกับ LEFT JOIN เมื่อ header แกะไม่ผ่าน (วาดเอง)">
+  <svg viewBox="0 0 760 356" role="img" aria-label="ตาราง ach_files มีสองแถว sample.ach และ invalid_file_id.ach ตาราง ach_file_headers มีแถวเดียวของ sample.ach ชื่อผู้ส่ง ORIGIN NAME ช่องของ invalid_file_id.ach ว่าง ผล INNER JOIN มีแถวเดียว sample.ach ผล LEFT JOIN มีสองแถว sample.ach ORIGIN NAME และ invalid_file_id.ach None" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <text x="20" y="28" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ach_files</text>
+    <rect x="20" y="40" width="200" height="40" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="34" y="66" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">sample.ach</text>
+    <rect x="20" y="88" width="200" height="40" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="34" y="114" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">invalid_file_id.ach</text>
+
+    <text x="260" y="28" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ach_file_headers</text>
+    <rect x="260" y="40" width="200" height="40" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="274" y="66" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">ORIGIN NAME</text>
+    <rect x="260" y="88" width="200" height="40" rx="6" style="fill:none;stroke:var(--rd-bad)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="274" y="114" font-size="14" style="fill:var(--rd-bad)">ไม่มีแถว (แกะไม่ผ่าน)</text>
+    <line x1="220" y1="60" x2="260" y2="60" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <line x1="220" y1="108" x2="260" y2="108" style="stroke:var(--rd-bad)" stroke-width="1.5" stroke-dasharray="4 4" />
+
+    <rect x="500" y="20" width="240" height="120" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-bad)" stroke-width="2" />
+    <text x="516" y="46" font-size="15" font-weight="700" style="fill:var(--rd-strong)">INNER JOIN · 1 แถว</text>
+    <text x="516" y="76" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">sample.ach</text>
+    <text x="532" y="98" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">ORIGIN NAME</text>
+    <text x="516" y="126" font-size="14" style="fill:var(--rd-bad)">ไฟล์ที่ผิดหายไป</text>
+
+    <rect x="20" y="180" width="720" height="124" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-good)" stroke-width="2" />
+    <text x="36" y="208" font-size="15" font-weight="700" style="fill:var(--rd-strong)">LEFT JOIN · 2 แถว</text>
+    <text x="36" y="240" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">sample.ach</text>
+    <text x="300" y="240" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">ORIGIN NAME</text>
+    <text x="500" y="240" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">230.00</text>
+    <text x="36" y="268" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">invalid_file_id.ach</text>
+    <text x="300" y="268" font-size="14" font-family="monospace" font-weight="700" style="fill:var(--rd-bad)">None</text>
+    <text x="500" y="268" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">521.00</text>
+    <text x="36" y="294" font-size="14" style="fill:var(--rd-muted)">ช่องที่หาคู่ไม่เจอได้ค่าว่าง แต่ไฟล์ยังอยู่ในผลลัพธ์</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  สังเกตว่า listing 8.20 ยังเก็บ INNER JOIN ไว้กับตารางบรรทัดดิบชนิด 1 และ 9 ที่ปลอดภัยสำหรับไฟล์ที่บรรทัด 1 และ 9 ยาวครบและขึ้นต้นถูก เพราะตัวแกะเก็บบรรทัดดิบก่อนแกะ (listing 8.15 และ<a href="/reads/financial-software-genai/chapter-8-2/">ตอนที่ 36</a>) ส่วนไฟล์ที่ header สั้นเกินหรือไม่มีบรรทัด 9 บรรทัดนั้นไปอยู่ตาราง invalid ไฟล์แบบนั้นจึงยังหายจากรายการ (ดูจากโครงของ query ผมไม่ได้รันกรณีนี้)
+  ผมรันฉากของ listing 8.18 กับ query ทั้งสองแบบ ได้ผลตรงกับที่เล่มเล่า เล่มยังเตือนว่าถ้าทำตามขั้นแบบเทสต์ก่อน อาจยังไม่ควรแก้ทั้งสองตารางพร้อมกัน จนกว่าจะมีเทสต์ของแต่ละตาราง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={redGreen} />
+
+<h2>API ที่หน้าจอต้องใช้</h2>
+<p class="fs-where">Section 8.6 · p.258</p>
+<p>
+  exception ถูกจดลงฐานข้อมูลแล้ว แต่ยังไม่มี API ไหนส่งมันออกไป เล่มเริ่มจากสองอย่าง อย่างแรกคือ exception ทั้งหมด (จะนับทั้งหมดที่เคยมี หรือเฉพาะวันนี้ ก็แล้วแต่) เป็นภาพรวมให้ฝ่ายปฏิบัติการ และเป็นจุดเริ่มถ้าวันหน้าอยากให้ผู้ใช้ปรับระดับของ exception เอง อย่างที่สองคือ exception ของไฟล์เดียว
+</p>
+<p>
+  แล้วจะวางไว้ที่ URL ไหน แยกเป็นของตัวเองแบบ <code>/api/v1/exceptions</code> คู่กับ /files หรือเป็นส่วนหนึ่งของไฟล์แบบ <code>/api/v1/files/exceptions</code> หรือผสมทั้งสองแบบ เล่มให้ไว้ใต้ /files เพราะ exception ทุกตัวผูกกับไฟล์ที่โหลด
+</p>
+
+<h2>เทสต์ API ด้วย BDD</h2>
+<p class="fs-where">Section 8.6 · p.258-260 · Listings 8.21-8.23</p>
+<p>
+  ฉากเทสต์อยู่ในไฟล์ใหม่ ach_files_exception_endpoint.feature โหลด invalid_file_id.ach แล้วคาดว่าได้รหัส 004 พร้อมข้อความ "Invalid File ID Modifier"
+</p>
+<CodeBlock lang="gherkin" title="listing 8.21 (p.258 ย่อ)" code={feature821} />
+<p>
+  ประโยค When ขอรายการไฟล์ก่อนเพื่อเอา id แล้วใช้ id นั้นขอ exception ของไฟล์ ทุกครั้งเช็กว่าได้ 200 ฐานข้อมูลถูกล้างแล้วโหลดไว้ไฟล์เดียว ไฟล์แรกในรายการจึงเป็นไฟล์ที่ต้องการแน่ ๆ ส่วนประโยค Then ใช้ <ReadsTerm t={TERMS.pyAny} text="any()" /> หาแถวที่ตรง เพราะไม่รู้ว่าคำตอบเรียงแบบไหน
+</p>
+<CodeBlock lang="python" title="listing 8.23 (p.260 ย่อ)" code={then823} />
+<p>
+  ทำไมต้องเช็กข้อความด้วย ผู้เขียนเคยเห็นลูกค้า <ReadsTerm t={TERMS.scrape} text="scrape" /> ข้อความใน log ไปใช้เอง ทั้งที่เป็นข้อความภายใน พอข้อความเปลี่ยน ระบบของลูกค้าพัง สุดท้ายต้องเอาข้อความเดิมกลับมา
+  ผู้ใช้ API ควรดูที่รหัส แต่ข้อความก็กลายเป็นส่วนหนึ่งของสัญญาไปแล้ว ถ้าต้องเปลี่ยนจริง ให้ออก API รุ่นใหม่ (<a href="/reads/financial-software-genai/chapter-4-5/">เลข v1 ใน URL</a>) ให้ผู้ใช้ย้ายเมื่อพร้อม
+</p>
+
+<h2>endpoint และค่าที่ว่าง</h2>
+<p class="fs-where">Section 8.6 · p.260-262 · Listings 8.24-8.27</p>
+<p>
+  เล่มชวนลองเขียน API ให้เทสต์ผ่านเองก่อน แล้วค่อยเฉลย endpoint คือ <code>/{'{file_id}'}/exceptions</code> ใน <a href="/reads/financial-software-genai/chapter-4-2/">router</a> (ตัวรวม endpoint กลุ่มหนึ่ง จากตอนที่ 15) ของ /files เรียก <code>get_exceptions_response</code> ที่ดึง exception คู่กับคำอธิบายของรหัส ถ้าส่ง id ของไฟล์มาก็ต่อ WHERE กรองให้ ไม่ส่งก็ได้ทั้งหมด
+</p>
+<CodeBlock lang="sql" title="listing 8.25 (p.260-261 ย่อ)" code={sql825} />
+<p>
+  เทสต์ผ่าน แต่ exception ระดับไฟล์ไม่มี batch หรือ entry ค่าสองช่องนั้นจึงเป็น None ความคิดแรกคือใช้ <ReadsTerm t={TERMS.coalesce} text="COALESCE" /> แปลงเป็นข้อความว่าง แต่ช่องนี้เป็น UUID และข้อความว่างไม่ใช่ UUID เล่มบอกว่าจะได้ error ผมลองแล้วได้จริง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={noneRuns} />
+<p>
+  ทางที่เล่มเลือกคือตัดช่องที่ว่างออกจาก JSON ไปเลย ด้วย <ReadsTerm t={TERMS.excludeNone} text="response_model_exclude_none" /> ฝั่งหน้าจอไม่ต้องทำอะไรเพิ่ม เพราะไม่ได้ใช้สองช่องนี้ เล่มบอกด้วยว่าไม่ใช่คำตอบที่ดีที่สุดเสมอ ถ้าอยากบอกชัด ๆ ว่าค่านี้ "ไม่มี" ก็ควรส่งอะไรสักอย่างกลับไป
+</p>
+
+<h3>ลำดับของ route</h3>
+<p>
+  ใน router ของ /files ตอนนี้มีหลาย endpoint แล้ว เล่มเตือนให้ระวังลำดับที่ประกาศ route ตัวที่เป็นข้อความตายตัว (เช่น /exceptions) ต้องมาก่อนตัวที่มี {'{ตัวแปร}'} (เช่น /{'{file_id}'}) ถ้าเจอ 422 อาจแปลว่า FastAPI จับ endpoint ผิดตัว เหตุผลคือ FastAPI ไล่เทียบ URL กับ route ตามลำดับที่ประกาศ ตัวแรกที่เข้าได้คือตัวที่ใช้
+  ผมลองทำ router ที่ประกาศผิดลำดับ ให้ <code>/{'{file_id}'}</code> มาก่อน <code>/exceptions</code> แล้วขอ /files/exceptions
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={route422} />
+<p>
+  คำว่า exceptions ถูกจับเป็น <ReadsTerm t={TERMS.pathParam} text="path parameter" /> file_id แล้ว FastAPI แปลงเป็น UUID ไม่ได้ จึงตอบ 422 ทั้งที่ route /exceptions มีอยู่จริง ใน router จริงของผม /exceptions อยู่ก่อน
+</p>
+
+<ZoomableDiagram caption="ลำดับ route ที่ผิดกับที่ถูก (วาดเอง)">
+  <svg viewBox="0 0 760 299" role="img" aria-label="คำขอ GET /files/exceptions ซ้ายคือลำดับผิด route ที่ 1 /{file_id} จับคำว่า exceptions เป็น file_id แปลงเป็น UUID ไม่ได้ ตอบ 422 route ที่ 2 /exceptions ไม่ได้ถูกถึง ขวาคือลำดับถูก route ที่ 1 /exceptions ตรงพอดี ตอบ 200" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <defs>
+      <marker id="fs83-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <text x="380" y="30" text-anchor="middle" font-size="16" font-family="monospace" font-weight="700" style="fill:var(--rd-strong)">GET /api/v1/files/exceptions</text>
+    <text x="195" y="68" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-bad)">ประกาศผิดลำดับ</text>
+    <text x="565" y="68" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-good)">ประกาศถูกลำดับ</text>
+    <rect x="40" y="84" width="310" height="46" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="2" />
+    <text x="56" y="113" font-size="15" font-family="monospace" style="fill:var(--rd-strong)">1  /{'{file_id}'}</text>
+    <rect x="40" y="144" width="310" height="46" rx="8" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="56" y="173" font-size="15" font-family="monospace" style="fill:var(--rd-muted)">2  /exceptions</text>
+    <text x="56" y="222" font-size="14" style="fill:var(--rd-ink)">file_id = "exceptions" แปลงเป็น UUID ไม่ได้</text>
+    <text x="56" y="248" font-size="15" font-weight="700" style="fill:var(--rd-bad)">422 uuid_parsing</text>
+    <rect x="410" y="84" width="310" height="46" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-good)" stroke-width="2" />
+    <text x="426" y="113" font-size="15" font-family="monospace" style="fill:var(--rd-strong)">1  /exceptions</text>
+    <rect x="410" y="144" width="310" height="46" rx="8" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="426" y="173" font-size="15" font-family="monospace" style="fill:var(--rd-muted)">2  /{'{file_id}'}</text>
+    <text x="426" y="222" font-size="14" style="fill:var(--rd-ink)">ตรงพอดี ไม่ต้องไปถึงตัวที่ 2</text>
+    <text x="426" y="248" font-size="15" font-weight="700" style="fill:var(--rd-good)">200</text>
+    <line x1="195" y1="38" x2="195" y2="80" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs83-arr)" />
+    <line x1="565" y1="38" x2="565" y2="80" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs83-arr)" />
+  </svg>
+</ZoomableDiagram>
+
+<h2>ดึงบรรทัดต้นเหตุทีละรายการ</h2>
+<p class="fs-where">Section 8.6.1 · p.262-263 · Listings 8.28-8.29</p>
+<p>
+  ผู้ใช้ที่เห็น exception มักอยากเห็นบรรทัดที่ทำให้เกิดด้วย จะให้เขาเปิดไฟล์หาเองก็ได้ แต่ไม่สะดวก ในเมื่อตัวแกะเก็บบรรทัดดิบไว้แล้ว ก็ส่งให้ดูได้ คำถามคือส่งไปพร้อมรายการ exception เลย หรือแยกเป็นอีก endpoint
+</p>
+<p>
+  เล่มเลือกแยก เพราะบรรทัดดิบอาจมี <a href="/reads/financial-software-genai/chapter-1-3/">NPI</a> เช่นเลขบัญชี การแยกเป็น endpoint ที่เรียกเมื่อผู้ใช้กดปุ่ม ทำให้เราซ่อนปุ่มจากคนที่ยังไม่ได้ login ได้ จด audit trail ทุกครั้งที่มีคนเปิดดูได้ และไม่ต้องส่งข้อมูลที่ส่วนใหญ่ไม่มีใครเปิดดู
+</p>
+<CodeBlock lang="python" title="listing 8.28-8.29 (p.262-263 ย่อ)" code={unparsed} />
+<p>
+  ขั้นใน When เจาะลงทีละชั้น ไฟล์ แล้ว exception แล้วบรรทัด ทุกขั้นเช็ก 200 ก่อนไปต่อ ไม่อย่างนั้นขั้นหลังจะพังด้วยเหตุที่อ่านยาก ส่วน "1...i...XXXXX" ใน Then เป็นแค่โครงของบรรทัด ไม่ใช่บรรทัดจริง ผมเลยให้เทสต์เทียบกับบรรทัดแรกของไฟล์
+  รันตอนนี้ได้ 404 เพราะยังไม่มี route สิ่งที่ต้องทำคือเพิ่ม route ใน files.py และให้คลาส SQL ของ exception คืนบรรทัดดิบ เล่มเก็บโค้ดส่วนนี้ไว้เล่าในบทที่ 9 ตอนพูดเรื่อง audit แล้วชวนลองทำเอง
+</p>
+<p>
+  ผมทำ route <code>/{'{file_id}'}/exceptions/{'{exception_id}'}</code> เอง หาบรรทัดจากไฟล์กับเลขบรรทัดของ exception ในตารางบรรทัดดิบทุกชนิด รวมตารางของบรรทัดที่แกะไม่ได้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={unparsedRun} />
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'โหลด invalid_file_id.ach แล้วไฟล์ไม่ขึ้นในรายการ /files เพราะอะไร',
+      choices: [
+        'API กรองไฟล์ที่มี exception ทิ้งไปโดยตั้งใจ',
+        'header แกะไม่ผ่าน และ INNER JOIN ทิ้งไฟล์ที่หาคู่ไม่เจอ',
+        'ตัวแกะไม่ได้เก็บบรรทัดดิบของไฟล์นี้ไว้เลย',
+      ],
+      answer: 1,
+      why: 'LEFT JOIN ได้ไฟล์กลับมา ชื่อผู้ส่งเป็น None บรรทัดดิบยังอยู่ครบเพราะเก็บก่อนแกะ',
+    },
+    {
+      q: 'ขอ /files/exceptions แล้วได้ 422 uuid_parsing ทั้งที่มี route /exceptions ควรเช็กอะไรก่อน',
+      choices: [
+        'ชนิดของคอลัมน์ id ในฐานข้อมูล ว่าเป็น UUID ไหม',
+        'เวอร์ชันของ FastAPI ว่ารองรับ route ซ้อนกันไหม',
+        'ลำดับที่ประกาศ route เพราะ /{file_id} อาจมาก่อน',
+      ],
+      answer: 2,
+      why: 'FastAPI ใช้ route แรกที่เข้าได้ ต้องประกาศ route ที่เจาะจงแบบตายตัวก่อน route ที่มีตัวแปร',
+    },
+    {
+      q: 'ทำไมเล่มให้ดึงบรรทัดต้นเหตุผ่านอีก endpoint แทนที่จะส่งมากับรายการ exception',
+      choices: [
+        'บรรทัดอาจมีเลขบัญชี แยกแล้วคุมได้ว่าใครเห็นและใครเปิด',
+        'PostgreSQL ส่งข้อความยาวพร้อมกันหลายแถวไม่ได้',
+        'DataGrid แสดงข้อความยาว 94 ตัวในช่องเดียวไม่ได้',
+      ],
+      answer: 0,
+      why: 'บรรทัดดิบอาจมีเลขบัญชี การแยก endpoint ให้ซ่อนปุ่ม จด audit trail และลดข้อมูลที่ส่งโดยไม่จำเป็น',
+    },
+  ]}
+/>
+
+<style>
+  .fs-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .fs-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

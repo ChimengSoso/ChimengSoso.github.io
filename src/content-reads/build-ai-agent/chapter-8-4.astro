@@ -1,0 +1,368 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 35 ของ Build an AI Agent (From Scratch) · บทที่ 8 "Empowering agents with code execution"
+// หัวข้อ 8.3-8.3.5 หน้า 230-238 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// FunctionTool(sandbox_executable), get_source_code, _register_sandbox_tools, _get_sandbox_tools_prompt เป็นของ repo ของเล่ม
+// listing 8.17 พิมพ์ตามเล่ม เรียกใน sandbox ของผมแล้วได้ ConnectionError เพราะ sandbox ของผมไม่มีเน็ต
+//   get_wikipedia_revisions ตัวที่อ่านไฟล์ใน /workspace/wiki เป็นของผม (ลายเซ็นเดียวกัน) ไฟล์ดึงจาก Wikipedia API บนเครื่องผม
+//   ด้วยสคริปต์ของผม (หน้า August 1-31 ฉบับสุดท้ายก่อน 1 ก.ค. 2023)
+// วิธีนับ (นับคำ twitter.com ในเนื้อหน้า) เป็นของผม ไม่ใช่คำตอบของ GAIA (ไฟล์ GAIA ต้องขอสิทธิ์ และเล่มไม่ได้พิมพ์คำตอบ)
+// รันจริงบน Windows 11, Python 3.13, Ollama กับ llama3.2:3b (temperature 0, seed 7, max_tokens 900) เมื่อ 12 ธ.ค. 2026 เล่มใช้ gpt-5
+// ภาพสองทางปรับจากรูป 8.4 ภาพ tool เดินทางเข้า sandbox วาดเอง
+
+const TERMS = {
+  revision: {
+    term: 'Revision',
+    say: 'รีวิชัน',
+    meaning: 'ฉบับหนึ่งของหน้าเว็บ ทุกครั้งที่มีคนแก้หน้า Wikipedia จะเกิด revision ใหม่ ฉบับเก่าทุกฉบับยังเก็บไว้ให้เปิดดูได้',
+    root: 'ละติน <i>revidere</i> แปลว่ากลับไปดูใหม่',
+  },
+  port: {
+    term: 'Port (porting)',
+    say: 'พอร์ต',
+    meaning: 'ย้ายโค้ดที่เขียนไว้สำหรับที่หนึ่งไปใช้อีกที่ โดยแก้ให้น้อยที่สุด',
+    root: 'มาจาก <i>portable</i> ที่แปลว่าพกพาได้ (ละติน <i>portare</i> แปลว่าขน)',
+  },
+  pure: {
+    term: 'Pure function',
+    say: 'เพียว ฟังก์ชัน',
+    meaning: 'ฟังก์ชันที่ผลขึ้นกับค่าที่ส่งเข้ามาอย่างเดียว ไม่แอบอ่านหรือแก้ state ข้างนอก ส่งค่าเดิมเข้าไปก็ได้ผลเดิม',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const listingFlag = `# โครงตาม listing 8.15-8.16 (repo ของเล่ม)
+class FunctionTool(BaseTool):
+    def __init__(self, func, ..., sandbox_executable: bool = False):
+        ...
+        self.sandbox_executable = sandbox_executable
+        if sandbox_executable and self.needs_context:
+            raise ValueError(f"Tool '{func.__name__}' cannot be sandbox_executable "
+                             "because it requires 'context' parameter.")
+
+    def get_source_code(self) -> str:
+        source = inspect.getsource(self.func)   # ซอร์สของฟังก์ชันเป็นข้อความ
+        ...                                      # ตัดบรรทัด @tool(...) ทิ้ง
+        return source_without_decorator`;
+
+const listingWiki = `# โครงตาม listing 8.17 (p.234) ตัด params บางตัว
+@tool(sandbox_executable=True)
+def get_wikipedia_revisions(title: str, before_date: str, limit: int = 10,
+                            language: str = "en", output: str = "full") -> list:
+    import requests                       # import ไว้ในฟังก์ชัน
+    params = {"action": "query", "titles": title, "prop": "revisions",
+              "rvstart": before_date, "rvdir": "older", ...}
+    data = requests.get(f"https://{language}.wikipedia.org/w/api.php", params=params).json()
+    ...                                   # ไม่เจอหน้าคืน []  output="content" คืนแต่เนื้อหา
+    return revisions`;
+
+const runPort = `A. listing 8.17 ตามเล่ม ลงทะเบียนใน sandbox ของผมผ่าน แต่พอเรียก
+   ConnectionError: HTTPSConnectionPool(host='en.wikipedia.org', port=443): Max retries exceeded ...
+
+B. ตัวของผม: ลายเซ็นเดียวกัน แต่อ่านจาก /workspace/wiki/<title>.json ที่เครื่องผมดึงมาให้ก่อน
+   get_source_code() คืนข้อความนี้ (บรรทัด @tool หายไปแล้ว):
+     def get_wikipedia_revisions(
+         title: str,
+         before_date: str,
+         ...
+     ) -> list:
+         import json, os
+         path = "/workspace/wiki/" + title.replace(" ", "_") + ".json"
+         ...
+
+   ใส่ sandbox_executable=True ให้ tool ที่มี context:
+     ValueError: Tool 'bad' cannot be sandbox_executable because it requires 'context' parameter.
+   ใส่ tool นี้ให้ Agent ที่ไม่ได้เปิด code_execution:
+     ValueError: Tools ['get_wikipedia_revisions'] are marked as sandbox_executable
+                 but code_execution is not enabled.`;
+
+const runPrompt = `## Sandbox-Executable Tools
+The following functions are pre-registered in the sandbox and can be called directly in your Python code:
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "get_wikipedia_revisions",
+      "description": "Wraps a Python function as a BaseTool.",
+      "parameters": {
+        "properties": {
+          "title":       {"type": "string",  "description": "Parameter: title"},
+          "before_date": {"type": "string",  "description": "Parameter: before_date"},
+          ...`;
+
+const runLoop = `C. ไม่มี LLM · ผมเขียนโค้ดแบบที่เล่มคาดว่าโมเดลจะเขียน แล้วรันใน sandbox ครั้งเดียว
+   counts = {}
+   for d in range(1, 32):
+       revs = get_wikipedia_revisions(f"August {d}", "2023-06-30T23:59:59Z",
+                                      limit=1, output="content")
+       text = revs[0] if revs else ""
+       counts[d] = text.lower().count("twitter.com")
+   print(counts); print("total", sum(counts.values()))
+
+   ผล: {1: 0, 2: 0, ..., 8: 2, ..., 31: 0}   total 2
+   ข้อความที่กลับมาให้โมเดลอ่าน: 217 ตัวอักษร
+
+   ถ้าเรียกเป็น tool ทีละวันแทน: เนื้อหน้ารวม 31 หน้า 1,624,377 ตัวอักษร
+   (หน้าละ 41,298 ถึง 96,752) ราว 406,000 token ถ้าคิดสี่ตัวอักษรต่อ token`;
+
+const runAgents = `คำถามตาม listing 8.22 · tools=[get_wikipedia_revisions] · code_execution="e2b"
+
+W1  instructions ตามเล่ม
+    รอบ 1  [call] get_wikipedia_revisions {"title": "Twitter/X post", "before_date": "2023-06-01", ...}
+           [call] get_wikipedia_revisions {"title": "Twitter/X post", "before_date": "2023-06-02", ...}
+           ... 17 ครั้งในคำตอบเดียว (วันที่ 1-17 มิถุนายน) ได้ [] ทุกครั้ง
+    รอบ 2  [ตอบ] โค้ดที่ขึ้นต้นด้วย import wikipedia (ไม่ได้รัน)
+    208 วินาที
+
+W2  instructions ของผม บอกชื่อหน้า August 1 ... วันที่ และคำที่ต้องนับ
+    รอบ 1  [call] get_wikipedia_revisions {"title": "August 1", "before_date": "2023-06-30T23:59:59Z", "limit": "1", ...}
+           ... ถึง "August 15" (15 ครั้ง) ได้ [] ทุกครั้ง
+    รอบ 2  [ตอบ] โค้ดที่ขึ้นต้นด้วย import wikipedia (ไม่ได้รัน)
+    206 วินาที`;
+---
+<p>
+  โจทย์ข้อหนึ่งใน GAIA ถามว่า ในหน้า Wikipedia ภาษาอังกฤษของวันที่ 1 ถึง 31 สิงหาคม (หน้าละวัน หน้าแบบ "August 1") ฉบับสุดท้ายของเดือนมิถุนายน 2023 มีการอ้างโพสต์ของ Twitter/X เป็นแหล่งอ้างอิงกี่ครั้ง
+  สะดุดตรงคำว่าฉบับสุดท้ายของมิถุนายน 2023 ค้นเว็บธรรมดาได้แต่หน้าฉบับปัจจุบัน ต้องเปิดประวัติการแก้หน้าย้อนหลัง และต้องทำ 31 หน้า
+</p>
+<p>
+  ตอนนี้ว่าด้วยวิธีทำงานแบบนี้ให้ประหยัด คือเอา tool ที่เราเขียนเองย้ายเข้าไปให้โค้ดใน sandbox เรียกได้ เล่มเรียกว่าการ <ReadsTerm t={TERMS.port} text="port" /> tool เข้า sandbox
+</p>
+<p class="ag-tone">โจทย์ GAIA กับโค้ดที่ติดเลข listing เป็นของเล่ม โจทย์ท้ายตอนกับกล่อง "ลองรันจริง" เป็นของผม รันด้วย llama3.2:3b กับ sandbox Docker ของผม</p>
+
+<h2>31 หน้า: tool ทีละวัน หรือลูปใน sandbox</h2>
+<p class="ag-where">Section 8.3-8.3.1 · p.230-232 · Figure 8.4</p>
+<p>
+  Wikipedia เก็บทุก <ReadsTerm t={TERMS.revision} text="revision" /> ของทุกหน้า และมี API ให้ขอฉบับก่อนวันที่กำหนด เล่มจึงเขียน tool ชื่อ <code>get_wikipedia_revisions</code> แล้วเทียบสองทาง
+</p>
+<p>
+  <strong>ทางแรก tool ทีละวัน</strong> ให้เป็น tool ธรรมดา agent เรียกวันละครั้ง 31 ครั้ง ทุกครั้งเดินครบวง เรียก LLM ขอ tool รัน tool ได้ผล ก็เท่ากับเรียก LLM 31 รอบ แถมผลแต่ละครั้งคือเนื้อหน้าทั้งหน้า หน้า Wikipedia หนึ่งหน้ายาวหลักพันถึงหลักหมื่น token สะสม 31 หน้าแล้ว token บานทันที
+  ต่อให้โมเดลขอหลายวันในคำตอบเดียวแบบ parallel tool calling จนรอบน้อยลง เนื้อหน้าทุกหน้าก็ยังเข้า context อยู่ดี
+</p>
+<p>
+  <strong>ทางที่สอง ลูปใน sandbox</strong> เรียก LLM ครั้งเดียวให้เขียนโปรแกรมที่มีลูป 31 รอบ แล้วให้ sandbox รันลูปนั้น การวน 31 รอบเกิดใน sandbox ไม่ใช่ใน LLM เนื้อหน้าทั้งหมดก็ถูกอ่านและนับอยู่ใน sandbox สิ่งที่กลับมาเข้า context มีแค่ตัวเลขนับของแต่ละหน้า
+</p>
+
+<ZoomableDiagram caption="ทางแรกเรียก LLM 31 รอบ ทางที่สองเรียกครั้งเดียวแล้วให้ sandbox วนเอง (ปรับจากรูป 8.4)">
+  <svg viewBox="0 0 720 330" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="แถวบน tool ธรรมดา LLM ไปที่เรียก tool ไปที่ได้ผลเป็นเนื้อหน้าทั้งหน้า แล้ววนกลับไปที่ LLM 31 รอบ แถวล่าง รันโค้ดใน sandbox LLM เขียนโค้ดหนึ่งครั้ง มีลูป for 31 รอบ sandbox รันลูปเอง ผลกลับมาแค่ตัวเลขนับ" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag84a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="20" y="28" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">ทางแรก · tool ทีละวัน</text>
+    <rect x="20" y="44" width="130" height="52" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="85" y="76" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">LLM</text>
+    <line x1="152" y1="70" x2="206" y2="70" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag84a-arr)" />
+    <rect x="210" y="44" width="170" height="52" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="295" y="76" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">เรียก tool 1 วัน</text>
+    <line x1="382" y1="70" x2="436" y2="70" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag84a-arr)" />
+    <rect x="440" y="44" width="200" height="52" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="540" y="76" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">เนื้อหน้าทั้งหน้าเข้า context</text>
+    <path d="M540 98 L540 128 L85 128 L85 100" style="fill:none;stroke:var(--rd-bad)" stroke-width="2" marker-end="url(#ag84a-arr)" />
+    <text x="312" y="150" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-bad)">วน 31 รอบ = LLM 31 รอบ</text>
+
+    <text x="20" y="196" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">ทางที่สอง · ลูปใน sandbox</text>
+    <rect x="20" y="212" width="130" height="52" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="85" y="244" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">LLM 1 รอบ</text>
+    <line x1="152" y1="238" x2="206" y2="238" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag84a-arr)" />
+    <rect x="210" y="204" width="300" height="68" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="226" y="230" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">for d in range(1, 32):</text>
+    <text x="246" y="254" font-size="14" style="fill:var(--rd-ink)">เรียก tool อ่านแล้วนับ ใน sandbox</text>
+    <line x1="512" y1="238" x2="566" y2="238" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag84a-arr)" />
+    <rect x="570" y="212" width="130" height="52" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="635" y="244" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">แค่ตัวเลขนับ</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  แต่มีปัญหาหนึ่งข้อ ฟังก์ชัน <code>get_wikipedia_revisions</code> อยู่ในโปรแกรม Python ของเรา ส่วน sandbox อยู่ที่อื่น (ของ E2B อยู่บนคลาวด์ ของผมอยู่ใน container) โค้ดใน sandbox จึงเรียกฟังก์ชันของเราไม่ได้ ส่วนที่เหลือของตอนนี้คือการแก้ปัญหานี้
+</p>
+
+<h2>ส่งตัวโค้ดเข้าไปเป็นข้อความ</h2>
+<p class="ag-where">Section 8.3.2 · p.232-233 · Listing 8.15-8.16</p>
+<p>
+  วิธีของเล่มคือส่งซอร์สโค้ดของฟังก์ชันเข้าไปเป็นข้อความ แล้วให้ sandbox รันบรรทัด <code>def</code> นั้น ฟังก์ชันชื่อเดียวกันก็เกิดขึ้นใน sandbox ซอร์สหาได้จาก <code>inspect.getsource()</code> (โมดูล inspect เราใช้มาตั้งแต่<a href="/reads/build-ai-agent/chapter-3-3/">ตอนที่ 10</a>)
+  การ port ทุกแบบยากเกิน เล่มจึงจำกัดไว้สองข้อ
+</p>
+<ul>
+  <li><strong>เฉพาะ <code>FunctionTool</code></strong> ที่ห่อฟังก์ชัน Python ธรรมดา tool จาก MCP หรือ tool ที่เป็นคลาสซับซ้อนส่งแบบนี้ไม่ได้ แต่ tool ที่เราเขียนเองส่วนใหญ่เป็น <code>FunctionTool</code> อยู่แล้ว</li>
+  <li><strong>เฉพาะ tool ที่ไม่ใช้ <code>context</code></strong> sandbox มองไม่เห็น <code>ExecutionContext</code> ของ agent tool ที่ port ได้ต้องเป็น <ReadsTerm t={TERMS.pure} text="pure function" /> ผลขึ้นกับพารามิเตอร์อย่างเดียว</li>
+</ul>
+<p>
+  เล่มเพิ่ม flag <code>sandbox_executable</code> ให้ <code>FunctionTool</code> ถ้าตั้งเป็น True กับ tool ที่ต้องใช้ context ก็โยน error ตั้งแต่ตอนสร้าง (<code>needs_context</code> คือค่าที่บอกว่าฟังก์ชันรับพารามิเตอร์ context ไหม เราเห็นใน<a href="/reads/build-ai-agent/chapter-4-2/">ตอนที่ 13</a>) และเพิ่มเมธอด <code>get_source_code()</code> ที่ดึงซอร์สแล้วตัดบรรทัด <code>@tool</code> ออก เพราะใน sandbox ไม่มีใครรู้จัก <code>@tool</code> ถ้าทิ้งไว้ โค้ดจะพังตอนลงทะเบียน
+</p>
+<CodeBlock lang="python" title="scratch_agents · FunctionTool (โครงตาม listing 8.15-8.16)" code={listingFlag} />
+
+<h2>tool ค้นประวัติ Wikipedia</h2>
+<p class="ag-where">Section 8.3.3 · p.233-234 · Listing 8.17</p>
+<p>
+  API ของ Wikipedia ขอฉบับก่อนวันที่กำหนดได้ด้วยพารามิเตอร์ <code>rvstart</code> เช่น <code>rvstart=2023-07-01T00:00:00Z</code> ได้ฉบับก่อน 1 กรกฎาคม 2023 ก็คือฉบับสุดท้ายของมิถุนายน
+  tool ของเล่มมีสามอย่างที่ต่างจาก tool ปกติ ไม่มีพารามิเตอร์ context มี <code>import requests</code> อยู่ในตัวฟังก์ชันเพราะต้องรันได้เองใน sandbox และคืนข้อมูลเป็นโครงสร้างที่โค้ดของโมเดลเอาไปใช้ต่อได้ทันที
+</p>
+<CodeBlock lang="python" title="get_wikipedia_revisions (โครงตาม listing 8.17)" code={listingWiki} />
+
+<h2>Agent ลงทะเบียน tool ใน sandbox แล้วบอกโมเดล</h2>
+<p class="ag-where">Section 8.3.4 · p.234-236 · Listing 8.18-8.21</p>
+<p>
+  ฝั่ง <code>Agent</code> แก้สามที่ <code>_setup_tools()</code> คัด tool ที่มี flag นี้ไปเก็บในรายการ <code>_sandbox_tools</code> และโยน error ถ้ามี tool แบบนี้แต่ไม่ได้เปิด <code>code_execution</code> พอสร้าง sandbox เสร็จ <code>_register_sandbox_tools()</code> ก็รวมซอร์สของทุกตัวแล้วรันครั้งเดียว
+  สุดท้าย <code>_get_sandbox_tools_prompt()</code> เขียนหัวข้อ "Sandbox-Executable Tools" ต่อท้าย system prompt พร้อมนิยามของ tool เป็น JSON บอกโมเดลว่าฟังก์ชันพวกนี้เรียกในโค้ดได้เลย
+</p>
+
+<ZoomableDiagram caption="ซอร์สเข้า sandbox เป็นข้อความ ส่วน LLM ได้แค่นิยาม JSON ใน prompt (วาดเอง)">
+  <svg viewBox="0 0 720 342" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ซ้ายคือเครื่องของเรา มีฟังก์ชันที่ติด @tool sandbox_executable True ลูกศรไปที่ get_source_code ได้ซอร์สที่ตัด @tool แล้ว ลูกศรข้ามเส้นเข้า sandbox ไปที่ run_code ลงทะเบียน ฟังก์ชันเกิดใน sandbox อีกทางหนึ่ง นิยาม JSON ของฟังก์ชันไปที่ system prompt หัวข้อ Sandbox-Executable Tools ซึ่งส่งให้ LLM อ่าน โค้ดที่ LLM เขียนจึงเรียกฟังก์ชันใน sandbox ได้" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag84b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="20" y="26" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">โปรแกรมของเรา</text>
+    <rect x="20" y="40" width="270" height="62" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="34" y="64" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-accent-text)">@tool(sandbox_executable=True)</text>
+    <text x="34" y="88" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-ink)">def get_wikipedia_revisions</text>
+    <line x1="185" y1="104" x2="185" y2="134" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag84b-arr)" />
+    <rect x="80" y="138" width="210" height="56" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="185" y="162" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">get_source_code()</text>
+    <text x="185" y="184" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ซอร์สที่ตัด @tool แล้ว</text>
+    <line x1="40" y1="104" x2="40" y2="226" style="stroke:var(--rd-note)" stroke-width="2" marker-end="url(#ag84b-arr)" />
+    <text x="52" y="219" font-size="14" style="fill:var(--rd-ink)">นิยาม JSON</text>
+    <rect x="20" y="230" width="270" height="56" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="155" y="254" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">system prompt → LLM</text>
+    <text x="155" y="276" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">Sandbox-Executable Tools (JSON)</text>
+
+    <line x1="360" y1="14" x2="360" y2="296" style="stroke:var(--rd-line-strong)" stroke-width="2" stroke-dasharray="7 5" />
+
+    <text x="420" y="26" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">sandbox</text>
+    <rect x="420" y="138" width="280" height="56" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="560" y="162" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">run_code(ซอร์ส)</text>
+    <text x="560" y="184" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ฟังก์ชันเกิดขึ้นใน sandbox</text>
+    <line x1="292" y1="166" x2="416" y2="166" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag84b-arr)" />
+    <text x="326" y="156" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ข้อความ</text>
+    <rect x="420" y="230" width="280" height="56" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="560" y="262" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">โค้ดของโมเดลเรียกฟังก์ชันนี้</text>
+    <line x1="560" y1="228" x2="560" y2="198" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag84b-arr)" />
+  </svg>
+</ZoomableDiagram>
+
+<h2>ลองรันจริง: tool ที่ port ไปแล้ว เน็ตไม่มี</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 8.3.2-8.3.4</p>
+<p>
+  ผมพิมพ์ listing 8.17 ตามเล่ม แล้วลงทะเบียนเข้า sandbox แบบที่ <code>_register_sandbox_tools()</code> ทำ ขั้นลงทะเบียนผ่าน แต่พอเรียกก็ได้ <code>ConnectionError</code> ตามคาด sandbox ของ E2B ต่อเน็ตได้ แต่ของผมตั้งใจปิดไว้
+  ผมจึงเขียนตัวแทนที่ชื่อและพารามิเตอร์เหมือนกันทุกตัว แต่อ่านจากไฟล์ใน <code>/workspace/wiki/</code> แทน แล้วให้สคริปต์บนเครื่องผมดึงฉบับก่อน 1 กรกฎาคม 2023 ของหน้า "August 1" ถึง "August 31" มาเก็บไว้ (ราว 3 MB)
+</p>
+<p>
+  กล่องข้างล่างมีสามส่วน A คือตัวตามเล่มที่ต่อเน็ตไม่ได้ (ConnectionError คือต่อไปที่เว็บไม่สำเร็จ) B คือตัวแทนของผม และ ValueError สองบรรทัดท้ายเป็นด่านตรวจที่โค้ดของเล่มมีอยู่แล้ว ผมตั้งใจทำผิดให้ด่านทำงาน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · port tool เข้า sandbox ของผม (ไม่มี LLM)" code={runPort} />
+<p>
+  ด่านตรวจทั้งสองบอกชื่อ tool กับเหตุผล นักพัฒนาเห็นแล้วแก้ถูกจุด
+</p>
+<p>
+  แต่ผมเจอเรื่องที่เล่มไม่ได้พูดถึง listing 8.17 ไม่มี docstring <code>FunctionTool</code> จึงหยิบ docstring ของคลาสตัวเองมาใช้แทน (ทางสำรองที่เห็นใน<a href="/reads/build-ai-agent/chapter-4-2/">ตอนที่ 13</a>) นิยามที่โมเดลได้อ่านจึงหน้าตาแบบนี้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · ส่วนที่ต่อท้าย system prompt (ตัดให้สั้น)" code={runPrompt} />
+<p>
+  คำอธิบายของ tool คือ "Wraps a Python function as a BaseTool." ไม่ได้บอกว่าทำอะไร และพารามิเตอร์ทุกตัวบอกแค่ชื่อตัวเอง โมเดลต้องเดาเอาจากชื่อ ถ้าจะใช้จริง ควรเขียน docstring ให้ tool ทุกตัวที่ port เข้าไป
+</p>
+
+<h2>ลองรันจริง: ลูปเดียว 31 หน้า</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 8.3.1 กับ 8.3.5</p>
+<p>
+  ก่อนให้โมเดลลอง ผมเขียนโค้ดแบบที่เล่มคาดว่าโมเดลจะเขียนเอง แล้วส่งให้ sandbox รันครั้งเดียว เพื่อวัดว่าสองทางต่างกันแค่ไหน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · ลูป 31 หน้าใน sandbox เทียบกับขนาดผลแบบเรียกทีละวัน (ไม่มี LLM)" code={runLoop} />
+<p>
+  ตัวเลขนี้ทำให้รูปข้างบนชัดขึ้นมาก ทางแรกต้องยัดข้อความล้านกว่าตัวอักษรเข้า context ราวสามเท่าของ context window 128k token ที่ llama3.2:3b รับได้สูงสุด ทางที่สองส่งกลับแค่ 217 ตัวอักษร
+  (128k คือเพดานของตัวโมเดล ถ้าไม่ตั้งค่าเอง Ollama จะรันด้วย window เล็กกว่านั้นมาก ใน<a href="/reads/build-ai-agent/chapter-6-2/">ตอนที่ 23</a> เราเจอค่าตั้งต้น 4,096 ส่วนการรันในบทนี้ผมตั้งไว้ 8,192 ซึ่งทางแรกยิ่งเกินไปไกล)
+</p>
+<p>
+  ผลนับ 2 ครั้ง (อยู่ในหน้า August 8 ทั้งสองครั้ง) มาจากวิธีนับของผม คือนับคำว่า twitter.com ในเนื้อหน้า ไม่ได้แยกว่าเป็นการอ้างอิงจริงหรือแค่ลิงก์ และไม่ได้นับ x.com ตัวเลขนี้จึงไม่ใช่คำตอบของ GAIA ไฟล์คำตอบของ GAIA ต้องขอสิทธิ์ก่อน และเล่มก็ไม่ได้พิมพ์คำตอบไว้ โค้ดตัวอย่างในเล่ม (p.237) ใช้ <code>re.findall</code> (ฟังก์ชัน regex ที่ดึงทุกชิ้นที่ตรงรูปแบบ) หาทั้ง twitter.com และ x.com แล้วพิมพ์ผลรายหน้ากับผลรวม
+</p>
+
+<h2>ลองรันจริง: ให้โมเดล 3B เลือกเอง</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 8.3.5 · Listing 8.22</p>
+<p>
+  listing 8.22 ใส่ <code>get_wikipedia_revisions</code> ไว้ใน <code>tools=[...]</code> และเปิด <code>code_execution</code> ด้วย tool ตัวนี้จึงอยู่สองที่พร้อมกัน เป็น tool ธรรมดาให้เรียกตรง ๆ ก็ได้ และเป็นฟังก์ชันใน sandbox ให้โค้ดเรียกก็ได้ ข้อนี้ผมอ่านจากโค้ด เล่มเขียนว่า tool พวกนี้รันในโค้ดแทนการเรียกแบบ tool ธรรมดา (p.234) แต่ listing 8.19 ไม่ได้เอามันออกจากรายชื่อ tool เล่มคาดว่าโมเดลจะเขียนลูป
+</p>
+<p>
+  ผมรันสองรอบ W1 ใช้ instructions ตามเล่ม W2 ใช้ instructions ของผมที่บอกชื่อหน้า วันที่ และคำที่ต้องนับไว้ชัด ๆ ผมจำกัดคำตอบของโมเดลไว้ที่ 900 token เพราะรอบลองก่อนหน้าที่ไม่จำกัด โมเดลพิมพ์เกิน 1,300 token ยังไม่หยุด และเกินเวลา 300 วินาทีที่ตั้งไว้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · listing 8.22 + llama3.2:3b (ตัดให้สั้น)" code={runAgents} />
+<p>
+  ทั้งสองรอบโมเดลเลือกทางแรก (tool ทีละวัน) เรียกเป็น tool ธรรมดาสิบกว่าครั้งในคำตอบเดียว ไม่เคยเขียนลูปให้ sandbox รัน W1 ยังอ่านโจทย์ผิด ไปหาหน้าชื่อ "Twitter/X post" ตามวันในเดือนมิถุนายน W2 เรียกถูกหน้าถูกวัน แต่หยุดที่ 15 หน้า ทั้งที่โจทย์มี 31
+</p>
+<p>
+  และผลทุกครั้งเป็น <code>[]</code> เพราะตัวที่ถูกเรียกแบบ tool ธรรมดารันบนเครื่องผม ซึ่งไม่มีโฟลเดอร์ <code>/workspace/wiki</code> (โฟลเดอร์นี้มีแค่ใน sandbox) ข้อนี้เป็นผลจากตัวแทนของผม ส่วนที่ว่าโมเดลไม่เลือกเขียนลูปไม่เกี่ยวกับเรื่องนี้ เพราะมันตัดสินใจตั้งแต่รอบแรก ก่อนเห็นผลสักตัว ทางที่ได้ผลจริงในตอนนี้จึงมีแค่ลูปที่ผมเขียนเองในหัวข้อก่อน
+</p>
+
+<h2>เมื่อไรควรย้าย tool เข้า sandbox</h2>
+<p class="ag-where">Section 8.3.5 · p.238</p>
+<p>
+  เล่มปิดหัวข้อด้วยเกณฑ์ ผมสรุปเป็นสองฝั่ง พร้อมตัวอย่างของผมเอง
+</p>
+<p><strong>เหมาะ</strong></p>
+<ul>
+  <li>ข้อมูลเยอะแต่ต้องการแค่ผลสรุป เช่นลูป 31 หน้าข้างบนที่ส่งกลับแค่ 217 ตัวอักษร</li>
+  <li>งานหลายขั้นที่เรียก tool ต่อกันตั้งแต่สามครั้ง และผลกลางทางต้องกรองหรือแปลงก่อน โดย LLM ไม่จำเป็นต้องเห็นผลกลางทางนั้นเพื่อคิดต่อ</li>
+  <li>งานเดิมซ้ำกับของหลายชิ้น เช่นเช็กว่าที่อยู่ของ API (endpoint) ห้าสิบตัวยังตอบอยู่ไหม</li>
+</ul>
+<p><strong>ไม่เหมาะ</strong></p>
+<ul>
+  <li>เรียกครั้งเดียวได้ผลสั้น ๆ เช่นถามอากาศของเมืองเดียว tool ธรรมดาก็พอ</li>
+  <li>tool ที่ต้องรอผู้ใช้ตอบกลางทาง เพราะโค้ดต้องรันจบทั้งก้อนก่อนจะได้คุยกับผู้ใช้</li>
+  <li>งานที่เร็วมากจนเวลาเริ่มรันโค้ดใน sandbox นานกว่าตัวงานเอง</li>
+</ul>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'tool ตัวไหน port เข้า sandbox แบบในเล่มไม่ได้',
+      choices: [
+        'ฟังก์ชันแปลงหน่วยที่รับตัวเลขกับชื่อหน่วย แล้วคืนตัวเลข',
+        'ฟังก์ชันที่รับพารามิเตอร์ context เพื่อดูว่า agent รันมากี่ step แล้ว',
+        'ฟังก์ชันดึงราคาหุ้นที่ import requests ไว้ในตัวฟังก์ชัน',
+      ],
+      answer: 1,
+      why: 'sandbox มองไม่เห็น ExecutionContext tool ที่ต้องใช้ context จึงโดน ValueError ตั้งแต่ตอนสร้าง อีกสองตัวเป็น pure function ที่ผลขึ้นกับพารามิเตอร์อย่างเดียว ส่วนตัวที่ต้องใช้เน็ตก็ port ได้ ถ้า sandbox ต่อเน็ตได้แบบ E2B',
+    },
+    {
+      q: 'ทำไม get_source_code() ต้องตัดบรรทัด @tool ทิ้งก่อนส่งเข้า sandbox',
+      choices: [
+        'เพราะใน sandbox ไม่มี @tool ให้เรียก',
+        'เพราะ @tool ทำให้ฟังก์ชันใช้ context',
+        'เพราะ @tool ทำให้ซอร์สยาวเกิน',
+      ],
+      answer: 0,
+      why: '@tool เป็นของ framework ที่อยู่ในโปรแกรมของเรา sandbox ไม่ได้ import ไว้ รันบรรทัดนั้นเมื่อไรก็ error ส่วนเรื่อง context เป็นการเช็กอีกจุดหนึ่ง',
+    },
+    {
+      q: 'agent ต้องหาราคาปิดของหุ้น 200 ตัวเพื่อหาว่าตัวไหนขึ้นมากที่สุด ทางไหนประหยัด context ที่สุดตามแนวของเล่ม',
+      choices: [
+        'เรียก tool ราคาหุ้นทีละตัว 200 ครั้ง',
+        'ให้ LLM จำราคาหุ้นเองแล้วตอบ',
+        'ให้ LLM เขียนลูปใน sandbox แล้วคืนแค่ผลสรุป',
+      ],
+      answer: 2,
+      why: 'งานแบบนี้ข้อมูลเยอะแต่ต้องการผลสรุปข้อเดียว ลูปใน sandbox เรียก LLM ครั้งเดียวและส่งกลับแค่ผลที่ต้องใช้ ส่วนการจำเองไม่มีราคาที่เป็นปัจจุบัน',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

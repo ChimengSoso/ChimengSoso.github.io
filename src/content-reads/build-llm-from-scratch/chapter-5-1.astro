@@ -1,0 +1,342 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 23 ของ Build a Large Language Model (From Scratch) · บทที่ 5 หัวข้อเปิดบท Section 5.1.1 และ 5.1.2 (p.128-140)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0) ผลรันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU
+// ตัวเลขทุกตัวตรงกับเล่ม ของผมเอง: loss ตอนเดาเท่ากันทุกคำ ln(50257) = 10.82 และค่าเฉลี่ยความน่าจะเป็นของคำตอบที่ถูก
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-5.md
+
+const setupCode = `GPT_CONFIG_124M = {
+    "vocab_size": 50257,
+    "context_length": 256,   # ลดจาก 1,024 ให้ฝึกบนโน้ตบุ๊กไหว
+    "emb_dim": 768,
+    "n_heads": 12,
+    "n_layers": 12,
+    "drop_rate": 0.1,
+    "qkv_bias": False
+}
+torch.manual_seed(123)
+model = GPTModel(GPT_CONFIG_124M)
+model.eval()`;
+
+const helperCode = `def text_to_token_ids(text, tokenizer):
+    encoded = tokenizer.encode(text, allowed_special={'<|endoftext|>'})
+    return torch.tensor(encoded).unsqueeze(0)    # เพิ่มมิติ batch
+
+def token_ids_to_text(token_ids, tokenizer):
+    flat = token_ids.squeeze(0)                  # ถอดมิติ batch ออก
+    return tokenizer.decode(flat.tolist())
+
+tokenizer = tiktoken.get_encoding("gpt2")
+token_ids = generate_text_simple(
+    model=model,
+    idx=text_to_token_ids("Every effort moves you", tokenizer),
+    max_new_tokens=10,
+    context_size=GPT_CONFIG_124M["context_length"]
+)
+print("Output text:\\n", token_ids_to_text(token_ids, tokenizer))`;
+
+const helperOut = `Output text:
+ Every effort moves you rentingetic wasnم refres RexMeCHicular stren`;
+
+const targetCode = `inputs = torch.tensor([[16833, 3626, 6100],    # "every effort moves"
+                       [40,    1107, 588]])    # "I really like"
+targets = torch.tensor([[3626, 6100, 345],     # " effort moves you"
+                        [1107, 588,  11311]])  # " really like chocolate"
+
+with torch.no_grad():
+    logits = model(inputs)
+probas = torch.softmax(logits, dim=-1)
+print(probas.shape)
+
+token_ids = torch.argmax(probas, dim=-1, keepdim=True)
+print(f"Targets batch 1: {token_ids_to_text(targets[0], tokenizer)}")
+print(f"Outputs batch 1: {token_ids_to_text(token_ids[0].flatten(), tokenizer)}")
+
+text_idx = 0
+target_probas_1 = probas[text_idx, [0, 1, 2], targets[text_idx]]
+print("Text 1:", target_probas_1)
+text_idx = 1
+target_probas_2 = probas[text_idx, [0, 1, 2], targets[text_idx]]
+print("Text 2:", target_probas_2)`;
+
+const targetOut = `torch.Size([2, 3, 50257])
+Targets batch 1:  effort moves you
+Outputs batch 1:  Armed heNetflix
+Text 1: tensor([7.4541e-05, 3.1061e-05, 1.1563e-05])
+Text 2: tensor([1.0337e-05, 5.6776e-05, 4.7559e-06])`;
+
+const lossCode = `log_probas = torch.log(torch.cat((target_probas_1, target_probas_2)))
+print(log_probas)
+avg_log_probas = torch.mean(log_probas)
+print(avg_log_probas)
+neg_avg_log_probas = avg_log_probas * -1
+print(neg_avg_log_probas)`;
+
+const lossOut = `tensor([ -9.5042, -10.3796, -11.3677, -11.4798,  -9.7764, -12.2561])
+tensor(-10.7940)
+tensor(10.7940)`;
+
+const ceCode = `logits_flat = logits.flatten(0, 1)     # [2, 3, 50257] -> [6, 50257]
+targets_flat = targets.flatten()       # [2, 3]        -> [6]
+loss = torch.nn.functional.cross_entropy(logits_flat, targets_flat)
+print(loss)
+perplexity = torch.exp(loss)
+print(perplexity)`;
+
+const ceOut = `tensor(10.7940)
+tensor(48725.8203)`;
+
+// เจ็ดขั้นของบทนี้ (ปรับจากรูป 5.2) พร้อมตอนที่สอนแต่ละขั้น
+const STEPS = [
+  { n: '1', name: 'ให้โมเดลเขียนข้อความ', ep: 'ตอนนี้' },
+  { n: '2', name: 'วัดว่าเขียนผิดแค่ไหน (loss)', ep: 'ตอนนี้' },
+  { n: '3', name: 'loss ของชุดฝึกและชุด validation', ep: 'ตอนที่ 24' },
+  { n: '4', name: 'ฟังก์ชันฝึก แล้วฝึกจริง', ep: 'ตอนที่ 25' },
+  { n: '5', name: 'วิธีเลือกคำที่ไม่ท่องจำ', ep: 'ตอนที่ 26' },
+  { n: '6', name: 'เซฟและโหลด weight', ep: 'ตอนที่ 27' },
+  { n: '7', name: 'โหลด weight ของ OpenAI', ep: 'ตอนที่ 27' },
+];
+
+// ข้อความแรก: โมเดลเห็นถึงไหน คำตอบที่ถูกคืออะไร และให้โอกาสคำตอบนั้นเท่าไร (ลองรันจริง ตรงกับเล่ม)
+const ROWS = [
+  { seen: '"every"', want: '" effort"', p: '0.0000745' },
+  { seen: '"every effort"', want: '" moves"', p: '0.0000311' },
+  { seen: '"every effort moves"', want: '" you"', p: '0.0000116' },
+];
+
+// ศัพท์ใหม่ของตอนนี้ คำที่ตอนก่อนแกะแล้ว (loss, cross entropy, softmax, logits, argmax, target, token id,
+// tiktoken, encode / decode, torch.no_grad(), random seed, backpropagation ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  log: {
+    term: 'Logarithm (log)',
+    say: 'ลอการิทึม / ล็อก',
+    meaning: 'ฟังก์ชันที่ถามว่าต้องยกกำลังเท่าไรถึงได้ตัวเลขนี้ log ของ 1 คือ 0 ตัวเลขที่เล็กกว่า 1 ได้ค่าติดลบ ยิ่งเล็กยิ่งติดลบมาก torch.log ใช้ฐาน e (ประมาณ 2.718)',
+    root: 'มาจากภาษากรีก <i>logos</i> (อัตราส่วน) กับ <i>arithmos</i> (จำนวน) ตั้งชื่อโดย John Napier (จอห์น เนเปียร์) ราวปี 1614',
+  },
+  perplexity: {
+    term: 'Perplexity',
+    say: 'เพอร์เพล็กซิตี้',
+    meaning: 'ตัวเลขที่ได้จากการยก e ขึ้นกำลัง loss อ่านว่าโมเดลลังเลเท่ากับต้องเลือกจาก token กี่ตัว ยิ่งน้อยยิ่งดี',
+    root: '<i>perplexed</i> คืองุนงง ไม่รู้จะเลือกทางไหน',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่ 22 โมเดลที่ยังไม่ฝึกเขียน "Hello, I am Featureiman Byeswickattribute argue" เรารู้ด้วยตาว่ามันแย่ แต่การฝึกต้องการมากกว่านั้น ต้องมีตัวเลขหนึ่งตัวที่บอกว่าตอนนี้แย่แค่ไหน และขยับ weight แล้วดีขึ้นหรือแย่ลง ตัวเลขนั้นคำนวณยังไง
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) ตัวเลขตรงกับเล่มทุกตัว ที่ผมคิดหรือเติมเองจะมีคำว่า "ผม" นำหน้า ภาพผมวาดเอง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>บทนี้ฝึกโมเดลของเรา</h2>
+<p class="bl-where">หัวข้อเปิดบท · Section 5.1 · p.128-130</p>
+<p>
+  สามขั้นของการสร้าง LLM ในตอนที่ 3 ขั้นแรก (สร้างตัวโมเดล) จบไปแล้วในบทที่ 4 บทนี้คือขั้นที่สอง pretraining: เขียนโค้ดฝึก วัดผล เซฟ weight ไว้ใช้ต่อ แล้วปิดท้ายด้วยการโหลด weight ที่ OpenAI ฝึกไว้แล้วมาใส่โมเดลของเรา ซึ่งจะเป็นจุดเริ่มของการ fine-tune ในบทที่ 6 และ 7
+</p>
+<p>
+  คำว่า weight ในบทนี้หมายถึงตัวเลขที่ฝึกได้ทุกตัว (parameter ของตอนที่ 18) เก็บอยู่ใน layer อย่าง <code>nn.Linear</code> เปิดดูได้ทาง <code>.weight</code>
+</p>
+<p>
+  ส่วน <code>model.parameters()</code> คืนตัวเลขที่ฝึกได้ทั้งหมดของโมเดล ทั้ง weight และ bias ตอนฝึกเราจะส่งชุดนี้ให้ optimizer (ตัวปรับ weight ของตอนที่ 16)
+</p>
+
+<ZoomableDiagram caption="เจ็ดขั้นของบทที่ 5 กับตอนที่สอนแต่ละขั้น (ปรับจากรูป 5.2)">
+  <svg viewBox="20 0 538 400" style="display:block;margin:0 auto;max-width:768px" role="img" aria-label={`เจ็ดขั้นของบทนี้ ${STEPS.map((s) => `ขั้น ${s.n} ${s.name} อยู่ใน${s.ep}`).join(' ')}`} font-family="Sarabun, sans-serif">
+    {STEPS.map((s, i) => (
+      <g>
+        <rect x="40" y={14 + i * 50} width="420" height="40" rx="8" style={i < 2 ? 'fill:var(--rd-surface);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width={i < 2 ? 2 : 1.5} />
+        <text x="60" y={40 + i * 50} font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">{s.n}</text>
+        <text x="86" y={40 + i * 50} font-size="15" style="fill:var(--rd-ink)">{s.name}</text>
+        <text x="480" y={40 + i * 50} font-size="15" style={i < 2 ? 'fill:var(--rd-accent-text);font-weight:700' : 'fill:var(--rd-muted)'}>{s.ep}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<h2>ตั้งโมเดลใหม่ ให้ฝึกบนโน้ตบุ๊กไหว</h2>
+<p class="bl-where">Section 5.1.1 · Listing 5.1 · p.130-132</p>
+<p>
+  config เหมือนบทที่ 4 ทุกค่า ยกเว้น <code>context_length</code> ที่ลดจาก 1,024 เหลือ 256 token ข้อความแต่ละแถวสั้นลง การคำนวณจึงเบาพอจะฝึกบนโน้ตบุ๊กธรรมดา ตอนท้ายบทที่โหลด weight ของ OpenAI จะเปลี่ยนกลับเป็น 1,024
+  เล่มบอกเพิ่มว่าจะตั้ง <code>drop_rate</code> (อัตราที่ dropout สุ่มปิดค่าตอนฝึก ตอนที่ 11) เป็น 0 ก็ได้ และเจอบ่อย เล่มไม่ได้บอกเหตุผล ผมเติมว่า LLM ใหญ่หลายตัวฝึกกับข้อมูลก้อนมหึมาแค่ราวรอบเดียว โอกาส overfitting (ตอนที่ 6) จึงน้อย หลายตัวจึงไม่ใช้ dropout เลย
+</p>
+
+<CodeBlock lang="python" title="ตั้ง GPTModel ตัวใหม่ (context 256)" code={setupCode} />
+
+<p>
+  งานแปลงข้อความเป็น token id กับแปลงกลับต้องใช้ซ้ำทั้งบท เล่มจึงห่อเป็นสองฟังก์ชัน ตัวแรก encode แล้วใส่มิติ batch ให้ ตัวที่สองถอดมิติ batch แล้ว decode กลับ
+  ลำดับยังเป็นสามขั้นเดิมของบทที่ 4: ข้อความเป็น token id, โมเดลคืนคะแนน 50,257 ตัวต่อตำแหน่ง, เลือก id แล้วแปลงกลับเป็นข้อความ
+</p>
+
+<CodeBlock lang="python" title="Listing 5.1 สองฟังก์ชันแปลงไปกลับ แล้วให้เขียนต่อ 10 token" code={helperCode} />
+<CodeBlock lang="text" title="ลองรันจริง (token ตรงกับเล่ม)" code={helperOut} />
+
+<p>
+  คำที่ห้าในเล่มพิมพ์เป็น "wasn?" บนเครื่องผมเห็นเป็น wasn ตามด้วยอักษรอาหรับหนึ่งตัว id ตรงกันทุกตัว แค่ PDF แสดงอักษรตัวนั้นไม่ได้ ข้อความยังอ่านไม่ออกเหมือนตอนที่ 22 เพราะโมเดลยังไม่ได้ฝึก
+</p>
+
+<h2>คำตอบที่ถูก คือคำถัดไปในข้อความ</h2>
+<p class="bl-where">Section 5.1.2 · p.132-136</p>
+<p>
+  เล่มใช้ข้อความสองแถว "every effort moves" กับ "I really like" แปลงเป็น id แล้ว คู่กับ target ซึ่งก็คืออินพุตเลื่อนไปหนึ่งตำแหน่ง ( effort moves you กับ really like chocolate) แบบเดียวกับ data loader ในตอนที่ 6
+  ตำแหน่งแรกเห็นแค่ "every" คำตอบที่ถูกคือ " effort" ตำแหน่งที่สองเห็น "every effort" คำตอบคือ " moves" ทุกตำแหน่งมีคำตอบที่ถูกหนึ่งคำ
+</p>
+<p>
+  ป้อนอินพุตเข้าโมเดล ได้ความน่าจะเป็นขนาด [2, 3, 50257] คือ 2 ข้อความ ข้อความละ 3 ตำแหน่ง ตำแหน่งละ 50,257 ค่า หนึ่งค่าต่อหนึ่งคำในคลัง
+  argmax หยิบคำที่โมเดลชอบที่สุดของแต่ละตำแหน่ง ได้ " Armed heNetflix" (decode ออกมาติดกันแบบนี้) ขณะที่คำตอบคือ " effort moves you" ไม่ตรงสักคำ
+</p>
+
+<CodeBlock lang="python" title="อินพุต target และความน่าจะเป็นของคำตอบที่ถูก" code={targetCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่มทุกตัว)" code={targetOut} />
+
+<p>
+  บรรทัด <code>probas[text_idx, [0, 1, 2], targets[text_idx]]</code> อ่านทีละช่องในวงเล็บ ช่องแรก <code>text_idx</code> เลือกข้อความ ช่องที่สอง <code>[0, 1, 2]</code> เลือกทั้งสามตำแหน่ง ช่องที่สาม <code>targets[text_idx]</code> คือ id ของคำตอบที่ถูกสามตัว
+  PyTorch จับคู่ช่องที่สองกับช่องที่สามทีละตัว ตำแหน่ง 0 กับ id 3626 ตำแหน่ง 1 กับ 6100 ตำแหน่ง 2 กับ 345 จึงได้ตำแหน่งละหนึ่งค่า คือโอกาสของคำตอบที่ถูก
+</p>
+<p>
+  ตำแหน่งแรกได้ 7.4541e-05 คือ 0.0000745 ถ้าโมเดลให้ทุกคำเท่ากัน แต่ละคำได้ 1 / 50,257 ≈ 0.00002 ค่าที่ได้จึงใกล้การเดามั่ว
+</p>
+
+<ZoomableDiagram caption="ความน่าจะเป็นของคำตอบที่ถูกในข้อความแรก (ลองรันจริง ปรับจากรูป 5.6)">
+  <svg viewBox="0 0 640 303" style="display:block;margin:0 auto;max-width:768px" role="img" aria-label={`ข้อความแรก ${ROWS.map((r) => `เห็น ${r.seen} คำตอบที่ถูก ${r.want} โมเดลให้โอกาส ${r.p}`).join(' ')} ถ้าเดาเท่ากันทุกคำได้ 0.00002`} font-family="Sarabun, sans-serif">
+    {['โมเดลเห็นถึง', 'คำตอบที่ถูก (target)', 'โอกาสที่โมเดลให้'].map((h, c) => (
+      <text x={[30, 250, 440][c]} y="30" font-size="14" font-weight="700" style="fill:var(--rd-muted)">{h}</text>
+    ))}
+    <line x1="30" y1="42" x2="610" y2="42" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    {ROWS.map((r, i) => (
+      <g>
+        <text x="30" y={78 + i * 44} font-size="15" style="fill:var(--rd-ink)">{r.seen}</text>
+        <text x="250" y={78 + i * 44} font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">{r.want}</text>
+        <text x="440" y={78 + i * 44} font-size="15" style="fill:var(--rd-ink)">{r.p}</text>
+      </g>
+    ))}
+    <line x1="30" y1="200" x2="610" y2="200" style="stroke:var(--rd-line)" stroke-width="1" />
+    <text x="30" y="230" font-size="14" style="fill:var(--rd-muted)">ถ้าเดาเท่ากันทุกคำ 1 / 50,257 ≈ 0.00002</text>
+    <text x="30" y="254" font-size="14" style="fill:var(--rd-ink)">การฝึกคือดันสามค่าทางขวาให้เข้าใกล้ 1</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เป้าของการฝึกจึงชัด ดันความน่าจะเป็นของคำตอบที่ถูกในทุกตำแหน่งให้สูงขึ้น เมื่อเทียบกับคำอื่น ทางที่ใช้ดันคือ backpropagation (ตอนที่ 14) ซึ่งต้องมี loss หนึ่งตัวเป็นจุดตั้งต้น
+  เล่มชวนเทียบว่า ถ้าคลังมีแค่ 7 คำ การเดาเท่ากันทุกคำจะได้ 1/7 ≈ 0.14 แต่คลังของ GPT-2 มี 50,257 คำ ค่าตอนเริ่มฝึกจึงอยู่แถว 0.00002
+</p>
+
+<h2>จากหกความน่าจะเป็น เหลือตัวเลขเดียว</h2>
+<p class="bl-where">Section 5.1.2 · p.137-138</p>
+<p>
+  สองข้อความมีคำตอบรวม 6 ค่า ขั้นแรกใส่ <ReadsTerm t={TERMS.log} text="log" /> ให้ทุกค่า 0.0000745 กลายเป็น -9.5042 ค่าที่เล็กที่สุด 0.0000048 กลายเป็น -12.2561 ถ้าโมเดลมั่นใจเต็มที่ (ความน่าจะเป็น 1) log จะเป็น 0
+  เล่มบอกว่าคณิตศาสตร์ของการหาค่าต่ำสุดทำกับ log ง่ายกว่าทำกับความน่าจะเป็นตรง ๆ และไม่ลงรายละเอียดในเล่ม (ผู้เขียนอธิบายไว้ใน lecture ของเขาเอง ลิงก์อยู่ในภาคผนวก B ซึ่งเป็นรายการอ้างอิงท้ายเล่ม)
+</p>
+<p>
+  ผมเติมเหตุผลข้อหนึ่งที่เห็นง่าย ความน่าจะเป็นที่โมเดลทายถูกทั้งประโยคคือผลคูณของทุกตำแหน่ง ตัวเลขระดับ 0.00001 คูณกันแค่ราวสิบตัวก็เล็กเกินกว่าที่ float32 (ชนิดตัวเลขปกติของ PyTorch) จะเก็บได้ กลายเป็น 0 แต่ log ของผลคูณเท่ากับผลบวกของ log แต่ละตัว ซึ่งเก็บได้สบาย
+</p>
+<p>
+  ขั้นต่อไปเฉลี่ยหกค่า ได้ -10.7940 เป้าคือให้ค่าเฉลี่ยนี้ขึ้นไปใกล้ 0 แต่ deep learning นิยมพูดเป็นการลดค่าลงหา 0 (optimizer ของ PyTorch ก็ออกแบบมาให้ลดค่าที่ได้รับ) จึงคูณ -1 ได้ 10.7940 ตัวเลขนี้คือ cross entropy loss (ตอนที่ 16) ของสองข้อความนี้
+</p>
+
+<CodeBlock lang="python" title="log เฉลี่ย แล้วกลับเครื่องหมาย" code={lossCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่มทุกตัว)" code={lossOut} />
+
+<ZoomableDiagram caption="จาก logits เป็น loss หกขั้น เลขจากการรันจริง (ปรับจากรูป 5.7)">
+  <svg viewBox="60 0 520 402" style="display:block;margin:0 auto;max-width:720px" role="img" aria-label="ขั้น 1 logits ขนาด 2, 3, 50257 ขั้น 2 softmax เป็นความน่าจะเป็น ขั้น 3 เลือกช่องของคำตอบที่ถูกได้ 6 ค่า ขั้น 4 log ได้ -9.50 ถึง -12.26 ขั้น 5 เฉลี่ยได้ -10.7940 ขั้น 6 คูณ -1 ได้ 10.7940 คือ loss" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl51-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    {[
+      { y: 14, n: '1', t: 'logits ขนาด [2, 3, 50257]' },
+      { y: 74, n: '2', t: 'softmax → ความน่าจะเป็น' },
+      { y: 134, n: '3', t: 'เลือกช่องของคำตอบที่ถูก → 6 ค่า' },
+      { y: 194, n: '4', t: 'log → -9.50, -10.38, ..., -12.26' },
+      { y: 254, n: '5', t: 'เฉลี่ย → -10.7940' },
+      { y: 314, n: '6', t: 'คูณ -1 → 10.7940 = loss' },
+    ].map((b, i) => (
+      <g>
+        <rect x="80" y={b.y} width="480" height="42" rx="8" style={i === 5 ? 'fill:var(--rd-surface);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width={i === 5 ? 2 : 1.5} />
+        <text x="100" y={b.y + 27} font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">{b.n}</text>
+        <text x="124" y={b.y + 27} font-size="15" style={i === 5 ? 'fill:var(--rd-strong);font-weight:700' : 'fill:var(--rd-ink)'}>{b.t}</text>
+        {i < 5 && <line x1="320" y1={b.y + 43} x2="320" y2={b.y + 58} style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl51-arr)" />}
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<h2>cross_entropy ทำหกขั้นให้ในบรรทัดเดียว</h2>
+<p class="bl-where">Section 5.1.2 · p.138-139</p>
+<p>
+  PyTorch มี <code>cross_entropy</code> ที่ทำทั้งหกขั้นให้ รับ logits ตรง ๆ แล้วทำ softmax ข้างในเอง วิธีที่เล่มใช้คือรวมมิติ batch กับมิติตำแหน่งเข้าด้วยกันก่อน ให้ logits เป็น [แถว, คำ] คู่กับ target [แถว]
+  <code>flatten(0, 1)</code> ทำ logits จาก [2, 3, 50257] เป็น [6, 50257] คือหกแถวเรียงต่อกัน target จาก [2, 3] เป็น [6] คำตอบหกตัวเรียงตามแถวเดียวกัน
+</p>
+
+<CodeBlock lang="python" title="cross_entropy กับ perplexity" code={ceCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่มทุกตัว)" code={ceOut} />
+
+<p>
+  ได้ 10.7940 เท่ากับที่ทำมือ เล่มอธิบายว่า cross entropy วัดว่าความน่าจะเป็นสองชุดห่างกันแค่ไหน ชุดแรกคือคำตอบจริง (คำที่ถูกได้ 1 คำอื่นได้ 0) อีกชุดคือที่โมเดลทาย ในงานแบบนี้มันออกมาเท่ากับค่าเฉลี่ยของ log ความน่าจะเป็นของคำตอบที่ถูกแบบติดลบ คนจึงใช้สองชื่อนี้แทนกัน
+</p>
+<p>
+  10.79 มากหรือน้อย ผมลองคิดดู ถ้าโมเดลให้ทุกคำเท่ากันพอดี ทุกตำแหน่งจะได้ log(1/50,257) loss จะเป็น ln(50,257) = 10.82 (ln คือ log ฐาน e ตัวเดียวกับ torch.log) ของเรา 10.79 แทบเท่ากัน คือโมเดลยังไม่รู้อะไรเลย ส่วนโมเดลที่ตอบถูกทุกตำแหน่งแบบมั่นใจเต็มที่จะได้ loss 0
+</p>
+
+<h2>Perplexity: ลังเลเท่ากับเลือกจากกี่คำ</h2>
+<p class="bl-where">Section 5.1.2 · p.139-140</p>
+<p>
+  loss 10.79 อ่านยาก เล่มเลยแนะนำอีกตัวที่ใช้คู่กันบ่อย คือ <ReadsTerm t={TERMS.perplexity} text="perplexity" /> ซึ่งก็แค่ <code>torch.exp(loss)</code> ได้ 48,725.8
+  อ่านว่าตอนเลือกคำถัดไป โมเดลลังเลพอ ๆ กับต้องสุ่มจาก 48,725 คำ เกือบทั้งคลัง 50,257 คำ perplexity ลดลงเมื่อการทายของโมเดลเข้าใกล้คำในข้อความจริง เช่นเดียวกับ loss ถ้า loss เป็น 0 perplexity จะเป็น 1 คือโมเดลมั่นใจอยู่คำเดียว
+</p>
+<p>
+  ตอนนี้เราวัดได้แค่สองข้อความสั้น ๆ ตอนหน้าเอาวิธีเดียวกันไปวัดกับเรื่องสั้นทั้งเรื่อง แบ่งเป็นส่วนที่ใช้ฝึกกับส่วนที่เก็บไว้ตรวจ
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'อินพุตคือ "every effort moves" target ของตำแหน่งที่สองคือคำไหน',
+      choices: ['" every"', '" moves"', '" effort"', '" you"'],
+      answer: 1,
+      why: 'target คืออินพุตเลื่อนไปหนึ่งตำแหน่ง ตำแหน่งที่สองเห็น "every effort" คำตอบที่ถูกจึงเป็นคำถัดไปคือ " moves"',
+    },
+    {
+      q: 'ถ้าโมเดลให้ความน่าจะเป็น 1 กับคำตอบที่ถูกทุกตำแหน่ง loss จะเป็นเท่าไร',
+      choices: ['0', '1', '10.82'],
+      answer: 0,
+      why: 'log ของ 1 คือ 0 ค่าเฉลี่ยเป็น 0 คูณ -1 ก็ยังเป็น 0 ส่วน 10.82 คือ loss ตอนเดาเท่ากันทุกคำ',
+    },
+    {
+      q: 'ในโค้ดของเล่ม flatten logits กับ target ก่อนส่งให้ cross_entropy เพื่ออะไร',
+      choices: [
+        'เพื่อให้ softmax ทำงานก่อนส่งเข้า cross_entropy',
+        'เพื่อตัดคำที่ไม่ใช่ target ทิ้งให้เหลือหกคำ',
+        'ให้ได้ logits สองมิติคู่กับ target หนึ่งมิติ',
+      ],
+      answer: 2,
+      why: 'วิธีของเล่มส่ง logits แบบ [จำนวนแถว, จำนวนคำ] คู่กับ target แบบ [จำนวนแถว] ส่วน softmax นั้น cross_entropy ทำข้างในเอง',
+    },
+    {
+      q: 'perplexity 48,725 บอกอะไร',
+      choices: ['โมเดลรู้จักคำ 48,725 คำ', 'ข้อความมี 48,725 token', 'โมเดลฝึกไปแล้ว 48,725 รอบ', 'ลังเลพอ ๆ กับเลือกจาก 48,725 คำ'],
+      answer: 3,
+      why: 'perplexity = e ยกกำลัง loss อ่านเป็นจำนวนคำที่โมเดลลังเลอยู่ เกือบเท่าคลังทั้ง 50,257 คำ เพราะยังไม่ได้ฝึก',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

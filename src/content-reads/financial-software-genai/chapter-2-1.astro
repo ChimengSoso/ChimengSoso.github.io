@@ -1,0 +1,554 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 1 ของบทที่ 2 "Parsing payments" · Build Financial Software with Generative AI (Manning 2025)
+// หัวข้อ 2.1 ถึงต้น 2.3 หน้า 29-34 ของเล่ม (เลขหน้าที่พิมพ์ = หน้า PDF ลบ 20)
+// ผลรันอยู่ใน .reads-src/financial-software-genai/ch02-run.md (Windows 11, Python 3.13.9, pytest 9.2.0)
+// ไฟล์ตัวอย่าง ACH เป็นของเราประกอบเอง: รูป 2.3 ของเล่มเป็นภาพ บรรทัด 1-2 มาจากสตริงใน listing 2.7 กับ 2.9 ที่เติมช่องว่างคืนตามความกว้างของ Nacha
+// ภาพสามภาพวาดใหม่: เส้นทางเงิน (รูป 2.1), โครงไฟล์ (รูป 2.2), ผังการแกะ (รูป 2.4)
+
+// ไฟล์ตัวอย่างของเรา 7 บรรทัด ยาว 94 ตัวอักษรทุกบรรทัด (ตรวจแล้วด้วย awk และเทสต์)
+// บรรทัด 3-7 เป็น batch แบบ ARC ที่ถูกกติกา: ตัดเงินอย่างเดียว (รหัส 27) เลขเช็คที่ตำแหน่ง 40-54 ไม่มี addenda
+// ที่มา: Nacha ACH Developer Guide (achdevguide.nacha.org) และ Nacha Operating Rules ภาคผนวก 3
+const SAMPLE = [
+  '101 267084131 6910001340402200830A094101DEST NAME              ORIGIN NAME            XXXXXXXX',
+  '5200Company name    DiscretionaryData   Company IDARCComp desc 0216232302160471061000010000001',
+  '627123456780111222333        00000125001001           ALICE EXAMPLE           0061000010000001',
+  '627876543212444555666        00000075002002           BOB EXAMPLE             0061000010000002',
+  '627100000010777888999        00000030003003           CAROL EXAMPLE           0061000010000003',
+  '82000000030110000000000000023000000000000000Company ID                         061000010000001',
+  '9000001000001000000030110000000000000023000000000000000                                       ',
+];
+const sampleText = SAMPLE.join('\n');
+const ENTRY = SAMPLE[2];
+
+// ฟิลด์ของ entry detail (type 6) ตามความกว้างของ Nacha ตำแหน่งเริ่มนับ 0 แบบ Python
+const FIELDS6 = [
+  { s: 0, e: 1, name: 'record type code', th: 'ชนิดของ record', val: '6' },
+  { s: 1, e: 3, name: 'transaction code', th: 'ชนิดรายการ', val: '27 (ตัดเงินจากบัญชีกระแสรายวันของลูกค้า)' },
+  { s: 3, e: 11, name: 'receiving DFI identification', th: 'เลขธนาคารผู้รับ 8 หลัก', val: '12345678' },
+  { s: 11, e: 12, name: 'check digit', th: 'ตัวเลขตรวจ คำนวณจาก 8 หลักก่อนหน้า ไว้จับเลขธนาคารที่พิมพ์ผิด', val: '0' },
+  { s: 12, e: 29, name: 'DFI account number', th: 'เลขบัญชี', val: '111222333 ตามด้วยช่องว่าง' },
+  { s: 29, e: 39, name: 'amount', th: 'จำนวนเงิน นับเป็นเซนต์', val: '0000012500 คือ 125.00 ดอลลาร์' },
+  { s: 39, e: 54, name: 'check serial number', th: 'เลขที่เช็คใบที่ถูกแปลง (ช่องนี้ของ ARC)', val: '1001' },
+  { s: 54, e: 76, name: 'individual name', th: 'ชื่อเจ้าของบัญชี (ลูกค้าที่จ่ายเช็ค)', val: 'ALICE EXAMPLE' },
+  { s: 76, e: 78, name: 'discretionary data', th: 'ช่องใช้ภายใน', val: 'ว่าง' },
+  { s: 78, e: 79, name: 'addenda record indicator', th: 'มี addenda ตามมาไหม', val: '0 (ไม่มี ARC ไม่ใช้ addenda)' },
+  { s: 79, e: 94, name: 'trace number', th: 'เลขติดตามรายการ', val: '061000010000001' },
+];
+
+const sliceDemo = `line = "627123456780111222333        00000125001001 ..."
+line[0]       # '6'           ตัวที่ 1 ของบรรทัด
+line[29:39]   # '0000012500'  ตัวที่ 30 ถึง 39`;
+
+// รูป 2.2: โครงซ้อนของไฟล์
+const NEST = [
+  { t: '1', label: 'File header', ind: 0 },
+  { t: '5', label: 'Batch header', ind: 1 },
+  { t: '6', label: 'Entry detail (รายการเงิน)', ind: 2 },
+  { t: '7', label: 'Addenda (มีหรือไม่มีก็ได้)', ind: 3 },
+  { t: '6', label: 'Entry detail', ind: 2 },
+  { t: '8', label: 'Batch control (ปิด batch)', ind: 1 },
+  { t: '5', label: 'Batch header ของ batch ถัดไป', ind: 1 },
+  { t: '', label: '...', ind: 2 },
+  { t: '8', label: 'Batch control', ind: 1 },
+  { t: '9', label: 'File trailer (ปิดไฟล์)', ind: 0 },
+];
+
+// รูป 2.4: หกกิ่งของการแกะ
+const BRANCH = [
+  { x: 90, t: '1', a: 'file', b: 'header' },
+  { x: 198, t: '5', a: 'batch', b: 'header' },
+  { x: 306, t: '6', a: 'entry', b: 'detail' },
+  { x: 414, t: '7', a: 'addenda', b: '' },
+  { x: 522, t: '8', a: 'batch', b: 'control' },
+  { x: 630, t: '9', a: 'file', b: 'trailer' },
+];
+
+const TERMS = {
+  spike: {
+    term: 'Spike',
+    say: 'สไปก์',
+    meaning: 'story ชนิดหนึ่งใน Agile ที่ไม่ได้ส่งของให้ลูกค้า แต่ใช้เวลาไปศึกษาหรือทดลองให้ทีมรู้พอจะตัดสินใจได้',
+    root: 'แปลตรงตัวว่าตะปูแหลม ภาพคือการเจาะลงไปลึก ๆ เป็นเส้นแคบ ๆ ในเรื่องเดียว',
+    note: 'ใน SAFe นับเป็น <i>enabler story</i> (เอนเนเบลอร์ สตอรี) คือ story ที่ปูทางให้งานอื่น มีหลายแบบ เช่นสำรวจ วางสถาปัตยกรรม โครงสร้างพื้นฐาน และเรื่องกฎระเบียบ',
+  },
+  kpi: {
+    term: 'KPI (Key performance indicator)',
+    say: 'เค-พี-ไอ',
+    meaning: 'ตัวเลขหลักที่ใช้วัดว่างานไปได้ดีแค่ไหน',
+  },
+  mainframe: {
+    term: 'Mainframe',
+    say: 'เมนเฟรม',
+    meaning: 'คอมพิวเตอร์ขนาดใหญ่ที่ธนาคารและบริษัทใหญ่ใช้รันงานหลักมาหลายสิบปี เน้นความทนทานและประมวลผลรายการจำนวนมาก',
+  },
+  coupled: {
+    term: 'Coupling',
+    say: 'คัปปลิง',
+    meaning: 'ระดับที่โค้ดส่วนหนึ่งผูกติดกับส่วนอื่น ยิ่งผูกแน่น แก้จุดหนึ่งยิ่งกระทบจุดอื่น',
+    root: 'มาจาก <i>couple</i> ที่แปลว่าคู่ หรือการเกี่ยวสองอย่างเข้าด้วยกัน',
+  },
+  nda: {
+    term: 'NDA (Nondisclosure agreement)',
+    say: 'เอ็น-ดี-เอ',
+    meaning: 'สัญญาไม่เปิดเผยข้อมูล ตกลงกันว่าข้อมูลลับของบริษัทห้ามเอาออกไปให้คนนอก',
+  },
+  ppd: {
+    term: 'PPD (Prearranged Payment and Deposit)',
+    say: 'พี-พี-ดี',
+    meaning: 'รายการ ACH แบบที่ตกลงกันไว้ล่วงหน้า เช่นเงินเดือนเข้าบัญชีอัตโนมัติ ค่าสมาชิกยิม หรือบิลรายเดือน',
+  },
+  arc: {
+    term: 'ARC (Accounts Receivable Entry)',
+    say: 'เอ-อาร์-ซี',
+    meaning: 'รายการ ACH ที่บริษัทแปลงเช็คกระดาษซึ่งลูกค้าส่งมาจ่ายหนี้ ให้กลายเป็นรายการตัดเงินจากบัญชีลูกค้าครั้งเดียว ตัดเงินได้อย่างเดียว ไม่มีแบบเงินเข้า',
+    root: '<i>accounts receivable</i> แปลว่าลูกหนี้การค้า คือเงินที่ลูกค้ายังค้างจ่ายบริษัท',
+    note: 'ข้อมูลจาก Nacha ACH Developer Guide (achdevguide.nacha.org) หน้า ACH File Details',
+  },
+  routing: {
+    term: 'Routing transit number',
+    say: 'เราติง ทรานซิต นัมเบอร์',
+    meaning: 'เลขประจำธนาคารในสหรัฐฯ บอกว่ารายการนี้ต้องไปลงที่ธนาคารไหน',
+    root: '<i>route</i> แปลว่าเส้นทาง ตัวเลขนี้จึงเป็นตัวบอกทางของเงิน',
+  },
+  operator: {
+    term: 'ACH operator',
+    say: 'เอ-ซี-เอช โอเปอเรเตอร์',
+    meaning: 'ศูนย์กลางที่รับไฟล์จากธนาคารนับพัน คัดแยกรายการตามธนาคารปลายทาง แล้วส่งไฟล์ใหม่ให้แต่ละธนาคาร ในสหรัฐฯ มีสองเจ้า คือ Federal Reserve กับบริษัทเอกชนชื่อ The Clearing House',
+  },
+  nacha: {
+    term: 'Nacha',
+    say: 'นาชา',
+    meaning: 'องค์กรที่กำหนดกติกาและรูปแบบไฟล์ของเครือข่าย ACH',
+    note: 'เดิมเป็นตัวย่อของ National Automated Clearing House Association ปัจจุบันใช้เป็นชื่อเฉย ๆ',
+  },
+  dfi: {
+    term: 'ODFI / RDFI',
+    say: 'โอ-ดี-เอฟ-ไอ / อาร์-ดี-เอฟ-ไอ',
+    meaning: 'ธนาคารฝั่งต้นทางกับฝั่งปลายทางของรายการ',
+    root: 'ย่อจาก Originating / Receiving Depository Financial Institution แปลว่าสถาบันการเงินรับฝากเงินฝั่งที่เริ่มรายการ / ฝั่งที่รับรายการ',
+  },
+  fixedWidth: {
+    term: 'Fixed-width file',
+    say: 'ฟิกซ์ วิดท์ ไฟล์',
+    meaning: 'ไฟล์ที่ทุกบรรทัดยาวเท่ากัน และข้อมูลแต่ละช่องอยู่ที่ตำแหน่งตายตัว ไม่มีเครื่องหมายคั่นอย่างลูกน้ำ ช่องไหนข้อมูลสั้นก็เติมช่องว่างหรือเลขศูนย์ให้เต็ม',
+  },
+  ascii: {
+    term: 'ASCII',
+    say: 'แอสกี',
+    meaning: 'ชุดรหัสตัวอักษรมาตรฐานยุคแรก มีแค่อักษรอังกฤษ ตัวเลข และเครื่องหมายพื้นฐาน ตัวละหนึ่งไบต์',
+    root: 'ย่อจาก American Standard Code for Information Interchange',
+  },
+  record: {
+    term: 'Record / Field',
+    say: 'เรคคอร์ด / ฟิลด์',
+    meaning: 'ในไฟล์ ACH หนึ่งบรรทัดเรียกว่าหนึ่ง <i>record</i> และข้อมูลแต่ละช่องในบรรทัดนั้นเรียกว่า <i>field</i>',
+  },
+  headerTrailer: {
+    term: 'Header / Trailer',
+    say: 'เฮดเดอร์ / เทรลเลอร์',
+    meaning: '<i>header</i> คือ record ที่เปิดหัวกลุ่ม ส่วน <i>trailer</i> คือ record ที่ปิดท้ายกลุ่ม พร้อมยอดรวมไว้ตรวจว่าข้อมูลมาครบ ในไฟล์ ACH ตัวปิดท้ายเรียกอีกชื่อว่า <i>control record</i>',
+    root: '<i>trailer</i> มาจาก <i>trail</i> ที่แปลว่าตามหลัง แบบรถพ่วงที่ลากตามท้าย',
+  },
+  batch: {
+    term: 'Batch',
+    say: 'แบตช์',
+    meaning: 'กลุ่มของรายการที่ส่งมาด้วยกันจากบริษัทเดียว ไฟล์หนึ่งมีได้หลาย batch',
+    root: 'เดิมแปลว่าขนมหนึ่งเตา คืออบทีเดียวได้หลายชิ้น',
+  },
+  addenda: {
+    term: 'Addenda',
+    say: 'อะเดนดา',
+    meaning: 'record เสริมที่ต่อท้ายรายการหนึ่ง ใช้ใส่ข้อมูลที่ช่องใน 94 ตัวอักษรไม่พอ เช่นเลขใบแจ้งหนี้',
+    root: 'พหูพจน์ของคำละติน <i>addendum</i> แปลว่าสิ่งที่เติมเข้ามา',
+  },
+  confluence: {
+    term: 'Confluence',
+    say: 'คอนฟลูเอินซ์',
+    meaning: 'เว็บวิกิของบริษัท Atlassian ทีมใช้เขียนเอกสารร่วมกัน',
+    root: 'แปลว่าจุดที่แม่น้ำหลายสายไหลมารวมกัน',
+  },
+  fork: {
+    term: 'Fork',
+    say: 'ฟอร์ก',
+    meaning: 'ก๊อปปี้โค้ดของโปรเจกต์โอเพนซอร์สมาเป็นของตัวเอง แล้วพัฒนาแยกทางกันต่อ',
+    root: 'แปลว่าส้อม หรือทางแยกที่แตกเป็นสองแฉก',
+  },
+  mit: {
+    term: 'MIT License',
+    say: 'เอ็ม-ไอ-ที ไลเซนส์',
+    meaning: 'สัญญาอนุญาตโอเพนซอร์สแบบผ่อนปรน เอาไปใช้ แก้ หรือขายต่อได้ ขอแค่คงข้อความลิขสิทธิ์เดิมไว้',
+    root: 'ตั้งชื่อตาม Massachusetts Institute of Technology ที่ใช้สัญญาแบบนี้ก่อน',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  เงินเดือนที่เข้าบัญชีเองที่อเมริกา ก่อนจะกลายเป็นตัวเลขในแอปธนาคาร มันเดินทางเป็นไฟล์ข้อความธรรมดา
+  เปิดด้วย Notepad ก็อ่านได้ แต่อ่านแล้วจะเห็นแค่ตัวเลขกับตัวอักษรติดกันเป็นพืด ไม่มีลูกน้ำคั่น ไม่มีชื่อช่อง
+</p>
+<p>
+  บทที่ 2 ของเล่มพาเราแกะไฟล์แบบนี้ด้วย Python ตอนนี้เป็นตอนปูพื้น
+  ทีมได้งานอะไร เงินวิ่งผ่านใครบ้าง และไฟล์ ACH หน้าตาเป็นยังไงจนอ่านออกทีละช่อง
+</p>
+<p class="fs-tone">
+  ช่วงที่บอกว่า "ลองรันจริง" คือผลที่รันเองบน Windows 11 กับ Python 3.13.9
+  ไฟล์ตัวอย่าง ACH ในตอนนี้ผมประกอบเอง (บอกไว้ในหัวข้อนั้นว่าส่วนไหนมาจากเล่ม) ภาพทั้งสามวาดใหม่ ที่เหลือเล่าตามเล่ม
+</p>
+
+<h2>งานแรกของทีม: spike</h2>
+<p class="fs-where">Section 2.1 · p.29-30</p>
+<p>
+  หลังวันวางแผน PI ทีมเราได้ story แรกเป็น <ReadsTerm t={TERMS.spike} text="spike" /> ไม่ต้องส่งของให้ลูกค้า แต่ต้องได้ความรู้กลับมา
+  คือได้ลองเขียน Python และรู้จักรูปแบบไฟล์ ACH พอจะมองออกว่าทางแก้แบบไหนเป็นไปได้
+  เล่มบอกว่าจะจัดเป็นสายสำรวจหรือสายวิจัยก็ได้ ชื่อเรียกต่างกันไปตามกรอบ Agile ที่ใช้ สิ่งที่ทำสำคัญกว่า
+</p>
+<p>
+  ทำไมต้องรื้อ ระบบ ACH ตอนนี้รันบน <ReadsTerm t={TERMS.mainframe} text="mainframe" /> และผูกกับสถาปัตยกรรมเดิมแน่นมาก (<ReadsTerm t={TERMS.coupled} text="coupling" /> สูง) จึงดูแลยาก
+  ฝ่ายธุรกิจเก็บ <ReadsTerm t={TERMS.kpi} text="KPI" /> ไว้สี่ตัว
+</p>
+<ul>
+  <li><strong>Release cadence</strong> ทีมปล่อยฟีเจอร์ใหม่ได้ถี่แค่ไหน</li>
+  <li><strong>Defect backlog</strong> จำนวนบั๊กที่เจอระหว่างพัฒนาและตอนปล่อย</li>
+  <li><strong>Escaped defects</strong> จำนวนบั๊กที่หลุดไปเจอหลังปล่อยแล้ว</li>
+  <li><strong>Customer satisfaction</strong> ลูกค้าพอใจแค่ไหน</li>
+</ul>
+<p>
+  ตัวเลขพวกนี้บอกว่ายิ่งโค้ดโตและซับซ้อน การแก้ตามกฎที่เปลี่ยนหรือแก้บั๊กธรรมดาก็ยิ่งใช้เวลานานขึ้นเรื่อย ๆ
+</p>
+<p>
+  ปัญหาคือทีมไม่รู้เรื่อง ACH เลย โค้ด COBOL ก็ต้องใช้เวลาแกะ และอาจต้องขอสิทธิ์เข้าถึงก่อน
+  ระหว่างรอ ทีมจึงเริ่มจากศูนย์ และได้ลองเครื่องมือ AI ก่อนใคร บริษัทให้ทั้ง ChatGPT รุ่นเสียเงินและ GitHub Copilot
+  และขอให้ลองรุ่นฟรีของ ChatGPT ด้วย ถ้าได้ผลใกล้กันบริษัทก็อยากประหยัดเงิน
+</p>
+<p>
+  หัวหน้าเตือนไว้ข้อหนึ่ง ห้ามวางข้อมูลลับของบริษัทลงใน ChatGPT เพราะอาจผิด <ReadsTerm t={TERMS.nda} text="NDA" /> ที่เซ็นไว้
+  แปลว่าเอาโค้ด COBOL ไปให้มันแปลงเป็น Python หรือให้อธิบายโค้ดเดิมไม่ได้
+  ทางที่ทำได้คือตัดโค้ดออกมาเป็นชิ้นเล็ก ลบส่วนที่เป็นความลับ และทำให้เป็นตัวอย่างทั่วไปก่อนค่อยถาม
+</p>
+
+<h2>เงินเดือนเดินทางยังไง</h2>
+<p class="fs-where">Section 2.2 · p.31 · Figure 2.1</p>
+<p>
+  สหรัฐฯ มีธนาคารและสหกรณ์ออมทรัพย์รวมกันกว่าหนึ่งหมื่นแห่ง ถ้าจะโอนเงินหากันโดยต้องทำสัญญากันเองทีละคู่คงไม่ไหว
+  เครือข่าย ACH ทำให้ไม่ต้องทำแบบนั้น
+</p>
+<p>
+  เล่มเล่าผ่านรายการที่พบบ่อยชนิดหนึ่งชื่อ <ReadsTerm t={TERMS.ppd} text="PPD" /> นายจ้างของเรา (ผู้สั่งจ่าย หรือ Originator) มีบัญชีที่ธนาคาร X ส่วนเรา (ผู้รับ หรือ Receiver) ใช้ธนาคาร Y
+  ไม่กี่วันก่อนวันเงินเดือนออก นายจ้างหรือบริษัทที่รับทำเงินเดือนจะสร้างไฟล์ ในไฟล์มียอดเงินที่เราได้รับจริง เลขบัญชีของเรา
+  และ <ReadsTerm t={TERMS.routing} text="routing transit number" /> ของธนาคาร Y
+</p>
+<p>
+  ธนาคาร X รับไฟล์นั้นมารวมกับไฟล์อื่นที่ได้รับ แล้วส่งเป็นไฟล์เดียวไปที่ <ReadsTerm t={TERMS.operator} text="ACH operator" />
+  ศูนย์กลางคัดรายการตามเลขธนาคารปลายทาง สร้างไฟล์ใหม่ให้แต่ละธนาคาร แล้วธนาคาร Y ก็ลงเงินเข้าบัญชีเรา
+  รูปแบบไฟล์ทุกขั้นเป็นแบบที่ <ReadsTerm t={TERMS.nacha} /> กำหนด ส่วนชื่อของธนาคารสองฝั่งในภาพคือ <ReadsTerm t={TERMS.dfi} text="ODFI และ RDFI" />
+</p>
+
+<ZoomableDiagram caption="เงินเดือนหนึ่งรายการ จากนายจ้างถึงบัญชีเรา (ปรับจากรูป 2.1)">
+  <svg viewBox="0 0 700 402" role="img" aria-label="แผนภาพห้ากล่องเรียงเป็นรูปตัว C Originator คือผู้สั่งจ่ายเช่นนายจ้าง ส่งไฟล์จ่ายเงินเดือนไปที่ ODFI ธนาคารของผู้สั่งจ่าย ธนาคาร X ซึ่งรวมกับไฟล์อื่นแล้วส่งต่อลงมาที่ ACH operator คือ Fed หรือ The Clearing House ศูนย์กลางคัดแยกตามเลขธนาคารปลายทางแล้วส่งลงไปที่ RDFI ธนาคารของผู้รับ ธนาคาร Y ซึ่งลงเงินเข้าบัญชีของ Receiver เจ้าของบัญชี" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:840px">
+    <defs>
+      <marker id="fs21-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="20" y="20" width="220" height="76" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="130" y="50" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">Originator</text>
+    <text x="130" y="76" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ผู้สั่งจ่าย เช่นนายจ้าง</text>
+
+    <rect x="460" y="20" width="220" height="76" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="570" y="50" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ODFI</text>
+    <text x="570" y="76" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ธนาคารของผู้สั่งจ่าย (X)</text>
+
+    <rect x="460" y="150" width="220" height="76" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="570" y="180" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ACH operator</text>
+    <text x="570" y="206" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">Fed หรือ The Clearing House</text>
+
+    <rect x="460" y="280" width="220" height="76" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="570" y="310" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">RDFI</text>
+    <text x="570" y="336" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ธนาคารของผู้รับ (Y)</text>
+
+    <rect x="20" y="280" width="220" height="76" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="130" y="310" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">Receiver</text>
+    <text x="130" y="336" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">เจ้าของบัญชี เช่นตัวเรา</text>
+
+    <line x1="242" y1="58" x2="456" y2="58" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#fs21-arr)" />
+    <text x="349" y="48" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ไฟล์จ่ายเงินเดือน</text>
+    <line x1="570" y1="98" x2="570" y2="146" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#fs21-arr)" />
+    <text x="556" y="127" text-anchor="end" font-size="14" style="fill:var(--rd-ink)">รวมกับไฟล์อื่นแล้วส่งต่อ</text>
+    <line x1="570" y1="228" x2="570" y2="276" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#fs21-arr)" />
+    <text x="556" y="257" text-anchor="end" font-size="14" style="fill:var(--rd-ink)">คัดแยกตามเลขธนาคารปลายทาง</text>
+    <line x1="458" y1="318" x2="244" y2="318" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#fs21-arr)" />
+    <text x="351" y="308" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ลงเงินเข้าบัญชี</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>ไฟล์ที่ทุกบรรทัดยาว 94 ตัวอักษร</h2>
+<p class="fs-where">Section 2.3 · p.32-33 · Figure 2.2</p>
+<p>
+  story ถัดไปคือแกะไฟล์ ACH แล้วเก็บลงฐานข้อมูล แตกงานย่อยเป็นการแกะ record แต่ละแบบ และการเก็บผล
+  มาตรฐานไฟล์ ACH เกิดในยุค 1970 และถูกปรับมาหลายรอบ ข้อดีคือหาข้อมูลอ่านได้เยอะ
+</p>
+<p>
+  ทีมค้นแล้วพบว่าไฟล์ ACH เป็น <ReadsTerm t={TERMS.fixedWidth} text="fixed-width file" /> แบบ <ReadsTerm t={TERMS.ascii} text="ASCII" /> ทุกบรรทัดยาว 94 ตัวอักษรพอดี
+  หนึ่งบรรทัดคือหนึ่ง <ReadsTerm t={TERMS.record} text="record" /> และทุก field อยู่ที่ตำแหน่งตายตัว
+  เล่มว่าไฟล์แบบนี้น่าจะแกะได้ไม่ยาก เพราะรู้ตำแหน่งก็หยิบข้อมูลได้เลย
+</p>
+<p>
+  record มีหกชนิด บอกด้วยตัวอักษรตัวแรกของบรรทัด แต่ละกลุ่มมี <ReadsTerm t={TERMS.headerTrailer} text="header" /> เปิดและมี control record ปิด
+</p>
+<ul>
+  <li><strong>Type 1</strong> file header หัวไฟล์ มีบรรทัดเดียวต่อไฟล์</li>
+  <li><strong>Type 5</strong> batch header เปิดหัว <ReadsTerm t={TERMS.batch} text="batch" /> ไฟล์หนึ่งมีได้หลาย batch</li>
+  <li><strong>Type 6</strong> entry detail รายการเงินแต่ละรายการ batch หนึ่งมีได้หลายรายการ</li>
+  <li><strong>Type 7</strong> <ReadsTerm t={TERMS.addenda} text="addenda" /> ข้อมูลเสริมของรายการก่อนหน้า มีศูนย์ถึงหลายบรรทัด</li>
+  <li><strong>Type 8</strong> batch control ปิด batch</li>
+  <li><strong>Type 9</strong> file trailer ปิดท้ายไฟล์ ครอบทุก batch</li>
+</ul>
+
+<ZoomableDiagram caption="ไฟล์ห่อ batch และ batch ห่อรายการ (ปรับจากรูป 2.2)">
+  <svg viewBox="0 0 640 454" role="img" aria-label="สิบแถวเรียงจากบนลงล่าง ย่อหน้าตามชั้น แถวแรก 1 file header ชิดซ้าย ถัดมา 5 batch header ย่อเข้าหนึ่งชั้น 6 entry detail ย่อสองชั้น 7 addenda ย่อสามชั้น มีหรือไม่มีก็ได้ 6 entry detail อีกรายการ 8 batch control ปิด batch แล้ว 5 batch header ของ batch ถัดไป จุดสามจุด 8 batch control และ 9 file trailer ชิดซ้ายปิดไฟล์ วงเล็บด้านขวาบอกว่าแถว 5 ถึง 8 แรกคือ batch ที่ 1 ชุดถัดมาคือ batch ที่ 2 และทั้งหมดคือไฟล์เดียว" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:768px">
+    {NEST.map((r, i) => (
+      <g>
+        <rect x={20 + r.ind * 36} y={16 + i * 40} width={410 - r.ind * 36} height="32" rx="5" style={r.t === '' ? 'fill:none;stroke:var(--rd-line)' : 'fill:var(--rd-surface);stroke:var(--rd-line-strong)'} stroke-width="1.5" stroke-dasharray={r.t === '' ? '4 4' : undefined} />
+        {r.t !== '' && <circle cx={38 + r.ind * 36} cy={32 + i * 40} r="11" style="fill:var(--rd-surface-3);stroke:var(--rd-accent)" stroke-width="1.5" />}
+        {r.t !== '' && <text x={38 + r.ind * 36} y={37 + i * 40} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">{r.t}</text>}
+        <text x={r.t === '' ? 40 + r.ind * 36 : 58 + r.ind * 36} y={37 + i * 40} font-size="15" style="fill:var(--rd-ink)">{r.label}</text>
+      </g>
+    ))}
+    <path d="M440 56 H450 V248 H440" style="fill:none;stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="458" y="157" font-size="14" style="fill:var(--rd-accent-text)">batch ที่ 1</text>
+    <path d="M440 256 H450 V368 H440" style="fill:none;stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="458" y="317" font-size="14" style="fill:var(--rd-accent-text)">batch ที่ 2</text>
+    <path d="M552 16 H562 V408 H552" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="570" y="217" font-size="14" style="fill:var(--rd-strong)">ทั้งไฟล์</text>
+  </svg>
+</ZoomableDiagram>
+
+<h3>ไฟล์ตัวอย่างของผม</h3>
+<p>
+  เล่มโชว์ไฟล์ตัวอย่างเป็นรูป (รูป 2.3) และเก็บไฟล์จริงไว้ในโค้ดประกอบเล่ม ซึ่งผมไม่มี ในเนื้อหาเล่มพิมพ์เป็นข้อความไว้แค่สามบรรทัด คือ type 1, 5 และ 9
+  ไฟล์ข้างล่างจึง<strong>เป็นของผมประกอบเอง</strong> ไม่ใช่ไฟล์ของเล่ม
+</p>
+<ul>
+  <li>บรรทัด 1 กับ 2 อิงสตริงที่เล่มพิมพ์ (listing 2.7 p.45 และ 2.9 p.48)</li>
+  <li>บรรทัด 3 ถึง 7 ผมแต่งเองให้ตัวเลขรวมตรงกันทั้งไฟล์ ชื่อ ALICE, BOB, CAROL และเลขบัญชีเป็นของปลอม</li>
+</ul>
+<p>
+  ไฟล์นี้<strong>ไม่ใช่ไฟล์เงินเดือน</strong> batch header ที่เล่มพิมพ์ไว้ใส่รหัสชนิดรายการเป็น <ReadsTerm t={TERMS.arc} text="ARC" />
+  ผมจึงแต่งบรรทัดที่เหลือให้เป็น ARC ที่ถูกกติกาของ Nacha เรื่องคือบริษัทหนึ่งได้เช็คทางไปรษณีย์จากลูกค้าสามคน
+  แล้วแปลงเช็คเป็นรายการ ACH ที่ดึงเงินจากบัญชีของลูกค้าเข้าบัญชีบริษัท
+  ไฟล์เดินเส้นทางเดียวกับในภาพข้างบน (บริษัทคือ Originator ลูกค้าคือ Receiver) แต่เงินไหลกลับทาง คือออกจากบัญชีของ Receiver
+</p>
+<CodeBlock lang="text" title="tests/sample.ach (ผมประกอบเอง)" code={sampleText} />
+<p>
+  ลองรันจริงนับความยาวทุกบรรทัดด้วย <code>awk</code> ได้ 7 บรรทัด ยาว 94 ตัวอักษรทั้งหมด บรรทัดสุดท้ายดูสั้น เพราะท้ายบรรทัดเป็นช่องว่างยาว 39 ตัว
+  ไฟล์นี้เป็น batch เดียว มีรายการตัดเงินสามรายการ ไม่มี addenda เพราะ ARC ไม่ใช้ addenda
+</p>
+
+<h3>อ่านหนึ่งบรรทัดให้ออก</h3>
+<p>
+  ลองหยิบบรรทัดที่ 3 ซึ่งเป็น entry detail มาแบ่งตามตำแหน่ง แถบสีสลับกันคือ field ละช่อง
+</p>
+<pre class="fs-ruler" aria-label="record บรรทัดที่ 3 แบ่งเป็น 11 field ด้วยแถบสีสลับกัน">{FIELDS6.map((f, i) => <span class={i % 2 === 0 ? 'fs-a' : 'fs-b'}>{ENTRY.slice(f.s, f.e)}</span>)}</pre>
+<div class="fs-table-wrap">
+  <table class="fs-table">
+    <thead>
+      <tr><th>ตำแหน่ง</th><th>ใน Python</th><th>field</th><th>ค่าในบรรทัดนี้</th></tr>
+    </thead>
+    <tbody>
+      {FIELDS6.map((f) => (
+        <tr>
+          <td>{f.e - f.s === 1 ? `${f.s + 1}` : `${f.s + 1}-${f.e}`}</td>
+          <td><code>{f.e - f.s === 1 ? `[${f.s}]` : `[${f.s}:${f.e}]`}</code></td>
+          <td><i>{f.name}</i><br /><span class="fs-th">{f.th}</span></td>
+          <td>{f.val}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+<p>
+  เอกสารของ Nacha นับตำแหน่งเริ่มที่ 1 แต่ Python นับเริ่มที่ 0
+  <code>[29:39]</code> จึงเริ่มที่ index 29 (ตัวที่ 30 ถ้านับจาก 1) และหยุดก่อน index 39 ได้สิบตัวพอดี ตรงกับตำแหน่ง 30 ถึง 39 ในเอกสาร
+</p>
+<CodeBlock lang="python" title="ตัดตามตำแหน่ง" code={sliceDemo} />
+<p>
+  ช่อง 40-54 เป็นของ ARC โดยเฉพาะ คือเลขที่เช็คใบที่ถูกแปลง รายการชนิดอื่นใช้ช่องเดียวกันนี้เก็บอย่างอื่น ตอนที่ 4 ของบทนี้จะกลับมาเรื่องนี้
+</p>
+<p>
+  สังเกตว่าเงินไม่มีจุดทศนิยม <code>0000012500</code> คือ 12,500 เซนต์ หรือ 125.00 ดอลลาร์ และเลขบัญชีที่สั้นกว่าช่องก็ถูกเติมช่องว่างจนเต็ม 17 ตัว
+  นี่คือเหตุที่ไฟล์แบบนี้อ่านด้วยตาแทบไม่ออก แต่ให้โปรแกรมอ่านง่ายมาก ถ้าตำแหน่งถูก
+</p>
+<p>
+  รายละเอียดทุก field ของทุก record อยู่ที่ achdevguide.nacha.org ซึ่งเล่มชี้ไปให้อ่านต่อ
+</p>
+
+<h2>ผังการแกะไฟล์ และโค้ดที่มีคนเขียนไว้แล้ว</h2>
+<p class="fs-where">Section 2.3 · p.33-34 · Figure 2.4</p>
+<p>
+  ทีมยังไม่ได้สิทธิ์เปิดโค้ด COBOL แต่เพื่อนในทีมไปเจอหน้า <ReadsTerm t={TERMS.confluence} text="Confluence" /> ที่มีผังการทำงานของระบบเดิม
+  ผังบอกว่าโปรแกรมอ่านทีละ record ดูชนิด แล้วส่งไปประมวลผลตามชนิดนั้น วนจนหมดไฟล์
+</p>
+
+<ZoomableDiagram caption="อ่านทีละบรรทัด ดูตัวแรก แล้วแยกไปหกทาง (ปรับจากรูป 2.4)">
+  <svg viewBox="12 0 720 454" role="img" aria-label="ผังงาน กล่องบนสุดคืออ่าน record หนึ่งบรรทัด ลูกศรลงไปที่ดูตัวอักษรตัวแรก จากนั้นแยกเป็นหกกิ่ง 1 file header, 5 batch header, 6 entry detail, 7 addenda, 8 batch control และ 9 file trailer ทุกกิ่งมารวมกันที่กล่อง มี record อีกไหม ถ้ามีวนกลับไปอ่านบรรทัดถัดไป ถ้าไม่มีก็จบ" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <defs>
+      <marker id="fs21-arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="230" y="16" width="260" height="44" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="360" y="44" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">อ่าน record หนึ่งบรรทัด</text>
+    <line x1="360" y1="60" x2="360" y2="88" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#fs21-arr2)" />
+    <rect x="210" y="92" width="300" height="44" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="360" y="120" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">ดูตัวอักษรตัวแรกว่าเป็นชนิดไหน</text>
+    <line x1="360" y1="136" x2="360" y2="160" style="stroke:var(--rd-accent)" stroke-width="2" />
+    <line x1="90" y1="160" x2="630" y2="160" style="stroke:var(--rd-accent)" stroke-width="2" />
+    {BRANCH.map((b) => (
+      <g>
+        <line x1={b.x} y1="160" x2={b.x} y2="184" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#fs21-arr2)" />
+        <rect x={b.x - 50} y="188" width="100" height="76" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+        <text x={b.x} y="212" text-anchor="middle" font-size="17" font-weight="700" style="fill:var(--rd-accent-text)">{b.t}</text>
+        <text x={b.x} y={b.b === '' ? 242 : 234} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{b.a}</text>
+        {b.b !== '' && <text x={b.x} y="252" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{b.b}</text>}
+        <line x1={b.x} y1="264" x2={b.x} y2="284" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+      </g>
+    ))}
+    <line x1="90" y1="284" x2="630" y2="284" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+    <line x1="360" y1="284" x2="360" y2="304" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#fs21-arr2)" />
+    <rect x="250" y="308" width="220" height="44" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="360" y="336" text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">มี record อีกไหม</text>
+    <path d="M470 330 H704 V38 H494" style="fill:none;stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#fs21-arr2)" />
+    <text x="587" y="322" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">มี: อ่านบรรทัดถัดไป</text>
+    <line x1="360" y1="352" x2="360" y2="384" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#fs21-arr2)" />
+    <text x="372" y="373" font-size="14" style="fill:var(--rd-ink)">ไม่มี</text>
+    <text x="360" y="404" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">จบไฟล์</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  งานแรกที่เล่มแนะนำคือค้นดูก่อนว่ามีใครทำไว้แล้วไหม ค้นแล้วจะเจอแพ็กเกจ Python ชื่อ pyNacha, py-nacha และ pynacha
+  ไล่ดูต่อจะพบว่าบางตัว <ReadsTerm t={TERMS.fork} text="fork" /> มาจาก carta-ach ซึ่ง fork มาจาก python-ach อีกที
+</p>
+<p>
+  ปัญหาคือส่วนใหญ่ไม่มีใครอัปเดตมานาน เอามาเป็นฐานของโปรเจกต์จึงไม่ค่อยฉลาด แม้จะใช้ <ReadsTerm t={TERMS.mit} text="MIT License" /> ที่เปิดให้ fork ไปทำต่อได้
+  อีกทางคือให้เครื่องมือ AI ช่วยเริ่ม ซึ่งเป็นเรื่องของตอนหน้า
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ในไฟล์ตัวอย่าง บรรทัดหนึ่งขึ้นต้นด้วย 6 และช่องตำแหน่ง 30-39 เป็น 0000007500 รายการนี้คือเงินเท่าไร',
+      choices: [
+        '7,500 ดอลลาร์',
+        '75.00 ดอลลาร์',
+        'บอกไม่ได้ เพราะไม่มีจุดทศนิยมในไฟล์',
+      ],
+      answer: 1,
+      why: 'ช่อง amount นับเป็นเซนต์และไม่ใส่จุด 7,500 เซนต์จึงเท่ากับ 75.00 ดอลลาร์ แบบเดียวกับ 0000012500 ที่คือ 125.00',
+    },
+    {
+      q: 'ทีมอยากรู้ว่าโค้ด COBOL ส่วนหนึ่งทำอะไร วิธีไหนตรงกับที่หัวหน้าสั่งไว้',
+      choices: [
+        'วางโค้ดทั้งไฟล์ลง ChatGPT รุ่นเสียเงิน เพราะบริษัทจ่ายค่าสมาชิกแล้ว',
+        'ไม่ใช้ AI กับงานนี้เลย จนกว่าจะได้สิทธิ์เปิดโค้ดเดิม',
+        'ตัดเป็นตัวอย่างเล็ก ลบส่วนลับ แล้วค่อยถาม',
+      ],
+      answer: 2,
+      why: 'หัวหน้าห้ามวางข้อมูลหรือโค้ดลับลงใน ChatGPT เพราะอาจผิด NDA แต่ไม่ได้ห้ามใช้ AI ทางที่ทำได้คือแยกชิ้นเล็ก ลบส่วนลับ และทำให้เป็นตัวอย่างทั่วไปก่อน',
+    },
+    {
+      q: 'ไฟล์หนึ่งมีสอง batch แต่ละ batch มีรายการเงินสามรายการ ไม่มี addenda เลย ไฟล์นี้มีกี่ record',
+      choices: ['12 record', '10 record', '8 record'],
+      answer: 0,
+      why: 'file header 1 บรรทัด batch ละ 5 บรรทัด (batch header 1 รายการเงิน 3 batch control 1) สอง batch เป็น 10 และ file trailer อีก 1 รวม 1 + 10 + 1 = 12',
+    },
+    {
+      q: 'เจอแพ็กเกจ ACH บน GitHub ที่ใช้ MIT License แต่ไม่มีใครแก้มาหลายปี ข้อไหนตรงกับที่เล่มคิด',
+      choices: [
+        'ห้ามแตะเด็ดขาด เพราะ MIT License ไม่อนุญาตให้เอาไปใช้ในงานของบริษัท',
+        'ใช้ได้ทันทีโดยไม่ต้องตรวจ เพราะมีคน fork ต่อกันมาหลายทอดแล้ว',
+        'fork มาเริ่มได้ แต่โค้ดที่หยุดพัฒนาไม่ควรเป็นฐานของงานเรา',
+      ],
+      answer: 2,
+      why: 'MIT License เปิดให้ fork และใช้ต่อได้ แต่เล่มเตือนว่าโปรเจกต์ที่หยุดพัฒนาไปแล้วไม่ควรเป็นฐานของงานเรา จำนวน fork ไม่ได้บอกว่าโค้ดยังดีอยู่',
+    },
+  ]}
+/>
+
+<style>
+  .fs-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .fs-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  .fs-ruler{
+    margin:1rem 0 0.8rem;
+    padding:0.7rem 0.8rem;
+    overflow-x:auto;
+    white-space:pre;
+    font-family:ui-monospace, Consolas, monospace;
+    font-size:0.86rem;
+    line-height:1.6;
+    background:var(--rd-surface-2);
+    border:1px solid var(--rd-line);
+    border-radius:6px;
+    color:var(--rd-strong);
+  }
+  .fs-a{
+    background:var(--rd-note-soft);
+  }
+  .fs-b{
+    background:var(--rd-surface-3);
+  }
+  .fs-table-wrap{
+    overflow-x:auto;
+    margin:0.6rem 0 1rem;
+  }
+  .fs-table{
+    width:100%;
+    border-collapse:collapse;
+    font-size:0.88rem;
+  }
+  .fs-table th,
+  .fs-table td{
+    padding:0.4rem 0.55rem;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+    color:var(--rd-ink);
+  }
+  .fs-table th{
+    color:var(--rd-strong);
+    border-bottom:1px solid var(--rd-line-strong);
+  }
+  .fs-th{
+    color:var(--rd-muted);
+    font-size:0.82rem;
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+  li strong{
+    color:var(--rd-strong);
+  }
+</style>

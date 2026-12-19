@@ -1,0 +1,447 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 14 ของ Prompt Engineering in Practice · บทที่ 5 "Templates" ช่วงท้าย
+// 5.3 Practical example 2 + 5.3.4 Hands-on practice + สรุปบท หน้า 90-95 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม ไม่ใช่เลขหน้า PDF)
+// บทนี้ไม่มีการรัน (เจ้าของตัดสิน 2026-12-04) เราไม่ได้ส่ง prompt ไปถามโมเดล คำตอบของโมเดลที่พูดถึงเป็นของเล่มทั้งหมด
+// เทมเพลตสองตัวของเล่มย่อเป็นโครงสั้น: หัวข้อและชื่อช่องคงไว้ ใต้แต่ละหัวเป็นป้ายไม่กี่คำ ไม่แปลทีละประโยค
+// บริบทของโมดูล คำถามสามข้อ คำตอบของทีม และแผนของโมเดล เล่าเป็นโครงย่อ ข้อละไม่กี่คำ
+// แกน (core logic) ตามเล่ม p.84, p.95 = คำสั่ง ข้อจำกัด รูปแบบคำตอบ ตรงกับตอน 5-1
+// ข้อสังเกตของเรา (บอกในเนื้อ): คำตอบของทีมเรียงไม่ตรงกับลำดับคำถาม และแผนให้มาหัวละสามข้อ ทั้งที่เทมเพลตเว้นช่องไว้สอง สอง หนึ่ง
+// การจับคู่คำตอบกับข้อในแผน (รูปที่สอง) เป็นการอ่านของเรา เล่มบอกแค่ว่าแผนสะท้อนความเสี่ยงที่การถามเผยออกมา
+// การดัดแปลงเทมเพลตไปใช้กับทีมข้อมูลเราแต่งเอง ขึ้นต้นว่าสมมุติ ไม่ได้รัน
+// ศัพท์ที่แกะไปแล้ว (refactor, inversion, refinement, delimiter, feature flag, idempotency, regression test, schema, rollback, migration ฯลฯ) ไม่แกะซ้ำ
+
+const inversionTemplate = `# Role Assignment
+[บทบาท: staff engineer]
+# Instructions
+[งาน: ถามสามข้อก่อนวางแผน]
+# Legacy Module Context
+\`\`\`text
+{{legacy_module_context}}
+\`\`\`
+# Refactor Parameters
+Refactor goal: "{{refactor_goal}}"
+Timeline: "{{timeline}}"
+Team capacity: "{{team_capacity}}"
+Risk tolerance: "{{risk_tolerance}}"`;
+
+const refinementTemplate = `# Role Assignment
+[บทบาท: staff engineer คนเดิม]
+# Instructions
+[งาน: เขียนแผนจากคำตอบ · มีทางปล่อยและทางถอย]
+# Assessment Answers
+\`\`\`text
+{{assessment_answers}}
+\`\`\`
+# Refactor Parameters
+(สี่ช่องชุดเดิม: goal, timeline, team capacity, risk tolerance)
+# Output Format
+## Refactor Plan
+**Phase 1:**     [ข้อ] [ข้อ]
+**Phase 2:**     [ข้อ] [ข้อ]
+**Checkpoint:**  [ข้อ]`;
+
+const TERMS = {
+  legacy: {
+    term: 'Legacy',
+    say: 'เลกาซี',
+    meaning: 'ระบบหรือโค้ดเก่าที่ยังใช้งานอยู่ คนเขียนอาจย้ายไปแล้ว เอกสารไม่ครบ แต่ธุรกิจยังพึ่งมันทุกวัน',
+    root: 'แปลตรงตัวว่ามรดก ของที่คนรุ่นก่อนทิ้งไว้ให้',
+  },
+  coupling: {
+    term: 'Coupling',
+    say: 'คัปปลิง',
+    meaning: 'การที่ส่วนหนึ่งของระบบผูกกับอีกส่วน จนแก้ตัวหนึ่งแล้วอีกตัวพังตาม ยิ่งผูกแน่นยิ่งแก้ยาก',
+    root: '<i>couple</i> แปลว่าคู่ หรือข้อต่อที่เกี่ยวตู้รถไฟสองตู้เข้าด้วยกัน',
+  },
+  dataContract: {
+    term: 'Data contract',
+    say: 'ดาตา คอนแทรกต์',
+    meaning: 'ข้อตกลงว่าข้อมูลที่ส่งให้กันมีช่องอะไร ชื่ออะไร เรียงยังไง ใครเปลี่ยนเองโดยไม่บอก ฝั่งที่รับข้อมูลก็พัง หลายครั้งไม่มีใครเขียนข้อตกลงนี้ไว้เลย',
+  },
+  staff: {
+    term: 'Staff engineer',
+    say: 'สตาฟ เอนจิเนียร์',
+    meaning: 'ตำแหน่งวิศวกรที่สูงกว่า senior ดูภาพรวมของหลายระบบ ตัดสินเรื่องสถาปัตยกรรมและความเสี่ยงข้ามทีม',
+  },
+  orchestration: {
+    term: 'Orchestration',
+    say: 'ออร์เคสเตรชัน',
+    meaning: 'การคุมลำดับงานหลายขั้นที่ต้องเรียกหลายระบบ ว่าอะไรทำก่อนหลัง และถ้าขั้นไหนล้มจะทำยังไง',
+    root: 'มาจาก <i>orchestra</i> วงดนตรี มีคนคุมวงคอยบอกว่าใครเล่นตอนไหน',
+  },
+  sideEffect: {
+    term: 'Side effect',
+    say: 'ไซด์ เอฟเฟกต์',
+    meaning: 'ผลข้างเคียง สิ่งที่โค้ดเปลี่ยนนอกเหนือจากค่าที่ส่งกลับ เช่นเขียนตาราง หรือตั้งค่าสถานะไว้ให้ระบบอื่นอ่าน',
+  },
+  characterization: {
+    term: 'Characterization test',
+    say: 'แคแรกเทอไรเซชัน เทสต์',
+    meaning: 'เทสต์ที่จดว่าตอนนี้ระบบทำอะไรอยู่จริง ไม่ว่าจะถูกหรือผิด แล้วใช้กันไม่ให้พฤติกรรมนั้นเปลี่ยนโดยไม่ตั้งใจระหว่าง refactor',
+    root: 'Michael Feathers (ไมเคิล เฟเธอร์ส) ตั้งชื่อนี้ในหนังสือ <i>Working Effectively with Legacy Code</i> มาจาก <i>character</i> ลักษณะประจำตัว คือจดลักษณะของระบบไว้',
+  },
+  contractTest: {
+    term: 'Contract test',
+    say: 'คอนแทรกต์ เทสต์',
+    meaning: 'เทสต์ที่ตรวจว่าข้อตกลงระหว่างสองระบบยังเหมือนเดิม เช่นช่องข้อมูลที่ส่งให้อีกฝั่งยังชื่อเดิม ชนิดเดิม',
+  },
+  cohort: {
+    term: 'Cohort',
+    say: 'โคฮอร์ต',
+    meaning: 'กลุ่มผู้ใช้ที่เลือกไว้ ในที่นี้คือกลุ่มเล็ก ๆ บน production ที่ได้ใช้ของใหม่ก่อนคนอื่น',
+    root: 'ละติน <i>cohors</i> หน่วยทหารโรมัน แล้วกลายมาเป็นกลุ่มคนที่ถูกจัดไว้ด้วยกัน',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  สมมุติเราสั่งโมเดลในข้อความเดียวว่า "วางแผน refactor ระบบออกบิลให้หน่อย" ได้แผนสามเฟสที่ดูดีมาก เรียงงานสมเหตุสมผล
+  วันที่ขึ้นระบบ รายงานรายได้ของฝ่ายการเงินกลายเป็นศูนย์ เพราะมีงานวิเคราะห์ข้อมูลตัวหนึ่งอ่านตารางเดิมอยู่ และไม่มีใครบอกโมเดลเรื่องนี้
+  แผนพลาดเพราะขาดข้อเท็จจริงที่เราเองก็ลืมว่าต้องบอก
+</p>
+<p>
+  ตอนที่แล้วเทมเพลตส่งครั้งเดียวก็ได้แผน ตอนนี้ดูตัวอย่างที่สองของบท ซึ่งให้โมเดลถามหาสิ่งที่ขาดก่อน แล้วค่อยเขียนแผนด้วยเทมเพลตอีกตัว
+  ปิดท้ายด้วยโจทย์ที่เล่มให้ลองทำเอง
+</p>
+<p class="pe-tone">
+  ช่วงที่ขึ้นต้นว่า "สมมุติ" ผมแต่งเองให้เห็นภาพ ที่เหลือเล่าตามเล่ม
+  เราไม่ได้ส่ง prompt ไปถามโมเดลเอง คำตอบของโมเดลที่พูดถึงเป็นของเล่มทั้งหมด เทมเพลตของเล่มเราย่อเหลือแค่โครง
+</p>
+
+<h2>ตัวอย่างที่ 2: แผน refactor โมดูลเก่า แบ่งเป็นสองขั้น</h2>
+<p class="pe-where">Section 5.3 · p.90</p>
+<p>
+  เล่มบอกว่าการ refactor โมดูล<ReadsTerm t={TERMS.legacy} text="legacy" />เป็นงานเดิมพันสูง ข้อจำกัดที่หลุดไปทำให้ระบบล่มได้ ของเดิมพัง หรือ release เลื่อน
+  ทีมมักประเมินต่ำไปสามเรื่อง <ReadsTerm t={TERMS.coupling} text="coupling" />ที่มองไม่เห็น สิ่งที่ทีมเชื่อกันเองเกี่ยวกับ<ReadsTerm t={TERMS.dataContract} text="data contract" /> และความเสี่ยงตอนระบบทำงานจริง
+  ยิ่งวางแผนจาก prompt เดียว ยิ่งพลาดง่าย
+</p>
+<p>
+  ทางของเล่มคือแบ่งงานเป็นสองขั้น ใช้เทมเพลตสองตัว ตัวแรกให้โมเดลถามสามข้อก่อน (inversion) ทีมตอบ แล้วตัวที่สองเอาคำตอบไปเขียนแผน (refinement) ดูรูป
+</p>
+<p>
+  สองแพตเทิร์นนี้เราเจอในบทที่ 4 แล้ว inversion ให้โมเดลถามกลับ refinement ลงมือแก้ตามสิ่งที่ได้ ตรงนี้เล่มเอามาต่อกันเป็นเทมเพลตสองตัว และคำตอบของขั้นแรกกลายเป็นค่าที่เติมในขั้นที่สอง
+</p>
+
+<ZoomableDiagram caption="คำตอบของขั้นแรก กลายเป็นค่าที่เติมในขั้นที่สอง (วาดเอง)">
+  <svg viewBox="0 0 700 340" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="แถวบน ขั้นที่ 1 เทมเพลต inversion รับบริบทของโมดูลในตัวคั่นและพารามิเตอร์งาน refactor ไปที่ คำถามสามข้อจากโมเดล ไปที่ ทีมตอบ คำตอบสามข้อ ลงมาแถวล่าง ขั้นที่ 2 เทมเพลต refinement คำตอบของทีมเข้าช่อง assessment_answers พร้อมพารามิเตอร์ชุดเดิม ไปทางซ้ายที่ แผน refactor มี Phase 1 Phase 2 Checkpoint มีทั้งการปล่อยและการถอยกลับ" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="pe52a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+
+    <rect x="20" y="20" width="230" height="100" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="135" y="48" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ขั้นที่ 1 · เทมเพลต inversion</text>
+    <text x="135" y="76" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">บริบทของโมดูลในตัวคั่น</text>
+    <text x="135" y="100" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">+ พารามิเตอร์งาน refactor</text>
+
+    <rect x="290" y="20" width="170" height="100" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="375" y="62" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">คำถามสามข้อ</text>
+    <text x="375" y="88" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">จากโมเดล</text>
+
+    <rect x="500" y="20" width="180" height="100" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="590" y="62" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ทีมตอบ</text>
+    <text x="590" y="88" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">คำตอบสามข้อ</text>
+
+    <line x1="250" y1="70" x2="287" y2="70" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe52a-arr)" />
+    <line x1="460" y1="70" x2="497" y2="70" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe52a-arr)" />
+    <line x1="590" y1="120" x2="590" y2="177" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe52a-arr)" />
+
+    <rect x="380" y="180" width="300" height="110" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="530" y="206" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ขั้นที่ 2 · เทมเพลต refinement</text>
+    <text x="530" y="232" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">คำตอบของทีมเข้าช่อง</text>
+    <text x="530" y="254" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-accent-text)">{'{{assessment_answers}}'}</text>
+    <text x="530" y="278" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">+ พารามิเตอร์ชุดเดิม</text>
+
+    <line x1="380" y1="235" x2="323" y2="235" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe52a-arr)" />
+
+    <rect x="20" y="180" width="300" height="110" rx="10" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="170" y="212" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">แผน refactor</text>
+    <text x="170" y="240" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">Phase 1 · Phase 2 · Checkpoint</text>
+    <text x="170" y="264" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">มีทั้งการปล่อยและการถอยกลับ</text>
+  </svg>
+</ZoomableDiagram>
+
+<h3>มีอะไรเพิ่มจากตัวอย่างที่ 1</h3>
+<p class="pe-where">Section 5.3.1 · p.90-91</p>
+<p>
+  เล่มแจกแจงส่วนประกอบเป็นสามชั้นเหมือนตัวอย่างแรก ส่วนที่ซ้ำกันเราไม่เล่าซ้ำ ตารางนี้เทียบเฉพาะที่ต่าง
+</p>
+<div class="pe-table-wrap">
+  <table class="pe-table">
+    <thead>
+      <tr><th scope="col">เรื่อง</th><th scope="col">ตัวอย่างที่ 1</th><th scope="col">ตัวอย่างที่ 2</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>จำนวนเทมเพลต</td><td>ตัวเดียว ส่งครั้งเดียว</td><td>สองตัว ถามก่อน แล้ววางแผน</td></tr>
+      <tr><td>บทบาท</td><td>วิศวกรอาวุโส</td><td><ReadsTerm t={TERMS.staff} text="staff software engineer" /> มองสถาปัตยกรรมและความเสี่ยงตอนย้าย</td></tr>
+      <tr><td>บริบท</td><td>อยู่ในห้าช่องของ ticket</td><td>หัวแยกเล่าประวัติและขอบเขตของโมดูล ครอบด้วยตัวคั่น (เป้าหมายมาทางช่อง Refactor goal)</td></tr>
+      <tr><td>แพตเทิร์น</td><td>role assignment, template pattern</td><td>role assignment, delimiter, inversion, refinement</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>
+  ทำไมต้องครอบบริบทด้วยตัวคั่น เล่มบอกว่าบริบทของโมดูลเป็นข้อมูลเทคนิคที่แน่นและยาว แยกออกจากคำสั่งแล้วโมเดลตีความพลาดน้อยลง
+  ส่วนด้านถ้อยคำ เล่มให้จำกัดจำนวนคำถามและจำนวนหัวข้อไว้ชัด (ความแม่น) สั่งให้ตัดสินใจเรื่องที่จับต้องได้ ไม่ใช่ให้คำแนะนำลอย ๆ (ความตรง) และให้แต่ละขั้นสั้น (ความกระชับ)
+</p>
+
+<h3>ขั้นที่ 1: ให้โมเดลถามสามข้อ</h3>
+<p class="pe-where">Section 5.3.2-5.3.3 · p.91-92</p>
+<p>เทมเพลตตัวแรกไม่มีหัว Output Format (ข้อสังเกตของเรา: ที่ขอมีอย่างเดียว คือคำถามสามข้อ)</p>
+
+<CodeBlock lang="markdown" title="เทมเพลตขั้นที่ 1 (inversion) · โครงย่อจากเล่ม p.91 (ไม่ใช่คำแปล)" code={inversionTemplate} />
+
+<p>
+  โมดูลที่เล่มเติมลงไปชื่อ billing-orchestrator โมดูล<ReadsTerm t={TERMS.orchestration} text="คุมลำดับงาน (orchestration)" />ของระบบออกบิล ข้อเท็จจริงที่ส่วนต่อไปใช้มีสี่ข้อ
+</p>
+<ul>
+  <li>เรียก service ภายในสามตัวตรง ๆ</li>
+  <li>เขียนลงตาราง <code>billing_events</code> (ตารางบันทึกเหตุการณ์ของการออกบิล) ที่งานวิเคราะห์ข้อมูล (analytics) อ่านร่วมกัน</li>
+  <li>ตรรกะการลองเก็บเงินซ้ำกับการเปลี่ยนสถานะบัญชีผูกกันแน่น</li>
+  <li>เทสต์มีน้อย</li>
+</ul>
+<p>พารามิเตอร์อีกสี่ช่อง</p>
+<ul>
+  <li><strong>เป้าหมาย</strong> แยกการคุมลำดับงานเป็นส่วนย่อยที่ทดสอบได้</li>
+  <li><strong>เวลา</strong> สอง sprint</li>
+  <li><strong>กำลังคน</strong> backend สามคน QA หนึ่งคน</li>
+  <li><strong>ความเสี่ยงที่รับได้</strong> ต่ำ</li>
+</ul>
+<p>คำถามสามข้อที่เล่มได้กลับมา ย่อเป็นหัวเรื่องได้แบบนี้</p>
+<ol>
+  <li>ใครอ่าน <code>billing_events</code> อยู่บ้าง และพึ่งรูปแบบหรือลำดับการเขียนแบบเป๊ะ ๆ ไหม</li>
+  <li>มีข้อตกลงที่ไม่ได้เขียนไว้กับ service ทั้งสามไหม เช่น<ReadsTerm t={TERMS.sideEffect} text="ผลข้างเคียง (side effect)" /></li>
+  <li>ตอนนี้ถอยกลับได้แบบไหน</li>
+</ol>
+<p>
+  เล่มบอกว่าขั้นนี้เปลี่ยนความเสี่ยงที่ลอย ๆ ให้เป็นสามเรื่องที่ไปหาคำตอบได้ คำตอบของทีมจะเป็นค่าที่เติมในขั้นต่อไป แผนจึงตั้งบน dependency ที่รู้แล้ว
+</p>
+
+<h3>ขั้นที่ 2: เอาคำตอบไปเขียนแผน</h3>
+<p class="pe-where">Section 5.3.3 · p.92-94</p>
+<p>เทมเพลตตัวที่สองใช้บทบาทและพารามิเตอร์ชุดเดิม เปลี่ยนแค่คำสั่ง เพิ่มช่องคำตอบของทีม และเพิ่มหัว Output Format</p>
+
+<CodeBlock lang="markdown" title="เทมเพลตขั้นที่ 2 (refinement) · โครงย่อจากเล่ม p.92 (ไม่ใช่คำแปล)" code={refinementTemplate} />
+
+<p>คำตอบของทีมที่เล่มเติมลงช่อง <code>{'{{assessment_answers}}'}</code> ย่อได้สามข้อ</p>
+<ul>
+  <li>service สองตัวพึ่งลำดับการเรียกแบบปัจจุบัน อีกตัวพึ่งผลข้างเคียงของ retry flag (ตัวแปรสถานะที่บอกว่ากำลังลองซ้ำ)</li>
+  <li>งาน analytics สามตัวอ่าน <code>billing_events</code> หนึ่งตัวพึ่งชื่อช่องและลำดับ event</li>
+  <li>ถอยกลับได้ด้วยมือเท่านั้น ไม่มีเงื่อนไขหยุดอัตโนมัติ</li>
+</ul>
+<p>
+  เล่มเรียก service ในข้อแรกว่า downstream services เราอ่านว่าเป็นสามตัวที่โมดูลเรียก เพราะคำถามข้อ 2 ถามถึงสามตัวนั้น คำตอบจึงเรียงไม่ตรงกับลำดับคำถาม (ข้อสังเกตของเรา)
+</p>
+<p>
+  เล่มเรียกขั้นนี้ว่า refinement แม้ไม่มีร่างแผนมาก่อน เราอ่านว่าสิ่งที่ถูกขัดเกลาคือความเสี่ยงลอย ๆ ที่ขั้นแรกแตกออกเป็นข้อเท็จจริงแล้ว
+</p>
+<p>แผนที่เล่มได้กลับมามีสามหัวตามที่ขอ โครงย่อเป็นแบบนี้</p>
+<ul>
+  <li><strong>Phase 1</strong> จดพฤติกรรมเดิมไว้ เขียน<ReadsTerm t={TERMS.characterization} text="characterization test" />กับ<ReadsTerm t={TERMS.contractTest} text="contract test" />ครอบ วางส่วนย่อยไว้หลัง interface เดิม (คนที่เรียกโมดูลยังเรียกแบบเดิม) และตั้งเงื่อนไขหยุดอัตโนมัติ</li>
+  <li><strong>Phase 2</strong> ย้ายตรรกะทีละน้อย คงข้อตกลงเดิม ปล่อยผ่าน feature flag ไปที่<ReadsTerm t={TERMS.cohort} text="กลุ่มผู้ใช้เล็ก ๆ (cohort)" />ก่อนแล้วค่อยขยาย</li>
+  <li><strong>Checkpoint</strong> (จุดตัดสินว่าไปต่อหรือถอย) ไปต่อเมื่อเทสต์และงาน analytics ผ่าน ถอยด้วยการปิด flag และลบเส้นทางเดิมเป็นอย่างสุดท้าย</li>
+</ul>
+<p>
+  เล่มชี้ว่าแผนสะท้อนความเสี่ยงที่ขั้นแรกเผยออกมา ลองจับคู่ดูว่าคำตอบแต่ละข้อของทีมไปโผล่ตรงไหนในแผน (การจับคู่นี้เป็นการอ่านของเรา)
+</p>
+
+<ZoomableDiagram caption="คำตอบแต่ละข้อของทีม ไปโผล่เป็นข้อไหนในแผน (จับคู่เอง วาดเอง)">
+  <svg viewBox="0 0 740 440" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="สามแถว ซ้ายคือคำตอบของทีม ขวาคือสิ่งที่โผล่ในแผน แถวแรก service สองตัวพึ่งลำดับการเรียก อีกตัวพึ่งผลข้างเคียงของ retry flag ไปที่ Phase 1 จดลำดับการเรียกและ retry flag, Phase 1 contract test กับ service, Phase 2 คงข้อตกลงเดิมจนย้ายเสร็จ แถวสอง งาน analytics สามตัวอ่าน billing_events หนึ่งตัวพึ่งชื่อช่องและลำดับ event ไปที่ Phase 1 จดชื่อช่องและลำดับ event, Phase 2 คงรูปแบบ billing_events เดิม, Checkpoint analytics ผ่านจึงไปต่อ แถวสาม ถอยกลับได้ด้วยมือเท่านั้น ไม่มีเงื่อนไขหยุดอัตโนมัติ ไปที่ Phase 1 เงื่อนไขหยุดอัตโนมัติ, Phase 2 ปล่อยผ่าน feature flag ทีละกลุ่ม, Checkpoint ถอยกลับด้วยการปิด feature flag" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="pe52b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="165" y="32" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">คำตอบของทีม</text>
+    <text x="535" y="32" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">สิ่งที่โผล่ในแผน</text>
+
+    <rect x="20" y="50" width="290" height="100" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="165" y="94" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">service สองตัวพึ่งลำดับการเรียก</text>
+    <text x="165" y="118" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">อีกตัวพึ่งผลข้างเคียงของ retry flag</text>
+    <line x1="310" y1="100" x2="347" y2="100" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe52b-arr)" />
+    <rect x="350" y="50" width="370" height="100" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <g font-size="14" style="fill:var(--rd-ink)">
+      <text x="366" y="78">Phase 1 · จดลำดับการเรียกและ retry flag</text>
+      <text x="366" y="104">Phase 1 · contract test กับ service</text>
+      <text x="366" y="130">Phase 2 · คงข้อตกลงเดิมจนย้ายเสร็จ</text>
+    </g>
+
+    <rect x="20" y="170" width="290" height="100" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="165" y="214" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">งาน analytics สามตัวอ่าน billing_events</text>
+    <text x="165" y="238" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">หนึ่งตัวพึ่งชื่อช่องและลำดับ event</text>
+    <line x1="310" y1="220" x2="347" y2="220" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe52b-arr)" />
+    <rect x="350" y="170" width="370" height="100" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <g font-size="14" style="fill:var(--rd-ink)">
+      <text x="366" y="198">Phase 1 · จดชื่อช่องและลำดับ event</text>
+      <text x="366" y="224">Phase 2 · คงรูปแบบ billing_events เดิม</text>
+      <text x="366" y="250">Checkpoint · analytics ผ่านจึงไปต่อ</text>
+    </g>
+
+    <rect x="20" y="290" width="290" height="100" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="165" y="334" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ถอยกลับได้ด้วยมือเท่านั้น</text>
+    <text x="165" y="358" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ไม่มีเงื่อนไขหยุดอัตโนมัติ</text>
+    <line x1="310" y1="340" x2="347" y2="340" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe52b-arr)" />
+    <rect x="350" y="290" width="370" height="100" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <g font-size="14" style="fill:var(--rd-ink)">
+      <text x="366" y="318">Phase 1 · เงื่อนไขหยุดอัตโนมัติ</text>
+      <text x="366" y="344">Phase 2 · ปล่อยผ่าน feature flag ทีละกลุ่ม</text>
+      <text x="366" y="370">Checkpoint · ถอยกลับด้วยการปิด flag</text>
+    </g>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มสรุปว่างานเสี่ยงสูงแบบนี้ การต่อสองขั้นได้ผลดีกว่าการวางแผนรอบเดียว
+</p>
+
+<h3>แผนให้มาเกินช่องที่เว้นไว้</h3>
+<p class="pe-where">Section 5.3.3 · p.92-94 (ข้อสังเกตของเรา)</p>
+<p>
+  มีอีกจุดที่เล่มไม่ได้พูดถึง หัว Output Format ของเทมเพลตขั้นที่ 2 เว้นช่องไว้ Phase ละสองข้อ และ Checkpoint หนึ่งข้อ แต่แผนที่ได้มีหัวละสามข้อ
+  ตัวอย่างที่ 1 ได้จำนวนตรงทุกหัว และสองหัวในตัวอย่างนั้นมีคำว่า "พอดี" (Exactly ในต้นฉบับ) กำกับไว้ ตัวอย่างนี้ไม่มีคำนั้น จะเป็นเพราะคำนี้หรือไม่ เราบอกไม่ได้ เพราะไม่ได้ลองรันเทียบ
+</p>
+<p>
+  ข้อเสนอของเรา ถ้าจำนวนสำคัญ เขียนจำนวนให้ชัดแบบตัวอย่างที่ 1 แล้วตรวจผลทุกครั้ง เพราะคำสั่งเพิ่มโอกาสที่โมเดลจะทำตาม แต่ไม่ได้รับประกัน
+  ขั้นตรวจผลในรูป 5.1 ตอนที่แล้วถามว่าโครงตรงไหม ซึ่งจะจับเรื่องแบบนี้ได้ก่อนเทมเพลตถูกใช้ทั้งทีม
+</p>
+
+<h2>ลองทำเอง: ห้าโจทย์ท้ายบท</h2>
+<p class="pe-where">Section 5.3.4 · p.94-95</p>
+<p>เล่มให้ทำทุกโจทย์ด้วยขั้นตอนเดียวกันสี่ข้อ</p>
+<ol>
+  <li>ระบุว่าใช้ชิ้นส่วนเชิงโครงตัวไหนจากบทที่ 2 ชิ้นส่วนเชิงภาษาตัวไหนจากบทที่ 3 และแพตเทิร์นตัวไหนจากบทที่ 4</li>
+  <li>ทำเครื่องหมายว่าส่วนไหนของ prompt คงที่ ส่วนไหนเป็นพารามิเตอร์ที่เติมตอนรันไทม์</li>
+  <li>เริ่มจาก prompt พื้นฐาน จดผลแรกไว้ แล้วค่อยปรับตามเทมเพลตและแพตเทิร์นที่โจทย์กำหนด</li>
+  <li>เทียบผลสี่ด้าน ตรงโครงไหม ชัดไหม ใช้ซ้ำได้ไหม และต้องออกแรงแค่ไหน</li>
+</ol>
+<p>เล่มตั้งใจไม่ให้เฉลย ห้าโจทย์ย่อได้แบบนี้</p>
+<ul>
+  <li>เทมเพลตแปลง ticket เป็นแผนลงมือ (ลองทำตัวอย่างที่ 1 เอง)</li>
+  <li>เทมเพลตวางแผนอัปเกรด dependency ที่เสี่ยง ใช้ delimiter pattern แยก changelog (บันทึกว่าเวอร์ชันใหม่เปลี่ยนอะไร) ออกจากข้อจำกัด แล้วได้แผนเป็นเฟส</li>
+  <li>เทมเพลตที่มีหัวแยกสำหรับอาการ สมมุติฐาน และสิ่งที่จะทำต่อ แล้วใช้ self-reflection ขัดเกลา</li>
+  <li>งานสองขั้น inversion แล้ว refinement (โครงเดียวกับตัวอย่างที่ 2)</li>
+  <li>ย้ายเทมเพลตตัวหนึ่งไปใช้กับงานวิศวกรรมอีกแบบ แก้แค่บทบาท พารามิเตอร์ และข้อจำกัด แล้วเทียบผล</li>
+</ul>
+<p>
+  ก่อนทำข้อ 5 ลองถามตัวเองว่า เทมเพลตตัวเดียวย้ายไปงานอื่นได้แค่ไหน สมมุติเราเอาเทมเพลตแผนลงมือจากตอนที่แล้วไปให้ทีมข้อมูลใช้วางแผนแก้ data pipeline (ท่อที่ดึง แปลง และส่งข้อมูลต่อเป็นทอด ๆ)
+</p>
+<div class="pe-table-wrap">
+  <table class="pe-table">
+    <thead>
+      <tr><th scope="col">หัวในเทมเพลต</th><th scope="col">แก้ไหม</th><th scope="col">สมมุติว่าแก้เป็น</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Role Assignment</td><td>แก้</td><td>วิศวกรข้อมูลอาวุโส</td></tr>
+      <tr><td>Instructions</td><td>คงไว้</td><td>เหมือนเดิม แผนที่ลงมือได้ ใช้แค่ข้อเท็จจริงที่ให้</td></tr>
+      <tr><td>Constraints</td><td>เพิ่ม</td><td>ข้อเดิมคงไว้ เพิ่มว่าห้ามทำให้รายงานประจำวันหยุด</td></tr>
+      <tr><td>พารามิเตอร์</td><td>แก้</td><td>เปลี่ยน <code>{'{{feature_name}}'}</code> เป็น <code>{'{{pipeline_name}}'}</code> และเพิ่ม <code>{'{{data_sources}}'}</code></td></tr>
+      <tr><td>Output Format</td><td>คงไว้</td><td>Scope, Implementation Steps, Risks, Delivery Checkpoint ชุดเดิม</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>
+  เล่มนับคำสั่ง ข้อจำกัด และรูปแบบคำตอบเป็นแกน (p.84, p.95) แต่โจทย์ข้อ 5 ก็ให้แก้ข้อจำกัดได้ด้วย เราอ่านว่าข้อจำกัดเดิมของเทมเพลต เช่นห้ามแต่งข้อมูลเพิ่ม ต้องอยู่ครบ แก้ได้แค่เพิ่มข้อจำกัดของงานใหม่ (การอ่านของเรา)
+  บทบาทไม่อยู่ในแกน จึงเปลี่ยนตามงานได้ ส่วนผลจะดีเท่าเดิมไหม ต้องเทียบจริงตามขั้นที่ 4 ข้างบน เราไม่ได้รัน
+</p>
+<p class="pe-where">Summary · p.95</p>
+<p>
+  เล่มสรุปบทไว้ว่า prompt template แก้ปัญหาที่วนกลับมาด้วยแกนที่คงที่ (คำสั่ง ข้อจำกัด รูปแบบคำตอบ) พารามิเตอร์ทำให้เทมเพลตเดียวใช้ได้กับหลายกรณีโดยไม่ต้องเขียนใหม่ และงานที่ซับซ้อนได้ผลดีขึ้นเมื่อต่อหลายขั้น เช่น inversion แล้ว refinement
+  บทถัดไปเล่มจะแยกเทมเพลตและ prompt ออกเป็นส่วน system กับส่วน user สำหรับแอปที่คุยกับโมเดลแบบแชต
+</p>
+
+<Quiz
+  questions={[
+    {
+      q: 'ในตัวอย่าง billing-orchestrator ทำไมเล่มไม่ให้โมเดลวางแผน refactor ตั้งแต่ prompt แรก',
+      choices: [
+        'เพราะบริบทของโมดูลยาว รวมกับคำสั่งวางแผนแล้วจะเกินที่โมเดลรับได้',
+        'เพราะ staff software engineer ต้องได้ถามก่อนเสมอ ไม่ว่างานไหน',
+        'เพราะแผนรอบเดียวมักพลาด dependency ที่ซ่อนอยู่',
+      ],
+      answer: 2,
+      why: 'เล่มบอกว่าแผน refactor ที่ทำรอบเดียวมักพลาด dependency ที่ซ่อนอยู่และสิ่งที่ต้องมีเพื่อถอยกลับ ขั้น inversion จึงถามหาสิ่งที่ขาดก่อน แล้วค่อยให้ refinement เขียนแผนจากคำตอบ เล่มไม่ได้ให้เหตุผลเรื่องความยาว และบทบาทไม่ได้บังคับให้ถาม คำสั่งของเทมเพลตต่างหากที่สั่ง',
+    },
+    {
+      q: 'คำตอบสามข้อของทีมเข้าไปอยู่ตรงไหนของงานขั้นที่สอง',
+      choices: [
+        'เข้าช่อง {{assessment_answers}} ในเทมเพลตตัวที่สอง',
+        'แทนที่ {{legacy_module_context}} ในเทมเพลตตัวแรก แล้วส่งซ้ำ',
+        'เขียนต่อท้ายหัว Output Format ให้โมเดลใช้เป็นหัวข้อของแผน',
+      ],
+      answer: 0,
+      why: 'เทมเพลตตัวที่สองมีหัว Assessment Answers ที่ครอบช่อง {{assessment_answers}} ด้วยตัวคั่น คำตอบของขั้นแรกจึงกลายเป็นค่าที่เติมในขั้นที่สอง พร้อมพารามิเตอร์สี่ช่องชุดเดิม',
+    },
+    {
+      q: 'หัว Output Format เว้นช่องไว้ Phase ละสองข้อ แต่คำตอบให้มาหัวละสามข้อ ถ้าทีมต้องการสองข้อจริง ๆ ควรทำยังไง',
+      choices: [
+        'ลบช่อง [ข้อ] ออกให้เหลือช่องเดียว โมเดลจะได้เขียนน้อยลงเอง',
+        'เขียนจำนวนให้ชัด เช่น exactly แล้วตรวจผลทุกครั้ง',
+        'เปลี่ยนบทบาทจาก staff เป็น senior ให้เขียนสั้นลง',
+      ],
+      answer: 1,
+      why: 'นี่เป็นข้อเสนอของเรา ตัวอย่างที่ 1 เขียนว่า Exactly แล้วได้จำนวนตรง ตัวอย่างนี้ไม่ได้เขียน แต่เราไม่ได้รันเทียบ จึงบอกไม่ได้ว่าคำนี้คือสาเหตุ คำสั่งเพิ่มโอกาส แต่ไม่รับประกัน ขั้นตรวจผลในรูป 5.1 ถามว่าโครงตรงไหม จึงต้องตรวจทุกครั้ง',
+    },
+    {
+      q: 'โจทย์ข้อสุดท้ายให้เอาเทมเพลตไปใช้กับงานอีกแบบโดยไม่แตะแกน ข้อไหนเปลี่ยนแกนของเทมเพลตแผนลงมือ',
+      choices: [
+        'เปลี่ยนบทบาทเป็นวิศวกรข้อมูลอาวุโส',
+        'เปลี่ยนช่อง {{feature_name}} เป็น {{pipeline_name}}',
+        'ตัดหัว Risks ออกจาก Output Format',
+      ],
+      answer: 2,
+      why: 'เล่มนับคำสั่ง ข้อจำกัด และรูปแบบคำตอบเป็นแกน บทบาทกับพารามิเตอร์ไม่อยู่ในแกน โจทย์ข้อ 5 ก็ให้แก้สองอย่างนี้ได้ ตัดหัว Risks คือการแก้รูปแบบคำตอบ จึงแตะแกน',
+    },
+  ]}
+/>
+
+<style>
+  .pe-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .pe-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+  li strong{
+    color:var(--rd-strong);
+  }
+  .pe-table-wrap{
+    overflow-x:auto;
+    margin:0.8rem 0 1rem;
+  }
+  .pe-table{
+    width:100%;
+    border-collapse:collapse;
+    font-size:0.92rem;
+    line-height:1.55;
+  }
+  .pe-table th,
+  .pe-table td{
+    padding:0.45rem 0.6rem;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+    color:var(--rd-ink);
+  }
+  .pe-table th{
+    color:var(--rd-strong);
+    border-bottom:2px solid var(--rd-line-strong);
+    background:var(--rd-surface-2);
+  }
+</style>

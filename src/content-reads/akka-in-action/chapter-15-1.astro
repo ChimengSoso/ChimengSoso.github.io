@@ -1,0 +1,532 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 15.1 ของ Akka in Action (2nd ed.) · บทที่ 15 ตั้งแต่เปิดบทถึงหัวข้อ 15.1.1 หน้า 306-312 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 + akka-persistence-jdbc 5.0.4 + akka-projection 1.2.5 + sbt-akka-grpc 2.1.6 (Scala 2.13.16)
+//   และ Pekko 1.7.1 + pekko-persistence-jdbc 1.4.0 + pekko-projection 1.1.0 + pekko-grpc 1.1.1 (Scala 2.13.18), Java 22, Windows 11
+//   Postgres 18.6 ใน Docker โหนดเดียว · บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch15-run.md
+
+const tagsCode = `// ผมเติมใน Bet ของบทที่ 12 (Market ทำแบบเดียวกัน ชื่อ market-tag-0..2)
+val tags = Vector.tabulate(3)(i => s"bet-tag-$i")    // bet-tag-0, bet-tag-1, bet-tag-2
+
+EventSourcedBehavior(...)
+  .withTagger(_ => Set(tags(math.abs(betId.hashCode % tags.size))))`;
+
+const tableSql = `-- bet-projection.sql (ของผม เล่มไม่ได้พิมพ์ไฟล์นี้)
+CREATE TABLE IF NOT EXISTS bet_wallet_market (
+  betId    VARCHAR(255) NOT NULL,
+  walletId VARCHAR(255) NOT NULL,
+  marketId VARCHAR(255) NOT NULL,
+  odds     DECIMAL(6,3) NOT NULL,
+  stake    INTEGER      NOT NULL,
+  result   INTEGER      NOT NULL,
+  PRIMARY KEY(betId)
+);`;
+
+const listing151 = `class BetRepositoryImpl extends BetRepository {
+
+  override def addBet(betId: String, walletId: String, marketId: String,
+      odds: Double, stake: Int, result: Int,
+      session: ScalikeJdbcSession): Unit = {
+    session.db.withinTx { implicit dbSession =>          // ใช้ transaction ที่ session เปิดไว้
+      sql"""
+        INSERT INTO
+          bet_wallet_market (betId, walletId, marketId, odds, stake, result)
+        VALUES ($betId, $walletId, $marketId, $odds, $stake, $result)
+        ON CONFLICT (betId) DO NOTHING""".executeUpdate().apply()
+    }
+  }
+
+  override def getBetPerMarketTotalStake(marketId: String,
+      session: ScalikeJdbcSession): List[StakePerResult] = {
+    session.db.readOnly { implicit dbSession =>
+      sql"""SELECT sum(stake * odds), result FROM bet_wallet_market
+            WHERE marketId = $marketId GROUP BY marketId, result"""
+        .map(rs => StakePerResult(rs.double("sum"), rs.int("result")))
+        .list
+        .apply()
+    }
+  }
+}`;
+
+const listing152 = `class BetProjectionHandler(repository: BetRepository)
+    extends JdbcHandler[EventEnvelope[Bet.Event], ScalikeJdbcSession] {
+
+  val logger = LoggerFactory.getLogger(classOf[BetProjectionHandler])
+
+  override def process(session: ScalikeJdbcSession,
+      envelope: EventEnvelope[Bet.Event]): Unit = {
+    envelope.event match {
+      case Bet.Opened(betId, walletId, marketId, odds, stake, result) =>
+        repository.addBet(betId, walletId, marketId, odds, stake, result, session)
+      case x =>
+        logger.debug("ignoring event {} in projection", x)   // event อื่นของ bet ทิ้งไป
+    }
+  }
+}`;
+
+const listing153 = `def createProjection(system: ActorSystem[_], repository: BetRepository, index: Int)
+    : ExactlyOnceProjection[Offset, EventEnvelope[Bet.Event]] = {
+
+  val tag = Bet.tags(index)
+
+  val sourceProvider =                                  // ฝั่งอ่าน: event ของ bet ที่มีป้ายนี้
+    EventSourcedProvider.eventsByTag[Bet.Event](
+      system = system,
+      readJournalPluginId = JdbcReadJournal.Identifier,
+      tag = tag)
+
+  JdbcProjection.exactlyOnce(                           // ฝั่งเขียน: แถวกับ offset ใน transaction เดียว
+    projectionId = ProjectionId("BetProjection", tag),
+    sourceProvider = sourceProvider,
+    handler = () => new BetProjectionHandler(repository),
+    sessionFactory = () => new ScalikeJdbcSession())(system)
+}`;
+
+const projectLog = `# ลองรันจริง (Akka log ตัดเวลาออก Pekko ได้รูปเดียวกัน)
+# บรรทัด projecting bet เป็น log ที่ผมเติมใน handler เอง ส่วน ignoring event ของเล่มผมเปลี่ยน debug เป็น info ให้เห็น
+projecting bet [b1] offset [Sequence(4)]
+projecting bet [b2] offset [Sequence(6)]
+projecting bet [b3] offset [Sequence(11)]
+projecting bet [b4] offset [Sequence(16)]
+ignoring event MarketConfirmed(...) in projection      # 12 บรรทัดแบบนี้ (สามบรรทัดต่อหนึ่ง bet)
+ignoring event FundsGranted(...) in projection
+ignoring event ValidationsPassed(...) in projection`;
+
+const dbRows = `-- select * from bet_wallet_market (Akka กับ Pekko ได้เหมือนกันทุกช่อง)
+ betid | walletid | marketid | odds  | stake | result
+-------+----------+----------+-------+-------+--------
+ b1    | w1       | m1       | 1.500 |   100 |      0
+ b2    | w2       | m1       | 2.000 |    50 |      1
+ b3    | w1       | m1       | 3.000 |    20 |      2
+ b4    | w2       | m1       | 1.800 |    30 |      0`;
+
+const tag0Rows = `-- event ของป้าย bet-tag-0 ใน journal (b1 กับ b4 ได้ป้ายนี้)
+ordering  event                      handler ทำอะไร
+   4      Bet$Opened (b1)            เขียนแถว b1
+   7      Bet$MarketConfirmed (b1)   ทิ้ง
+  10      Bet$FundsGranted (b1)      ทิ้ง
+  16      Bet$Opened (b4)            เขียนแถว b4
+  18      Bet$MarketConfirmed (b4)   ทิ้ง
+  20      Bet$FundsGranted (b4)      ทิ้ง
+  24      Bet$ValidationsPassed (b1) ทิ้ง
+  27      Bet$ValidationsPassed (b4) ทิ้ง
+
+-- akka_projection_offset_store หลังรอบแรก
+ projection_name | projection_key | current_offset
+ BetProjection   | bet-tag-0      | 27
+ BetProjection   | bet-tag-1      | 25
+ BetProjection   | bet-tag-2      | 26`;
+
+const restartLog = `# รอบสอง: เปิด JVM ใหม่ ฐานข้อมูลเดิม แล้วแทง b5 (w1, market m3, odds 1.5, stake 10)
+projecting bet [b5] offset [Sequence(29)]
+# ไม่มี b1 ถึง b4 โผล่มาอีก ตารางมี 5 แถว offset ของ bet-tag-1 ขยับเป็น 33 ที่เหลือเท่าเดิม`;
+
+const protoCode = `syntax = "proto3";                                   // สี่บรรทัดนี้ผมเติม
+option java_multiple_files = true;
+option java_package = "betting.house.bet.grpc";
+package betting.house.bet.grpc;
+
+message MarketIdsBet {
+  string marketId = 1;
+}
+
+message SumStakes {
+  repeated SumStake sumstakes = 1;
+}
+
+message SumStake {
+  double total = 1;
+  int32 result = 2;
+}
+
+service BetProjectionService {
+  rpc GetBetByMarket(MarketIdsBet) returns (SumStakes) {}
+}`;
+
+const implCode = `class BetProjectionServiceImpl(system: ActorSystem[_], betRepository: BetRepository)
+    extends BetProjectionService {
+
+  implicit private val jdbcExecutor: ExecutionContext =        // เธรดชุดแยกสำหรับงานฐานข้อมูล
+    system.dispatchers.lookup(
+      DispatcherSelector.fromConfig("akka.projection.jdbc.blocking-jdbc-dispatcher"))
+
+  def getBetByMarket(in: MarketIdsBet): Future[SumStakes] =
+    Future {
+      ScalikeJdbcSession.withSession { session =>
+        val sumStakes = betRepository
+          .getBetPerMarketTotalStake(in.marketId, session)
+          .map { each => SumStake(each.sum, each.result) }
+        SumStakes(sumStakes)
+      }
+    }
+}`;
+
+const listing154 = `object BetProjectionServer {
+  def init(repository: BetRepository)(
+      implicit ec: ExecutionContext, system: ActorSystem[_]): Unit = {
+
+    val service: HttpRequest => Future[HttpResponse] =
+      BetProjectionServiceHandler.withServerReflection(
+        new BetProjectionServiceImpl(system, repository))
+
+    val port = system.settings.config.getInt("services.bet-projection.port")
+    val host = system.settings.config.getString("services.host")
+
+    Http().newServerAt(host, port).bind(service)
+  }
+}`;
+
+const grpcOut = `$ grpcurl -plaintext 127.0.0.1:35903 list
+betting.house.bet.grpc.BetProjectionService
+grpc.reflection.v1alpha.ServerReflection
+
+$ grpcurl -plaintext -d '{"marketId":"m1"}' 127.0.0.1:35903 \\
+    betting.house.bet.grpc.BetProjectionService/GetBetByMarket
+{ "sumstakes": [ { "total": 204 }, { "total": 100, "result": 1 }, { "total": 60, "result": 2 } ] }
+
+$ ... -d '{"marketId":"m3"}'    ->  { "sumstakes": [ { "total": 15 } ] }
+$ ... -d '{"marketId":"nope"}'  ->  {}`;
+
+const pekkoDiff = `-import akka.projection.jdbc.scaladsl.{ JdbcHandler, JdbcProjection }
++import org.apache.pekko.projection.jdbc.scaladsl.{ JdbcHandler, JdbcProjection }
+-DispatcherSelector.fromConfig("akka.projection.jdbc.blocking-jdbc-dispatcher")
++DispatcherSelector.fromConfig("pekko.projection.jdbc.blocking-jdbc-dispatcher")
+-akka.projection.jdbc.dialect = "postgres-dialect"
++pekko.projection.jdbc.dialect = "postgres-dialect"
+-ตาราง offset: akka_projection_offset_store, akka_projection_management
++ตาราง offset: pekko_projection_offset_store, pekko_projection_management`;
+
+const TERMS = {
+  scalike: {
+    term: 'ScalikeJDBC',
+    say: 'สกาไลก์ เจดีบีซี',
+    meaning: 'library ของ Scala ที่ให้เขียน SQL ลงในโค้ดตรง ๆ (sql"""...""") แล้วส่งไปที่ฐานข้อมูลผ่าน JDBC',
+    root: 'มาจาก Scala กับ <i>like</i> (คล้าย) คือใช้ JDBC ได้แบบที่คนเขียน Scala ถนัด',
+  },
+  pool: {
+    term: 'Connection pool',
+    say: 'คอนเนกชัน พูล',
+    meaning: 'ชุดการเชื่อมต่อฐานข้อมูลที่เปิดค้างไว้ล่วงหน้า โค้ดหยิบไปใช้แล้วคืน ไม่ต้องเปิดเส้นใหม่ทุกครั้งซึ่งช้า',
+    root: '<i>pool</i> คือของกองกลางที่ใช้ร่วมกัน แบบ carpool ที่หลายคนใช้รถคันเดียว',
+  },
+  threadPool: {
+    term: 'Thread pool',
+    say: 'เธรด พูล',
+    meaning: 'ชุดเธรดจำนวนจำกัดที่เตรียมไว้ งานไหนเข้ามาก็หยิบเธรดที่ว่างไปทำ ถ้าทุกเธรดไม่ว่าง งานต้องรอคิว',
+  },
+  sqlInjection: {
+    term: 'SQL injection',
+    say: 'เอสคิวแอล อินเจกชัน',
+    meaning: 'การโจมตีที่ส่งข้อความซึ่งมีคำสั่ง SQL ซ่อนอยู่มาแทนข้อมูล ถ้าโค้ดเอาข้อความนั้นไปต่อเป็นคำสั่งตรง ๆ ฐานข้อมูลจะรันคำสั่งแปลกปลอมนั้นด้วย',
+    root: '<i>inject</i> แปลว่าฉีด คือฉีดคำสั่งเข้าไปปนกับข้อมูล',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ใน<a href="/reads/akka-in-action/chapter-12-1/">บทที่ 12</a> ลูกค้าแทงบอลผ่าน bet, market และ wallet ได้แล้ว ทีนี้ลองเป็นเจ้ามือบ้าง คืนนี้มีสี่ bet วางอยู่บน market m1 (Liverpool พบ Real Madrid) ถ้าเจ้าบ้านชนะ ต้องจ่ายคืนรวมเท่าไร
+  ทุกอย่างอยู่ใน journal ครบ แต่ journal เก็บเป็น event เรียงตามเวลา จะตอบคำถามนี้ได้ต้องไล่อ่านใหม่ทั้งหมดทุกครั้ง บทนี้จึงเพิ่ม <a href="/reads/akka-in-action/chapter-10-2/">projection</a> สองตัว ตัวหนึ่งเขียนลงฐานข้อมูลให้ถามได้ทันที อีกตัวส่ง event ของ market ออกไปที่ Kafka
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่มที่ผมแก้ให้คอมไพล์ผ่าน ป้ายของ entity, ไฟล์ SQL, ส่วนที่เล่มไม่ได้พิมพ์ และข้อมูลที่ใช้ทดลอง (กระเป๋า w1 w2 กับ bet b1 ถึง b5) เป็นของผม ตัวอย่างที่ขึ้นต้นว่า "สมมุติ" ก็เป็นของผม ผลรันทั้งหมดรันจริง ภาพวาดใหม่ ที่เหลือเล่าตามเล่ม</p>
+
+<h2>ภาพรวม: สอง projection ต่อจาก entity</h2>
+<p class="ak-where">Chapter 15 · p.306-307 · Figure 15.1</p>
+<p>
+  ภาพข้างล่างคือบ้านพนัน (betting-house ชื่อโปรเจกต์ของแอปรับพนันในบทที่ 12) ทั้งหลัง ข้างนอกเรียกเข้ามาทาง server สี่ตัว สามตัวเป็นประตูของ entity (bet กับ market ใช้ gRPC ส่วน wallet ใช้ Akka HTTP ตามที่<a href="/reads/akka-in-action/chapter-12-4/">ตอนที่ 12.4</a> เล่า) ตัวที่สี่ใหม่ในบทนี้ เป็นประตูให้ถามตารางที่ projection เขียน
+</p>
+<ZoomableDiagram caption="บ้านพนันหลังเพิ่มสอง projection ออกไป Kafka และ Postgres (วาดใหม่จาก Figure 15.1)">
+  <svg viewBox="0 0 790 412" role="img" aria-label="ซ้ายสุดคือ client มีลูกศรไปหา server สี่ตัวในคลัสเตอร์ betting-house คือ gRPC ของ market, gRPC ของ bet, HTTP ของ wallet และ gRPC ของ bet-projection สามตัวแรกส่งต่อให้ entity Market, Bet, Wallet โดย Bet ถาม Market และ Wallet ด้านขวานอกคลัสเตอร์ Market มีลูกศร projection ไป Kafka topic market-projection และ Bet มีลูกศร projection ไป Postgres ตาราง bet_wallet_market ซึ่งมีเส้นวนกลับมาที่ server bet-projection เพื่ออ่านตาราง" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:948px">
+    <defs>
+      <marker id="ak151-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+      <marker id="ak151-acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="150" y="14" width="365" height="350" rx="14" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1.5" stroke-dasharray="6 5" />
+    <text x="166" y="38" font-size="14" font-weight="700" style="fill:var(--rd-muted)">คลัสเตอร์ betting-house</text>
+
+    <rect x="20" y="170" width="90" height="50" rx="10" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="65" y="200" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">client</text>
+
+    <line x1="110" y1="190" x2="161" y2="72" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#ak151-arr)" />
+    <line x1="110" y1="192" x2="161" y2="152" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#ak151-arr)" />
+    <line x1="110" y1="198" x2="161" y2="232" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#ak151-arr)" />
+    <line x1="110" y1="200" x2="161" y2="322" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#ak151-arr)" />
+
+    <rect x="165" y="50" width="170" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="250" y="77" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">gRPC · market</text>
+    <rect x="165" y="130" width="170" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="250" y="157" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">gRPC · bet</text>
+    <rect x="165" y="210" width="170" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="250" y="237" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">HTTP · wallet</text>
+    <rect x="165" y="300" width="170" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="250" y="327" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">gRPC · bet-projection</text>
+
+    <line x1="335" y1="72" x2="376" y2="72" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#ak151-arr)" />
+    <line x1="335" y1="152" x2="376" y2="152" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#ak151-arr)" />
+    <line x1="335" y1="232" x2="376" y2="232" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#ak151-arr)" />
+
+    <rect x="380" y="50" width="120" height="44" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="440" y="77" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Market</text>
+    <rect x="380" y="130" width="120" height="44" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="440" y="157" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Bet</text>
+    <rect x="380" y="210" width="120" height="44" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="440" y="237" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Wallet</text>
+    <line x1="440" y1="130" x2="440" y2="98" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#ak151-arr)" />
+    <line x1="440" y1="174" x2="440" y2="206" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#ak151-arr)" />
+
+    <line x1="500" y1="72" x2="616" y2="72" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak151-acc)" />
+    <text x="567" y="62" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">projection</text>
+    <line x1="500" y1="152" x2="616" y2="152" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak151-acc)" />
+    <text x="567" y="142" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">projection</text>
+
+    <rect x="620" y="45" width="150" height="54" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="685" y="67" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Kafka</text>
+    <text x="685" y="88" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">market-projection</text>
+    <rect x="620" y="125" width="150" height="54" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="685" y="147" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Postgres</text>
+    <text x="685" y="168" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">bet_wallet_market</text>
+
+    <path d="M695 179 V322 H339" style="fill:none;stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak151-acc)" />
+    <text x="600" y="314" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">อ่านตาราง</text>
+  </svg>
+</ZoomableDiagram>
+<p>
+  ข้างในคลัสเตอร์เหมือนบทที่ 12 ที่เพิ่มคือลูกศร projection สองเส้น เส้นหนึ่งออกจาก Market ไป Kafka อีกเส้นออกจาก Bet ไป Postgres ส่วน Wallet ไม่มี projection ทั้งสองตัวอ่าน journal เหมือนกัน ต่างกันแค่ฝั่งเขียน
+</p>
+<p>
+  ตอนนี้เล่าตัวที่เขียนลงฐานข้อมูล ส่วนตัวที่ส่งไป Kafka อยู่ใน<a href="/reads/akka-in-action/chapter-15-2/">ตอนถัดไป</a>
+</p>
+
+<h2>ตารางเดียวที่ตอบว่าต้องจ่ายคืนเท่าไร</h2>
+<p class="ak-where">Section 15.1.1 · p.307-308 · Listing 15.1</p>
+<p>
+  projection ตัวนี้ทำสองอย่าง ทุกครั้งที่ journal ได้ <code>Bet.Opened</code> มันเขียนหนึ่งแถวลงตาราง <code>bet_wallet_market</code> ที่ผูก bet เข้ากับ wallet และ market ช่องของแถวคือ betId, walletId, marketId, odds, stake และ result (ผลที่ทาย: 0 เจ้าบ้านชนะ, 1 ทีมเยือนชนะ, 2 เสมอ ชุดรหัสเดียวกับ Open ของ bet ใน<a href="/reads/akka-in-action/chapter-12-2/">ตอนที่ 12.2</a>)
+</p>
+<p>
+  อีกอย่างคือ query ที่รวมยอดของตารางนี้ทีละ market แยกตามผล ยอดที่ได้คือเงินที่เจ้ามือต้องคืนลูกค้าถ้าผลออกมาแบบนั้น ตัวเลขนี้ไว้บริหารความเสี่ยง คนดูแลระบบดึงดูได้ และถ้ายอดของ market ไหนสูงเกินที่เจ้ามือรับไหว ก็ตั้งเพดานให้ market นั้นได้
+</p>
+<CodeBlock lang="scala" title="Listing 15.1 BetRepositoryImpl (p.308)" code={listing151} />
+<p>
+  โค้ดเขียน SQL ด้วย <ReadsTerm t={TERMS.scalike} text="ScalikeJDBC" /> ค่าอย่าง <code>$betId</code> ถูกส่งไปเป็นพารามิเตอร์ของ SQL แยกจากตัวคำสั่ง (ตามเอกสารของ ScalikeJDBC) ใครส่ง id แปลก ๆ มาก็แทรกคำสั่งเข้าไปไม่ได้ กันการโจมตีแบบ <ReadsTerm t={TERMS.sqlInjection} text="SQL injection" /> ได้
+  <code>withinTx</code> ทำงานใน<a href="/reads/akka-in-action/chapter-10-3/">transaction</a> (ชุดคำสั่งที่สำเร็จพร้อมกันทั้งชุดหรือยกเลิกทั้งชุด) ที่ session เปิดไว้ ส่วน <code>readOnly</code> เปิดการเชื่อมต่อแบบอ่านอย่างเดียว
+</p>
+<p>
+  สูตร <code>sum(stake * odds)</code> คือเงินที่จ่ายถ้าทุกใบที่ทายผลนั้นชนะ เช่น วาง 100 ที่อัตรา 1.5 ได้คืน 150 สูตรนี้ตรงกับกติกาที่เล่มเขียนไว้ใน p.249 (คนชนะได้เงินเดิมพันคูณอัตราจ่าย) และตรงกับที่ p.307 บอกว่าเป็นเงินที่ต้องคืน
+  ส่วนโค้ด settle ใน<a href="/reads/akka-in-action/chapter-12-3/">ตอนที่ 12.3</a> ที่คืนแค่เงินเดิมพัน คือจุดที่โค้ดของเล่มไม่ตรงกับกติกาของเล่มเอง ตัวเลขในตอนนี้จึงยึดสูตรนี้
+</p>
+<p>
+  ท้าย INSERT มี <code>ON CONFLICT (betId) DO NOTHING</code> แปลว่าถ้ามีแถวของ bet นี้แล้วให้เฉยไว้ เล่มเรียกการเขียนนี้ว่า <a href="/reads/akka-in-action/chapter-10-2/">upsert</a> (มาจาก update กับ insert: มีแถวแล้วทำอย่างหนึ่ง ไม่มีก็แทรกใหม่ ตัวนี้เลือกเฉยไว้) ไฟล์ SQL ที่สร้างตารางเล่มไม่ได้พิมพ์ ของผมเป็นแบบนี้
+</p>
+<CodeBlock lang="sql" title="ตารางของ projection (ของผม)" code={tableSql} />
+
+<h2>handler รับแค่ Bet.Opened</h2>
+<p class="ak-where">Section 15.1.1 · p.308-310 · Listings 15.2-15.3</p>
+<CodeBlock lang="scala" title="Listing 15.2 BetProjectionHandler (p.308-309)" code={listing152} />
+<p>
+  <a href="/reads/akka-in-action/chapter-10-3/">handler</a> ตัวนี้ extends <code>JdbcHandler</code> จึงได้ session ของฐานข้อมูลมาพร้อมกับ event ทุกตัว (session คือการเชื่อมต่อหนึ่งเส้นที่เปิด transaction ค้างไว้) เจอ Opened ก็ส่งต่อให้ repository ส่วน event ตัวอื่นทิ้ง
+</p>
+<CodeBlock lang="scala" title="Listing 15.3 createProjection (p.309)" code={listing153} />
+<p>
+  ฝั่งอ่านคือ <code>EventSourcedProvider.eventsByTag[Bet.Event]</code> อ่านเฉพาะ event ของ bet ที่ติด<a href="/reads/akka-in-action/chapter-9-4/">ป้าย</a> (tag) ที่ระบุ ป้ายมีไว้แบ่งงานให้หลาย projection อ่านพร้อมกัน ป้ายละหนึ่งตัว (ทวนได้ที่<a href="/reads/akka-in-action/chapter-10-3/">ตอนที่ 10.3</a>) และต้องมีค่าตั้ง <code>jdbc-connection-settings</code> ไว้ต่อฐานข้อมูล (อยู่ใน<a href="/reads/akka-in-action/chapter-15-3/">ตอนที่ 15.3</a>)
+  <code>ProjectionId</code> คือชื่อของ projection คู่กับป้าย ระบบใช้คู่นี้เป็นกุญแจของแถวที่จดว่าอ่านถึงไหน (เห็นในตาราง offset ข้างล่าง)
+</p>
+<p>
+  ฝั่งเขียนคือ <code>JdbcProjection.exactlyOnce</code> ชื่อบอกว่าครั้งเดียว แต่เล่มเรียกผลของมันว่า <a href="/reads/akka-in-action/chapter-10-3/">effectively-once</a> เพราะ event อาจถูกอ่านมากกว่าหนึ่งครั้ง แค่ผลในตารางออกมาเหมือนทำครั้งเดียว (เหตุผลอยู่ใต้ตัวเลข offset ข้างล่าง)
+</p>
+<p>
+  ตรงนี้มีข้อที่เล่มข้ามไป <code>Bet.tags(index)</code> ต้องมีป้ายให้อ่าน แต่โค้ดของ bet ที่พิมพ์ในบทที่ 12 ไม่ได้ติดป้ายเลย ถ้าไม่ติด projection ก็ไม่เจออะไร ผมจึงเติมป้ายสามชื่อ แล้วเลือกป้ายจาก id ของ bet
+  เลข 3 มาจาก <code>sharding.bet.tags.size = 3</code> ในค่าตั้งของบทนี้ ป้ายยิ่งมาก projection ยิ่งแบ่งงานกันอ่านได้มาก และ bet ใบเดียวกันได้ป้ายเดิมเสมอ event ของมันจึงเรียงลำดับอยู่ในป้ายเดียว
+</p>
+<CodeBlock lang="scala" title="ป้ายที่ผมเติมให้ Bet และ Market" code={tagsCode} />
+<p>
+  <code>withTagger</code> ได้ event มาด้วย จะติดป้ายเฉพาะ Opened ก็ทำได้ ผมติดทุก event ของ bet เพื่อให้ projection ตัวอื่นที่อยากอ่าน event อื่นใช้ป้ายเดียวกันได้ ราคาที่จ่ายคือ handler ตัวนี้ต้องอ่านแล้วทิ้ง
+</p>
+<p>
+  เล่มชี้อีกจุดว่า handler รับแค่ repository ทาง constructor ไม่ได้รับการเชื่อมต่อฐานข้อมูล การเชื่อมต่อมาจาก <ReadsTerm t={TERMS.pool} text="connection pool" /> ที่ Main สร้างไว้ก่อนเริ่ม projection (ScalikeJdbcSetup ใน<a href="/reads/akka-in-action/chapter-15-2/">ตอนถัดไป</a>) ทั้ง setup และ session ไม่ได้พิมพ์ในเล่ม ของผมเป็นรูปแบบทั่วไปของ ScalikeJDBC
+</p>
+
+<h2>ลองรัน: 27 event ได้ 4 แถว</h2>
+<p class="ak-where">ลองรันจริง · Postgres 18.6 ใน Docker · โหนดเดียว</p>
+<p>
+  ผมให้โปรแกรมเล็ก ๆ สั่ง entity ผ่าน sharding แทนการเรียก gRPC ของเล่ม เติมเงินให้กระเป๋า w1 1000 กับ w2 500 เปิด m1 ที่อัตรา 2.0, 3.0, 4.0 แล้วแทงสี่ใบ
+  b1 (w1 วาง 100 ที่ 1.5 ทายผล 0), b2 (w2 วาง 50 ที่ 2.0 ทายผล 1), b3 (w1 วาง 20 ที่ 3.0 ทายผล 2) และ b4 (w2 วาง 30 ที่ 1.8 ทายผล 0) จากนั้นปรับราคา m1 เปิดแล้วยกเลิก m2 และปิด m1 ทุกคำสั่งได้ Accepted
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 และ Pekko 1.7.1)" code={projectLog} />
+<CodeBlock lang="text" title="ลองรันจริง (ตารางหลังรอบแรก)" code={dbRows} />
+<p>
+  คำสั่งชุดนี้ทำให้ journal มี 27 แถว (ลำดับสุดท้ายคือ 27) เป็นของ bet 16 แถว (สี่ใบ ใบละสี่ event) ของ wallet 6 แถว (เติมเงินสอง กันเงินสี่) และของ market 5 แถว แต่ตารางมีสี่แถว ตรงกับที่เล่มบอกว่ามีแต่ Opened ที่กลายเป็นแถว
+  event ของ wallet ไม่มีป้าย และ event ของ market ติดป้าย market-tag ซึ่ง projection นี้ไม่ได้อ่าน ทั้งสองกลุ่มจึงไม่ถึง handler เลย ส่วน event อื่นของ bet ถึง แต่ handler ทิ้งไป
+</p>
+<p>
+  เลขใน <code>Sequence(4)</code> คือลำดับรวมของแถวใน journal (ช่อง ordering) ไม่ใช่ลำดับของ bet ใบนั้น b1 เป็นแถวที่ 4 ของทั้ง journal ทีนี้ดูว่า projection จำว่าอ่านถึงไหนไว้ที่เลขอะไร
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (journal กับตาราง offset หลังรอบแรก)" code={tag0Rows} />
+<p>
+  offset ของ bet-tag-0 คือ 27 ซึ่งเป็น ValidationsPassed ของ b4 ตัวที่ handler ทิ้ง ไม่ใช่ 16 ที่เป็นแถวสุดท้ายที่เขียนลงตาราง แปลว่า <strong>offset จด event ตัวสุดท้ายที่ handler ทำเสร็จ รวมตัวที่ทิ้งด้วย</strong> เปิดใหม่จึงไม่ต้องอ่าน event ที่ทิ้งไปแล้วซ้ำ
+  ป้ายอื่นก็เหมือนกัน b2 อยู่ bet-tag-1 และ b3 อยู่ bet-tag-2 เลข 25 กับ 26 คือ ValidationsPassed ของสองใบนั้น ซึ่งอยู่ระหว่าง 24 (ของ b1) กับ 27 (ของ b4)
+</p>
+<p>
+  exactlyOnce เขียนแถวกับ offset ใน transaction เดียวกัน ถ้าล้มกลางทาง ทั้งแถวและ offset ถูกยกเลิกด้วยกัน เปิดใหม่จึงอ่าน event ตัวนั้นซ้ำ แต่ตารางไม่เคยได้แถวซ้ำ นี่คือเหตุที่เล่มเรียกว่า effectively-once
+</p>
+<p>
+  ON CONFLICT DO NOTHING เป็นตาข่ายอีกชั้น ถ้าวันหนึ่งเปลี่ยนไปใช้แบบ at-least-once ที่จด offset แยกทีหลัง Opened ตัวเดิมอาจถูกเขียนซ้ำ แถวที่มีอยู่แล้วก็ถูกปล่อยไว้ สองข้อนี้ผมอ่านจากโค้ดกับเอกสารของ akka-projection ไม่ได้ลองทำให้ล้มกลาง transaction
+</p>
+<p>
+  สิ่งที่ลองได้คือปิดแล้วเปิดใหม่ โดยฐานข้อมูลยังอยู่
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (รอบสอง Akka และ Pekko ได้เหมือนกัน)" code={restartLog} />
+<p>
+  projection เริ่มต่อจาก offset ที่จดไว้ อ่านแค่ event ใหม่ ส่วน entity ก็ฟื้นจาก journal (w1 รับ b5 ต่อได้เพราะยอดเงินเดิมยังอยู่)
+</p>
+
+<h2>เปิดตารางให้ถามผ่าน gRPC</h2>
+<p class="ak-where">Section 15.1.1 · p.310-312 · Listing 15.4</p>
+<p>
+  ถ้าจะให้คนดูแลถามได้ ต้องห่อ query ด้วย <a href="/reads/akka-in-action/chapter-11-3/">gRPC</a> เล่มบอกว่าต้องมีสามชิ้น ไฟล์ .proto ของ service ตัว implement และ HTTP server ที่เปิดให้เรียก
+</p>
+<CodeBlock lang="proto" title="bet.proto (p.310 เติมสี่บรรทัดบน)" code={protoCode} />
+<p>
+  ส่ง marketId ไป ได้ SumStakes กลับมา ข้างในเป็นรายการ SumStake หลายแถว แถวละหนึ่งผล (ยอดรวมกับรหัสผล) ตัวอย่าง Liverpool พบ Real Madrid ของเล่มจึงได้สามแถว
+</p>
+<CodeBlock lang="scala" title="BetProjectionServiceImpl (p.310-311 รวมสองส่วน)" code={implCode} />
+<p>
+  NOTE ใน p.311 อธิบายว่าทำไมต้องหา <a href="/reads/akka-in-action/chapter-1-5/">dispatcher</a> (ตัวจัดงานลงเธรด) แยก Future ต้องมีเธรดรันงานให้ แต่การเรียกฐานข้อมูลเป็นแบบ <a href="/reads/akka-in-action/chapter-1-2/">blocking</a> คือเธรดต้องนั่งรอจนกว่าฐานข้อมูลตอบ
+</p>
+<p>
+  สมมุติ ActorSystem มีแปดเธรด แล้วมีคนถามยอดพร้อมกันแปดคนตอนที่ฐานข้อมูลช้า ถ้าใช้<ReadsTerm t={TERMS.threadPool} text="thread pool" />ชุดเดียวกับแอคเตอร์ ทั้งแปดเธรดจะนั่งรอฐานข้อมูล แอคเตอร์ทุกตัวหยุดนิ่ง ไม่มีใครรับข้อความ
+  โค้ดจึงหยิบ <code>akka.projection.jdbc.blocking-jdbc-dispatcher</code> ของโมดูล akka-projection-jdbc มาใช้ ซึ่งเป็นเธรดชุดแยกที่ projection ใช้เรียกฐานข้อมูลอยู่แล้ว dispatcher นี้ต้องตั้งจำนวนเธรดเอง (ค่าตั้งที่<a href="/reads/akka-in-action/chapter-10-3/">ตอนที่ 10.3</a> เจอ)
+</p>
+<CodeBlock lang="scala" title="Listing 15.4 BetProjectionServer (p.311)" code={listing154} />
+<p>
+  server หน้าตาเหมือนของ market ใน<a href="/reads/akka-in-action/chapter-12-4/">ตอนที่ 12.4</a> handler ที่ plugin สร้างให้ห่อ service เป็นฟังก์ชัน <code>HttpRequest =&gt; Future[HttpResponse]</code> แล้ว bind ที่ host กับพอร์ตจากค่าตั้ง (เล่มใช้พอร์ต 9003) เล่มบอกให้เรียก <code>ScalikeJdbcSetup.init(system)</code> ก่อนเปิด server เพื่อให้ pool พร้อม (ถ้าไม่เรียก ผมคาดว่า query แรกจะไม่มีการเชื่อมต่อให้ใช้)
+</p>
+
+<h3>ลองถามยอดของ m1</h3>
+<p>
+  ผมถามด้วย <a href="/reads/akka-in-action/chapter-11-3/">grpcurl</a> เครื่องมือบรรทัดคำสั่งที่เรียก gRPC ได้แบบที่ curl เรียก HTTP
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (grpcurl เรียกโหนด Akka Pekko ตอบเหมือนกัน จัดบรรทัดให้สั้น)" code={grpcOut} />
+<p>
+  ตอบคำถามต้นตอนได้แล้ว ถ้าเจ้าบ้านชนะต้องคืน 204 มาจาก b1 กับ b4 ที่ทายผล 0 คือ 100 x 1.5 + 30 x 1.8
+</p>
+<div class="ak-scroll">
+  <table class="ak-table">
+    <thead>
+      <tr><th>ผล</th><th>bet ที่ทายผลนี้</th><th>เงินที่ต้องคืน</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>0 เจ้าบ้านชนะ</td><td>b1 (100 ที่ 1.5), b4 (30 ที่ 1.8)</td><td>204</td></tr>
+      <tr><td>1 ทีมเยือนชนะ</td><td>b2 (50 ที่ 2.0)</td><td>100</td></tr>
+      <tr><td>2 เสมอ</td><td>b3 (20 ที่ 3.0)</td><td>60</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>
+  สองจุดในผลที่อาจทำให้งง แถวของผล 0 ไม่มีช่อง <code>"result"</code> เลย เพราะ proto3 ไม่ส่งช่องที่เป็นค่าเริ่มต้น (0, ข้อความว่าง) ตอนแปลงเป็น JSON grpcurl จึงไม่แสดง ฝั่งรับต้องอ่านช่องที่หายว่าเป็น 0 เอง
+  อีกจุดคือ market ที่ไม่มีอยู่ (nope) ไม่ได้ error แต่ได้ <code>{"{}"}</code> คือรายการว่าง ซึ่งก็หายไปด้วยเหตุผลเดียวกัน
+</p>
+<p>
+  ส่วน <code>list</code> ที่ถามรายชื่อ service ได้ เพราะ <code>withServerReflection</code> ใน Listing 15.4 ทำให้ server ตอบได้ว่าตัวเองมี service อะไร (server reflection แบบ<a href="/reads/akka-in-action/chapter-11-3/">ตอนที่ 11.3</a>)
+</p>
+
+<h3>ฝั่ง Pekko</h3>
+<p>
+  ฝั่ง Pekko ได้แถว offset และคำตอบ gRPC เหมือนกันทุกตัว ข้อต่างมีแค่ชื่อ จุดที่ต้องระวังคือชื่อ dispatcher ในโค้ด เพราะเป็นข้อความในเครื่องหมายคำพูด ลืมแก้คอมไพเลอร์ก็ไม่เตือน
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>entity ของบทที่ 12 ไม่มีป้าย ผมเติม <code>tags</code> กับ <code>withTagger</code> ให้ Bet และ Market (สามป้ายต่อ entity)</li>
+    <li>ScalikeJdbcSetup, ScalikeJdbcSession, trait BetRepository, StakePerResult และไฟล์ SQL ทั้งสามไม่ได้พิมพ์ในเล่ม (ให้ไปดูใน repository) ของผมเขียนเอง ส่วน BetRepositoryImpl ของ Listing 15.1 คอมไพล์และรันได้ตามที่พิมพ์</li>
+    <li>ค่าตั้ง dialect, จำนวนเธรดของ blocking-jdbc-dispatcher และตาราง akka_projection_management ไม่มีในบทนี้เหมือนบทที่ 10 ผมเติมให้ครบ</li>
+    <li>bet.proto ของเล่มมีแค่ message กับ service ผมเติม syntax, package และ option</li>
+    <li>server ฟังที่ 127.0.0.1 แทน 0.0.0.0 ของเล่ม และพอร์ตเป็นช่วง 35xxx ของผม</li>
+    <li>ฝั่ง Pekko เก็บลงฐาน betting_pekko ใน Postgres ตัวเดียวกัน ผลสองฝั่งจึงไม่ปนกัน ตาราง journal ยังชื่อ event_journal, event_tag, snapshot</li>
+    <li>ไม่ได้รัน: การล้มกลาง transaction, การอ่าน Opened ตัวเดิมซ้ำ, ชื่อ dispatcher ของ Akka ที่ลืมแก้ในฝั่ง Pekko, gRPC ของ bet กับ wallet (โปรแกรมของผมสั่ง entity ตรงผ่าน sharding แทน)</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'หลังรอบแรก journal มี 27 แถว ทำไมตาราง bet_wallet_market มีแค่สี่แถว',
+      choices: ['handler เขียนแถวเฉพาะ Bet.Opened ตัวอื่นทิ้ง', 'projection อ่านได้ทีละสี่ event ต่อรอบ', 'ON CONFLICT DO NOTHING ลบแถวที่ซ้ำออกไป 23 แถว'],
+      answer: 0,
+      why: 'มีสี่ bet จึงมี Opened สี่ตัว event อื่นของ bet ถึง handler แต่ถูกทิ้ง ของ wallet ไม่มีป้ายเลย และของ market ติดป้าย market-tag ที่ projection นี้ไม่อ่าน ON CONFLICT ไม่ได้ลบอะไร มันแค่ไม่เขียนซ้ำ',
+    },
+    {
+      q: 'offset ของ bet-tag-0 เป็น 27 ทั้งที่แถวสุดท้ายที่เขียนลงตารางคือ b4 (ordering 16) เพราะอะไร',
+      choices: ['offset คือจำนวนแถวทั้งหมดใน journal', 'offset นับรวม event ที่ handler ทิ้งด้วย', 'offset ขยับเฉพาะตอน market m1 ปิด'],
+      answer: 1,
+      why: 'ordering 27 คือ ValidationsPassed ของ b4 ซึ่ง handler ทิ้ง แต่ก็นับว่าทำเสร็จ เปิดใหม่จึงเริ่มหลัง 27 และรอบสองก็อ่านแค่ b5',
+    },
+    {
+      q: 'grpcurl ถามยอดของ m1 แล้วแถวแรกเป็น { "total": 204 } ไม่มีช่อง result แถวนี้คือผลอะไร',
+      choices: ['ผลที่ยังไม่ได้ตั้ง ระบบจึงไม่รู้', 'เจ้าบ้านชนะ (ผล 0) ซึ่งเป็นค่าเริ่มต้น', 'ทีมเยือนชนะ (ผล 1) ที่ grpcurl ย่อไว้'],
+      answer: 1,
+      why: 'proto3 ไม่แสดงช่องที่เป็นค่าเริ่มต้นตอนแปลงเป็น JSON ผล 0 จึงหายไป 204 มาจาก b1 กับ b4 ที่ทายเจ้าบ้านชนะ',
+    },
+    {
+      q: 'ทำไม getBetByMarket ถึงรัน Future บน blocking-jdbc-dispatcher',
+      choices: ['เพราะ Future ที่ไม่ได้ระบุ dispatcher จะรันไม่ได้เลย', 'เพราะ handler ของ gRPC บังคับให้ใช้ dispatcher ชื่อนี้', 'เพราะเรียกฐานข้อมูลแล้วเธรดต้องนั่งรอ จึงแยกจากเธรดของแอคเตอร์'],
+      answer: 2,
+      why: 'NOTE ใน p.311 บอกว่าการเรียกฐานข้อมูลเป็นแบบ blocking ควรใช้เธรดชุดแยก จะได้ไม่กินเธรดที่แอคเตอร์ใช้รับข้อความ',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+  .ak-scroll{
+    overflow-x:auto;
+    margin:1rem 0 0.4rem;
+  }
+  .ak-table{
+    border-collapse:collapse;
+    font-size:0.92rem;
+    color:var(--rd-ink);
+    min-width:28rem;
+  }
+  .ak-table th,
+  .ak-table td{
+    padding:0.5rem 0.9rem 0.5rem 0;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+  }
+  .ak-table th{
+    color:var(--rd-strong);
+    border-bottom-color:var(--rd-line-strong);
+  }
+</style>

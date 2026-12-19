@@ -1,0 +1,453 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 20 ของ Prompt Engineering in Practice · บทที่ 8 "Prompt sampling" ช่วงแรก
+// เปิดบท + 8.1 Sampling fundamentals + 8.2 Mean + 8.3 Mode หน้า 135-140 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม ไม่ใช่เลขหน้า PDF)
+// บทนี้ไม่มีการรัน (เจ้าของตัดสิน 2026-12-04) เราไม่ได้ส่ง prompt ไปถามโมเดล คะแนนและป้ายที่โมเดลตอบในตัวอย่างของเล่มเล่าตามเล่ม
+// prompt ของเล่มย่อเป็นโครง: หัวข้อและค่าป้ายคงไว้ เนื้อหาในวงเล็บเหลี่ยมเป็นป้ายไม่กี่คำ
+// ชุดคะแนน 3, 10, 5, 10 และผลโหวตเสมอ P1, P2, P1, P2 เราแต่งเอง (สมมุติ)
+// ศัพท์ที่แกะไปแล้วและเตือนสั้น ๆ พร้อมลิงก์: sampling และ severity ตอนที่ 2, runbook, p95 latency ตอนที่ 5, temperature ตอนที่ 6,
+// SRE ตอนที่ 11, แอปแชตส่งประวัติทั้งหมดไปใหม่ ตอนที่ 15 (on-call ตอนที่ 4, incident ตอนที่ 2 ไม่แกะซ้ำ)
+
+const runbookPrompt = `# Role Assignment
+[บทบาท: SRE ผู้รีวิว runbook]
+# Instructions
+[ให้คะแนน 1 ถึง 10 พร้อมความหมายของปลายทั้งสองข้าง
+ ดูจากข้อความที่ให้เท่านั้น]
+# Runbook Excerpt
+[runbook สามบรรทัด]
+# Output Format
+[ตอบเป็นจำนวนเต็มตัวเดียว]`;
+
+const alertPrompt = `# Role Assignment
+[บทบาท: วิศวกร platform คัดแยกความรุนแรงของ alert]
+# Instructions
+[เลือกป้ายความรุนแรงหนึ่งป้าย]
+# Alert Signals
+[ห้าบรรทัดข้อมูลของ alert]
+# Output Format
+[ตอบแค่ป้าย] Valid labels are P1, P2, P3.`;
+
+const TERMS = {
+  promptSampling: {
+    term: 'Prompt sampling',
+    say: 'พรอมต์ แซมพลิง',
+    meaning: 'ส่ง prompt เดิมให้โมเดลตอบหลายครั้งแบบไม่เกี่ยวกัน แล้วรวมผลหรือเลือกจากคำตอบเหล่านั้นให้เหลือผลเดียวที่เชื่อถือได้ขึ้น',
+    root: '<i>sample</i> คือหยิบตัวอย่างมาจากกอง เหมือนชิมแกงหลายช้อนก่อนตัดสินว่าเค็มไหม',
+  },
+  topPK: {
+    term: 'top_p / top_k',
+    say: 'ท็อป พี / ท็อป เค',
+    meaning: 'ค่าอีกสองตัวของการสุ่มเลือกคำ top_k ให้สุ่มจากแค่ k คำที่มีโอกาสสูงสุด top_p ให้สุ่มจากกลุ่มคำที่มีโอกาสสูงสุดซึ่งรวมกันได้ถึงสัดส่วน p เช่น 0.9',
+  },
+  deterministic: {
+    term: 'Deterministic',
+    say: 'ดีเทอร์มินิสติก',
+    meaning: 'ใส่ข้อมูลเดิมแล้วได้ผลเดิมทุกครั้ง ไม่มีการสุ่ม',
+    root: 'มาจาก <i>determine</i> ที่แปลว่ากำหนดไว้แล้ว ผลถูกกำหนดตั้งแต่ข้อมูลเข้า',
+  },
+  batching: {
+    term: 'Batching',
+    say: 'แบตชิง',
+    meaning: 'การที่ผู้ให้บริการรวมคำขอของหลายคนเข้าเครื่องประมวลผลพร้อมกันเป็นชุด ลำดับการคำนวณที่ต่างไปตามชุดทำให้ตัวเลขข้างในคลาดกันได้นิดหน่อย',
+    root: '<i>batch</i> แปลว่าหนึ่งชุด หนึ่งเตา แบบขนมที่อบพร้อมกันทีละถาด',
+  },
+  mean: {
+    term: 'Mean',
+    say: 'มีน',
+    meaning: 'ค่าเฉลี่ยเลขคณิต เอาทุกค่ามาบวกกันแล้วหารด้วยจำนวนค่า',
+    root: 'มาจากฝรั่งเศสเก่า <i>meien</i> ที่แปลว่าอยู่ตรงกลาง',
+  },
+  outlier: {
+    term: 'Outlier',
+    say: 'เอาต์ไลเออร์',
+    meaning: 'ค่าที่หลุดออกไปไกลจากค่าส่วนใหญ่ในกลุ่ม',
+    root: '<i>out</i> + <i>lie</i> คือของที่นอนอยู่นอกกอง',
+  },
+  mode: {
+    term: 'Mode',
+    say: 'โหมด',
+    meaning: 'ค่าที่เจอบ่อยที่สุดในกลุ่ม ที่เรียนกันในวิชาสถิติว่าฐานนิยม ใช้กับป้ายได้ เพราะแค่ต้องนับ ไม่ต้องบวกเลข',
+    root: 'มาจากละติน <i>modus</i> ที่แปลว่าแบบ วิธี คือแบบที่นิยมที่สุด',
+  },
+  majority: {
+    term: 'Majority voting',
+    say: 'มะจอริตี้ โวตติง',
+    meaning: 'การโหวตแล้วเลือกตัวที่ได้เสียงมากที่สุด ในบทนี้ คำตอบแต่ละครั้งคือหนึ่งเสียง',
+    root: '<i>majority</i> แปลว่าเสียงส่วนใหญ่',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ทีม SRE ในเล่ม (วิศวกรที่ดูแลให้ระบบที่รันจริงไม่ล่ม <a href="/reads/prompt-engineering-in-practice/chapter-4-3/">ตอนที่ 11</a>) ให้โมเดลให้คะแนน runbook (คู่มือรับมือเหตุทีละขั้น <a href="/reads/prompt-engineering-in-practice/chapter-2-3/">ตอนที่ 5</a>) จาก 1 ถึง 10
+  ทุกครั้งก่อนปล่อยของ ต้องได้ 7.0 ถึงจะผ่านด่านตรวจก่อน release
+  runbook ฉบับเดียวกัน prompt ตัวเดิม ถามครั้งหนึ่งได้ 6 ถามอีกครั้งได้ 8
+  ครั้งแรกทำให้ release ติด ครั้งที่สองปล่อยผ่าน แล้วจะเชื่อครั้งไหน (p.136)
+</p>
+<p>
+  บทที่ 2-7 สอนปั้น prompt ให้คำตอบครั้งเดียวออกมาดี บทที่ 8 "Prompt sampling" แก้อีกปัญหาหนึ่ง ต่อให้ prompt ดีแล้ว คำตอบก็ยังต่างกันได้
+  บทนี้จึงให้โมเดลตอบเรื่องเดิมหลายครั้ง แล้วรวมหรือเลือกจากคำตอบเหล่านั้น
+  ตอนนี้ดูว่าทำไมต้องถามหลายครั้ง ตั้งค่ายังไง และวิธีรวมสองแบบแรก สำหรับคำตอบที่เป็นตัวเลขกับคำตอบที่เป็นป้าย (label)
+</p>
+<p class="pe-tone">
+  ช่วงที่ขึ้นต้นว่า "สมมุติ" ผมแต่งเองให้เห็นภาพ ส่วนที่เป็นความเห็นของเรา ผมบอกไว้ตรงนั้น ที่เหลือเล่าตามเล่ม
+  ผมไม่ได้ส่ง prompt ไปถามโมเดลเอง คะแนนและป้ายในตัวอย่างของเล่มเล่าตามที่เล่มพิมพ์ไว้ prompt ของเล่มย่อเหลือแค่โครง
+</p>
+
+<h2>ถามหนึ่งครั้ง คือสุ่มหนึ่งครั้ง</h2>
+<p class="pe-where">Section 8.1 · p.135-136</p>
+<p>
+  prompt ของทีมนี้ดีระดับใช้งานจริงแล้ว แต่คะแนนยังแกว่ง เพราะทุกครั้งที่โมเดลเขียน มันสุ่มเลือกคำถัดไปจากหลายตัวเลือกที่มีโอกาสไม่เท่ากัน
+  คือ sampling ที่เจอใน<a href="/reads/prompt-engineering-in-practice/chapter-1-2/">ตอนที่ 2</a>
+</p>
+<p>
+  ตัวคุมความสุ่มที่บทนี้พูดถึงคือ temperature (<a href="/reads/prompt-engineering-in-practice/chapter-3-1/">ตอนที่ 6</a>) ถ้าตั้งสูงกว่า 0 คำตอบรอบหน้าก็ออกมาไม่เหมือนรอบนี้ได้
+  เล่มเอ่ยถึงค่าอื่นของการสุ่มอย่าง <ReadsTerm t={TERMS.topPK} text="top_p กับ top_k" /> ด้วย แค่ตัวใดตัวหนึ่งเปิดให้สุ่ม คำตอบก็ต่างกันได้ ไม่ต้องปรับพร้อมกัน
+</p>
+<p>
+  เล่มจึงมองคำตอบหนึ่งครั้งว่าเป็นตัวอย่างหนึ่งชิ้น ที่สุ่มหยิบมาจากคำตอบทั้งหมดที่โมเดลอาจให้
+  งานที่พลาดแล้วไม่เสียหายอะไร ชิ้นเดียวก็พอ แต่ถ้าคำตอบไปตัดสินว่าจะปล่อยของหรือไม่ ชิ้นเดียวบอกไม่ได้ว่าควรเชื่อแค่ไหน
+</p>
+<p>
+  ทางของบทนี้เรียกว่า <ReadsTerm t={TERMS.promptSampling} text="prompt sampling" />
+  ส่ง prompt เดิมไปหลายครั้งแบบไม่เกี่ยวกัน ได้คำตอบมา N ชิ้น แล้วรวมให้เหลือผลเดียว ทุกอย่างเกิดหลังโมเดลตอบแล้ว prompt ไม่ต้องแก้
+</p>
+<p>
+  วิธีรวมขึ้นกับว่าคำตอบเป็นอะไร เล่มมีสี่วิธีตามชนิดคำตอบสี่แบบ คือตัวเลข ป้าย ย่อหน้าวิเคราะห์ และข้อความทั้งชิ้นที่จะเอาไปใช้เลย
+  ตอนนี้ว่าด้วยสองวิธีแรกที่ระบายสีเขียวในรูป อีกสองวิธีอยู่<a href="/reads/prompt-engineering-in-practice/chapter-8-2/">ตอนหน้า</a>
+</p>
+
+<ZoomableDiagram caption="prompt เดียว ถามหลายครั้ง แล้วรวมผลตามชนิดของคำตอบ (ปรับจากรูป 8.1)">
+  <svg viewBox="0 0 720 410" style="display:block;margin:0 auto;max-width:860px" role="img" aria-label="ซ้ายคือ prompt เดิม ลูกศรแยกออกเป็นคำตอบ 1, 2, 3 ถึง N แล้วรวมเข้ากล่องขวา เลือกวิธีตามชนิดคำตอบ สี่แถว ตัวเลขใช้ mean ค่าเฉลี่ย ป้ายใช้ mode เสียงข้างมาก ย่อหน้าวิเคราะห์ใช้ self-consistency เช็กว่าสรุปตรงกัน ข้อความทั้งชิ้นใช้ best-of-N เลือกฉบับที่ดีที่สุด ใต้ภาพเขียนว่า รวมผลหลังโมเดลตอบแล้ว prompt ไม่ต้องแก้" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="pe81a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+
+    <rect x="20" y="150" width="150" height="60" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="95" y="186" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">prompt เดิม</text>
+
+    <line x1="170" y1="180" x2="222" y2="78" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#pe81a-arr)" />
+    <line x1="170" y1="180" x2="222" y2="140" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#pe81a-arr)" />
+    <line x1="170" y1="180" x2="222" y2="202" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#pe81a-arr)" />
+    <line x1="170" y1="180" x2="222" y2="282" style="stroke:var(--rd-line-strong)" stroke-width="1.5" marker-end="url(#pe81a-arr)" />
+
+    <rect x="225" y="60" width="130" height="36" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="290" y="84" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">คำตอบ 1</text>
+    <rect x="225" y="122" width="130" height="36" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="290" y="146" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">คำตอบ 2</text>
+    <rect x="225" y="184" width="130" height="36" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="290" y="208" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">คำตอบ 3</text>
+    <circle cx="290" cy="234" r="2.5" style="fill:var(--rd-muted)" /><circle cx="290" cy="243" r="2.5" style="fill:var(--rd-muted)" /><circle cx="290" cy="252" r="2.5" style="fill:var(--rd-muted)" />
+    <rect x="225" y="264" width="130" height="36" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="290" y="288" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">คำตอบ N</text>
+
+    <path d="M355 78 L380 180" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <path d="M355 140 L380 180" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <path d="M355 202 L380 180" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <path d="M355 282 L380 180" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <line x1="380" y1="180" x2="392" y2="180" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe81a-arr)" />
+
+    <rect x="395" y="30" width="315" height="300" rx="12" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="552" y="58" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">เลือกวิธีตามชนิดคำตอบ</text>
+
+    <rect x="405" y="72" width="295" height="54" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="552" y="95" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ตัวเลข → mean</text>
+    <text x="552" y="116" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ค่าเฉลี่ย</text>
+    <rect x="405" y="134" width="295" height="54" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="552" y="157" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ป้าย → mode</text>
+    <text x="552" y="178" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">เสียงข้างมาก</text>
+    <rect x="405" y="196" width="295" height="54" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="552" y="219" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ย่อหน้าวิเคราะห์ → self-consistency</text>
+    <text x="552" y="240" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">เช็กว่าสรุปตรงกัน</text>
+    <rect x="405" y="258" width="295" height="54" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="552" y="281" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ข้อความทั้งชิ้น → best-of-N</text>
+    <text x="552" y="302" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">เลือกฉบับที่ดีที่สุด</text>
+
+    <text x="360" y="360" text-anchor="middle" font-size="15" style="fill:var(--rd-muted)">รวมผลหลังโมเดลตอบแล้ว prompt ไม่ต้องแก้</text>
+  </svg>
+</ZoomableDiagram>
+
+<h3>temperature ต่ำไปก็ไม่ได้ สูงไปก็ไม่ดี</h3>
+<p class="pe-where">Section 8.1.1 · p.137</p>
+<p>
+  ถ้าตั้ง temperature เป็น 0 แล้วถามสี่ครั้ง จะได้คำตอบเกือบเหมือนเดิมสี่ชิ้น ไม่มีอะไรให้เฉลี่ยหรือโหวต
+  ถ้าตั้งสูงมาก คำตอบเริ่มมั่ว รวมแล้วกลับแย่ลง
+  เล่มให้เริ่มราว 0.5 ถึง 0.9 แล้วปรับตามโมเดลที่ใช้ (เล่มไม่ได้ผูกตัวเลขนี้กับโมเดลไหน)
+</p>
+
+<details class="expander">
+  <summary>ทำไมที่ 0 ยังคลาดได้นิดหน่อย</summary>
+  <div class="expander-body">
+    <p>
+      เล่มบอกว่าที่ 0 การคำนวณเป็นแบบ <ReadsTerm t={TERMS.deterministic} text="deterministic" /> ความต่างเหลือน้อยที่สุด
+      แต่ผู้ให้บริการบางเจ้าอาจยังให้ผลคลาดกันนิดหน่อย จากวิธีคำนวณบนการ์ดจอ (GPU) และการ<ReadsTerm t={TERMS.batching} text="รวมคำขอเป็นชุด (batching)" />
+    </p>
+  </div>
+</details>
+
+<ZoomableDiagram caption="ถามซ้ำให้ได้ประโยชน์ คำตอบต้องต่างกันพอดี ๆ (วาดเอง)">
+  <svg viewBox="0 0 720 230" style="display:block;margin:0 auto;max-width:860px" role="img" aria-label="สามช่องเรียงจากซ้ายไปขวา temperature 0 คำตอบเกือบเหมือนเดิม ถามซ้ำไม่ได้อะไรเพิ่ม ช่องกลางที่เน้นไว้ ประมาณ 0.5 ถึง 0.9 ต่างกันพอให้รวมผล แต่ยังเข้าเรื่อง ช่องขวา สูงมาก มั่วขึ้น รวมแล้วผลแย่ลง" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="pe81b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <line x1="30" y1="30" x2="688" y2="30" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#pe81b-arr)" />
+    <text x="360" y="22" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">temperature</text>
+    <text x="30" y="22" font-size="14" style="fill:var(--rd-muted)">ต่ำ</text>
+    <text x="680" y="22" text-anchor="end" font-size="14" style="fill:var(--rd-muted)">สูง</text>
+
+    <rect x="20" y="50" width="210" height="120" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="125" y="84" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">temperature 0</text>
+    <text x="125" y="118" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">คำตอบเกือบเหมือนเดิม</text>
+    <text x="125" y="144" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ถามซ้ำไม่ได้อะไรเพิ่ม</text>
+
+    <rect x="245" y="50" width="230" height="120" rx="10" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="2" />
+    <text x="360" y="84" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ประมาณ 0.5 ถึง 0.9</text>
+    <text x="360" y="118" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ต่างกันพอให้รวมผล</text>
+    <text x="360" y="144" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">แต่ยังเข้าเรื่อง</text>
+
+    <rect x="490" y="50" width="210" height="120" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="595" y="84" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">สูงมาก</text>
+    <text x="595" y="118" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">มั่วขึ้น</text>
+    <text x="595" y="144" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">รวมแล้วผลแย่ลง</text>
+  </svg>
+</ZoomableDiagram>
+
+<h3>ถามกี่ครั้ง และถามยังไงให้แต่ละครั้งไม่เกี่ยวกัน</h3>
+<p class="pe-where">Section 8.1.2-8.1.3 · p.137</p>
+<p>
+  เล่มให้ตัวเลขตั้งต้นไว้ ป้ายกับข้อความ ถามสองถึงแปดครั้งก็มักพอ ตัวเลขที่จะเอามาเฉลี่ยใช้สี่ถึงแปดครั้ง
+  ข้อมูลยิ่งกำกวม คำตอบยิ่งต่างกันมาก ก็ยิ่งต้องถามมาก (ตารางท้ายบทให้ตัวเลขแคบกว่านี้ ดูตอนหน้า)
+</p>
+<p>
+  สมมุติให้โมเดลติดป้ายบั๊ก รายงานที่เขียนอาการชัด ถามสองสามครั้งก็พอ รายงานสองบรรทัดที่ไม่บอกว่าพังตรงไหน ควรถามมากขึ้น
+</p>
+<p>
+  ไม่ต้องเขียนโค้ดก็ทำได้ ส่ง prompt เดิมในแชตใหม่ทุกครั้ง เก็บคำตอบไว้ แล้วรวมด้วยวิธีที่ตรงกับชนิดคำตอบ
+  TIP ของเล่มย้ำว่าต้องเป็นคนละแชต ผมอ่านว่าเหตุผลคือ ในแชตเดิม แอปส่งประวัติทั้งหมดไปด้วยทุกรอบ (<a href="/reads/prompt-engineering-in-practice/chapter-6-1/">ตอนที่ 15</a>)
+  คำตอบครั้งที่สองจึงเห็นคำตอบครั้งแรก และมักตอบตาม ไม่ใช่ตัวอย่างที่สุ่มแยกกันอีกต่อไป
+</p>
+<p>
+  ถ้าใช้แอปแชต ตั้ง temperature เองไม่ได้ (<a href="/reads/prompt-engineering-in-practice/chapter-3-1/">ตอนที่ 6</a>) ก็ใช้ค่าที่แอปตั้งไว้ ถ้าถามซ้ำแล้วคำตอบต่างกัน ก็รวมผลได้ตามปกติ (ข้อนี้ของเรา เล่มไม่ได้พูด)
+</p>
+
+<h2>คำตอบเป็นตัวเลข: หาค่าเฉลี่ย (mean)</h2>
+<p class="pe-where">Section 8.2 · p.137-139</p>
+<p>
+  กลับไปที่ทีม SRE runbook ที่ให้โมเดลให้คะแนนมีสามบรรทัด
+  บอกว่าเมื่อ latency ของระบบ checkout สูงเกินนานเท่าไร ให้ทำอะไร ดูอะไรว่าระบบฟื้นแล้ว และส่งต่อใครถ้าไม่ฟื้น
+  prompt ของเล่มหน้าตาแบบนี้
+</p>
+
+<CodeBlock lang="markdown" title="prompt ให้คะแนน runbook · โครงตามเล่ม p.138" code={runbookPrompt} />
+
+<p>
+  prompt บอกความหมายของปลายทั้งสองข้างไว้ตายตัว 1 คือใช้ไม่ได้ 10 คือพร้อมขึ้นระบบจริง และให้ตอบเป็นเลขตัวเดียว คำตอบทุกครั้งจึงเอามาเทียบและบวกกันได้ทันที
+  ถามครั้งเดียวได้ 6 ถ้าเชื่อเลขนี้ release ก็ติด
+</p>
+<p>
+  เล่มถามสี่ครั้ง ได้ 7, 8, 7 และ 6 เอามาหา<ReadsTerm t={TERMS.mean} text="ค่าเฉลี่ย (mean)" />
+  (7 + 8 + 7 + 6) / 4 = 7.0 พอดีเกณฑ์ผ่าน 7.0
+  เล่มกำกับไว้ว่าเลขนี้คิดเอง ไม่ได้ให้โมเดลคิด ถ้าให้โมเดลบวกให้ ผลที่ได้ก็เป็นคำตอบสุ่มอีกชิ้นที่ต้องตรวจอีกที (เหตุผลข้อนี้ของเรา)
+</p>
+<p>
+  เลขเดียวอาจเฉไปข้างใดข้างหนึ่งของเส้นผ่าน อย่าง 6 กับ 8 ที่ห่างกันแค่ 2 แต่ข้างหนึ่งทำให้ติด อีกข้างปล่อยผ่าน
+  ถ้าเฉไปไกลจนหลุดกลุ่ม เรียกว่า<ReadsTerm t={TERMS.outlier} text="ค่าที่หลุดกลุ่ม (outlier)" /> ค่าเฉลี่ยของหลายครั้งดึงค่าที่เฉเข้าหากลาง ได้ตัวเลขที่นิ่งกว่าไว้ตัดสิน
+</p>
+
+<h3>ค่าเฉลี่ยเท่ากัน ความมั่นใจไม่เท่ากัน</h3>
+<p>
+  สมมุติอีกทีมถามสี่ครั้งได้ 3, 10, 5 และ 10 ค่าเฉลี่ยก็ได้ 7.0 เท่ากัน ดูแค่ค่าเฉลี่ยจะไม่เห็นว่าสองชุดต่างกันมาก
+  ผมวัดความต่างนี้ด้วย<strong>ช่วงห่างของคะแนน</strong> คือคะแนนสูงสุดลบต่ำสุด ชุดของเล่มได้ 8 ลบ 6 เท่ากับ 2 ชุดสมมุติได้ 10 ลบ 3 เท่ากับ 7
+  (เล่มเรียกสิ่งนี้ว่า spread แต่ไม่ได้ให้สูตร หรือเส้นแบ่งว่าห่างแค่ไหนถึงเรียกว่ามาก วิธีวัดนี้เป็นของเรา)
+</p>
+
+<ZoomableDiagram caption="สองชุดคะแนน เฉลี่ย 7.0 เท่ากัน แต่ช่วงห่างไม่เท่ากัน (วาดเอง)">
+  <svg viewBox="15 0 720 310" style="display:block;margin:0 auto;max-width:860px" role="img" aria-label="แกนคะแนน 1 ถึง 10 มีเส้นประตั้งที่ 7 เขียนว่าเกณฑ์ผ่าน 7.0 แถวบนชุดของเล่ม 7, 8, 7, 6 จุดเกาะกันระหว่าง 6 ถึง 8 เฉลี่ย 7.0 ช่วงห่าง 2 แถวล่างสมมุติ 3, 10, 5, 10 จุดอยู่ตั้งแต่ 3 ถึง 10 เฉลี่ย 7.0 เท่ากัน ช่วงห่าง 7 ค่าเฉลี่ยของทั้งสองชุดอยู่ตรงเส้นเกณฑ์" font-family="Sarabun, sans-serif">
+    <line x1="462" y1="44" x2="462" y2="236" style="stroke:var(--rd-accent)" stroke-width="2" stroke-dasharray="6 5" />
+    <text x="462" y="34" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">เกณฑ์ผ่าน 7.0 (ค่าเฉลี่ยทั้งสองชุดอยู่ตรงนี้)</text>
+
+    <text x="90" y="76" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ชุดของเล่ม: 7, 8, 7, 6</text>
+    <circle cx="400" cy="102" r="8" style="fill:var(--rd-good);stroke:var(--rd-surface)" stroke-width="1.5" />
+    <circle cx="453" cy="102" r="8" style="fill:var(--rd-good);stroke:var(--rd-surface)" stroke-width="1.5" />
+    <circle cx="471" cy="102" r="8" style="fill:var(--rd-good);stroke:var(--rd-surface)" stroke-width="1.5" />
+    <circle cx="524" cy="102" r="8" style="fill:var(--rd-good);stroke:var(--rd-surface)" stroke-width="1.5" />
+    <text x="90" y="134" font-size="14" style="fill:var(--rd-muted)">เฉลี่ย 7.0 · ช่วงห่าง 2 (6 ถึง 8)</text>
+
+    <text x="90" y="164" font-size="15" font-weight="700" style="fill:var(--rd-strong)">สมมุติ: 3, 10, 5, 10</text>
+    <circle cx="214" cy="190" r="8" style="fill:var(--rd-bad);stroke:var(--rd-surface)" stroke-width="1.5" />
+    <circle cx="338" cy="190" r="8" style="fill:var(--rd-bad);stroke:var(--rd-surface)" stroke-width="1.5" />
+    <circle cx="639" cy="190" r="8" style="fill:var(--rd-bad);stroke:var(--rd-surface)" stroke-width="1.5" />
+    <circle cx="657" cy="190" r="8" style="fill:var(--rd-bad);stroke:var(--rd-surface)" stroke-width="1.5" />
+    <text x="90" y="222" font-size="14" style="fill:var(--rd-muted)">เฉลี่ย 7.0 เท่ากัน · ช่วงห่าง 7 (3 ถึง 10)</text>
+
+    <line x1="90" y1="240" x2="648" y2="240" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <g font-size="14" text-anchor="middle" style="fill:var(--rd-muted)">
+      <text x="90" y="260">1</text><text x="152" y="260">2</text><text x="214" y="260">3</text><text x="276" y="260">4</text><text x="338" y="260">5</text>
+      <text x="400" y="260">6</text><text x="462" y="260">7</text><text x="524" y="260">8</text><text x="586" y="260">9</text><text x="648" y="260">10</text>
+    </g>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มจึงให้เก็บสองค่าไว้คู่กัน ค่าเฉลี่ยเป็นตัวเลขที่ใช้ตัดสิน ช่วงห่างเป็นสัญญาณรอง
+  ถ้าช่วงห่างกว้าง แปลว่าเคสนี้ก้ำกึ่ง ควรมีคนดูอีกรอบ
+</p>
+<p>
+  mean ใช้ได้เมื่อคำตอบเป็นตัวเลขล้วน และคำตอบที่แกว่งไปมาเปลี่ยนการตัดสินใจได้จริง
+  ถ้าคำตอบเป็นป้าย หรือต้องได้ข้อความทั้งชิ้นไปใช้ ต้องใช้วิธีอื่น
+</p>
+
+<h2>คำตอบเป็นป้าย: นับเสียงข้างมาก (mode)</h2>
+<p class="pe-where">Section 8.3 · p.139-140</p>
+<p>
+  ทีม platform ในเล่มติดป้ายความรุนแรง (severity <a href="/reads/prompt-engineering-in-practice/chapter-1-2/">ตอนที่ 2</a>) ให้ alert ก่อนปลุกคนเข้าเวร (on-call <a href="/reads/prompt-engineering-in-practice/chapter-2-2/">ตอนที่ 4</a>)
+  ป้ายมีสามระดับ P1, P2 และ P3 เล่มไม่ได้เขียนเกณฑ์ว่าแต่ละป้ายหมายถึงอะไร ทั้งในเนื้อหาและใน prompt โมเดลต้องตัดสินจากตัวเลขเอง (ที่ใช้กันทั่วไป P1 คือหนักสุด)
+</p>
+<p>
+  alert ที่ยกมาเป็นของบริการ checkout-api สัญญาณหลักคือ error rate 8.7% ติดต่อกัน 7 นาที
+  และ p95 latency (เวลาที่ 95% ของคำขอตอบเสร็จภายในนั้น <a href="/reads/prompt-engineering-in-practice/chapter-2-3/">ตอนที่ 5</a>) พุ่งจากราว 240 มิลลิวินาทีเป็น 1.2 วินาที ที่เหลือบอกขอบเขตของเหตุ
+</p>
+
+<CodeBlock lang="markdown" title="prompt จัดความรุนแรงของ alert · โครงตามเล่ม p.139-140" code={alertPrompt} />
+
+<p>
+  ถามครั้งเดียวได้ P2 ซึ่งจะส่ง alert ไปคิวที่ความสำคัญต่ำกว่า กว่าจะถึงมือคนที่ต้องรีบแก้ก็ช้าไป
+  ลองเฉลี่ยป้ายดู P1 บวก P2 หารสอง ไม่มีความหมายเลย ป้ายเอามาบวกไม่ได้ มีแต่นับ
+</p>
+<p>
+  เล่มถามสี่ครั้ง ได้ P1, P2, P1, P1 แล้วเลือกป้ายที่เจอบ่อยที่สุด เรียกว่า <ReadsTerm t={TERMS.mode} text="mode" />
+  ซึ่งก็คือ<ReadsTerm t={TERMS.majority} text="การโหวตเสียงข้างมาก (majority voting)" /> นั่นเอง
+  P1 ได้สามในสี่เสียง (นับเอง ไม่ได้ให้โมเดลนับ) ผลแบบ 3 ต่อ 1 ถือว่าชัด alert นี้จึงควรยกระดับเป็น P1
+  (ผมอ่านว่า error เกือบ 9% ที่บริการ checkout นานหลายนาที หนักพอจะปลุกคน)
+</p>
+<p>
+  ที่นับง่ายแบบนี้ได้ เพราะ prompt บังคับให้ทุกครั้งตอบป้ายเดียวจากชุดเดิม (บรรทัด Valid labels ท้าย prompt)
+  ถ้าครั้งหนึ่งตอบ "P1" อีกครั้งตอบ "วิกฤต" ก็ต้องมานั่งตีความก่อนนับ
+</p>
+
+<h3>ถ้าเสียงเสมอกัน</h3>
+<p>
+  สมมุติได้ P1, P2, P1, P2 คือเสมอ 2 ต่อ 2 เล่มให้ถามเพิ่มเพื่อตัดสิน หรือส่งให้คนตัดสินเลย
+  และบอกว่าผลเสมอมักเป็นสัญญาณว่าข้อมูลเองก้ำกึ่งจริง ไม่ใช่แค่โมเดลพลาด
+</p>
+
+<ZoomableDiagram caption="ผลโหวตบอกทั้งป้ายที่ชนะ และว่าเคสนี้ชัดแค่ไหน (วาดเอง)">
+  <svg viewBox="0 0 720 290" style="display:block;margin:0 auto;max-width:860px" role="img" aria-label="สองช่อง ช่องซ้าย ของเล่ม P1, P2, P1, P1 แท่ง P1 ยาวสามช่อง P2 หนึ่งช่อง P3 ศูนย์ สรุปว่า P1 ชนะ 3 ต่อ 1 ยกระดับเป็น P1 ช่องขวา สมมุติ P1, P2, P1, P2 แท่ง P1 สองช่อง P2 สองช่อง P3 ศูนย์ สรุปว่าเสมอ 2 ต่อ 2 ถามเพิ่ม หรือส่งคนตัดสิน" font-family="Sarabun, sans-serif">
+    <rect x="20" y="20" width="330" height="220" rx="12" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="185" y="50" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ของเล่ม: P1, P2, P1, P1</text>
+    <text x="60" y="92" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-ink)">P1</text>
+    <rect x="85" y="74" width="180" height="26" rx="4" style="fill:var(--rd-good)" />
+    <text x="278" y="93" font-size="15" style="fill:var(--rd-ink)">3</text>
+    <text x="60" y="132" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-ink)">P2</text>
+    <rect x="85" y="114" width="60" height="26" rx="4" style="fill:var(--rd-line-strong)" />
+    <text x="158" y="133" font-size="15" style="fill:var(--rd-ink)">1</text>
+    <text x="60" y="172" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-ink)">P3</text>
+    <text x="95" y="173" font-size="15" style="fill:var(--rd-ink)">0</text>
+    <text x="185" y="218" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-ink)">P1 ชนะ 3 ต่อ 1 → ยกระดับเป็น P1</text>
+
+    <rect x="370" y="20" width="330" height="220" rx="12" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="535" y="50" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">สมมุติ: P1, P2, P1, P2</text>
+    <text x="410" y="92" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-ink)">P1</text>
+    <rect x="435" y="74" width="120" height="26" rx="4" style="fill:var(--rd-note)" />
+    <text x="568" y="93" font-size="15" style="fill:var(--rd-ink)">2</text>
+    <text x="410" y="132" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-ink)">P2</text>
+    <rect x="435" y="114" width="120" height="26" rx="4" style="fill:var(--rd-note)" />
+    <text x="568" y="133" font-size="15" style="fill:var(--rd-ink)">2</text>
+    <text x="410" y="172" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-ink)">P3</text>
+    <text x="445" y="173" font-size="15" style="fill:var(--rd-ink)">0</text>
+    <text x="535" y="218" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-ink)">เสมอ 2 ต่อ 2 → ถามเพิ่ม หรือส่งคนตัดสิน</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ข้อสังเกตของเรา ถ้าแย่งกันแค่สองป้าย การถามเป็นจำนวนคี่อย่างสามหรือห้าครั้งจะไม่มีทางเสมอ
+  แต่ป้ายมีสามตัว เลขคี่ก็ยังเสมอได้ เช่นห้าครั้งได้ P1 สอง P2 สอง P3 หนึ่ง จึงยังต้องมีทางออกตอนเสมอเตรียมไว้
+  เล่มเองถามสี่ครั้ง ซึ่งเสมอได้ง่ายกว่า แต่ก็มีทางออกตอนเสมอรออยู่แล้ว
+</p>
+<p>
+  ส่วนคำตอบที่เป็นย่อหน้าไม่มีอะไรให้นับ <a href="/reads/prompt-engineering-in-practice/chapter-8-2/">ตอนหน้า</a>ดูอีกสองวิธีสำหรับคำตอบแบบนั้น
+</p>
+
+<Quiz
+  questions={[
+    {
+      q: 'runbook ฉบับเดียวกัน prompt ตัวเดิม ถามครั้งแรกได้ 6 ครั้งที่สองได้ 8 เล่มอ่านเรื่องนี้ว่าอะไร',
+      choices: [
+        'prompt ยังเขียนไม่ดีพอ ต้องกลับไปแก้เกณฑ์ให้ละเอียดขึ้นก่อนถามใหม่',
+        'คะแนนครั้งหลังเชื่อได้มากกว่า เพราะโมเดลได้อ่าน runbook มาแล้วหนึ่งรอบ',
+        'แต่ละครั้งคือการสุ่มหนึ่งครั้ง เลขเดียวบอกไม่ได้ว่าควรเชื่อแค่ไหน',
+      ],
+      answer: 2,
+      why: 'เล่มบอกว่าแม้ prompt ดีระดับใช้งานจริง คำตอบก็ยังต่างกันได้เมื่อ temperature สูงกว่า 0 เพราะแต่ละครั้งคือการสุ่มหนึ่งครั้ง ทางแก้คือถามหลายครั้งแล้วรวมผล ส่วนที่ว่าครั้งหลังเชื่อได้มากกว่า ถ้าถามแยกแชต ครั้งที่สองไม่ได้เห็นครั้งแรกเลย',
+    },
+    {
+      q: 'ทีมหนึ่งตั้ง temperature เป็น 0 แล้วถามซ้ำแปดครั้งเพื่อเอาค่าเฉลี่ย จะได้อะไร',
+      choices: [
+        'ค่าเฉลี่ยที่แม่นที่สุด เพราะไม่มีความแกว่งมารบกวนเลยสักครั้ง',
+        'คำตอบเกือบเหมือนกันทั้งแปดครั้ง เฉลี่ยแล้วก็ได้ค่าเดิม',
+        'ผลที่มั่วกว่าปกติ เพราะถามซ้ำหลายครั้งเกินช่วงสองถึงแปดที่เล่มแนะนำ',
+      ],
+      answer: 1,
+      why: 'ที่ temperature 0 คำตอบแทบไม่ต่างกัน การรวมผลต้องมีความต่างให้รวม เล่มจึงแนะนำราว 0.5 ถึง 0.9 แปดครั้งยังอยู่ในช่วงที่เล่มให้ไว้',
+    },
+    {
+      q: 'สองทีมได้ค่าเฉลี่ยคะแนน runbook 7.0 เท่ากัน ทีม ก ได้ 6, 7, 7, 8 ทีม ข ได้ 3, 10, 5, 10 ควรทำยังไงตามแนวของเล่ม',
+      choices: [
+        'ใช้ 7.0 เป็นตัวตัดสิน แต่ส่ง runbook ของทีม ข ให้คนดูอีกรอบ',
+        'ปล่อยผ่านทั้งคู่ เพราะค่าเฉลี่ยถึงเกณฑ์ 7.0 แล้ว ช่วงห่างไม่มีผลกับการตัดสิน',
+        'ทิ้งคะแนน 3 กับ 10 ของทีม ข เพราะเป็นค่าที่หลุดกลุ่ม แล้วเฉลี่ยใหม่',
+      ],
+      answer: 0,
+      why: 'เล่มให้เก็บค่าเฉลี่ยไว้ตัดสิน และเก็บช่วงห่างไว้เป็นสัญญาณรอง ช่วงห่างที่กว้างคือสัญญาณให้คนตรวจ เล่มไม่ได้ให้ตัดค่าทิ้งเอง',
+    },
+    {
+      q: 'ถามป้ายความรุนแรงของ alert สี่ครั้ง ได้ P1, P3, P1, P3 ควรทำอะไร',
+      choices: [
+        'เฉลี่ยกันได้ P2 ซึ่งอยู่ตรงกลาง แล้วส่งตาม P2',
+        'เลือก P1 ไว้ก่อน เพราะป้ายที่หนักกว่าปลอดภัยกว่าเสมอ',
+        'เสียงเสมอกัน ถามเพิ่มหรือส่งให้คนตัดสิน',
+      ],
+      answer: 2,
+      why: 'ป้ายเอามาเฉลี่ยไม่ได้ ต้องนับ ผล 2 ต่อ 2 คือเสมอ เล่มให้ถามเพิ่มหรือส่งคนตัดสิน และบอกว่าเสมอมักแปลว่าข้อมูลก้ำกึ่งจริง การเลือกป้ายหนักไว้ก่อนเป็นนโยบายที่ทีมอาจตั้งเองได้ แต่ไม่ใช่สิ่งที่เล่มบอก',
+    },
+    {
+      q: 'ทำ prompt sampling ในแอปแชต ทำไมเล่มให้ส่ง prompt ในแชตใหม่ทุกครั้ง',
+      choices: [
+        'ให้แต่ละครั้งไม่เกี่ยวกัน แชตเดิมจะเห็นคำตอบก่อนหน้า',
+        'แชตใหม่ได้โมเดลที่ฉลาดกว่า เพราะยังไม่เหนื่อยจากคำถามก่อนหน้า',
+        'แอปแชตจำกัดให้ถามได้แค่ครั้งเดียวต่อหนึ่งแชต',
+      ],
+      answer: 0,
+      why: 'TIP ของเล่มให้แยกแชตเพื่อให้แต่ละครั้งเป็นอิสระต่อกัน เหตุผลที่เราอ่านคือแอปแชตส่งประวัติทั้งหมดไปทุกรอบ (ตอนที่ 15) คำตอบที่เห็นของเดิมมักตอบตาม',
+    },
+  ]}
+/>
+
+<style>
+  .pe-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .pe-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

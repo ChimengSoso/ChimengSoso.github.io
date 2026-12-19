@@ -1,0 +1,404 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 4.2 ของ Akka in Action (2nd ed.) · บทที่ 4 หัวข้อ 4.3-4.3.2 (รวมกล่อง Monitoring) หน้า 72-77 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// โค้ดเป็นของเล่ม (Listing 4.2, 4.3, 4.4 และเทสต์ monitor) เติมส่วนที่เล่มละไว้ด้วย ... และแก้ตามกล่อง "ผมแก้อะไรจากเล่ม"
+// รันจริงเมื่อ 2026-12-02 บน Akka 2.6.20 (Scala 2.13.16) และ Pekko 1.7.1 (Scala 2.13.18), sbt 1.10.3, Java 22
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch04-run.md
+
+const forwardSpec = `class AsyncForwardSpec extends AnyWordSpec with BeforeAndAfterAll with Matchers {
+  val testKit = ActorTestKit()
+
+  "a Simplified Manager" must {
+    "actor gets forwarded message from manager" in {
+      val manager = testKit.spawn(SimplifiedManager())
+      val probe = testKit.createTestProbe[String]()
+      manager ! SimplifiedManager.Forward("message-to-parse", probe.ref)
+      probe.expectMessage("message-to-parse")
+    }
+  }
+
+  override def afterAll(): Unit = testKit.shutdownTestKit()
+}`;
+
+const forwardLogs = `DEBUG AsyncForwardSpec - Starting ActorTestKit
+INFO CoordinatedShutdown - Running CoordinatedShutdown with reason [ActorSystemTerminateReason]`;
+
+const monitorSig = `def monitor(monitor: ActorRef[T], behavior: Behavior[T]): Behavior[T]`;
+
+const monitorTest = `"a monitor" must {
+  "intercept the messages" in {
+    val probe = testKit.createTestProbe[String]()
+    val behaviorUnderTest = Behaviors.receiveMessage[String] { _ => Behaviors.ignore }
+    val behaviorMonitored = Behaviors.monitor(probe.ref, behaviorUnderTest)
+    val actor = testKit.spawn(behaviorMonitored)
+    actor ! "checking"
+    probe.expectMessage("checking")
+  }
+}`;
+
+const counterCode = `object CounterTimer {
+  sealed trait Command
+  final case object Increase extends Command
+  final case class Pause(seconds: Int) extends Command
+  final case object Resume extends Command
+
+  def apply(): Behavior[Command] = resume(0)
+
+  def resume(count: Int): Behavior[Command] =
+    Behaviors.receive { (context, message) =>
+      Behaviors.withTimers { timers =>
+        message match {
+          case Increase => resume(count + 1)
+          case Pause(t) =>
+            timers.startSingleTimer(Resume, t.second)
+            pause(count)
+          case Resume => Behaviors.same
+        }
+      }
+    }
+
+  def pause(count: Int): Behavior[Command] =
+    Behaviors.receive { (context, message) =>
+      message match {
+        case Resume =>
+          context.log.info(s"resuming")
+          resume(count)
+        case _ => Behaviors.same
+      }
+    }
+}`;
+
+const fishingSpec = `import akka.actor.testkit.typed.scaladsl.{ FishingOutcomes, ScalaTestWithActorTestKit }
+import akka.actor.typed.scaladsl.Behaviors
+import org.scalatest.matchers.should.Matchers
+import org.scalatest.wordspec.AnyWordSpecLike
+import scala.concurrent.duration._
+
+class FishingSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike with Matchers {
+  "An automated resuming counter" must {
+    "receive a resume after a pause" in {
+      val probe = createTestProbe[CounterTimer.Command]()
+      val counterMonitored = Behaviors.monitor(probe.ref, CounterTimer())
+      val counter = spawn(counterMonitored)
+      counter ! CounterTimer.Pause(1)
+      probe.fishForMessage(3.seconds) {
+        case CounterTimer.Increase => FishingOutcomes.continueAndIgnore
+        case CounterTimer.Pause(_) => FishingOutcomes.continueAndIgnore
+        case CounterTimer.Resume   => FishingOutcomes.complete
+      }
+    }
+  }
+}`;
+
+const resumeLog = `INFO ActorCell - resuming`;
+
+const pekkoImports = `import org.apache.pekko.actor.testkit.typed.scaladsl.{ ActorTestKit, FishingOutcomes, ScalaTestWithActorTestKit }
+import org.apache.pekko.actor.typed.scaladsl.Behaviors`;
+
+const FISH_ROWS = [
+  { name: 'complete', keep: 'เก็บไว้', next: 'หยุด เทสต์ผ่าน', bad: false },
+  { name: 'continue', keep: 'เก็บไว้', next: 'ตกต่อ', bad: false },
+  { name: 'continueAndIgnore', keep: 'ทิ้ง', next: 'ตกต่อ', bad: false },
+  { name: 'fail("...")', keep: 'ทิ้งทั้งหมดที่เก็บมา', next: 'หยุด เทสต์ตก', bad: true },
+];
+
+const TERMS = {
+  blackbox: {
+    term: 'Black-box testing',
+    say: 'แบล็กบ็อกซ์ เทสติง',
+    meaning: 'เทสต์ที่มองไม่เห็นข้างใน ส่งของเข้าไปแล้วดูแค่สิ่งที่ออกมา คู่ตรงข้ามของ white-box ในตอนที่แล้ว',
+    root: 'กล่องดำคือกล่องทึบที่มองเข้าไปไม่เห็น',
+  },
+  testProbe: {
+    term: 'TestProbe',
+    say: 'เทสต์โพรบ',
+    meaning: 'probe ของเทสต์แบบ async เป็นแอคเตอร์จริงใน ActorSystem มีคิวเก็บข้อความที่ได้รับ และมีเครื่องมือตรวจมากกว่า TestInbox',
+  },
+  monitor: {
+    term: 'Monitor',
+    say: 'มอนิเตอร์',
+    meaning: 'ตัวเฝ้าดู ในที่นี้คือตัวห่อแอคเตอร์ที่ส่งสำเนาทุกข้อความที่แอคเตอร์ได้รับไปให้ probe',
+    root: 'มาจากละติน monere ที่แปลว่าเตือน คนที่คอยเฝ้าแล้วเตือน',
+  },
+  fishing: {
+    term: 'Fishing',
+    say: 'ฟิชชิ่ง',
+    meaning: 'ในชุดเทสต์ของ Akka คือการให้ probe ดูข้อความที่เข้ามาทีละชิ้น แล้วตัดสินว่าจะเก็บ ทิ้ง ไปต่อ หรือหยุด จนกว่าจะเจอตัวที่ต้องการหรือหมดเวลา',
+    root: 'แปลตรง ๆ ว่าตกปลา หย่อนเบ็ดรอ ได้ปลาที่ไม่ใช่ก็ปล่อย จนได้ตัวที่อยากได้',
+  },
+  beforeAfterAll: {
+    term: 'BeforeAndAfterAll',
+    say: 'บีฟอร์ แอนด์ อาฟเตอร์ ออล',
+    meaning: 'trait ของ ScalaTest ที่ให้เราใส่โค้ดที่รันครั้งเดียวก่อนเทสต์ข้อแรก (beforeAll) และหลังเทสต์ข้อสุดท้าย (afterAll) ของคลาส',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่แล้วเทสต์แอคเตอร์ทีละตัวในโลกจำลองที่ทุกอย่างลงคิวและเกิดตามลำดับ แต่ถ้าแอคเตอร์ต้องรอเวลา เช่นพักไปหนึ่งวินาทีแล้วกลับมาทำงานเอง จะเทสต์ยังไง
+  การกลับมาเองต้องใช้ timer ซึ่งต้องมีเวลาจริงเดินอยู่ โลกจำลองของ BehaviorTestKit ไม่มีสิ่งนี้ ตอนนี้จึงย้ายไปเทสต์ใน ActorSystem ตัวจริง
+</p>
+<p class="ak-tone">โค้ดกับผลรันเป็นตัวอย่างของเล่มที่ผมรันจริง ข้อสังเกตที่ผมเติมเองบอกไว้ตรงจุดนั้น ที่เหลือเล่าตามเล่ม</p>
+
+<h2>เทสต์แบบ async: ใช้ ActorSystem ตัวจริง</h2>
+<p class="ak-where">Section 4.3 · p.72 · Figure 4.2</p>
+<p>
+  เทสต์แบบ async รันใน ActorSystem จริง แอคเตอร์ทำงานพร้อมกันจริง และไม่มีอะไรรับประกันว่าข้อความจะมาถึงในลำดับไหน
+  เราจึงมองไม่เห็นข้างในเหมือนตอนที่แล้ว ทำได้แค่ส่งข้อความเข้าไปแล้วดูว่าอะไรออกมา เล่มเรียกว่าเทสต์แบบ<ReadsTerm t={TERMS.blackbox} text="กล่องดำ" /> (<i>black-box</i>)
+</p>
+<p>
+  เครื่องมือเปลี่ยนเป็นคู่ใหม่
+</p>
+<ul>
+  <li><code>ActorTestKit</code> แทน BehaviorTestKit มันสร้าง ActorSystem จริง แอคเตอร์แต่ละตัวได้ ActorContext ตัวจริงแบบเต็ม ไม่ใช่ตัวปลอม</li>
+  <li><ReadsTerm t={TERMS.testProbe} text="TestProbe" /> แทน TestInbox ใช้คล้ายกัน แต่มีเครื่องมือมากกว่า เช่นรอจนกว่าเงื่อนไขจะเป็นจริง ตกปลาหาข้อความชนิดที่ต้องการ (อธิบายด้านล่าง) และรันโค้ดภายในเวลาที่กำหนด</li>
+</ul>
+<p>
+  Figure 4.2 ของเล่มวาดลำดับการใช้งานไว้ ผมเล่าเป็นขั้นแทน
+</p>
+<ol>
+  <li>เทสต์สร้าง ActorTestKit ซึ่งสร้าง ActorSystem จริงพร้อมต้นไม้ของมัน</li>
+  <li>spawn แอคเตอร์ที่จะเทสต์กับ probe ลงในระบบนั้น</li>
+  <li>ส่งข้อความหาแอคเตอร์ แล้วดูว่าข้อความผลลัพธ์มาถึง probe หรือไม่ probe จึงเป็นผู้รับปลายทาง</li>
+</ol>
+<p>
+  ต่างจาก TestInbox ที่ข้อความอยู่ในคิวแล้วตั้งแต่เรียก run เสร็จ คราวนี้ข้อความวิ่งอยู่บน thread อื่น <code>expectMessage</code> ของ TestProbe จึงรอให้ข้อความมาถึง
+  ถ้าไม่ระบุเวลา มันรอได้ 3 วินาทีแล้วเทสต์ตก (ค่าตั้งต้น <code>single-expect-default</code> ที่ผมเปิดดูในชุดเทสต์ทั้ง Akka 2.6.20 และ Pekko 1.7.1)
+</p>
+
+<h2>probe ตัวแรก: เทสต์การส่งต่ออีกรอบ</h2>
+<p class="ak-where">Section 4.3.1 · p.72-74 · Listing 4.2</p>
+<p>
+  เริ่มจากของที่คุ้นเคย เทสต์ SimplifiedManager ที่ส่งต่อข้อความ <code>Forward</code> แบบตอนที่แล้ว ตัวเทสต์ยังใช้ <code>probe.expectMessage</code> เหมือนเดิม ที่ต่างคือสร้างแอคเตอร์ที่จะเทสต์ด้วย <code>testKit.spawn</code> และสร้าง probe ด้วย <code>testKit.createTestProbe</code>
+</p>
+<p>
+  อีกเรื่องคือชีวิตของ ActorSystem การเปิดและปิดมันใช้เวลา จึงสร้าง ActorTestKit ครั้งเดียวต่อทั้งคลาสเทสต์ แล้วปิดหลังเทสต์ข้อสุดท้าย
+  การปิดตอนท้ายใช้ <ReadsTerm t={TERMS.beforeAfterAll} text="BeforeAndAfterAll" /> ของ ScalaTest แล้วเขียนทับเมธอด <code>afterAll</code> ให้เรียก <code>testKit.shutdownTestKit()</code>
+</p>
+<CodeBlock lang="scala" title="Listing 4.2 · AsyncForwardSpec" code={forwardSpec} />
+<p>
+  ผมรันแล้วผ่าน และเห็น log สองบรรทัดที่บอกว่ามีระบบจริงเปิดและปิดอยู่เบื้องหลัง
+</p>
+<CodeBlock lang="text" title="log ระหว่างรันจริง (Akka 2.6.20 ตัดเวลาออก)" code={forwardLogs} />
+<p>
+  บรรทัดแรกคือ ActorTestKit เริ่มทำงาน บรรทัดที่สองมาจาก <code>afterAll</code> ที่สั่งปิด ActorSystem ผ่าน CoordinatedShutdown กลไกปิดระบบตามลำดับที่เจอมาแล้วในบทที่ 2
+</p>
+
+<h2>monitor: วาง probe ไว้หน้าแอคเตอร์</h2>
+<p class="ak-where">กล่อง Monitoring · p.74-75</p>
+<p>
+  ที่ผ่านมา probe เป็นปลายทางที่แอคเตอร์จริงส่งข้อความต่อมาให้ เช่น Forward ที่ manager ส่งต่อไปที่ <code>sendTo</code> ซึ่งก็คือ probe
+  แต่บางครั้งเราอยากรู้ว่าแอคเตอร์ที่เทสต์ได้รับข้อความอะไรบ้าง โดยเฉพาะเมื่อข้อความหนึ่งทำให้เกิดข้อความตามมาเป็นทอด ๆ หาตัวเองหรือหาแอคเตอร์อื่น
+</p>
+<p>
+  ทางแก้คือ<ReadsTerm t={TERMS.monitor} text="ตัวเฝ้าดู" /> (<i>monitor</i>) ห่อแอคเตอร์ที่จะเทสต์ไว้ด้วย <code>Behaviors.monitor</code>
+  ข้อความทุกชิ้นที่ส่งมาหาแอคเตอร์ตัวนี้ จะถูกส่งสำเนาไปให้ probe ก่อน แล้วแอคเตอร์ข้างในค่อยได้ทำงานกับข้อความนั้นตามปกติ เราคุยกับตัวห่อนี้เหมือนคุยกับแอคเตอร์ตัวจริง เพราะใช้ protocol เดียวกัน
+</p>
+<CodeBlock lang="scala" title="Behaviors.monitor (ตามที่เล่มพิมพ์)" code={monitorSig} />
+<p>
+  T คือ protocol ของแอคเตอร์ที่เทสต์ <code>monitor</code> คือ <code>probe.ref</code> และ <code>behavior</code> คือแอคเตอร์ที่ถูกห่อ
+  (ในซอร์สของ Akka มี <code>[T: ClassTag]</code> ต่อท้ายชื่อเมธอดด้วย เวลาเรียกไม่ต้องใส่อะไรเพิ่ม) ตัวอย่างของเล่มสั้นมาก
+</p>
+<CodeBlock lang="scala" title="เทสต์ monitor ใน AsyncForwardSpec" code={monitorTest} />
+<p>
+  <code>Behaviors.receiveMessage</code> คือ receive แบบที่รับแค่ข้อความ ไม่รับ context
+  แอคเตอร์ข้างในรับ String แล้วไม่ทำอะไรต่อ แต่ probe ยังได้ "checking" เพราะตัวห่อส่งสำเนาให้ก่อน เทสต์นี้ผ่านทั้ง Akka และ Pekko
+</p>
+
+<h2>fishing: ตกปลาหาข้อความที่ต้องการ</h2>
+<p class="ak-where">Section 4.3.2 · p.75-77 · Listings 4.3-4.4 · Figure 4.3</p>
+<p>
+  กลับมาที่ counter ตัวอย่างของเล่มมีข้อความสามแบบ <code>Increase</code> เพิ่มค่าหนึ่ง <code>Pause(t)</code> หยุดไป t วินาที และ <code>Resume</code> กลับมาทำงาน
+  ระหว่างหยุด counter ไม่ยอมเพิ่มค่า ส่วน Resume ไม่ได้มาจากข้างนอก ตอนได้ Pause ตัว counter ตั้ง timer ให้ส่ง Resume หาตัวเองเมื่อครบเวลา
+</p>
+<CodeBlock lang="scala" title="Listing 4.3 · CounterTimer (เติมส่วนที่เล่มละไว้)" code={counterCode} />
+<ul>
+  <li><code>resume(count)</code> พฤติกรรมตอนทำงาน ได้ Increase ก็นับเพิ่ม ได้ <code>Pause(t)</code> ก็ตั้ง timer ครั้งเดียวให้ส่ง Resume หาตัวเองในอีก t วินาที แล้วสลับไปเป็น <code>pause(count)</code> ส่วน Resume ที่มาตอนกำลังทำงานอยู่ไม่มีอะไรให้ทำ</li>
+  <li><code>pause(count)</code> พฤติกรรมตอนหยุด สนแค่ Resume พอได้ก็เขียน log ว่า resuming แล้วสลับกลับ ข้อความอื่นรับแล้วทิ้ง</li>
+  <li>ใช้ timer ของ <code>Behaviors.withTimers</code> จากบทที่ 2 (การห่อไว้ใน receive แบบนี้เป็นรูปตามเล่ม) และสลับพฤติกรรมเพื่อเก็บสถานะแบบเดียวกับ WalletOnOff ในบทที่ 2</li>
+</ul>
+<p>
+  จะพิสูจน์ว่า counter กลับมาเองจริง ต้องเห็นว่ามันได้รับ Resume ซึ่งเป็นข้อความที่มันส่งหาตัวเอง เทสต์มองไม่เห็นข้อความนี้ถ้าไม่ห่อด้วย monitor
+  และพอห่อแล้ว probe จะได้ทุกข้อความ รวมถึง Pause ที่เราส่งเองด้วย เราจึงต้องบอก probe ว่าข้อความไหนไม่สน ข้อความไหนคือตัวที่รอ
+</p>
+<p>
+  วิธีนี้เรียกว่า<ReadsTerm t={TERMS.fishing} text="ตกปลา" /> (<i>fishing</i>) เราวางกติกาไว้สำหรับทุกข้อความที่ probe อาจเจอ แล้วให้เวลาไว้ก้อนหนึ่ง
+</p>
+<p>
+  เทสต์ของเล่มส่ง <code>Pause(1)</code> แล้วตกปลาโดยให้เวลาสามวินาที ซึ่งต้องนานกว่าเวลาหยุด ไม่อย่างนั้น Resume ยังไม่ทันมาก็หมดเวลา
+  กติกาคือ เจอ Increase หรือ Pause ให้ทิ้งแล้วตกต่อ (<code>continueAndIgnore</code>) เจอ Resume เมื่อไหร่ให้จบแบบผ่าน (<code>complete</code>)
+</p>
+<p>
+  สองแบบนี้คือผลที่ใช้ในตัวอย่าง ทั้งหมดมีสี่แบบตามภาพ ถ้าเวลาหมดก่อนได้ผลที่สั่งให้หยุด เทสต์ตก และถ้าจบโดยไม่ตก <code>fishForMessage</code> คืนรายการข้อความที่เก็บไว้ให้เราตรวจต่อได้
+</p>
+
+<ZoomableDiagram caption="ผลสี่แบบที่ตอบให้แต่ละข้อความระหว่างตกปลา (วาดใหม่จาก Figure 4.3 ของเล่ม)">
+  <svg viewBox="0 0 640 316" role="img" aria-label="ตารางสี่แถว complete คือเก็บข้อความไว้แล้วหยุด เทสต์ผ่าน continue คือเก็บไว้แล้วตกต่อ continueAndIgnore คือทิ้งข้อความแล้วตกต่อ fail คือทิ้งทั้งหมดที่เก็บมาแล้วหยุด เทสต์ตก ใต้ตารางเขียนว่าถ้าหมดเวลาก่อน เทสต์ตก" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:768px">
+    <text x="130" y="30" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-muted)">ผลที่คืน (FishingOutcomes)</text>
+    <text x="370" y="30" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-muted)">ข้อความนี้</text>
+    <text x="530" y="30" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-muted)">แล้วต่อไป</text>
+    {FISH_ROWS.map((r, i) => (
+      <g>
+        <rect x="24" y={46 + i * 52} width="212" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.4" />
+        <text x="130" y={71 + i * 52} text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">{r.name}</text>
+        <rect x="268" y={46 + i * 52} width="204" height="40" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+        <text x="370" y={71 + i * 52} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{r.keep}</text>
+        <rect x="488" y={46 + i * 52} width="132" height="40" rx="8" style={r.bad ? 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)' : 'fill:var(--rd-good-soft);stroke:var(--rd-good)'} stroke-width="1.4" />
+        <text x="554" y={71 + i * 52} text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">{r.next}</text>
+      </g>
+    ))}
+    <text x="320" y="268" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">ถ้าหมดเวลาก่อนได้ complete เทสต์ตก</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ดูโค้ดเทสต์ได้เลย สังเกตว่าคลาสนี้ไม่สร้าง ActorTestKit และไม่มี afterAll หัวข้อย่อยถัดไปจะบอกว่าทำไม
+</p>
+<CodeBlock lang="scala" title="Listing 4.4 · FishingSpec (เพิ่ม import ที่เล่มไม่ได้พิมพ์)" code={fishingSpec} />
+<ul>
+  <li><code>Behaviors.monitor(probe.ref, CounterTimer())</code> ห่อ counter ให้ส่งสำเนาทุกข้อความไปที่ probe</li>
+  <li><code>counter ! CounterTimer.Pause(1)</code> probe ได้สำเนา Pause(1) เป็นชิ้นแรก ซึ่งกติกาบอกให้ทิ้ง</li>
+  <li>หนึ่งวินาทีต่อมา timer ส่ง Resume หา counter ผ่านตัวห่อ probe จึงได้สำเนา Resume แล้วการตกปลาจบแบบผ่าน</li>
+</ul>
+
+<ZoomableDiagram caption="ตัวห่อส่งสำเนาทุกข้อความไปที่ probe รวมถึง Resume จาก timer">
+  <svg viewBox="0 0 762 346" role="img" aria-label="ด้านซ้ายคือเทสต์ของเรา มีสามบรรทัด spawn, counter ส่ง Pause(1) และ fishForMessage ด้านขวาคือ ActorSystem ตัวจริง ข้างในมีกรอบ Behaviors.monitor ห่อ CounterTimer ไว้ มี probe อยู่ทางขวา และมี timer หนึ่งวินาทีอยู่ใต้ counter ลูกศรจากเทสต์ spawn ตัวห่อ และส่ง Pause(1) เข้าตัวห่อ ตัวห่อส่งสำเนาไปที่ probe counter เริ่ม timer timer ส่ง Resume กลับเข้าตัวห่อ และลูกศรจาก probe ล่างสุดกลับไปที่เทสต์ คือ fishForMessage อ่านข้อความในคิวของ probe" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:914px">
+    <defs>
+      <marker id="ak42-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="16" y="40" width="180" height="210" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="106" y="64" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">เทสต์ของเรา</text>
+    <text x="28" y="95" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">spawn(...)</text>
+    <text x="28" y="135" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">counter ! Pause(1)</text>
+    <text x="28" y="226" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">fishForMessage(3s)</text>
+
+    <g transform="translate(30 0)">
+    <rect x="250" y="20" width="466" height="280" rx="12" style="fill:none;stroke:var(--rd-accent)" stroke-width="1.6" stroke-dasharray="6 4" />
+    <text x="266" y="42" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">ActorSystem ตัวจริง</text>
+
+    <rect x="290" y="56" width="230" height="110" rx="10" style="fill:none;stroke:var(--rd-note)" stroke-width="1.6" stroke-dasharray="5 3" />
+    <text x="302" y="76" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">Behaviors.monitor</text>
+    <rect x="310" y="88" width="190" height="62" rx="9" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="405" y="114" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">CounterTimer</text>
+    <text x="405" y="138" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">แอคเตอร์ที่เทสต์</text>
+
+    <rect x="576" y="56" width="124" height="110" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="638" y="94" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">probe</text>
+    <text x="638" y="118" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">TestProbe</text>
+    <text x="638" y="144" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">มีคิวข้อความ</text>
+
+    <rect x="310" y="204" width="190" height="44" rx="9" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.4" />
+    <text x="405" y="231" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">timer 1 วินาที</text>
+
+    </g>
+    <line x1="196" y1="90" x2="316" y2="90" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak42-arr)" />
+    <text x="238" y="82" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">spawn</text>
+    <line x1="196" y1="130" x2="316" y2="130" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak42-arr)" />
+    <text x="238" y="122" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">Pause(1)</text>
+    <g transform="translate(30 0)">
+    <line x1="520" y1="110" x2="572" y2="110" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak42-arr)" />
+    <text x="548" y="100" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">สำเนา</text>
+    <line x1="370" y1="150" x2="370" y2="200" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak42-arr)" />
+    <text x="362" y="184" text-anchor="end" font-size="14" style="fill:var(--rd-accent-text)">เริ่ม timer</text>
+    <line x1="450" y1="204" x2="450" y2="170" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak42-arr)" />
+    <text x="458" y="190" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-accent-text)">Resume</text>
+    </g>
+    <path d="M668 166 V266 H106 V254" style="fill:none;stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak42-arr)" />
+    <text x="500" y="284" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">fishForMessage อ่านคิวของ probe ทีละชิ้น</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ผมรันแล้วผ่านทั้ง Akka และ Pekko ใช้เวลาราว 1.1 วินาที ซึ่งก็คือเวลาหยุดหนึ่งวินาทีของ timer จริงบวกนิดหน่อย ระหว่างนั้นมี log จาก counter ตอนได้ Resume
+</p>
+<CodeBlock lang="text" title="log ระหว่างรันจริง (ตัดเวลาออก Akka และ Pekko เหมือนกัน)" code={resumeLog} />
+
+<h3>ScalaTestWithActorTestKit: ไม่ต้องสร้างและปิดเอง</h3>
+<p>
+  FishingSpec ไม่ได้สร้าง ActorTestKit และไม่มี afterAll เพราะ extends <code>ScalaTestWithActorTestKit</code> ซึ่งสร้างชุดเทสต์ให้และปิด ActorSystem ให้หลังเทสต์ข้อสุดท้าย
+  ข้างในคลาสมี testKit พร้อมใช้ เราจึงเรียก <code>spawn</code> กับ <code>createTestProbe</code> ได้เลย ไม่ต้องเขียน <code>testKit.</code> นำหน้า
+  ส่วน <code>AnyWordSpecLike</code> คือ AnyWordSpec ในรูป trait ใช้รูปเขียน must และ in แบบเดิม
+</p>
+
+<h3>ฝั่ง Pekko</h3>
+<p>
+  เทสต์ทั้งสามข้อในตอนนี้ (ส่งต่อข้อความ และ monitor ใน AsyncForwardSpec กับตกปลาใน FishingSpec) ผ่านบน Pekko 1.7.1 เหมือนกัน ผลเหมือนกัน เวลาใกล้กัน โค้ดเปลี่ยนแค่ import ส่วน build.sbt ใช้ตัวเดียวกับตอนที่แล้ว (Scala 2.13.18)
+</p>
+<CodeBlock lang="scala" title="import ฝั่ง Pekko (ตัวอย่าง)" code={pekkoImports} />
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม</summary>
+  <ul>
+    <li>เทสต์ monitor ในเล่มเขียน <code>createTestProbe[String]</code> ไม่มีวงเล็บ และเรียก <code>testkit.spawn</code> (k ตัวเล็ก) ทั้งที่คลาสตั้งชื่อตัวแปรไว้ว่า testKit ผมแก้เป็น <code>testKit.createTestProbe[String]()</code> และ <code>testKit.spawn</code></li>
+    <li>Listing 4.3 ละส่วนของ counter ไว้ด้วย ... ผมเติมเอง: Increase นับเพิ่ม, Resume ตอนทำงานอยู่ไม่ทำอะไร, ข้อความอื่นตอนหยุดรับแล้วทิ้ง และตัด <code>private[fishing]</code> หน้า Resume ออกเพราะไม่ได้ใช้แพ็กเกจชื่อนั้น</li>
+    <li>Listing 4.4 ไม่ได้พิมพ์ import ของ <code>FishingOutcomes</code> และ <code>scala.concurrent.duration._</code> (ตัวหลังทำให้ <code>3.seconds</code> และ <code>t.second</code> ใช้ได้) ผมเติมให้คอมไพล์ผ่าน</li>
+    <li>คำอธิบายกล่อง Monitoring (p.74) เล่าว่า probe ดักข้อความไว้แล้วส่งต่อให้แอคเตอร์ แต่เอกสารของ Akka บอกว่าตัวห่อส่งสำเนาไปให้ probe ก่อนเรียกแอคเตอร์ข้างใน และสรุปท้ายบทของเล่มก็เขียนแบบนี้ ผมเล่าตามแบบสำเนา</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'ทำไมเทสต์ counter ที่หยุดแล้วกลับมาเองด้วย timer ต้องใช้ ActorTestKit',
+      choices: ['เพราะ ActorTestKit รันเร็วกว่า BehaviorTestKit', 'เพราะ BehaviorTestKit ใช้กับ Pekko ไม่ได้', 'เพราะ timer ต้องมีเวลาเดินจริง ซึ่งโลกจำลองไม่มี'],
+      answer: 2,
+      why: 'BehaviorTestKit เป็นโลกจำลองที่ทุกอย่างลงคิวทันที ไม่มีเวลาเดิน ActorTestKit สร้าง ActorSystem จริงที่ timer นับเวลาและส่ง Resume ได้จริง',
+    },
+    {
+      q: 'ทำไม AsyncForwardSpec สร้าง ActorTestKit ครั้งเดียวต่อทั้งคลาส แล้วปิดใน afterAll',
+      choices: ['เพราะ ActorSystem เปิดได้แค่ครั้งเดียวต่อเครื่อง', 'เพราะเปิดปิด ActorSystem มีต้นทุน ไม่ควรทำทุกเทสต์', 'เพราะ probe ต้องอยู่ข้ามเทสต์ทุกข้อในคลาส'],
+      answer: 1,
+      why: 'ActorTestKit สร้าง ActorSystem จริง ซึ่งเปิดปิดแต่ละครั้งมีต้นทุน เล่มจึงให้ใช้ตัวเดียวทั้งคลาสและปิดตอนท้าย',
+    },
+    {
+      q: 'Behaviors.monitor(probe.ref, behavior) ทำอะไร',
+      choices: ['ส่งสำเนาให้ probe ก่อน แล้วแอคเตอร์ทำงานตามปกติ', 'ให้ probe ตอบข้อความแทนแอคเตอร์ตัวจริง', 'หยุดแอคเตอร์ทันทีที่ probe ได้ข้อความแรก'],
+      answer: 0,
+      why: 'ตัวห่อคัดลอกข้อความไปที่ probe แล้วเรียกแอคเตอร์ข้างใน เราจึงเห็นแม้แต่ข้อความที่แอคเตอร์ส่งหาตัวเองอย่าง Resume',
+    },
+    {
+      q: 'ระหว่างตกปลา probe เจอ Pause(1) เป็นชิ้นแรก กติกาตอบ continueAndIgnore แปลว่าอะไร',
+      choices: ['เก็บข้อความนี้ไว้แล้วหยุดตกปลา', 'เทสต์ตกทันทีเพราะไม่ใช่ตัวที่รอ', 'ทิ้งข้อความนี้แล้วรอชิ้นถัดไป'],
+      answer: 2,
+      why: 'continueAndIgnore คือไม่เก็บข้อความนี้และตกปลาต่อ เราจึงรอจน Resume มา แล้วตอบ complete',
+    },
+    {
+      q: 'ถ้าเปลี่ยนเวลาตกปลาจาก 3 วินาทีเป็นครึ่งวินาที โดยยังส่ง Pause(1) จะเกิดอะไรขึ้น',
+      choices: ['ผ่านเหมือนเดิม แค่เร็วขึ้น', 'ตก เพราะหมดเวลาก่อน Resume มา', 'ผ่าน เพราะ Pause ถูกทิ้งอยู่แล้ว'],
+      answer: 1,
+      why: 'Resume มาหลังหนึ่งวินาที ถ้าให้เวลาแค่ครึ่งวินาที การตกปลาหมดเวลาก่อนได้ complete เทสต์จึงตก เล่มจึงย้ำว่าเวลาต้องมากกว่าเวลาหยุด',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

@@ -1,0 +1,486 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 10.1 ของ Akka in Action (2nd ed.) · บทที่ 10 เปิดบทถึงหัวข้อ 10.1.8 หน้า 192-198 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 (Scala 2.13.16) และ Pekko 1.7.1 (Scala 2.13.18), Java 22, sbt 1.10.3, Windows 11
+//   ไม่ใช้ Docker บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch10-run.md (หัวข้อ 10.1)
+// ตัวเลขเวลาในภาพ backpressure มาจากการรันฝั่ง Akka รอบเดียว (มิลลิวินาทีนับจากเริ่มโปรแกรม)
+
+const listing101 = `object Main extends App {
+  implicit val system: ActorSystem[Nothing] = ActorSystem(Behaviors.empty, "runner")
+
+  var fakeDB: List[Int] = List()
+  def storeDB(value: Int): Unit = fakeDB = fakeDB :+ value
+
+  val producer: Source[Int, NotUsed] = Source(List(1, 2, 3))
+  val processor: Flow[Int, Int, NotUsed] = Flow[Int].filter(_ % 2 == 0)
+  val consumer: Sink[Int, Future[Done]] = Sink.foreach(i => storeDB(i))
+
+  val blueprint: RunnableGraph[Future[Done]] =
+    producer.via(processor).toMat(consumer)(Keep.right)
+
+  println(s"before run: fakeDB=$fakeDB (blueprint is lazy)")   // บรรทัดของผม
+  val future: Future[Done] = blueprint.run()
+  future.onComplete(_ => system.terminate())(system.executionContext)
+}`;
+
+const listing101Out = `before run: fakeDB=List() (blueprint is lazy)
+future completed: Success(Done) ; fakeDB=List(2)
+second run of the SAME blueprint: Success(Done) ; fakeDB=List(2, 2)`;
+
+const shortCode = `val future = Source(List(1, 2, 3))
+  .filter(_ % 2 == 0)
+  .runForeach(i => storeDB(i))
+
+Await.result(future, 1.seconds)
+assert(fakeDB == List(2))`;
+
+const keepOut = `[observe] Keep.right=DefaultPromise Keep.left=NotUsed`;
+
+const listing102 = `val liveSource: Source[Int, Cancellable] =
+  Source.tick(1.second, 1.second, Random.nextInt(3))
+
+val (cancellable, future): (Cancellable, Future[Done]) =
+  liveSource
+    .filter(_ % 2 == 0)
+    .toMat(Sink.foreach(storeDB))(Keep.both)
+    .run()
+
+Thread.sleep(3000)
+cancellable.cancel()
+Await.result(future, 1.seconds)
+assert(future.isCompleted)`;
+
+const tickOutAkka = `cancel() returned true ; isCancelled=true
+infinite stream future after cancel: Success(Done) ; db2=List()`;
+
+const tickOutPekko = `[observe] fakeDB after 3s = List(2, 2)`;
+
+const tickValuesOut = `[observe] tick values = Vector(1, 1, 1, 1, 1, 1)  distinct=Vector(1)`;
+
+const bpCode = `Source(1 to 6)
+  .map { i => log(s"produced $i"); i }
+  .async                                         // แยกต้นทางกับปลายทางให้ทำงานคนละจังหวะ
+  .throttle(1, 200.millis)                       // ปลายทางรับได้ทีละหนึ่งทุก 200 ms
+  .withAttributes(Attributes.inputBuffer(1, 1))  // buffer เหลือช่องเดียว
+  .runForeach(i => log(s"consumed $i"))`;
+
+const pekkoDiff = `-import akka.{ Done, NotUsed }
+-import akka.actor.Cancellable
+-import akka.stream.scaladsl._
++import org.apache.pekko.{ Done, NotUsed }
++import org.apache.pekko.actor.Cancellable
++import org.apache.pekko.stream.scaladsl._
+-libraryDependencies += "com.typesafe.akka" %% "akka-stream" % "2.6.20"
++libraryDependencies += "org.apache.pekko" %% "pekko-stream" % "1.7.1"`;
+
+// เวลาจริงจากการรัน backpressure (ms) แปลงเป็นพิกัด x
+const tx = (t: number) => 60 + (t - 350) * 0.6;
+const produced = [
+  { t: 625, n: '4' },
+  { t: 804, n: '5' },
+  { t: 1010, n: '6' },
+];
+const consumed = [
+  { t: 396, n: '1' },
+  { t: 625, n: '2' },
+  { t: 803, n: '3' },
+  { t: 1009, n: '4' },
+  { t: 1216, n: '5' },
+  { t: 1402, n: '6' },
+];
+const ticks = [400, 600, 800, 1000, 1200, 1400];
+
+const TERMS = {
+  stream: {
+    term: 'Stream',
+    say: 'สตรีม',
+    meaning: 'ข้อมูลที่มาเป็นสายต่อเนื่องทีละชิ้น อาจมีจุดจบหรือไม่มีก็ได้ โปรแกรมทำงานกับชิ้นที่มาถึงได้เลยโดยไม่ต้องรอให้ครบ',
+    root: 'แปลว่าลำธาร น้ำที่ไหลมาเรื่อย ๆ',
+  },
+  backpressure: {
+    term: 'Backpressure',
+    say: 'แบ็กเพรชเชอร์',
+    meaning: 'กลไกที่ฝั่งรับบอกฝั่งส่งว่าตอนนี้รับได้อีกกี่ชิ้น ฝั่งส่งจึงส่งไม่เกินนั้น คนที่ช้าที่สุดเป็นคนกำหนดจังหวะ',
+    root: 'มาจากแรงดันย้อนกลับในท่อ เวลาปลายท่อตันจนน้ำดันกลับมาหาต้นทาง',
+  },
+  reactive: {
+    term: 'Reactive Streams',
+    say: 'รีแอคทีฟ สตรีมส์',
+    meaning: 'ข้อตกลงกลางว่า stream แบบ asynchronous ที่มี backpressure ต้องคุยกันยังไง ไลบรารีหลายตัวรวมทั้ง Akka Streams ทำตามข้อตกลงนี้',
+    root: 'reactive แปลว่าตอบสนองต่อสิ่งที่เกิดขึ้น',
+  },
+  buffer: {
+    term: 'Buffer',
+    say: 'บัฟเฟอร์',
+    meaning: 'ที่ให้ข้อมูลพักรอระหว่างสองฝั่ง ฝั่งส่งวางไว้ ฝั่งรับหยิบไปเมื่อว่าง มีจำนวนช่องจำกัด',
+    root: 'เดิมคือกันชนรถไฟ ของที่รับแรงกระแทกไว้ไม่ให้สองฝั่งชนกันตรง ๆ',
+  },
+  implicit: {
+    term: 'Implicit',
+    say: 'อิมพลิซิต',
+    meaning: 'ค่าใน Scala ที่คอมไพเลอร์หยิบส่งให้เมธอดเอง เราไม่ต้องเขียนส่งทุกครั้ง (เคยเจอในตอนที่ 3.3)',
+    root: 'แปลว่าโดยนัย ไม่ได้พูดออกมาตรง ๆ',
+  },
+  upstream: {
+    term: 'Upstream / Downstream',
+    say: 'อัปสตรีม / ดาวน์สตรีม',
+    meaning: 'upstream คือฝั่งต้นทางที่ข้อมูลไหลมา downstream คือฝั่งปลายทางที่ข้อมูลไหลไป',
+    root: 'ต้นน้ำกับปลายน้ำของลำธาร',
+  },
+  source: {
+    term: 'Source',
+    say: 'ซอร์ส',
+    meaning: 'ชิ้นส่วนต้นทางของ stream มีทางออกทางเดียว คอยปล่อยข้อมูลออกมา',
+    root: 'แปลว่าแหล่งที่มา ต้นน้ำ',
+  },
+  flow: {
+    term: 'Flow',
+    say: 'โฟลว์',
+    meaning: 'ชิ้นส่วนตรงกลางของ stream มีทางเข้าหนึ่งทางออกหนึ่ง รับข้อมูลมาแปลงหรือกรองแล้วส่งต่อ',
+    root: 'แปลว่าการไหล',
+  },
+  sink: {
+    term: 'Sink',
+    say: 'ซิงก์',
+    meaning: 'ชิ้นส่วนปลายทางของ stream มีทางเข้าทางเดียว รับข้อมูลไปใช้ เช่นเก็บลงฐานข้อมูลหรือพิมพ์ออกจอ',
+    root: 'แปลว่าอ่างล้างจาน ที่ที่น้ำไหลลงไปแล้วจบ',
+  },
+  lazy: {
+    term: 'Lazy',
+    say: 'เลซี่',
+    meaning: 'ยังไม่ทำงานจนกว่าจะมีคนต้องการผลจริง ๆ',
+    root: 'แปลตรงตัวว่าขี้เกียจ',
+  },
+  blueprint: {
+    term: 'Blueprint',
+    say: 'บลูพริ้นต์',
+    meaning: 'แบบของ stream ที่ต่อชิ้นส่วนครบแล้วแต่ยังไม่ได้รัน เล่มเรียกอีกชื่อว่า graph',
+    root: 'พิมพ์เขียว แบบแปลนที่สถาปนิกพิมพ์ด้วยกระดาษสีฟ้า',
+  },
+  pure: {
+    term: 'Pure function',
+    say: 'เพียว ฟังก์ชัน',
+    meaning: 'ฟังก์ชันที่ให้ผลเหมือนเดิมทุกครั้งเมื่อรับค่าเดิม และไม่ไปแตะอะไรข้างนอก',
+    root: 'pure แปลว่าบริสุทธิ์ ไม่มีอะไรเจือปน',
+  },
+  future: {
+    term: 'Future',
+    say: 'ฟิวเจอร์',
+    meaning: 'ค่าที่ยังไม่มาตอนนี้แต่จะมาทีหลัง เช่นผลของงานที่ยังทำไม่เสร็จ Future[Done] คือสัญญาว่าจะบอกเมื่องานเสร็จ โดยไม่มีค่าอื่นนอกจาก Done',
+    root: 'แปลว่าอนาคต',
+  },
+  materialization: {
+    term: 'Materialization',
+    say: 'แมทีเรียลไลเซชัน',
+    meaning: 'การเอาแบบของ stream ไปรันจริง ผลพลอยได้ของการรันแต่ละครั้งเรียกว่า materialized value',
+    root: 'จาก material วัตถุ คือทำให้สิ่งที่อยู่บนกระดาษกลายเป็นของจริง',
+  },
+  kafka: {
+    term: 'Kafka',
+    say: 'คาฟคา',
+    meaning: 'ระบบส่งข้อความระหว่างโปรแกรม เก็บข้อความเรียงเป็นสายยาวที่เรียกว่า topic โปรแกรมหลายตัวอ่านสายเดียวกันได้',
+    root: 'ผู้สร้างตั้งตามชื่อนักเขียน Franz Kafka (ฟรานซ์ คาฟคา)',
+  },
+  cancellable: {
+    term: 'Cancellable',
+    say: 'แคนเซิลละเบิล',
+    meaning: 'ตัวจับที่ได้มาตอนรัน stream ใช้สั่งหยุด stream ทีหลังด้วย cancel()',
+    root: 'cancel ยกเลิก + -able ได้ แปลว่ายกเลิกได้',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  บทที่แล้วเก็บทุกอย่างที่เกิดกับตู้คอนเทนเนอร์ลง journal ครบทุก event แต่ journal เขียนเร็วและอ่านยาก ถ้าวันหนึ่งบริษัทถามว่าตู้ไหนมีของกี่ชิ้น คำตอบอยู่ในนั้นหมดแล้ว แต่ต้องไล่อ่านทีละแถวตั้งแต่แถวแรก
+  บทที่ 10 พาไปอ่าน journal และสร้างตารางใหม่ที่ถามง่ายจากมัน เครื่องมือที่อยู่ข้างใต้ทั้งหมดคือ Akka Streams ตอนนี้จึงเริ่มจากตรงนั้น
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่มที่ผมแก้ให้คอมไพล์ผ่าน การทดลองเรื่อง backpressure และบรรทัดพิมพ์ผลบางบรรทัดเป็นของผม ผลรันทั้งหมดรันจริง ภาพวาดเป็นของใหม่ ส่วนที่เหลือเล่าตามเล่ม</p>
+
+<h2>สามเครื่องมือของบทนี้</h2>
+<p class="ak-where">Chapter 10 opener · p.192</p>
+<p>
+  บทนี้ใช้เครื่องมือสามชิ้นจากห้าชิ้นที่<a href="/reads/akka-in-action/chapter-9-1/">ตอนที่ 9.1</a> บอกว่ายังเหลือ เรียงตามลำดับที่ใช้ Akka Streams ส่งข้อมูลทีละชิ้น Persistence Query ใช้ stream นั้นอ่าน journal และ Projections อ่าน journal แล้วเขียนลงตารางใหม่ที่ตอบคำถามแบบ "ตู้ไหนมีของกี่ชิ้น" ได้ทันที
+  ส่วน HTTP กับ gRPC อยู่บทที่ 11 ตอนนี้รันบนเครื่องเดียว ไม่ต้องมีฐานข้อมูล (โค้ดของเล่มอยู่ในโปรเจกต์ chapter10a)
+</p>
+
+<h2>ปลายทางรับไม่ทัน แล้วจะทำยังไง</h2>
+<p class="ak-where">Section 10.1 · p.193 · Figure 10.1</p>
+<p>
+  <ReadsTerm t={TERMS.stream} text="stream" /> คือข้อมูลที่มาเป็นสายทีละชิ้น เช่นคลิกบนเว็บที่ไหลเข้ามาไม่หยุด หรือวิดีโอที่กำลังดู
+  บางสายไม่มีวันจบ จะรอให้ครบก่อนค่อยทำงานก็ไม่ได้ บางสายจบ แต่ก็ไม่มีใครอยากรอโหลดวิดีโอทั้งเรื่องก่อนกดเล่น จึงต้องมีไลบรารีที่ทำงานกับข้อมูลทีละชิ้นที่มาถึง
+</p>
+<p>
+  พอเริ่มรับข้อมูลทีละชิ้น ปัญหาถัดไปมาทันที ถ้าต้นทางส่งเร็วกว่าที่ปลายทางทำทัน มีสองทาง ทางแรกปลายทางเก็บทุกชิ้นไว้ในหน่วยความจำจนเต็มแล้วพัง
+  ทางที่สองปลายทางตั้งเพดานไว้ เกินแล้วทิ้งและขอให้ส่งใหม่ แบบที่ TCP (โปรโตคอลที่อินเทอร์เน็ตใช้ส่งข้อมูล) ทำ เล่มชี้ว่าทางนี้ก็มีปัญหา แค่เห็นยากกว่า ต้นทางต้องเก็บรายการที่รอส่งใหม่ไว้ ยิ่งนานยิ่งยาว สุดท้ายถ้าไม่ทิ้งก็หน่วยความจำเต็มเอง
+</p>
+<p>
+  Akka Streams สร้างบน<ReadsTerm t={TERMS.reactive} text="Reactive Streams" /> ซึ่งคิดมาเพื่อปัญหาสองด้านนี้ คำตอบมีสองส่วน ส่วนแรกคือการคุยแบบ asynchronous (ส่งแล้วไปทำอย่างอื่นต่อ ไม่ยืนรอคำตอบ แบบที่<a href="/reads/akka-in-action/chapter-1-1/">ตอนที่ 1.1</a> เล่า) ต้นทางกับปลายทางจึงไม่ต้องรอกัน
+  ส่วนที่สองคือ<ReadsTerm t={TERMS.backpressure} text="backpressure" /> ต้นทางส่งให้ได้ก็ต่อเมื่อปลายทางบอกมาก่อนว่าพร้อมรับกี่ชิ้น ทิศของการสั่งจึงกลับด้าน ปลายทางเป็นคนเริ่ม
+</p>
+<p>
+  ฝั่งรับเรียกว่า downstream และฝั่งส่งเรียกว่า upstream (<ReadsTerm t={TERMS.upstream} text="upstream / downstream" />) รูป 10.1 ของเล่มคือต้นทางที่ผลิตได้ 10 ชิ้นต่อวินาที ปลายทางทำได้ 1 ชิ้นต่อวินาที ปลายทางมีที่ว่างสามช่องจึงขอสามชิ้น และต้นทางส่งแค่สามชิ้นนั้น
+</p>
+<p>
+  ผมอยากเห็นกับตา จึงทำต้นทางที่ปล่อยเลข 1 ถึง 6 ทันทีที่มีคนขอ และปลายทางที่ถูกจำกัดให้รับได้ทีละหนึ่งทุก 200 มิลลิวินาที ทั้งสองฝั่งจดเวลาไว้
+  ของที่ส่งแล้วแต่ปลายทางยังไม่หยิบ จะพักอยู่ใน<ReadsTerm t={TERMS.buffer} text="buffer" /> ระหว่างสองฝั่ง ผมตั้งให้ buffer เหลือช่องเดียว
+</p>
+<CodeBlock lang="scala" title="การทดลองของผม (ตัด setup)" code={bpCode} />
+<p>
+  <code>.async</code> แบ่ง stream เป็นสองฝั่งที่วิ่งแยกกัน ถ้าไม่ใส่ ทุกชิ้นวิ่งต่อกันเป็นจังหวะเดียว ต้นทางจะไม่มีโอกาสวิ่งนำ <code>.throttle(1, 200.millis)</code> ปล่อยของผ่านได้หนึ่งชิ้นต่อ 200 ms ส่วน <code>runForeach</code> คือปลายทางที่ทำคำสั่งกับทุกชิ้นแล้วสั่งรันในคำสั่งเดียว
+</p>
+
+<ZoomableDiagram caption="ต้นทางผลิตชิ้นใหม่เมื่อปลายทางรับไปหนึ่งชิ้น (ลองรันจริง Akka 2.6.20)">
+  <svg viewBox="0 0 750 293" role="img" aria-label="เส้นเวลาสองแถว แถวบนคือเวลาที่ต้นทางผลิต แถวล่างคือเวลาที่ปลายทางรับ ราว 395 มิลลิวินาที ต้นทางผลิต 1 2 3 พร้อมกันและปลายทางรับ 1 จากนั้นทุกครั้งที่ปลายทางรับชิ้นที่ 2 ที่ 625 ชิ้นที่ 3 ที่ 803 และชิ้นที่ 4 ที่ 1009 ต้นทางก็ผลิตชิ้นใหม่ในมิลลิวินาทีเดียวกัน คือ 4 5 และ 6 ปลายทางรับชิ้นที่ 5 ที่ 1216 และชิ้นที่ 6 ที่ 1402 มิลลิวินาที" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:900px">
+    <text x="40" y="44" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ต้นทางผลิต (produced)</text>
+    <line x1="40" y1="76" x2="710" y2="76" style="stroke:var(--rd-line)" stroke-width="1.5" />
+    <text x="40" y="132" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ปลายทางรับ (consumed)</text>
+    <line x1="40" y1="164" x2="710" y2="164" style="stroke:var(--rd-line)" stroke-width="1.5" />
+
+    {consumed.slice(1, 4).map((c) => (
+      <line x1={tx(c.t)} y1="92" x2={tx(c.t)} y2="148" style="stroke:var(--rd-accent)" stroke-width="1.5" stroke-dasharray="4 4" />
+    ))}
+
+    <rect x={tx(395) - 38} y="62" width="76" height="28" rx="14" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x={tx(395)} y="81" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">1 2 3</text>
+    {produced.map((p) => (
+      <g>
+        <circle cx={tx(p.t)} cy="76" r="14" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x={tx(p.t)} y="81" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">{p.n}</text>
+      </g>
+    ))}
+    {consumed.map((c) => (
+      <g>
+        <circle cx={tx(c.t)} cy="164" r="14" style="fill:var(--rd-accent)" />
+        <text x={tx(c.t)} y="169" text-anchor="middle" font-size="14" font-weight="700" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-surface)">{c.n}</text>
+      </g>
+    ))}
+
+    <line x1="40" y1="200" x2="710" y2="200" style="stroke:var(--rd-line-strong)" stroke-width="1" />
+    {ticks.map((t) => (
+      <g>
+        <line x1={tx(t)} y1="196" x2={tx(t)} y2="204" style="stroke:var(--rd-line-strong)" stroke-width="1" />
+        <text x={tx(t)} y="222" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{t}</text>
+      </g>
+    ))}
+    <text x="710" y="244" text-anchor="end" font-size="14" style="fill:var(--rd-muted)">มิลลิวินาทีนับจากเริ่มโปรแกรม</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เส้นประคือจังหวะที่ปลายทางรับชิ้นที่ 2, 3, 4 และต้นทางผลิตชิ้นใหม่ในจังหวะเดียวกัน
+  ช่วงแรกต้นทางปล่อย 1, 2, 3 แทบพร้อมกัน ปลายทางรับ 1 ไป ส่วน 2 กับ 3 รออยู่ระหว่างทาง จากนั้นจังหวะล็อกกันเลย ปลายทางรับชิ้นที่ 2 ที่ 625 ms ต้นทางผลิตชิ้นที่ 4 ใน ms เดียวกัน รับ 3 ที่ 803 ผลิต 5 ที่ 804
+</p>
+<p>
+  ต้นทางเร็วกว่ามาก แต่ในการรันนี้ของที่ผลิตแล้วยังไม่ถูกรับมีไม่เกินสองชิ้นตลอด ทำไมสองไม่ใช่หนึ่ง ผมเดาว่าชิ้นหนึ่งอยู่ใน buffer และอีกชิ้นค้างอยู่ที่ throttle ระหว่างรอจังหวะ 200 ms (ผมไม่ได้วัดแยกว่าชิ้นไหนอยู่ตรงไหน)
+  สิ่งที่วัดได้ชัดคือต้นทางรอให้ปลายทางขอ ฝั่ง Pekko ได้รูปเดียวกัน
+</p>
+<p>
+  รอบแรกผมไม่ได้ตั้ง buffer ให้เหลือช่องเดียว ผลคือต้นทางปล่อยครบทุกชิ้นใน 8 ms เพราะ buffer ปกติของ Akka รับได้ 16 ชิ้น (ค่านี้มาจาก Akka ไม่ได้อยู่ในเล่ม) ของแค่ 6 ชิ้นจึงลง buffer หมดโดยไม่ต้องรอ backpressure ยังทำงานอยู่ แค่ยังไม่ถึงเพดาน
+</p>
+
+<h2>Source, Flow, Sink</h2>
+<p class="ak-where">Sections 10.1.1-10.1.5 · p.194-195 · Figure 10.2</p>
+<p>
+  ตัวอย่างแรกของเล่มเป็น stream ที่มีจุดจบ ซึ่งเข้าใจง่ายกว่าแบบไม่จบ และใช้คำสั่งชุดเดียวกัน ต้นทางคือลิสต์ 1, 2, 3 คัดเฉพาะเลขคู่ แล้วเก็บลง "ฐานข้อมูลปลอม" <code>fakeDB</code> ซึ่งก็คือตัวแปรลิสต์อีกตัว ต้องเพิ่ม dependency <code>akka-stream</code> ก่อน
+</p>
+<CodeBlock lang="scala" title="เทสต์สั้นของเล่ม (p.194-195)" code={shortCode} />
+<p>
+  สองบรรทัดท้ายเป็นของเทสต์ <code>Await.result</code> รอให้ stream ทำเสร็จ (รอได้ไม่เกิน 1 วินาที) แล้ว <code>assert</code> ตรวจว่า <code>fakeDB</code> เป็น <code>List(2)</code>
+  เทสต์นี้ผ่านทั้งสองฝั่ง โค้ดสั้นแต่มีชิ้นส่วนครบสามชิ้น เล่มจึงแยกออกมาให้ดูทีละชิ้น
+</p>
+<ul>
+  <li><ReadsTerm t={TERMS.source} text="Source" /> ต้นทาง <code>Source[Int, NotUsed]</code> แปลว่าปล่อย Int ออกมา ส่วน NotUsed เป็นค่าตัวที่สองซึ่งอธิบายในหัวข้อถัดไป ต้นทางจริงมักเป็นไฟล์ ผลการ query ฐานข้อมูล คิวข้อความ หรือ HTTP endpoint</li>
+  <li><ReadsTerm t={TERMS.flow} text="Flow" /> ตัวแปลงตรงกลาง <code>Flow[Int, Int, NotUsed]</code> รับ Int ออก Int ในที่นี้คือ <code>filter(_ % 2 == 0)</code></li>
+  <li><ReadsTerm t={TERMS.sink} text="Sink" /> ปลายทาง <code>Sink[Int, Future[Done]]</code> รับ Int ไปทำอะไรสักอย่าง และพอรันเสร็จจะได้ <ReadsTerm t={TERMS.future} text="Future" />[Done] กลับมา คือสัญญาว่าจะบอกเมื่องานเสร็จ</li>
+</ul>
+<p>
+  ข้อมูลไหลจากต้นทางไปปลายทางเสมอ คำขอ (demand) ไหลกลับทางตรงข้าม รูป 10.2 ของเล่มวางสามชิ้นนี้เรียงจาก upstream ไป downstream
+</p>
+
+<ZoomableDiagram caption="ข้อมูลไหลจาก Source ผ่าน Flow ไป Sink ส่วนคำขอไหลย้อนกลับ (ปรับจากรูป 10.1 และ 10.2)">
+  <svg viewBox="0 0 720 270" role="img" aria-label="กล่องสามกล่องเรียงจากซ้ายไปขวา Source ปล่อย List 1 2 3 ชนิด Source Int NotUsed, Flow ทำ filter เลขคู่ ชนิด Flow Int Int NotUsed, Sink ทำ storeDB ชนิด Sink Int Future Done ลูกศรทึบระหว่างกล่องชี้ไปทางขวาคือข้อมูล ลูกศรประชี้กลับทางซ้ายคือคำขอ ด้านบนเขียนว่า upstream ทางซ้ายและ downstream ทางขวา" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <defs>
+      <marker id="ak101-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+      <marker id="ak101-arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-muted)" />
+      </marker>
+    </defs>
+    <text x="30" y="36" font-size="14" style="fill:var(--rd-muted)">upstream (ต้นทาง)</text>
+    <text x="690" y="36" text-anchor="end" font-size="14" style="fill:var(--rd-muted)">downstream (ปลายทาง)</text>
+    {[
+      { x: 15, title: 'Source', body: 'List(1, 2, 3)', type: 'Source[Int, NotUsed]' },
+      { x: 255, title: 'Flow', body: 'filter(_ % 2 == 0)', type: 'Flow[Int, Int, NotUsed]' },
+      { x: 495, title: 'Sink', body: 'storeDB(i)', type: 'Sink[Int, Future[Done]]' },
+    ].map((b) => (
+      <g>
+        <rect x={b.x} y="56" width="210" height="104" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={b.x + 105} y="86" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">{b.title}</text>
+        <text x={b.x + 105} y="114" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">{b.body}</text>
+        <text x={b.x + 105} y="142" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-muted)">{b.type}</text>
+      </g>
+    ))}
+    <line x1="227" y1="94" x2="251" y2="94" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#ak101-arr)" />
+    <line x1="467" y1="94" x2="491" y2="94" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#ak101-arr)" />
+    <line x1="253" y1="128" x2="229" y2="128" style="stroke:var(--rd-muted)" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ak101-arr2)" />
+    <line x1="493" y1="128" x2="469" y2="128" style="stroke:var(--rd-muted)" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ak101-arr2)" />
+    <line x1="30" y1="196" x2="70" y2="196" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#ak101-arr)" />
+    <text x="82" y="201" font-size="14" style="fill:var(--rd-ink)">ข้อมูล ไหลไปทางขวา</text>
+    <line x1="330" y1="196" x2="370" y2="196" style="stroke:var(--rd-muted)" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ak101-arr2)" />
+    <text x="382" y="201" font-size="14" style="fill:var(--rd-ink)">คำขอ (demand) ไหลกลับ</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>แบบที่ยังไม่รัน และการรันแต่ละครั้ง</h2>
+<p class="ak-where">Sections 10.1.3, 10.1.6-10.1.7 · p.194-197 · Listing 10.1</p>
+<p>
+  Listing 10.1 เขียนสามชิ้นแยกเป็นตัวแปร ต่อเข้าด้วยกัน แล้วรัน <code>.via</code> ต่อ Flow เข้าหลัง Source ส่วน <code>.toMat(...)(Keep.right)</code> ต่อ Sink ปิดท้าย (Keep อธิบายในหัวข้อย่อยข้างล่าง)
+  ผมเติมบรรทัดพิมพ์ <code>fakeDB</code> ไว้ก่อนสั่งรัน และหลังรันเสร็จสั่งรันแบบเดิมซ้ำอีกรอบ
+</p>
+<CodeBlock lang="scala" title="Listing 10.1 (p.197 เติมบรรทัดพิมพ์ของผม)" code={listing101} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 Pekko ได้ผลเหมือนกันทุกบรรทัด)" code={listing101Out} />
+<p>
+  บรรทัดแรกบอกว่าตอนต่อชิ้นส่วนเสร็จ ยังไม่มีอะไรเกิดขึ้น <code>fakeDB</code> ยังว่าง เล่มบอกว่า Source เป็นแบบ<ReadsTerm t={TERMS.lazy} text="lazy" /> รอจนปลายทางขอ
+  ชิ้นส่วนที่ต่อครบแล้วเรียกว่า<ReadsTerm t={TERMS.blueprint} text="blueprint" /> หรือ graph (กราฟของชิ้นส่วนที่ต่อกัน) ชนิดของมันคือ <code>RunnableGraph</code> ส่งต่อไปที่ไหนก็ได้ รันเมื่อไหร่ก็ได้
+</p>
+<p>
+  เล่มเรียก blueprint ว่า<ReadsTerm t={TERMS.pure} text="pure function" /> ในความหมายว่ามันไม่ทำอะไรจนกว่าจะถูกสั่ง ส่วนตอนรันจริงก็ยังเขียน <code>fakeDB</code> ได้ตามปกติ คำนี้จึงใช้หลวม ๆ กว่าความหมายเต็มของมัน
+</p>
+<p>
+  การสั่ง <code>run()</code> คือ<ReadsTerm t={TERMS.materialization} text="materialization" /> บรรทัดสามบอกว่ารัน blueprint ตัวเดิมได้อีก และได้ผลอีกชุด (<code>List(2, 2)</code>) การรันแต่ละครั้งเป็นของใหม่คนละชิ้น เล่มเทียบกับ behavior ตัวเดียวที่ spawn ได้หลาย ActorRef
+</p>
+<p>
+  ข้างใต้ stream ก็คือแอคเตอร์ที่ประมวลข้อมูล ค่าปกติหนึ่ง stream คือแอคเตอร์ตัวเดียว แอคเตอร์ต้องเกิดใน ActorSystem ตอนรันจึงต้องมี ActorSystem แบบ<ReadsTerm t={TERMS.implicit} text="implicit" /> อยู่ในขอบเขต (บรรทัดแรกของ Listing 10.1) ให้ <code>run()</code> หยิบไปใช้เอง
+</p>
+<p>
+  stream จบแล้ว ActorSystem ยังอยู่ ถ้าไม่มีงานอื่นต้องปิดเอง Listing 10.1 จึงสั่ง <code>system.terminate()</code> เมื่อ <code>Future</code> เสร็จ (<code>onComplete</code> คือสั่งงานไว้รอตอน Future เสร็จ) ซึ่งต้องส่ง execution context (ตัวบอกว่างานที่รอนั้นจะรันบนเธรดชุดไหน) จาก <code>system.executionContext</code> ไปด้วย
+  แต่ถ้า stream อยู่ในแอคเตอร์ที่ยังต้องทำงานต่อก็ไม่ต้องปิด และในเทสต์ที่ใช้ ScalaTestWithActorTestKit ตัว test kit ปิดให้เอง
+</p>
+
+<h3>NotUsed, Future[Done] และ Keep</h3>
+<p>
+  ตัวที่สองในวงเล็บของทุกชิ้นคือ materialized value สิ่งที่ได้คืนมาตอนรัน ไว้ใช้คุยกับ stream ที่กำลังวิ่ง Sink.foreach ให้ Future[Done] ซึ่งเสร็จเมื่อ Sink รับครบ เทสต์จึงรอ Future นี้ก่อนตรวจ <code>fakeDB</code> นี่คือเหตุที่ Sink ซึ่งแค่รับของก็ยังมีผลคืนมา
+  เล่มเตือนว่าตรงนี้ชวนงง ข้อมูลที่ไหลคือ Int แต่ผลของทั้ง graph คือ Done สองอย่างนี้ไม่เกี่ยวกัน
+</p>
+<p>
+  Source กับ Flow ในตัวอย่างไม่มีอะไรให้คุยด้วยหลังรัน จึงเป็น <code>NotUsed</code> ตอนต่อด้วย <code>toMat</code> เราเลือกว่าจะเก็บค่าของฝั่งไหน <code>Keep.left</code> เก็บค่าของชิ้นทางซ้าย (ฝั่ง Source ที่ต่อมาแล้ว) <code>Keep.right</code> เก็บค่าของชิ้นทางขวาซึ่งคือ Sink ผมลองทั้งสองแบบแล้วพิมพ์ค่าที่ได้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20)" code={keepOut} />
+<p>
+  Keep.right ได้ Future ของจริง (<code>DefaultPromise</code> คือชื่อคลาสที่ Scala ใช้ทำ Future) Keep.left ได้ NotUsed เปล่า ๆ เล่มบอกว่าผลแบบอื่นนอกจาก Future[Done] รออยู่ในบทที่ 16
+</p>
+
+<h2>stream ที่ไม่มีวันจบ ต้องหยุดเองได้</h2>
+<p class="ak-where">Section 10.1.8 · p.197-198 · Listing 10.2</p>
+<p>
+  stream ไม่จบมีให้เห็นทั่วไป เช่นทวีตที่เข้ามาทาง endpoint คำสั่งซื้อใหม่ที่อ่านจากตารางในฐานข้อมูล หรือข้อมูลจากรถที่อ่านจาก topic ของ<ReadsTerm t={TERMS.kafka} text="Kafka" />
+  Listing 10.2 สร้างต้นทางแบบนี้ด้วย <code>Source.tick</code> ซึ่งรับสามค่า รอเท่าไหร่ก่อนเริ่ม (1 วินาที) ปล่อยของทุกกี่วินาที (1 วินาที) และของที่ปล่อย (<code>Random.nextInt(3)</code>)
+  ชนิดของมันคือ <code>Source[Int, Cancellable]</code> materialized value เป็น<ReadsTerm t={TERMS.cancellable} text="Cancellable" /> ที่ใช้สั่งหยุด
+</p>
+<CodeBlock lang="scala" title="Listing 10.2 (p.197-198)" code={listing102} />
+<p>
+  <code>Keep.both</code> เก็บทั้งสองฝั่งเป็นคู่ ได้ Cancellable จากต้นทางและ Future จากปลายทาง แล้วแกะคู่นั้นใส่ตัวแปรสองตัวในบรรทัดเดียว เทสต์รอ 3 วินาที (<code>Thread.sleep(3000)</code>) สั่งหยุด แล้วตรวจว่า Future เสร็จแล้ว
+  เล่มเตือนเรื่องเล็ก ๆ ด้วย ข้อความที่บรรยายเทสต์แต่ละข้อใน spec เดียวกันต้องไม่ซ้ำกัน ไม่อย่างนั้นคอมไพล์ไม่ผ่าน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20)" code={tickOutAkka} />
+<p>
+  เทสต์ผ่านทั้งสองฝั่ง <code>cancel()</code> คืน true และ Future เสร็จแบบ <code>Success(Done)</code> ในการรันนี้การสั่งหยุดต้นทางทำให้ stream จบแบบปกติ ไม่ได้นับเป็นความล้มเหลว
+</p>
+<p>
+  แต่ <code>db2</code> (ตัวแปรเก็บผลของผม) ว่าง ฝั่ง Pekko ได้อีกแบบ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Pekko 1.7.1)" code={tickOutPekko} />
+<p>
+  เล่มบอกว่าต้นทางนี้สุ่มเลข 0 ถึง 2 ออกมาเรื่อย ๆ ผลสองรอบนี้ไม่เข้ากับคำนั้น ผมจึงเขียนเทสต์เก็บทุกค่าที่ tick ปล่อย (tick ทุก 200 ms นาน 1.1 วินาที)
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka และ Pekko ได้เหมือนกัน)" code={tickValuesOut} />
+<p>
+  ได้ 1 ทั้งหกครั้ง เพราะ <code>Source.tick</code> รับของชิ้นเดียวแล้วปล่อยชิ้นนั้นซ้ำทุกครั้ง <code>Random.nextInt(3)</code> จึงถูกเรียกครั้งเดียวตอนสร้าง ทั้งการรันได้เลขเดียว
+  รอบที่สุ่มได้ 1 (เลขคี่) จึงไม่มีอะไรผ่าน filter รอบที่ได้ 2 ก็ได้ 2 ซ้ำทุก tick
+</p>
+<p>
+  ถ้าอยากได้เลขใหม่ทุก tick ต้องสุ่มหลัง tick เช่นต่อ <code>.map(_ =&gt; Random.nextInt(3))</code> (ผมไม่ได้รันแบบนี้) เทสต์ของเล่มยังผ่านเพราะมันตรวจแค่ว่าหยุดได้
+</p>
+<p>
+  ฝั่ง Pekko ทุกอย่างในตอนนี้ทำงานแบบเดียวกัน ต่างแค่ชื่อ package และ dependency
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+<p>
+  เล่มปิดหัวข้อด้วยการเตือนว่า journal เป็นรายการ event ที่ทำมาให้เขียนเร็ว ไม่ได้ทำมาให้อ่าน
+</p>
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>p.197 บอกว่า Listing 10.2 สุ่มเลข 0 ถึง 2 ทุกครั้ง แต่ <code>Source.tick</code> ปล่อยของชิ้นเดิมซ้ำ ผลรันได้เลขเดียวทั้งรอบ ส่วน <code>List(2, 2)</code> ที่ได้สองค่าใน 3 วินาที ตรงกับ tick ที่วินาทีที่ 1 และ 2 tick ที่วินาทีที่ 3 มาพร้อมคำสั่งหยุดพอดี จะทันหรือไม่ทันก็ได้</li>
+    <li>เขียน <code>implicit val system: ActorSystem[Nothing] = ActorSystem(Behaviors.empty, "runner")</code> ใส่ชนิดให้ตัวแปร (เล่มไม่ใส่) คอมไพล์ผ่าน แต่ถ้าใช้แบบสามพารามิเตอร์ที่ส่ง config ด้วย ต้องเขียน <code>ActorSystem[Nothing](...)</code></li>
+    <li>เล่มเขียนทั้ง <code>blueprint.run</code> และ <code>.run()</code> ทั้งสองแบบผ่านใน Scala 2.13 ผมใช้แบบมีวงเล็บ ในเทสต์สั้นp.195 มีวงเล็บปิดเกินหนึ่งตัว</li>
+    <li>ไม่ได้รัน: stream ที่อ่านจากไฟล์ ฐานข้อมูล หรือ HTTP, ต้นทางที่สุ่มเลขใหม่ทุก tick</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'ในการทดลองของผม ปลายทางรับได้ทีละหนึ่งทุก 200 ms และ buffer เหลือช่องเดียว ต้นทางผลิตชิ้นที่ 4 เมื่อไหร่',
+      choices: ['ทันทีตอนเริ่ม พร้อมชิ้นที่ 1 ถึง 3', 'ตอนที่ปลายทางรับชิ้นที่ 2 ไป (625 ms)', 'หลังปลายทางรับครบทั้ง 6 ชิ้น'],
+      answer: 1,
+      why: 'ต้นทางรอคำขอ ชิ้นใหม่ออกมาในมิลลิวินาทีเดียวกับที่ปลายทางรับชิ้นก่อนหน้า นี่คือ backpressure',
+    },
+    {
+      q: 'พิมพ์ fakeDB หลังต่อ Source, Flow, Sink เป็น blueprint แล้ว แต่ก่อนสั่ง run() ได้อะไร',
+      choices: ['List() เพราะยังไม่มีอะไรรัน', 'List(2) เพราะต่อเสร็จก็เริ่มไหลเลย', 'List(1, 2, 3) เพราะ filter ยังไม่ทำงาน'],
+      answer: 0,
+      why: 'blueprint เป็นแค่แบบ ข้อมูลเริ่มไหลตอน run() ผลรันบรรทัดแรกคือ fakeDB=List()',
+    },
+    {
+      q: 'สั่ง run() กับ blueprint ตัวเดิมเป็นครั้งที่สอง เกิดอะไร',
+      choices: ['โยน exception เพราะ blueprint ใช้ได้ครั้งเดียว', 'ไม่เกิดอะไร เพราะ Source ส่งของหมดไปแล้ว', 'รันอีกรอบ ได้ fakeDB=List(2, 2)'],
+      answer: 2,
+      why: 'การรันแต่ละครั้งเป็น materialization ใหม่ Source(List(1, 2, 3)) จึงเริ่มใหม่ทั้งชุด',
+    },
+    {
+      q: 'Listing 10.2 ใช้ Source.tick(1.second, 1.second, Random.nextInt(3)) ทำไมทั้งรอบได้เลขเดียว',
+      choices: ['Random ของ Scala คืนเลขซ้ำเมื่อถูกเรียกถี่กว่าวินาทีละครั้ง', 'Random.nextInt(3) ถูกเรียกครั้งเดียวตอนสร้าง', 'filter ตัดเลขอื่นที่ไม่ใช่เลขคู่ทิ้งไปหมดแล้ว'],
+      answer: 1,
+      why: 'ผลรัน tick values = Vector(1, 1, 1, 1, 1, 1) ถ้าอยากได้เลขใหม่ทุก tick ต้องสุ่มใน map หลัง tick',
+    },
+    {
+      q: 'ต้องการทั้ง Cancellable ของต้นทางและ Future[Done] ของปลายทาง ใช้อะไรใน toMat',
+      choices: ['Keep.left', 'Keep.right', 'Keep.both'],
+      answer: 2,
+      why: 'Keep.both คืนเป็นคู่ (Cancellable, Future[Done]) แบบใน Listing 10.2',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

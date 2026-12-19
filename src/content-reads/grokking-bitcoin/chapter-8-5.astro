@@ -1,0 +1,287 @@
+---
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import Quiz from '../../components/Quiz.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 5 ของบทที่ 8 "Peer-to-peer network" หัวข้อ 8.7.3-8.11
+// เล่มนี้อ่านโดยไม่รันโค้ด คำสั่งและผลลัพธ์ทุกบรรทัดยกจากเล่ม (Bitcoin Core 0.17.0) เราไม่ได้รันเอง รูปวาดใหม่
+// แผนที่ความครบของบทอยู่ที่ docs/reads/grokking-bitcoin/coverage/chapter-8.md
+
+const TERMS = {
+  sync: {
+    term: 'Synchronization / initial blockchain download',
+    say: 'ซิงโครไนเซชัน',
+    meaning: 'การโหลดและตรวจบล็อกเชนทั้งหมดจนถึงบล็อกล่าสุด ให้ node ใหม่มีข้อมูลเท่ากับ node อื่น มักเรียกสั้น ๆ ว่า sync',
+    root: '<i>syn</i> แปลว่าด้วยกัน <i>chronos</i> ภาษากรีกแปลว่าเวลา รวมกันคือทำให้เวลาตรงกัน',
+  },
+  getheaders: {
+    term: 'getheaders message',
+    say: 'เก็ตเฮดเดอร์ส',
+    meaning: 'ข้อความขอ header ของบล็อกที่ต่อจากบล็อกที่ระบุ',
+  },
+  daemon: {
+    term: 'Daemon',
+    say: 'ดีมอน',
+    meaning: 'ในระบบ UNIX อย่าง Linux หมายถึงโปรแกรมที่ทำงานอยู่เบื้องหลังโดยไม่มีหน้าจอ',
+  },
+  gpg: {
+    term: 'GnuPG (gpg)',
+    say: 'กะนู พีจี',
+    meaning: 'โปรแกรมจัดการกุญแจ เข้ารหัส และลายเซ็นดิจิทัล ทำตามมาตรฐาน OpenPGP มีให้ในเครื่อง Linux ส่วนใหญ่',
+    root: 'ย่อจาก <i>Gnu Privacy Guard</i> ส่วน PGP ย่อจาก <i>Pretty Good Privacy</i>',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const verifyCmds = `$ wget https://bitcoincore.org/bin/bitcoin-core-0.17.0/SHA256SUMS.asc
+$ sha256sum bitcoin-0.17.0-x86_64-linux-gnu.tar.gz
+$ gpg --recv-keys 01EA5486DE18A882D4C2684590C8019E36C2E964
+$ gpg --gen-key
+$ gpg --sign-key 01EA5486DE18A882D4C2684590C8019E36C2E964
+$ gpg --verify SHA256SUMS.asc`;
+
+const runCmds = `$ tar -zxvf bitcoin-0.17.0-x86_64-linux-gnu.tar.gz
+$ cd bitcoin-0.17.0/bin
+$ ./bitcoind -daemon
+Bitcoin server starting
+$ ./bitcoin-cli getblockchaininfo
+$ ./bitcoin-cli stop`;
+---
+<p>
+  Selma ต่อกับ peer ได้หลายตัวแล้ว แต่ในเครื่องเธอยังมีบล็อกแค่บล็อกเดียว คือ genesis block ซึ่งเขียนตายตัวไว้ในโปรแกรม ทุก node จึงมีบล็อกนี้ตั้งแต่เปิดเครื่อง ตอนนี้ดูว่าเธอตามบล็อกเชนทั้งเส้นทันได้ยังไง
+</p>
+<p class="bt-tone">ทุกอย่างในตอนนี้เป็นของเล่ม ไม่มีเรื่องที่เราแต่งเอง คำสั่งยกจากเล่ม เราไม่ได้รันเอง รูปวาดใหม่</p>
+
+<h2>ขั้นที่ 3: ตามบล็อกเชนให้ทัน</h2>
+<p class="bt-where">Section 8.7.3</p>
+<p>
+  ขั้นนี้เรียกว่า<ReadsTerm t={TERMS.sync} text="sync" /> หรือ initial blockchain download
+  ทำไม Selma ตรวจบล็อกใหม่ที่เพิ่งขุดเลยไม่ได้ เพราะเธอไม่รู้ว่า UTXO set (รายการ output ที่ยังไม่ถูกใช้) ตอนนี้หน้าตาเป็นยังไง ถ้ามีธุรกรรมใหม่ใช้ output หนึ่ง เธอบอกไม่ได้ว่า output นั้นยังไม่ถูกใช้จริงไหม
+  จะสร้าง UTXO set เธอต้องเริ่มจาก UTXO set ว่าง ๆ แล้วไล่ทุกบล็อกตั้งแต่บล็อกที่ 0 ปรับ UTXO set ตามธุรกรรมในแต่ละบล็อก
+</p>
+<p>
+  เธอทำเป็นสองช่วง ช่วงแรกโหลด header ทั้งหมดจาก peer ตัวเดียวแล้วตรวจ proof of work ช่วงที่สองโหลดตัวบล็อกบน chain ที่แข็งแรงที่สุด จากหลาย peer พร้อมกัน
+</p>
+
+<h3>โหลด header ก่อน ทีละ 2,000</h3>
+<p>
+  Selma เลือก Tom เป็นคนให้ header เธอส่ง<ReadsTerm t={TERMS.getheaders} text="getheaders" />ที่มี ID ของบล็อกล่าสุดที่เธอมี ซึ่งตอนนี้คือ genesis block Tom ตอบเป็น header 2,000 อัน อันละ 80 ไบต์
+  Selma ตรวจ proof of work ทุกอัน แล้วขอชุดถัดไปด้วย getheaders ที่มี ID ของ header ล่าสุดที่ได้ ทำซ้ำไปจนได้ชุดที่น้อยกว่า 2,000 อัน ซึ่งแปลว่า Tom ไม่มี header ให้อีกแล้ว
+</p>
+<details class="expander">
+  <summary>getheaders จริงมีหลาย ID</summary>
+  <p>
+    ของจริงใส่ ID ของบล็อกหลายอันในบล็อกเชนของ Selma เผื่อ Tom ไม่มีปลาย chain แบบเดียวกับเธอ Tom จะได้หาบล็อกที่ทั้งคู่มีร่วมกันเจอ เล่มตัดรายละเอียดนี้ไว้ (Section 8.7.3)
+  </p>
+</details>
+
+<h3>แล้วโหลดตัวบล็อกจากหลาย peer พร้อมกัน</h3>
+<p>
+  ได้ header ครบแล้ว Selma ก็รู้ว่า branch ไหนแข็งแรงที่สุด แล้วเริ่มโหลดตัวบล็อกของ branch นั้น เธอขอจากหลาย peer พร้อมกันเพื่อให้เร็ว เช่นกับ Rashid เธอส่ง getdata บอกว่าอยากได้บล็อกไหน Rashid ส่งกลับเป็น block ทีละบล็อก
+</p>
+
+<ZoomableDiagram caption="ขอบล็อกเป็นชุดจากหลาย peer เลขบล็อกที่ขอจากแต่ละคนจึงเว้นช่อง (ภาพของเรา ต่อยอดจากรูป 8.35 ใน Grokking Bitcoin)">
+  <svg viewBox="-15 0 640 300" role="img" aria-label="Selma ขอบล็อก 1 ถึง 3 จาก Rashid บล็อก 4 ถึง 6 จาก Tom บล็อก 7 ถึง 9 จาก Rashid ไปเรื่อย ๆ บล็อกจากสองคนสลับกันเป็นช่วง" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:768px">
+    <text x="20" y="56" font-size="17" font-weight="700" style="fill:var(--rd-strong)">จาก Rashid</text>
+    <text x="20" y="150" font-size="17" font-weight="700" style="fill:var(--rd-strong)">จาก Tom</text>
+    <g font-size="17" text-anchor="middle">
+      <rect x="140" y="30" width="44" height="40" rx="6" style="fill:var(--rd-accent-soft);stroke:var(--rd-accent)" stroke-width="2" /><text x="162" y="57" style="fill:var(--rd-strong)">1</text>
+      <rect x="190" y="30" width="44" height="40" rx="6" style="fill:var(--rd-accent-soft);stroke:var(--rd-accent)" stroke-width="2" /><text x="212" y="57" style="fill:var(--rd-strong)">2</text>
+      <rect x="240" y="30" width="44" height="40" rx="6" style="fill:var(--rd-accent-soft);stroke:var(--rd-accent)" stroke-width="2" /><text x="262" y="57" style="fill:var(--rd-strong)">3</text>
+      <rect x="290" y="124" width="44" height="40" rx="6" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="2" /><text x="312" y="151" style="fill:var(--rd-strong)">4</text>
+      <rect x="340" y="124" width="44" height="40" rx="6" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="2" /><text x="362" y="151" style="fill:var(--rd-strong)">5</text>
+      <rect x="390" y="124" width="44" height="40" rx="6" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="2" /><text x="412" y="151" style="fill:var(--rd-strong)">6</text>
+      <rect x="440" y="30" width="44" height="40" rx="6" style="fill:var(--rd-accent-soft);stroke:var(--rd-accent)" stroke-width="2" /><text x="462" y="57" style="fill:var(--rd-strong)">7</text>
+      <rect x="490" y="30" width="44" height="40" rx="6" style="fill:var(--rd-accent-soft);stroke:var(--rd-accent)" stroke-width="2" /><text x="512" y="57" style="fill:var(--rd-strong)">8</text>
+      <rect x="540" y="30" width="44" height="40" rx="6" style="fill:var(--rd-accent-soft);stroke:var(--rd-accent)" stroke-width="2" /><text x="562" y="57" style="fill:var(--rd-strong)">9</text>
+    </g>
+    <line x1="140" y1="210" x2="590" y2="210" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="365" y="244" text-anchor="middle" font-size="17" style="fill:var(--rd-ink)">บล็อกเชนของ Selma เรียงครบ 1 ถึง 9</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เพราะโหลดจาก Tom ไปพร้อมกัน บล็อกที่ขอจาก Rashid จึงเว้นเป็นช่วง เช่น Selma ขอบล็อก 1-3 จาก Rashid และ 4-6 จาก Tom พร้อมกัน แล้วขอชุดต่อไป สลับกันไปจนครบ ในรูปขอทีละ 3 บล็อกตามตัวอย่างของเล่ม ของจริง Bitcoin Core ขอไม่เกิน 16 บล็อกต่อชุด
+  ได้บล็อกมาเท่าไร เธอก็ตรวจ ปรับ UTXO set แล้วต่อเข้าบล็อกเชนของตัวเอง ตอนที่เล่มเขียน ทั้งหมดราว 210 GB ใช้เวลาหลายชั่วโมงไปจนหลายวัน แล้วแต่เครื่องและเน็ต
+</p>
+<p>
+  ระหว่างที่โหลด Rashid อาจได้บล็อกใหม่จาก peer ของเขา เช่นตอนที่ Selma ได้ไปแล้ว 100 บล็อก Rashid ก็ส่ง headers ให้ peer ทุกตัวรวมถึง Selma แบบที่เล่าในตอนที่ 3 Selma จึงรู้จักบล็อกใหม่ทุกบล็อกที่เกิดระหว่าง sync แล้วไปขอจาก peer ตัวไหนก็ได้ทีหลัง
+</p>
+
+<h3>ข้ามการตรวจลายเซ็นของบล็อกเก่า</h3>
+<p>
+  ส่วนที่กินเวลาที่สุดตอนตรวจบล็อก คือตรวจลายเซ็นในธุรกรรม ถ้ารู้ ID ของบล็อกหนึ่งที่อยู่ในบล็อกเชนที่ถูกต้องแน่ ๆ ก็ข้ามการตรวจลายเซ็นของทุกบล็อกตั้งแต่ต้นจนถึงบล็อกนั้นได้ sync ช่วงนั้นจึงเร็วขึ้นมาก เล่มไม่ได้อธิบายเหตุผลต่อ แต่ความหมายคือ ถ้าบล็อกนั้นอยู่ในบล็อกเชนที่ถูกต้องแน่ ธุรกรรมทุกอันก่อนหน้ามันก็ผ่านการตรวจมาแล้ว
+</p>
+<p>
+  ที่ข้ามคือลายเซ็นอย่างเดียว ยังต้องตรวจว่าไม่มี double spend และรางวัลบล็อกถูก และยังต้องไล่ทุกธุรกรรม เพราะ Selma ต้องสร้าง UTXO set เอง
+</p>
+<p>
+  Bitcoin Core ใส่ ID ของบล็อกที่ย้อนไปหลายสัปดาห์ก่อนวันปล่อยไว้ให้ ของรุ่น 0.17.0 คือบล็อกที่ความสูง 534292 ราว 10,000 บล็อกก่อนวันปล่อย ค่านี้เปลี่ยนได้ Selma เลือกได้สามทาง
+</p>
+<ul>
+  <li>ตั้งเป็นบล็อกอื่น</li>
+  <li>เช็กกับเพื่อนและแหล่งที่เชื่อถือว่าบล็อกนี้อยู่ในบล็อกเชนที่ธุรกรรมถูกต้องทั้งหมดจริง</li>
+  <li>ปิดไปเลย ให้ตรวจลายเซ็นตั้งแต่บล็อกที่ 0</li>
+</ul>
+
+<h2>ขั้นที่ 4: ทำงานปกติ</h2>
+<p class="bt-where">Section 8.7.4</p>
+<p>
+  สุดท้าย Selma ตามทัน node อื่น แล้วเข้าสู่การทำงานปกติแบบที่ตอนที่ 2 และ 3 เล่า ช่วยกระจายธุรกรรมและบล็อก และตรวจทุกธุรกรรมกับทุกบล็อกที่เข้ามา ตอนนี้เธอรัน full node เต็มตัวแล้ว
+</p>
+
+<h2>รัน full node เองตามเล่ม</h2>
+<p class="bt-where">Section 8.8</p>
+<p>
+  เล่มพาติดตั้ง Bitcoin Core รุ่น 0.17.0 บน Linux สำหรับคนที่ใช้ command line คล่อง ต้องมีเครื่อง RAM อย่างน้อย 2 GB ที่ว่างในดิสก์มาก (ตอนนั้นราว 210 GB) และเน็ตที่ไม่จำกัดปริมาณ ระบบอื่นใช้ขั้นตอนเดียวกันได้ แต่ไฟล์และคำสั่งต่างไป
+  ตอนนี้มีรุ่นใหม่กว่านั้นแล้ว ถ้าจะทำจริงให้โหลดรุ่นล่าสุดจาก bitcoincore.org ส่วนคำสั่งข้างล่างยกจากเล่มเพื่อให้เห็นลำดับ
+</p>
+<p>
+  ขั้นที่ยากคือตรวจโปรแกรม ซึ่งก็คือขั้นที่ 1 ของ Selma ในทางปฏิบัติ เล่มบอกว่าถ้าแค่ลองเล่นจะข้ามได้ แต่ถ้าใช้จริงควรเข้าใจความเสี่ยงที่ตอนที่แล้วเล่าก่อนข้าม
+</p>
+
+<CodeBlock lang="bash" title="ตรวจโปรแกรม (คำสั่งจาก Section 8.8.2)" code={verifyCmds} />
+
+<p>
+  ไล่ทีละบรรทัด โหลดไฟล์ลายเซ็น คำนวณ hash ของไฟล์โปรแกรมแล้วดูว่าตรงกับบรรทัด <code>9d6b...5a4f</code> ในไฟล์ลายเซ็นไหม ถ้าไม่ตรงให้หยุดติดตั้ง
+  ต่อด้วยโหลด public key ของทีม Bitcoin Core ด้วย<ReadsTerm t={TERMS.gpg} text="gpg" /> โดยระบุ fingerprint ที่เทียบจากสามแหล่งแล้ว  (ในเล่ม เพื่อนที่โทรไปถามคือ Donna ซึ่งเป็นแหล่งที่สามแบบเพื่อนของ Selma)
+</p>
+<p>
+  ตอน import gpg บอกว่ายังไม่มีกุญแจที่ไว้ใจได้เต็มที่ เพราะกุญแจนี้ยังไม่ถูกกุญแจไหนที่เราไว้ใจเซ็นรับรอง ใน gpg กุญแจเซ็นรับรองกุญแจอื่นได้ ที่ต้องเซ็นก็เพื่อให้ gpg จำว่ากุญแจนี้ไว้ใจได้ จึงสร้างกุญแจของเราเองด้วย <code>--gen-key</code> แล้วเซ็นรับรองกุญแจของ Bitcoin Core ด้วย <code>--sign-key</code>
+  ทำแล้ว gpg จะแสดงกุญแจนี้ว่า <code>[full]</code> และรอบอัปเกรดหน้าไม่ต้องตรวจกุญแจซ้ำ เหลือแค่โหลด เช็ก hash และตรวจลายเซ็น สุดท้าย <code>gpg --verify</code> ต้องขึ้นว่า Good signature
+</p>
+
+<CodeBlock lang="bash" title="แตกไฟล์และเปิด node (คำสั่งจาก Section 8.8.3-8.8.4)" code={runCmds} />
+
+<p>
+  ในโฟลเดอร์ <code>bin</code> มีห้าโปรแกรม
+</p>
+<ul>
+  <li><code>bitcoin-cli</code> ถามข้อมูลจาก node และจัดการวอลเล็ตที่มากับ Bitcoin Core</li>
+  <li><code>bitcoind</code> รัน node เบื้องหลังโดยไม่มีหน้าจอ</li>
+  <li><code>bitcoin-qt</code> รัน node แบบมีหน้าจอ เหมาะกับคนใช้วอลเล็ตในตัว</li>
+  <li><code>bitcoin-tx</code> สร้างและแก้ธุรกรรม</li>
+  <li><code>test_bitcoin</code> รันชุดทดสอบ</li>
+</ul>
+<p>
+  เล่มใช้ bitcoind ซึ่งย่อจาก Bitcoin <ReadsTerm t={TERMS.daemon} text="daemon" /> เปิดแล้ว node จะเริ่มหา peer และโหลดบล็อกเชนเอง
+</p>
+<p>
+  ระหว่าง sync ถามความคืบหน้าได้ด้วย <code>getblockchaininfo</code> ในผลของเล่ม <code>"blocks": 207546</code> คือโหลดและตรวจบล็อกถึงความสูงนั้น ส่วน <code>"headers": 549398</code> คือได้ header ครบทุกอันที่มีตอนนั้นแล้ว ตรงกับที่ Selma โหลด header ก่อนบล็อก และ <code>"initialblockdownload": true</code> จะเป็น true จนกว่า sync เสร็จ
+  ปิดด้วย <code>bitcoin-cli stop</code> เปิดใหม่เมื่อไรก็ทำต่อจากที่ค้างไว้ เล่มบอกว่าจะกลับมาใช้ node นี้อีกในภาคผนวก A (appendix A) ท้ายเล่ม
+</p>
+
+<h2>ทวนทั้งบท</h2>
+<p class="bt-where">Section 8.9</p>
+<p>
+  บทนี้แทนโฟลเดอร์กลางด้วยเครือข่ายแบบ peer-to-peer ครึ่งแรกตามธุรกรรมและบล็อกของ John ไปทั่วเครือข่าย ครึ่งหลังคือสี่ขั้นของ node ใหม่
+  ตารางเทียบเหลือแถวเดียว 1 เหรียญคุกกี้ เท่ากับ 1 bitcoin นี่จึงเป็นรุ่นสุดท้ายของเหรียญคุกกี้
+</p>
+
+<div class="bt-scroll">
+  <table class="bt-table">
+    <thead>
+      <tr><th>รุ่น</th><th>ความสามารถ</th><th>ทำได้ด้วย</th></tr>
+    </thead>
+    <tbody>
+      <tr class="bt-new"><td>8.0</td><td>เซ็นเซอร์ได้ยาก คราวนี้ของจริง</td><td>เครือข่ายแบบ peer-to-peer แทนโฟลเดอร์กลาง</td></tr>
+      <tr class="bt-new"><td>8.0</td><td>กระจายธุรกรรม</td><td>ส่งธุรกรรมถึงนักขุดและคนอื่นผ่านเครือข่ายแบบ peer-to-peer</td></tr>
+      <tr><td>7.0</td><td>เซ็นเซอร์ได้ยาก</td><td>นักขุดหลายคน ("Lisa" หลายคน) ด้วย proof of work</td></tr>
+      <tr><td>7.0</td><td>ใครก็เข้ามาแข่งขุดได้</td><td>ปรับความยากอัตโนมัติ</td></tr>
+      <tr><td>6.0</td><td>กัน Lisa ลบธุรกรรม</td><td>บล็อกที่เซ็นแล้วในบล็อกเชน</td></tr>
+      <tr><td>6.0</td><td>node ที่ตรวจครบทุกอย่าง</td><td>โหลดและตรวจบล็อกเชนทั้งหมด</td></tr>
+      <tr><td>6.0</td><td>วอลเล็ตแบบเบาประหยัดเน็ต</td><td>bloom filter กับ merkle proof</td></tr>
+    </tbody>
+  </table>
+</div>
+<p class="bt-tone">จาก release note รุ่น 8.0 ของเล่ม (Section 8.9.3)</p>
+
+<h2>สรุปทั้งบท</h2>
+<p class="bt-where">Section 8.11</p>
+<ul>
+  <li>เครือข่ายแบบ peer-to-peer ทำให้บล็อกถูกเซ็นเซอร์ได้ยาก</li>
+  <li>node ต่อกับ peer หลายตัว เพื่อไม่ให้ใครซ่อนข้อมูลจากมันได้ง่าย</li>
+  <li>protocol ของเครือข่าย Bitcoin คือ "ภาษา" ที่ node ใช้คุยกัน</li>
+  <li>ธุรกรรมถูกกระจายในเครือข่าย จึงถึงทั้งนักขุดและผู้รับเงินตั้งแต่เนิ่น ๆ</li>
+  <li>node ใหม่ต้อง sync ให้ทัน node อื่น ใช้เวลาหลายชั่วโมงถึงหลายวัน</li>
+  <li>node ไม่ต้องเปิดตลอด 24 ชั่วโมง หลุดไปแล้วกลับมา sync ส่วนที่ขาดได้</li>
+  <li>ข้ามการตรวจลายเซ็นของบล็อกเก่าได้เพื่อให้ sync เร็วขึ้น ถ้ารู้ว่าบล็อกหนึ่งถูกต้องแน่</li>
+</ul>
+
+<h2>ลองตอบดู</h2>
+<p class="bt-tone">ทุกข้อดัดแปลงจากแบบฝึกหัด 8.10 ของเล่ม</p>
+<Quiz
+  questions={[
+    {
+      q: 'full node ที่ sync เสร็จแล้ว รู้ได้ยังไงว่ามีบล็อกใหม่ให้โหลด',
+      choices: [
+        'ถาม peer ทุกตัวด้วย getheaders ทุก 10 นาที',
+        'peer ส่ง headers มาบอกเมื่อมีบล็อกใหม่',
+        'ค้น DNS seed เป็นระยะ',
+      ],
+      answer: 1,
+      why: 'บล็อกใหม่แพร่ด้วย headers จาก peer ที่ได้มันก่อน แบบที่ Rashid ส่งให้ Selma ระหว่าง sync DNS seed มีไว้หา peer กลุ่มแรกเท่านั้น',
+    },
+    {
+      q: 'ไฟดับ 18 นาที ระหว่างนั้นมีบล็อกใหม่ B1 กับ B2 node ของเรามีถึง B0 และมี peer ตัวเดียว เปิดเครื่องใหม่แล้ว node ส่งข้อความอะไรออกไปตามลำดับ',
+      choices: [
+        'ส่ง getdata ขอ B1 กับ B2 ทันที แล้วรอรับ block สองข้อความจาก peer',
+        'รอเฉย ๆ ให้ peer ส่ง headers ของบล็อกถัดไปที่เกิดใหม่มาเอง',
+        'ส่ง getheaders ที่มี ID ของ B0 ได้ headers มา แล้วส่ง getdata',
+      ],
+      answer: 2,
+      why: 'node ไม่รู้ ID ของ B1 กับ B2 จึงขอด้วย getdata ทันทีไม่ได้ ต้องส่ง getheaders ที่มี ID ของ B0 ก่อน ได้ headers สองอัน (น้อยกว่า 2,000 แปลว่าหมดแล้ว) แล้วจึงส่ง getdata และได้ block สองข้อความ ถ้ารอเฉย ๆ จะไม่ได้ B1 กับ B2 เพราะ peer ส่ง headers เฉพาะบล็อกที่ใหม่กว่านั้น',
+    },
+    {
+      q: 'ตอน sync ทำไมยังต้องไล่ทุกธุรกรรมในบล็อกเก่า ทั้งที่ข้ามการตรวจลายเซ็นแล้ว',
+      choices: [
+        'ต้องสร้าง UTXO set เอง และเช็ก double spend',
+        'เพื่อคำนวณ proof of work ของบล็อกเก่าทุกบล็อกใหม่อีกรอบให้แน่ใจ',
+        'เพราะ peer อาจส่งบล็อกมาไม่ครบ ต้องนับธุรกรรมเทียบกับ header',
+      ],
+      answer: 0,
+      why: 'การข้ามมีแค่ส่วนตรวจลายเซ็น UTXO set ต้องสร้างจากทุกธุรกรรมตั้งแต่บล็อกที่ 0 และ double spend กับรางวัลบล็อกยังต้องตรวจ proof of work ตรวจจาก header ไปแล้วในช่วงแรก',
+    },
+  ]}
+/>
+
+<style>
+  .bt-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bt-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  .bt-scroll{
+    overflow-x:auto;
+    margin:1rem 0 0.4rem;
+  }
+  .bt-table{
+    border-collapse:collapse;
+    font-size:0.92rem;
+    color:var(--rd-ink);
+    min-width:26rem;
+  }
+  .bt-table th,
+  .bt-table td{
+    padding:0.5rem 0.9rem 0.5rem 0;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+  }
+  .bt-table th{
+    font-weight:700;
+    color:var(--rd-strong);
+  }
+  .bt-new td{
+    color:var(--rd-accent-text);
+    font-weight:700;
+  }
+</style>

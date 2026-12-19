@@ -1,0 +1,315 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 3 ของบทที่ 11 หัวข้อ 11.2.8 หน้า 358-361 ของเล่ม (health check: readinessProbe กับ livenessProbe, แก้ปัญหา RabbitMQ จากตอน 5.3)
+// ยังไม่ได้รัน Kubernetes เล่าตามเล่ม เช็กกับเอกสารทางการที่ .reads-src/bootstrapping-microservices/ch11-web-check.md
+// คำแนะนำเรื่อง liveness ของเล่มขัดกับเอกสาร Kubernetes ตอนนี้ ตอนนี้จึงเล่าทั้งสองฝั่ง
+// ชื่อตอน คำโปรย วันที่ เวลาอ่าน อยู่ใน src/data/reads.ts ที่เดียว
+
+const probeYaml = `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gateway
+  template:
+    metadata:
+      labels:
+        app: gateway
+    spec:
+      containers:
+      - name: gateway
+        image: $CONTAINER_REGISTRY/gateway:$VERSION
+        imagePullPolicy: IfNotPresent
+        readinessProbe:          # พร้อมรับงานหรือยัง
+          httpGet:
+            path: /ready
+            port: {{PORT}}
+          initialDelaySeconds: 5
+        livenessProbe:           # ยังดีอยู่ไหม
+          httpGet:
+            path: /alive
+            port: {{PORT}}
+        env:
+        - name: PORT
+          value: "4000"
+        - name: RABBIT
+          value: amqp://test:test@rabbit:5672`;
+
+const FIELDS: [string, string][] = [
+  ['readinessProbe', 'ถามว่าเซอร์วิสพร้อมรับคำขอหรือยัง'],
+  ['livenessProbe', 'ถามว่าเซอร์วิสยังดีอยู่ไหม'],
+  ['httpGet.path, port', 'ถามด้วย HTTP GET ไปที่ route และ port นี้ ตอบเลข 200 ถึง 399 นับว่าผ่าน'],
+  ['initialDelaySeconds: 5', 'รอ 5 วินาทีหลังคอนเทนเนอร์เริ่ม ก่อนถามครั้งแรก'],
+];
+
+const TERMS = {
+  healthCheck: {
+    term: 'Health check',
+    say: 'เฮลท์ เช็ก',
+    meaning: 'การตรวจสุขภาพของเซอร์วิสเป็นระยะ ว่ายังทำงานปกติไหม',
+  },
+  probe: {
+    term: 'Probe',
+    say: 'โพรบ',
+    meaning: 'ตัวที่ Kubernetes ใช้ถามเซอร์วิสซ้ำ ๆ เป็นระยะ ในบทนี้คือการยิง HTTP GET ไปที่ route ที่เรากำหนด',
+    root: 'แปลว่าเครื่องมือสอดตรวจ แบบที่หมอใช้ตรวจแผล รากละติน <i>probare</i> แปลว่าทดสอบ',
+  },
+  readiness: {
+    term: 'Readiness probe',
+    say: 'เรดีเนส โพรบ',
+    meaning: 'probe ที่ถามว่าพร้อมรับงานหรือยัง ไม่ผ่านเมื่อไร Kubernetes จะไม่ส่งคำขอมาที่พ็อดนี้จนกว่าจะผ่าน',
+    root: '<i>ready</i> (พร้อม) ต่อ <i>-ness</i> (ความ) แปลว่าความพร้อม',
+  },
+  liveness: {
+    term: 'Liveness probe',
+    say: 'ไลฟ์เนส โพรบ',
+    meaning: 'probe ที่ถามว่ายังดีอยู่ไหม ไม่ผ่านเมื่อไร Kubernetes จะรีสตาร์ตคอนเทนเนอร์นั้น',
+    root: '<i>live</i> (มีชีวิต) ต่อ <i>-ness</i> แปลว่าความยังมีชีวิตอยู่',
+  },
+  cascading: {
+    term: 'Cascading failure',
+    say: 'แคสเคดดิง เฟลเยอร์',
+    meaning: 'ความล้มเหลวที่ลามต่อกันเป็นทอด ๆ ตัวหนึ่งพังแล้วพาตัวอื่นพังตาม',
+    root: '<i>cascade</i> แปลว่าน้ำตกที่ไหลลงเป็นชั้น ๆ',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอน 5.3 เราใช้ wait-port ให้ history รอจน RabbitMQ พร้อมก่อนค่อยเริ่ม Davis เองบอกว่าเป็นทางแก้แบบขัด ๆ และสัญญาว่าบทนี้จะทำให้ดีกว่านั้น
+  เครื่องมือที่เขาหยิบมาคือการตรวจสุขภาพของ Kubernetes
+</p>
+<p class="bm-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" แต่งให้เห็นภาพ ส่วน Kubernetes ในตอนนี้ยังไม่ได้ลองรันเอง เล่าตามเล่มและเช็กกับเอกสารทางการ ตอนนี้อาจปรับปรุงอีกทีเมื่อได้ลองรันจริง</p>
+<!-- RUN-PENDING: BM 11.3 readiness and liveness probes (listing 11.1 + /ready and /alive routes), READY and RESTARTS while RabbitMQ is scaled to 0, book's liveness-on-RabbitMQ design vs the cascading-restart warning (see bm11 gpu-rows.md row 5) -->
+
+<h2>Kubernetes เปิดตัวที่ล้มให้อยู่แล้ว</h2>
+<p class="bm-where">Section 11.2.8 · p.358</p>
+<p>
+  Kubernetes มี <ReadsTerm t={TERMS.healthCheck} text="health check" /> อัตโนมัติ คอยหาเซอร์วิสที่ไม่สบายแล้วเปิดใหม่ให้ แต่หลายแอปอาจไม่ต้องตั้งอะไรเพิ่มเลย
+  เพราะ Kubernetes ถือว่าพ็อดที่ crash หรือโปรเซสหลักจบลง คือพ็อดที่ไม่แข็งแรงอยู่แล้ว และเปิดใหม่ให้เองเป็นค่าตั้งต้น (เรื่องที่ตอน 11.1 error กับ log พึ่งพาในทางล้มแล้วเริ่มใหม่)
+</p>
+<p>
+  ถ้าคำว่าไม่แข็งแรงแค่นั้นยังไม่พอ เราบอก Kubernetes ได้เองทีละเซอร์วิส ผ่าน <ReadsTerm t={TERMS.probe} text="probe" /> สองแบบ
+</p>
+<ul class="bm-steps">
+  <li><ReadsTerm t={TERMS.readiness} text="readiness probe" /> ถามว่าเซอร์วิสบูตเสร็จและพร้อมรับคำขอแล้วหรือยัง</li>
+  <li><ReadsTerm t={TERMS.liveness} text="liveness probe" /> ถามต่อเรื่อย ๆ หลังจากนั้นว่าเซอร์วิสยังดีอยู่และยังรับคำขอได้ไหม</li>
+</ul>
+<p>
+  คนถามคือ kubelet (ตอน 7.5) โปรแกรมที่รันอยู่บนทุกโหนด มันยิง HTTP GET ไปที่ <code>/ready</code> และ <code>/alive</code> ของเซอร์วิส ตอบ 200 ก็ผ่าน (เอกสารของ Kubernetes นับรหัส 200 ถึง 399 ว่าผ่านทั้งหมด)
+</p>
+
+<h2>RabbitMQ ล่มแล้วเกิดอะไรขึ้น</h2>
+<p class="bm-where">Section 11.2.8 · p.359</p>
+<p>
+  ปัญหาจากตอน 5.3 คือ history ต้องรอ RabbitMQ บูตให้เสร็จก่อนจะต่อได้ ถ้าต่อเร็วไป ก็ได้ exception ที่อาจทำให้โปรเซสล้ม เราอยากให้ history รอเงียบ ๆ จน RabbitMQ พร้อมเอง
+</p>
+<p>
+  ปัญหานี้เกิดตอนเปิดแอปครั้งแรกเท่านั้น พอแอปบน production รันแล้วและ RabbitMQ ขึ้นอยู่แล้ว จะเพิ่มเซอร์วิสใหม่ที่พึ่ง RabbitMQ ก็ไม่ต้องรอ แต่ Davis ชวนคิดอีกด้าน
+</p>
+<ul class="bm-steps">
+  <li>RabbitMQ crash แล้ว Kubernetes เปิดมันใหม่ จะเกิดอะไรขึ้น</li>
+  <li>เราอยากปิด RabbitMQ สักพักเพื่ออัปเกรดหรือดูแล จะเกิดอะไรขึ้น</li>
+</ul>
+<p>
+  ทั้งสองกรณี RabbitMQ หายไปชั่วคราว การเชื่อมต่อของทุกเซอร์วิสที่พึ่งมันขาด ค่าตั้งต้นคือเซอร์วิสพวกนั้นโยน exception ที่ไม่มีใครจับ แล้วล้ม
+  Kubernetes เปิดใหม่ ต่อไม่ได้ ล้มอีก วนไปเรื่อย ๆ ตลอดเวลาที่ RabbitMQ ยังไม่กลับมา
+</p>
+<p>
+  ของที่เราพึ่งตัวอื่นก็เป็นแบบนี้ได้ ที่เราอยากได้คือปิดบริการตัวไหนก็ได้สักพัก แล้วเซอร์วิสที่พึ่งมันรอเงียบ ๆ พอมันกลับมา ก็ทำงานต่อตามปกติ
+</p>
+
+<h2>สอง probe ทำคนละอย่าง</h2>
+<p class="bm-where">Section 11.2.8 · p.358-360 (ผลของ probe ตามเอกสารของ Kubernetes)</p>
+
+<ZoomableDiagram caption="ผลของ probe ที่ไม่ผ่าน (สรุปจากเอกสารของ Kubernetes)">
+  <svg viewBox="0 0 780 288" role="img" aria-label="สองแถว แถวบน kubelet ถาม GET /ready ไปที่พ็อด gateway ถ้าไม่ผ่าน ผลคือถอดออกจาก Service ไม่รีสตาร์ต รอจนผ่าน แถวล่าง kubelet ถาม GET /alive ไปที่พ็อด gateway ถ้าไม่ผ่าน ผลคือรีสตาร์ตคอนเทนเนอร์ ตัวเลข RESTARTS เพิ่ม" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:936px">
+    <defs>
+      <marker id="bm113-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+      <marker id="bm113-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-bad)" />
+      </marker>
+    </defs>
+    <rect x="20" y="40" width="130" height="76" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="85" y="72" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">kubelet</text>
+    <text x="85" y="98" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">readiness</text>
+    <line x1="152" y1="78" x2="266" y2="78" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm113-arr)" />
+    <text x="209" y="66" text-anchor="middle" font-size="14" font-family="ui-monospace, Consolas, monospace" style="fill:var(--rd-accent-text)">GET /ready</text>
+    <rect x="270" y="40" width="150" height="76" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="345" y="84" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">พ็อด gateway</text>
+    <line x1="422" y1="78" x2="506" y2="78" style="stroke:var(--rd-bad)" stroke-width="2" marker-end="url(#bm113-bad)" />
+    <text x="464" y="66" text-anchor="middle" font-size="14" style="fill:var(--rd-bad)">ไม่ผ่าน</text>
+    <rect x="510" y="40" width="250" height="76" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="635" y="72" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ถอดออกจาก Service</text>
+    <text x="635" y="98" text-anchor="middle" font-size="14" style="fill:var(--rd-note)">ไม่รีสตาร์ต รอจนผ่าน</text>
+
+    <rect x="20" y="160" width="130" height="76" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="85" y="192" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">kubelet</text>
+    <text x="85" y="218" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">liveness</text>
+    <line x1="152" y1="198" x2="266" y2="198" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bm113-arr)" />
+    <text x="209" y="186" text-anchor="middle" font-size="14" font-family="ui-monospace, Consolas, monospace" style="fill:var(--rd-accent-text)">GET /alive</text>
+    <rect x="270" y="160" width="150" height="76" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="345" y="204" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">พ็อด gateway</text>
+    <line x1="422" y1="198" x2="506" y2="198" style="stroke:var(--rd-bad)" stroke-width="2" marker-end="url(#bm113-bad)" />
+    <text x="464" y="186" text-anchor="middle" font-size="14" style="fill:var(--rd-bad)">ไม่ผ่าน</text>
+    <rect x="510" y="160" width="250" height="76" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-bad)" stroke-width="2" />
+    <text x="635" y="192" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">รีสตาร์ตคอนเทนเนอร์</text>
+    <text x="635" y="218" text-anchor="middle" font-size="14" style="fill:var(--rd-bad)">RESTARTS เพิ่มขึ้น</text>
+  </svg>
+</ZoomableDiagram>
+<p>
+  สองตัวนี้ให้ผลต่างกันมาก readiness ไม่ผ่าน พ็อดยังรันอยู่ แค่ Service (ตอน 6.1) เลิกส่งคำขอมาให้จนกว่าจะตอบผ่านอีกครั้ง ส่วน liveness ไม่ผ่าน คอนเทนเนอร์ถูกฆ่าแล้วเปิดใหม่
+  เห็นผลได้ในช่อง <code>RESTARTS</code> ของ <code>kubectl get pods</code> (ตอน 6.3) ที่เพิ่มขึ้นทุกครั้งที่ถูกเปิดใหม่
+  เอกสารยังมี probe แบบที่สามที่เล่มไม่ได้พูดถึง คือ startup probe สำหรับเซอร์วิสที่บูตช้า
+</p>
+
+<h2>ตั้ง probe ในไฟล์ Deployment</h2>
+<p class="bm-where">Section 11.2.8 · p.359-360</p>
+<p>
+  Davis ลองกับ gateway ก่อน โดยเติมสองส่วนลงในไฟล์ Deployment ของมันจากบทที่ 10
+</p>
+<CodeBlock lang="yaml" title="chapter-10/scripts/cd/gateway.yaml + probes (listing 11.1, p.359-360)" code={probeYaml} />
+<div class="bm-scroll">
+  <table class="bm-table">
+    <thead><tr><th>บรรทัด</th><th>หมายความว่า</th></tr></thead>
+    <tbody>
+      {FIELDS.map(([field, what]) => (
+        <tr><td><code>{field}</code></td><td>{what}</td></tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+<p>
+  เล่มเว้น <code>{'{{PORT}}'}</code> ไว้ให้เติมเลขเอง ในไฟล์จริงใส่ 4000 ตามบรรทัด <code>PORT</code> ข้างล่าง ไม่มีเครื่องมือตัวไหนแทนค่าให้
+</p>
+<p>
+  Kubernetes ไม่แทนค่ารูปแบบนี้ และ envsubst ที่เติม <code>$CONTAINER_REGISTRY</code> ในตอน 8.3 ก็แทนแค่รูปแบบ <code>$ชื่อ</code>
+</p>
+<p>
+  ไฟล์ YAML อย่างเดียวยังไม่พอ ในโค้ดของ gateway ต้องมี route <code>GET /ready</code> และ <code>GET /alive</code> ด้วย (เล่มไม่ได้พิมพ์โค้ดส่วนนี้)
+  แบบง่ายสุดคือให้ทั้งสอง route ตอบ 200 เฉย ๆ ก็ผ่านทั้งคู่แล้ว แต่ถ้าอยากได้ประโยชน์จริง ต้องกำหนดเองว่าพร้อมกับยังดีอยู่หมายความว่าอะไร
+</p>
+
+<h2>แบบของเล่ม กับคำเตือนของเอกสารวันนี้</h2>
+<p class="bm-where">Section 11.2.8 · p.360-361</p>
+<p>สำหรับเซอร์วิสที่พึ่ง RabbitMQ อย่าง history เล่มให้เขียนสอง route แบบนี้</p>
+<ul class="bm-steps">
+  <li><code>/ready</code> ตอบ 200 ก็ต่อเมื่อต่อ RabbitMQ ได้แล้ว Kubernetes จะรู้ว่าเซอร์วิสพร้อม</li>
+  <li><code>/alive</code> ตอบ error เมื่อ RabbitMQ หายไป เซอร์วิสจะถูกรีสตาร์ต และตัวใหม่จะยังไม่พร้อม (เพราะ <code>/ready</code>) จนกว่า RabbitMQ จะกลับมา</li>
+</ul>
+<p>
+  Davis ให้เหตุผลสองข้อ ข้อแรก ไม่มี probe เมื่อไร history จะล้มแล้วถูกเปิดใหม่วนไปตลอดเวลาที่ RabbitMQ ล่ม เปลืองเครื่องเปล่า ๆ และ error ท่วม log จนหาปัญหาจริงยาก
+</p>
+<p>
+  ข้อสอง ทางเลือกอื่นคือเขียนโค้ดให้เซอร์วิสต่อ RabbitMQ ใหม่เองเมื่อหลุด ซึ่งยากกว่ามาก เขามองว่า probe ทำงานนี้แทนเราแล้ว
+</p>
+<p>
+  ส่วน <code>/ready</code> ยังตรงกับเอกสารวันนี้ แต่ <code>/alive</code> ที่ผูกกับ RabbitMQ เอกสารของ Kubernetes ตอนนี้เตือนไว้ตรง ๆ ว่า liveness probe ที่ตั้งผิดทำให้เกิด <ReadsTerm t={TERMS.cascading} text="cascading failure" /> ได้
+  ข้อแนะนำคือ liveness ควรผ่านเมื่อตัวแอปเองยังดีอยู่ ส่วนการเช็กของที่พึ่ง เช่น RabbitMQ หรือฐานข้อมูล ให้ไปอยู่ใน readiness
+</p>
+<p>
+  สมมุติเราปิด RabbitMQ สิบนาทีเพื่ออัปเกรด ถ้าทุกเซอร์วิสผูก <code>/alive</code> ไว้กับ RabbitMQ ทุกตัวจะถูกรีสตาร์ตพร้อมกัน และรีสตาร์ตซ้ำไปตลอดสิบนาที ทั้งที่ตัวมันเองไม่ได้เสีย และรีสตาร์ตกี่รอบก็ไม่ทำให้ RabbitMQ กลับมา
+</p>
+<p>
+  ถ้าย้ายการเช็ก RabbitMQ ไปไว้ที่ <code>/ready</code> อย่างเดียว ทุกตัวแค่ถูกถอดออกจาก Service ชั่วคราว แล้วกลับมารับงานเองเมื่อ RabbitMQ พร้อม
+</p>
+<p>
+  ราคาของทางที่เอกสารแนะนำคือ เมื่อไม่มีใครรีสตาร์ตให้ ตัวเซอร์วิสก็ต้องต่อ RabbitMQ ใหม่ได้เอง ซึ่งเป็นโค้ดแบบที่ Davis อยากเลี่ยง ทางลัดคือใช้ไลบรารีที่ต่อใหม่ให้เอง แบบ driver ของ MongoDB ที่ตอน 5.3 เล่าไว้
+  สรุปคือเหตุผลข้อแรกของ Davis (ไม่ล้มวน) ยังได้อยู่ ส่วนข้อสอง (ไม่ต้องเขียนโค้ดต่อใหม่) ต้องยอมเสียไป
+  เล่มชี้ไปที่เอกสารของ Kubernetes เรื่อง pod lifecycle และ probe แต่ละแบบให้อ่านต่อ
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ไม่ตั้ง probe อะไรเลย ถ้าเซอร์วิสบน Kubernetes crash จะเกิดอะไรขึ้น',
+      choices: [
+        'Kubernetes เปิดมันใหม่ให้เองอยู่แล้ว',
+        'มันจะค้างอยู่จนกว่าเราจะสั่ง kubectl apply ใหม่',
+        'Kubernetes ลบ Deployment นั้นทิ้งไปเลย',
+      ],
+      answer: 0,
+      why: 'พ็อดที่ crash หรือจบการทำงาน Kubernetes เปิดใหม่ให้เป็นค่าตั้งต้น probe มีไว้สำหรับกรณีที่เราอยากนิยามคำว่าไม่แข็งแรงเอง',
+    },
+    {
+      q: 'readiness probe ของพ็อดหนึ่งไม่ผ่าน Kubernetes ทำอะไรกับพ็อดนั้น',
+      choices: [
+        'รีสตาร์ตคอนเทนเนอร์ของพ็อดนั้นทันที',
+        'ลบพ็อดแล้วสร้างใหม่บนโหนดอื่น',
+        'เลิกส่งคำขอมาให้ จนกว่ามันจะตอบผ่าน',
+      ],
+      answer: 2,
+      why: 'readiness ไม่ผ่านแค่ถอดพ็อดออกจาก Service พ็อดยังรันอยู่ คนที่ทำให้รีสตาร์ตคือ liveness',
+    },
+    {
+      q: 'ถ้าทำตามคำแนะนำของเอกสาร Kubernetes วันนี้ การเช็กว่าต่อ RabbitMQ ได้ไหม ควรอยู่ที่ไหน',
+      choices: [
+        'liveness probe เพื่อให้รีสตาร์ตเมื่อ RabbitMQ หาย',
+        'readiness probe เพื่อให้ถอดพ็อดออกชั่วคราวโดยไม่รีสตาร์ต',
+        'ไม่ต้องเช็กที่ไหนเลย',
+      ],
+      answer: 1,
+      why: 'เอกสารบอกให้ liveness ดูแค่ตัวแอป ส่วนของที่พึ่งเช็กใน readiness ไม่อย่างนั้น RabbitMQ ล่มทีเดียวจะพาทุกเซอร์วิสรีสตาร์ตวนพร้อมกัน',
+    },
+    {
+      q: 'ทุกเซอร์วิสผูก /alive ไว้กับ RabbitMQ แบบในเล่ม แล้วเราปิด RabbitMQ สิบนาที kubectl get pods จะเห็นอะไร',
+      choices: [
+        'ไม่มีอะไรเปลี่ยน เพราะ probe รอเงียบ ๆ จน RabbitMQ กลับมา',
+        'RESTARTS ของเซอร์วิสที่พึ่ง RabbitMQ เพิ่มขึ้นเรื่อย ๆ',
+        'พ็อดทั้งหมดหายไปจากรายการ',
+      ],
+      answer: 1,
+      why: 'liveness ไม่ผ่านคือรีสตาร์ต ทุกตัวจึงถูกเปิดใหม่ซ้ำ ๆ ทั้งที่ตัวเองไม่ได้เสีย นี่คือ cascading failure ที่เอกสารของ Kubernetes เตือน',
+    },
+  ]}
+/>
+
+<style>
+  .bm-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bm-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  .bm-steps{
+    padding-left:1.375rem;
+    font-size:0.97rem;
+    color:var(--rd-ink);
+  }
+  .bm-scroll{
+    margin:1rem 0 0.4rem;
+    overflow-x:auto;
+  }
+  .bm-table{
+    border-collapse:collapse;
+    font-size:0.95rem;
+    color:var(--rd-ink);
+  }
+  .bm-table th,
+  .bm-table td{
+    padding:0.45rem 1.1rem 0.45rem 0;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+  }
+  .bm-table th{
+    font-weight:700;
+    color:var(--rd-strong);
+  }
+</style>

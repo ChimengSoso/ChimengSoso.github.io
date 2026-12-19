@@ -1,0 +1,360 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 42 ของ Build an AI Agent (From Scratch) · บทที่ 9 "Orchestrating multi-agent systems"
+// หัวข้อ 9.5 ถึง 9.5.5 หน้า 271-281 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// _validate_and_set_sub_agents, _get_transfer_targets, _find_agent, create_transfer_tool เป็นของ repo ของเล่ม
+//   (scratch_agents/agent.py, scratch_agents/transfer.py)
+// repo ต่างจาก listing 9.15-9.17: สร้าง transfer tool จาก sub_agents เท่านั้น (_setup_tools) ไม่ใช้ context.transfer_tools
+//   และไม่เรียก _get_transfer_targets เลย  "แบบที่เล่มเขียน" ในการรัน = ผมเติม create_transfer_tool(a._get_transfer_targets()) ให้ทุกตัว
+// S0 ไม่มีโมเดล · S5 รันจริงด้วย llama3.2:3b ผ่าน Ollama (temperature 0, seed 7) บน Windows 11, Python 3.13 เมื่อ 18 ธ.ค. 2026
+// ภาพต้นไม้วาดเองจากผล S0 ภาพสี่จุดวาดเองจาก listing 9.15-9.18
+
+const TERMS = {
+  tree: {
+    term: 'Tree',
+    say: 'ทรี',
+    meaning: 'โครงข้อมูลที่แตกกิ่งจากบนลงล่าง ตัวบนสุดเรียก root ทุกตัวที่เหลือมีตัวเหนือ (parent) ได้ตัวเดียว และมีตัวใต้ (child) ได้หลายตัว',
+    root: 'ต้นไม้กลับหัว รากอยู่บน กิ่งแตกลงมา',
+  },
+  peer: {
+    term: 'Peer',
+    say: 'เพียร์',
+    meaning: 'ตัวที่อยู่ระดับเดียวกัน ในต้นไม้ของ agent คือตัวที่มี parent เดียวกัน (พี่น้องกัน)',
+    root: 'ละติน <i>par</i> ที่แปลว่าเท่ากัน คำเดียวกับ <i>peer review</i> ที่ให้คนระดับเดียวกันตรวจงาน',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const treeRun = `router = Agent(name="router", sub_agents=[code_expert, math_expert, writing_expert], ...)
+
+agent            parent    _get_transfer_targets()
+router           None      code_expert, math_expert, writing_expert
+code_expert      router    router, math_expert, writing_expert
+math_expert      router    router, code_expert, writing_expert
+writing_expert   router    router, code_expert, math_expert
+math_expert ถ้าตั้ง disallow_transfer_to_peers=True ->  router
+
+_find_agent("math_expert") เรียกจาก code_expert  -> math_expert
+_find_agent("nobody")                           -> None
+
+ชื่อซ้ำใน sub_agents       ValueError: Duplicate sub-agent name: 'x'
+ใส่ code_expert ในอีก parent  ValueError: Agent 'code_expert' already has parent 'router'`;
+
+const treeCode = `class Agent:
+    def __init__(self, ..., sub_agents=None, disallow_transfer_to_peers=False):
+        self.sub_agents = sub_agents or []
+        self.parent = None
+        self._validate_and_set_sub_agents()      # ชื่อลูกห้ามซ้ำกัน ห้ามมีสอง parent แล้วตั้ง sub.parent = self
+
+    def _get_transfer_targets(self):
+        targets = list(self.sub_agents)          # 1. ลูก
+        if self.parent:
+            targets.append(self.parent)          # 2. parent
+            if not self.disallow_transfer_to_peers:
+                targets += [s for s in self.parent.sub_agents if s.name != self.name]  # 3. พี่น้อง
+        return targets
+
+    def _find_agent(self, name):
+        root = self
+        while root.parent:                       # ไต่ขึ้นไปถึง root
+            root = root.parent
+        return root._find_in_subtree(name)       # แล้วค้นทั้งต้นจากบนลงล่าง (เรียกตัวเองซ้ำ)`;
+
+const toolRun = `นิยาม transfer_to_agent ที่ router ได้รับ (พิมพ์จากการรันของผม)
+{"name": "transfer_to_agent",
+ "description": "Transfers work to another agent.
+   Use this tool when the current question belongs to another agent's specialty.
+   Available agents:
+     - code_expert: Answers coding questions
+     - math_expert: Answers math questions
+     - writing_expert: Helps with writing",
+ "parameters": {"type": "object",
+   "properties": {"agent_name": {"type": "string",
+                  "enum": ["code_expert", "math_expert", "writing_expert"]}},
+   "required": ["agent_name"]}}
+
+เรียก tool เองตรง ๆ (ไม่มี LLM)
+  agent_name="poetry_expert"  -> Error: 'poetry_expert' is not valid. Available: [...]
+                                 context.transfer_to ยังเป็น None
+  agent_name="math_expert"    -> Transferring to math_expert...
+                                 context.transfer_to = "math_expert"
+  เรียกซ้ำ "writing_expert"    -> Transfer already requested to math_expert`;
+
+const wiring = `# 1. run(): สร้าง tool จากเป้าหมายของตัวเอง เก็บไว้ใน context (listing 9.15)
+if self.name not in context.transfer_tools:
+    targets = self._get_transfer_targets()
+    if targets:
+        context.transfer_tools[self.name] = create_transfer_tool(targets)
+
+# 2. _prepare_llm_request(): ใส่ tool นี้ในรายการที่ส่งให้ LLM (listing 9.16)
+# 3. act(): ใส่ไว้ใน tools_dict ให้รันได้เมื่อ LLM เรียก (listing 9.17)
+
+# 4. ในวงวนของ run(): เห็น transfer_to แล้วส่งงานต่อ (listing 9.18)
+while not context.final_result and context.current_step < self.max_steps:
+    await self.step(context)
+    if context.transfer_to:
+        next_agent = self._find_agent(context.transfer_to)
+        context.transfer_to = None
+        if next_agent:
+            await next_agent.run(None, context, verbose)   # context เดิม ไม่ส่ง user_input
+            break`;
+
+const repoTools = `tool ที่แต่ละตัวมีจริงใน repo ของเล่ม (ไม่มี LLM)
+router          ['transfer_to_agent']
+code_expert     []
+math_expert     []
+writing_expert  []`;
+
+const s5Run = `router: "You are a router. Do not answer yourself. Call transfer_to_agent ..."
+
+คำถามโค้ด   Write a Python function that returns the nth Fibonacci number.
+  [router] call transfer_to_agent {"agent_name": "code_expert"}
+  [code_expert] def fibonacci(n): ... (ลูป a, b = b, a + b)
+  LLM 2 รอบ · 30.7 วินาที · events: user, router, router, code_expert
+
+คำถามไวยากรณ์  Fix the grammar of this sentence: me and him goes to the market yesterday.
+  [router] call transfer_to_agent {"agent_name": "writing_expert"}
+  [writing_expert] "He and I went to the market yesterday." ...
+  LLM 2 รอบ · 25.6 วินาที
+
+คำถามเลข   What is 17 times 23, minus 100?
+  [router] ตอบเป็นข้อความ: {"name":"math_expert","parameters":{"agent_name":"math_expert"}}
+  ไม่มีการส่งต่อ ข้อความนี้กลายเป็นคำตอบสุดท้าย · LLM 1 รอบ · 5.3 วินาที`;
+
+const s5Sibling = `ถาม math_expert ตรง ๆ ด้วยคำถามโค้ด Fibonacci
+
+repo ตามที่ส่งมา (math_expert ไม่มี tool)
+  [math_expert] ตอบเองเป็นฟังก์ชัน Fibonacci แบบเรียกตัวเองซ้ำ · LLM 1 รอบ · 35.0 วินาที
+
+เติม tool ตามที่เล่มเขียน (เป้าหมาย router, code_expert, writing_expert)
+  [math_expert] call transfer_to_agent {"agent_name": "code_expert"}
+  [code_expert] def fibonacci(n): ...
+  LLM 2 รอบ · 26.0 วินาที`;
+---
+<p>
+  สมมุติเราโทรหาค่ายมือถือเพราะเน็ตใช้ไม่ได้ พนักงานคนแรกที่รับสายรับมือได้สองแบบ แบบแรก เขาถามทีมเทคนิคเงียบ ๆ แล้วมาบอกเราเองว่าให้ลองปิดเปิดเครื่อง เราถามต่อ เขาก็ไปถามทีมเทคนิคอีกรอบ แบบที่สอง เขาโอนสายไปที่ทีมเทคนิค คนใหม่รับสายพร้อมประวัติที่เราเล่าไว้แล้ว แล้วคุยกับเราต่อเองจนจบ
+</p>
+<p>
+  แบบแรกคือ Agent as Tool ของตอนที่แล้ว แบบที่สองคือ Transfer ที่เล่มเล่าเป็นตัวอย่างฝ่ายบริการลูกค้าเหมือนกัน ตอนนี้ดูว่าการโอนสายระหว่าง agent ต้องสร้างอะไรบ้าง
+</p>
+<p class="ag-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" โจทย์ท้ายตอน และส่วน "ลองรันจริง" เป็นของผม โค้ดที่ติดเลข listing กับต้นไม้สามแบบเป็นของเล่ม</p>
+
+<h2>ต่างจาก Agent as Tool ตรงไหน</h2>
+<p class="ag-where">Section 9.5-9.5.1 · p.271-272 · Figure 9.9</p>
+<ul>
+  <li><strong>ใครถือสายและตอบผู้ใช้</strong> แบบพนักงานที่ถามทีมเทคนิคเงียบ ๆ (Agent as Tool) agent หลักถือการควบคุมตลอดและตอบเอง แบบโอนสาย (Transfer) การควบคุมไปอยู่กับตัวใหม่ และมันคุยกับผู้ใช้ต่อเอง</li>
+  <li><strong>ใครเห็นอะไร</strong> Agent as Tool ตัวที่ถูกเรียกทำงานใน context แยกและซ่อนขั้นกลาง Transfer ใช้ context เดิมต่อ คนใหม่เห็นทุกอย่างที่ผู้ใช้เล่าไว้แล้ว</li>
+</ul>
+
+<h2>Transfer ก็เป็น tool ตัวหนึ่ง</h2>
+<p class="ag-where">Section 9.5.2 · p.273 · Figure 9.10</p>
+<p>
+  เล่มไม่ได้สร้างกลไกใหม่ แต่เพิ่ม tool ตัวเดียวชื่อ <code>transfer_to_agent</code> เมื่อ agent เห็นว่าคำถามนี้เป็นงานของคนอื่น มันก็เรียก tool นี้ จากฝั่ง LLM มันเป็น tool ธรรมดา รูป 9.10 ของเล่มเล่าคำถาม "15 ยกกำลังสองลบ 7" router เรียก <code>transfer_to_agent</code> ส่งให้ agent คณิต ซึ่งเรียกเครื่องคิดเลขแล้วตอบ 218 ใน context เดียวกัน
+</p>
+<p>
+  ต้องสร้างสี่อย่าง และหัวข้อถัดไปเรียงตามนี้: ต้นไม้ของ agent ที่บอกว่าใครส่งต่อให้ใครได้ (หัวข้อต้นไม้) ตัว tool ที่สร้างตามต้นไม้ (หัวข้อสร้าง tool ส่งต่อ) แล้วอีกสองอย่างอยู่ในหัวข้อต่อเข้ากับ Agent คือการเช็กว่า tool ถูกเรียกแล้วส่งงานจริง และการให้บทสนทนาเดิมเดินต่อหลังส่ง
+</p>
+
+<h2>ต้นไม้ของ agent</h2>
+<p class="ag-where">Section 9.5.3 · p.273-278 · Listing 9.10-9.13 · Figure 9.11</p>
+<p>
+  ภาพรวมของเล่ม router รับคำขอ ดูรายชื่อ agent ลูก แล้วเรียก <code>transfer_to_agent</code> เลือกตัวที่เหมาะ ตัวนั้นรับ context ทั้งหมดไปทำจนจบ ถ้าเจอคำถามต่อที่ตัวเองตอบไม่ได้ ก็ส่งกลับไปที่ router หรือส่งข้ามไปให้ตัวข้าง ๆ ได้ ว่าส่งไปที่ไหนได้บ้าง ต้นไม้ของ agent เป็นคนกำหนด
+</p>
+<p>
+  ช่องใหม่ที่ต้องเพิ่ม
+</p>
+<ul>
+  <li><code>ExecutionContext.transfer_to</code> ชื่อของตัวที่จะส่งต่อ</li>
+  <li><code>ExecutionContext.transfer_tools</code> tool ส่งต่อของแต่ละ agent แยกตามชื่อ เพราะแต่ละตัวส่งไปหาคนละกลุ่มกัน และเก็บไว้จะได้สร้างครั้งเดียวต่อการรัน</li>
+  <li><code>Agent.sub_agents</code> ลูกของตัวนี้</li>
+  <li><code>Agent.parent</code> ตั้งให้อัตโนมัติเมื่อถูกใส่เป็นลูกของใคร</li>
+  <li><code>Agent.description</code> ที่ตัวอื่นอ่านตอนตัดสินว่าจะส่งมาไหม</li>
+</ul>
+<p>
+  agent ต่อกันเป็น <ReadsTerm t={TERMS.tree} text="tree" /> มีกติกาสองข้อ ชื่อห้ามซ้ำ เพราะ tool ส่งต่อรับแค่ชื่อแล้วต้องหาตัวจริงให้เจอ และ agent หนึ่งตัวมี parent ได้ตัวเดียว ถ้าใส่ตัวเดียวกันไว้ใต้สองที่ ก็ไม่รู้ว่าใครคือ parent จริง เล่มเขียนว่าชื่อต้องไม่ซ้ำทั้งต้น แต่โค้ดใน listing 9.11 ตรวจแค่ลูกของตัวเดียวกัน ชื่อซ้ำข้ามชั้นต้องระวังเอง
+</p>
+<p>
+  ใครส่งต่อให้ใครได้มีสามกลุ่ม
+</p>
+<ul>
+  <li>ลูกของตัวเอง</li>
+  <li>parent</li>
+  <li>พี่น้อง (<ReadsTerm t={TERMS.peer} text="peer" />) คือตัวที่มี parent เดียวกัน กลุ่มนี้ปิดได้ด้วย <code>disallow_transfer_to_peers=True</code></li>
+</ul>
+<CodeBlock lang="python" title="ต้นไม้ของ agent (โครงของ listing 9.10-9.13)" code={treeCode} />
+<p>
+  <code>_find_agent</code> ไต่จากตัวเองขึ้นไปหา root ก่อน แล้วค้นทั้งต้นลงมา เพื่อให้หาเจอทุกตัวไม่ว่าเรียกจากตรงไหนของต้น การค้นลงมาเป็น <a href="/reads/build-ai-agent/chapter-8-3/">recursion</a> เช็กชื่อตัวเอง ไม่ใช่ก็สั่งลูกแต่ละตัวค้นแบบเดียวกัน ผมสร้างต้นไม้ router กับผู้เชี่ยวชาญสามตัวแล้วเรียกเมธอดพวกนี้ดู
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · ต้นไม้ของ agent (ไม่มี LLM)" code={treeRun} />
+
+<ZoomableDiagram caption="math_expert ส่งต่อได้สามตัว ปิดทางพี่น้องแล้วเหลือ router (วาดเองจากผลรัน)">
+  <svg viewBox="0 0 720 330" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ต้นไม้ router อยู่บน ลูกสามตัว code_expert math_expert writing_expert math_expert ถูกเน้น ลูกศรจาก math_expert ขึ้นไป router เขียนว่า parent ลูกศรเส้นประไปหา code_expert กับ writing_expert เขียนว่า พี่น้อง ปิดได้ด้วย disallow_transfer_to_peers" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag95a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="280" y="24" width="160" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="360" y="51" text-anchor="middle" font-size="15" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">router</text>
+    {[
+      { x: 40, n: 'code_expert' },
+      { x: 280, n: 'math_expert' },
+      { x: 520, n: 'writing_expert' },
+    ].map((c) => (
+      <g>
+        <line x1="360" y1="68" x2={c.x + 80} y2="178" style="stroke:var(--rd-line)" stroke-width="1.5" />
+        <rect x={c.x} y="178" width="160" height="44" rx="8" style={c.n === 'math_expert' ? 'fill:var(--rd-note-soft);stroke:var(--rd-note)' : 'fill:var(--rd-surface);stroke:var(--rd-line-strong)'} stroke-width={c.n === 'math_expert' ? 2.5 : 1.5} />
+        <text x={c.x + 80} y="205" text-anchor="middle" font-size="15" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">{c.n}</text>
+      </g>
+    ))}
+    <path d="M330 176 C 255 140, 255 100, 322 72" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#ag95a-arr)" />
+    <text x="302" y="128" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">parent</text>
+    <line x1="278" y1="210" x2="204" y2="210" style="stroke:var(--rd-accent)" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ag95a-arr)" />
+    <line x1="442" y1="210" x2="516" y2="210" style="stroke:var(--rd-accent)" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ag95a-arr)" />
+    <text x="360" y="256" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">เส้นประ = พี่น้อง</text>
+    <text x="360" y="280" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ปิดได้ด้วย disallow_transfer_to_peers=True</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เปลี่ยนแค่ <code>sub_agents</code> กับขอบเขตของการส่งต่อ ก็ได้โครงหลายแบบ เล่มยกสามแบบ
+</p>
+<ul>
+  <li><strong>Supervisory</strong> router ตัวเดียวคุมผู้เชี่ยวชาญทั้งหมด เล่มบอกว่าง่ายที่สุดและพอสำหรับงานส่วนใหญ่</li>
+  <li><strong>Hierarchical</strong> ส่งงานลงเป็นชั้น เช่นผู้จัดการโครงการส่งให้หัวหน้าทีม หัวหน้าทีมส่งให้ผู้เชี่ยวชาญ</li>
+  <li><strong>Network</strong> agent ส่งหากันเองได้ตรง ๆ เช่นคนเทสต์กับนักพัฒนาที่ส่งงานกลับไปกลับมาตอนไล่บั๊ก</li>
+</ul>
+
+<h2>สร้าง tool ส่งต่อ</h2>
+<p class="ag-where">Section 9.5.4 · p.278-279 · Listing 9.14</p>
+<p>
+  <code>create_transfer_tool</code> รับรายชื่อ agent ที่ส่งต่อได้ แล้วสร้าง <code>transfer_to_agent</code> มีสามจุดสำคัญ
+</p>
+<ul>
+  <li><strong>คำอธิบายของ tool</strong> เขียนชื่อและหน้าที่ของทุกตัวไว้ให้ LLM อ่านแล้วเลือก (ใช้ <code>description</code> ถ้าไม่มีก็ตัดร้อยตัวอักษรแรกของ <code>instructions</code>)</li>
+  <li><strong>enum</strong> พารามิเตอร์ <code>agent_name</code> มี <a href="/reads/build-ai-agent/chapter-3-1/">enum</a> (รายการค่าที่อนุญาต จากตอนที่ 8) บังคับให้เลือกได้แค่ชื่อที่มีจริง</li>
+  <li><strong>แค่จดชื่อ</strong> ตัว tool ไม่ได้ส่งงานเอง มันแค่จดชื่อลง <code>context.transfer_to</code></li>
+</ul>
+<CodeBlock lang="text" title="ลองรันจริง · tool ส่งต่อที่ router ได้รับ และการเรียกตรง ๆ (ไม่มี LLM)" code={toolRun} />
+<p>
+  ชื่อที่ไม่มีอยู่ได้ข้อความ error กลับไปเป็นผลของ tool ให้ LLM อ่านแล้วแก้เอง ส่วนถ้า LLM เรียก <code>transfer_to_agent</code> สองครั้งในรอบเดียว ตัวแรกชนะ
+</p>
+
+<h2>ต่อเข้ากับ Agent สี่จุด</h2>
+<p class="ag-where">Section 9.5.5 · p.279-281 · Listing 9.15-9.18</p>
+<p>
+  ขั้นสุดท้ายคือแก้ <code>Agent</code> ให้รู้จัก tool นี้ เล่มเรียงเป็นสี่จุดตามทางที่ tool เดิน
+</p>
+<CodeBlock lang="python" title="สี่จุดใน Agent (โครงของ listing 9.15-9.18)" code={wiring} />
+
+<ZoomableDiagram caption="tool แค่จดชื่อ วงวนของ run() เป็นคนส่งงานต่อจริง (วาดเองจาก listing 9.15-9.18)">
+  <svg viewBox="0 0 720 350" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ห้ากล่องเรียงลงล่างตามสี่จุดของ listing 1 run สร้าง transfer_to_agent เก็บใน context.transfer_tools 2 ใส่ใน LLM request 3 LLM เรียก tool act รัน tool จดชื่อลง context.transfer_to 4 วงวนของ run เห็น transfer_to หาตัวด้วย _find_agent แล้วกล่องสุดท้ายเป็นส่วนต่อของจุด 4 next_agent.run ด้วย context เดิม แล้ว break" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag95b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    {[
+      { t: '1 · run() สร้าง tool เก็บใน context.transfer_tools', st: 'fill:var(--rd-surface);stroke:var(--rd-line-strong)' },
+      { t: '2 · _prepare_llm_request() ใส่ tool ให้ LLM เห็น', st: 'fill:var(--rd-surface);stroke:var(--rd-line-strong)' },
+      { t: '3 · LLM เรียก tool · act() รัน · จดชื่อลง transfer_to', st: 'fill:var(--rd-surface-2);stroke:var(--rd-accent)' },
+      { t: '4 · วงวนของ run() เห็น transfer_to · _find_agent()', st: 'fill:var(--rd-surface);stroke:var(--rd-line-strong)' },
+      { t: '4 (ต่อ) · next_agent.run(None, context) แล้ว break', st: 'fill:var(--rd-good-soft);stroke:var(--rd-good)' },
+    ].map((b, i) => (
+      <g>
+        <rect x="90" y={16 + i * 58} width="540" height="42" rx="8" style={b.st} stroke-width="1.5" />
+        <text x="360" y={43 + i * 58} text-anchor="middle" font-size="15" style="fill:var(--rd-strong)">{b.t}</text>
+        {i < 4 && <line x1="360" y1={58 + i * 58} x2="360" y2={72 + i * 58} style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag95b-arr)" />}
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ตอนส่งต่อ agent ตัวใหม่ได้ context ก้อนเดิมและไม่ได้ <code>user_input</code> เพราะคำถามอยู่ใน context แล้ว พอมันทำจนจบ ผลอยู่ใน <code>context.final_result</code> ตัวเดิมไม่มีอะไรต้องทำต่อ จึง <code>break</code> ออกจากวงวนของตัวเองแล้วคืนผลนั้น
+</p>
+
+<h2>repo ไม่ตรงกับที่พิมพ์</h2>
+<p class="ag-where">ส่วนนี้เป็นการอ่านโค้ดของผม · เทียบ listing 9.15-9.17 กับ repo ของเล่ม</p>
+<p>
+  ตอนรัน ผมเจอว่า repo ของเล่มเชื่อม tool ส่งต่อไม่เหมือนในหน้ากระดาษ repo สร้าง <code>transfer_to_agent</code> เฉพาะ agent ที่มี <code>sub_agents</code> และเป้าหมายคือลูกของมันเท่านั้น ไม่ได้ใช้ <code>context.transfer_tools</code> และไม่เรียก <code>_get_transfer_targets</code> ที่ไหนเลย
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · tool ส่งต่อที่แต่ละตัวมีใน repo" code={repoTools} />
+<p>
+  ผลคือผู้เชี่ยวชาญทั้งสามไม่มี tool ส่งต่อ ส่งกลับไปที่ router หรือข้ามไปหาพี่น้องไม่ได้ ซึ่งตรงข้ามกับภาพรวมที่เล่มเล่าในหัวข้อต้นไม้ ในการรันข้างล่าง ผมจึงรันสองแบบ แบบ repo ตามที่ส่งมา กับแบบที่ผมเติม tool ตามที่เล่มเขียน คือให้ทุกตัวได้ <code>create_transfer_tool(a._get_transfer_targets())</code>
+</p>
+
+<h2>ลองรันจริง: router กับสามคำถาม</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 9.5</p>
+<p>
+  router มีผู้เชี่ยวชาญสามตัว ผมสั่งว่าห้ามตอบเอง ให้เรียก <code>transfer_to_agent</code> อย่างเดียว แล้วถามสามคำถาม คำถามละรอบ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · repo ตามที่ส่งมา (ตัดให้สั้น)" code={s5Run} />
+<p>
+  สองคำถามแรกเดินตามที่เล่มเล่าทุกขั้น router เรียก tool ส่งต่อ ผู้เชี่ยวชาญตอบในรอบเดียว และ event ใน context เรียงต่อกันเป็น user router router code_expert (router สองรายการคือการเรียก tool กับผลที่ tool ส่งกลับ) ผู้เชี่ยวชาญเห็นคำถามเดิมโดยไม่มีใครส่งให้ซ้ำ (คำอธิบายไวยากรณ์ของ writing_expert ผิดอยู่บ้าง แต่ประโยคที่แก้ถูก)
+</p>
+<p>
+  คำถามเลขพังคนละแบบ router ไม่ได้เรียก tool แต่พิมพ์การเรียก tool ออกมาเป็นข้อความ JSON ระบบไม่นับว่าเป็นการเรียก tool จึงไม่มีการส่งต่อ และข้อความนั้นกลายเป็นคำตอบให้ผู้ใช้ enum กันชื่อผิดได้ แต่กันกรณีที่โมเดลไม่เรียก tool เลยไม่ได้ แบบที่ผมเติม tool ตามเล่มก็ได้ผลเหมือนกันทั้งสามคำถาม
+</p>
+<p>
+  ความต่างของสองแบบเห็นเมื่อถามผิดตัว ผมส่งคำถามโค้ดไปที่ <code>math_expert</code> ตรง ๆ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · ถาม math_expert ด้วยคำถามโค้ด" code={s5Sibling} />
+<p>
+  แบบ repo math_expert ไม่มีทางส่งต่อ จึงตอบคำถามโค้ดเอง แบบที่เล่มเขียน มันส่งข้ามไปหา code_expert ที่เป็นพี่น้อง นี่คือการส่งแบบที่ repo ตามที่ส่งมาทำไม่ได้ ส่วนการเรียกชื่อที่ไม่มีอยู่ ผมไม่เจอในการรัน โมเดลเลือกชื่อใน enum ทุกครั้ง หรือไม่ก็ไม่เรียก tool เลย
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ในต้นไม้ router ที่มีลูก code_expert, math_expert, writing_expert ถ้า code_expert ตั้ง disallow_transfer_to_peers=True มันส่งต่อให้ใครได้บ้างตามที่เล่มเขียน',
+      choices: [
+        'router เท่านั้น',
+        'math_expert กับ writing_expert',
+        'ไม่มีใครเลย',
+      ],
+      answer: 0,
+      why: 'เป้าหมายมีลูก parent และพี่น้อง code_expert ไม่มีลูก ปิดพี่น้องแล้วจึงเหลือ parent คือ router',
+    },
+    {
+      q: 'tool transfer_to_agent ทำอะไรตอนถูกเรียก',
+      choices: [
+        'เรียก run() ของ agent ปลายทางทันทีแล้วรอผล',
+        'สร้าง context ใหม่ให้ agent ปลายทาง',
+        'แค่จดชื่อปลายทางลง context.transfer_to',
+      ],
+      answer: 2,
+      why: 'tool แค่ตั้งค่า transfer_to หลัง step() วงวนของ run() เห็นค่านี้ หาตัวด้วย _find_agent แล้วเรียก next_agent.run(None, context) ด้วย context เดิม',
+    },
+    {
+      q: 'ในการรันของผม router ตอบคำถามเลขเป็นข้อความ JSON แทนที่จะส่งต่อ ทำไม enum ช่วยไม่ได้',
+      choices: [
+        'เพราะ math_expert ไม่อยู่ในรายการ enum ของ tool',
+        'เพราะโมเดลไม่ได้เรียก tool เลย enum จึงไม่ได้ตรวจ',
+        'เพราะ repo ปิดการตรวจ enum ไว้',
+      ],
+      answer: 1,
+      why: 'math_expert อยู่ใน enum และ enum ถูกใส่ในนิยาม tool จริง แต่โมเดลพิมพ์การเรียกออกมาเป็นข้อความธรรมดา ระบบจึงถือว่าเป็นคำตอบสุดท้าย',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

@@ -1,0 +1,480 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 8 ของ Build a Large Language Model (From Scratch) · บทที่ 3 หัวข้อเปิดบท Section 3.1-3.3.1 (p.50-61)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0) ผลรันทุกบรรทัดรันจริง:
+// Windows 11, Python 3.12, torch 2.15.0 CPU ผลตรงกับที่เล่มพิมพ์ทุกตัว
+// ของผมเอง (code/extra_writer.py ใน scratch ของบท): ค่า exp ทีละตัว ค่า weight x vector ทีละแถว และตัวอย่างคะแนนติดลบ
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-3.md
+
+// อินพุตหกคำของเล่ม (embedding 3 มิติที่เล่มพิมพ์ไว้)
+const TOKENS = ['Your', 'journey', 'starts', 'with', 'one', 'step'];
+const X = [
+  [0.43, 0.15, 0.89],
+  [0.55, 0.87, 0.66],
+  [0.57, 0.85, 0.64],
+  [0.22, 0.58, 0.33],
+  [0.77, 0.25, 0.1],
+  [0.05, 0.8, 0.55],
+];
+// ลองรันจริง: คะแนน (dot product กับ journey), softmax weight และ weight x vector ของแต่ละแถว
+const SCORE = [0.9544, 1.495, 1.4754, 0.8434, 0.707, 1.0865];
+const WEIGHT = [0.1385, 0.2379, 0.2333, 0.124, 0.1082, 0.1581];
+const WX = [
+  [0.0596, 0.0208, 0.1233],
+  [0.1308, 0.207, 0.157],
+  [0.133, 0.1983, 0.1493],
+  [0.0273, 0.0719, 0.0409],
+  [0.0833, 0.027, 0.0108],
+  [0.0079, 0.1265, 0.087],
+];
+const Z2 = [0.4419, 0.6515, 0.5683];
+const f2 = (v: number): string => v.toFixed(2);
+const f4 = (v: number): string => v.toFixed(4);
+const vec2 = (v: number[]): string => `[${v.map(f2).join(', ')}]`;
+const vec4 = (v: number[]): string => `[${v.map(f4).join(', ')}]`;
+
+const LADDER = [
+  { n: '1', a: 'self-attention', b: 'แบบง่าย', ep: 'ตอนนี้' },
+  { n: '2', a: 'self-attention', b: 'มี weight ฝึกได้', ep: 'ตอนที่ 9' },
+  { n: '3', a: 'causal attention', b: 'ปิดคำอนาคต', ep: 'ตอนที่ 10-11' },
+  { n: '4', a: 'multi-head', b: 'attention', ep: 'ตอนที่ 11-12' },
+];
+
+const inputsCode = `import torch
+inputs = torch.tensor(
+  [[0.43, 0.15, 0.89], # Your     (x^1)
+   [0.55, 0.87, 0.66], # journey  (x^2)
+   [0.57, 0.85, 0.64], # starts   (x^3)
+   [0.22, 0.58, 0.33], # with     (x^4)
+   [0.77, 0.25, 0.10], # one      (x^5)
+   [0.05, 0.80, 0.55]] # step     (x^6)
+)`;
+
+const scoreCode = `query = inputs[1]            # token ที่สอง (journey) เป็นตัวถาม
+attn_scores_2 = torch.empty(inputs.shape[0])
+for i, x_i in enumerate(inputs):
+    attn_scores_2[i] = torch.dot(x_i, query)
+print(attn_scores_2)`;
+
+const scoreOut = `tensor([0.9544, 1.4950, 1.4754, 0.8434, 0.7070, 1.0865])`;
+
+const dotCode = `res = 0.
+for idx, element in enumerate(inputs[0]):
+    res += inputs[0][idx] * query[idx]
+print(res)
+print(torch.dot(inputs[0], query))`;
+
+const dotOut = `tensor(0.9544)
+tensor(0.9544)`;
+
+const normCode = `attn_weights_2_tmp = attn_scores_2 / attn_scores_2.sum()
+print("Attention weights:", attn_weights_2_tmp)
+print("Sum:", attn_weights_2_tmp.sum())
+
+def softmax_naive(x):
+    return torch.exp(x) / torch.exp(x).sum(dim=0)
+
+print("Attention weights:", softmax_naive(attn_scores_2))
+attn_weights_2 = torch.softmax(attn_scores_2, dim=0)
+print("Attention weights:", attn_weights_2)
+print("Sum:", attn_weights_2.sum())`;
+
+const normOut = `Attention weights: tensor([0.1455, 0.2278, 0.2249, 0.1285, 0.1077, 0.1656])
+Sum: tensor(1.0000)
+Attention weights: tensor([0.1385, 0.2379, 0.2333, 0.1240, 0.1082, 0.1581])
+Attention weights: tensor([0.1385, 0.2379, 0.2333, 0.1240, 0.1082, 0.1581])
+Sum: tensor(1.)`;
+
+const negCode = `t = torch.tensor([2.0, -1.0])
+print(t / t.sum())           # หารด้วยผลรวม
+print(torch.softmax(t, 0))   # softmax`;
+
+const negOut = `tensor([ 2., -1.])
+tensor([0.9526, 0.0474])`;
+
+const ctxCode = `query = inputs[1]
+context_vec_2 = torch.zeros(query.shape)
+for i, x_i in enumerate(inputs):
+    context_vec_2 += attn_weights_2[i] * x_i
+print(context_vec_2)`;
+
+const ctxOut = `tensor([0.4419, 0.6515, 0.5683])`;
+
+// ศัพท์ของตอนนี้ เรียงตามลำดับที่โผล่ ครั้งแรกที่โผล่เท่านั้นที่เป็น <ReadsTerm>
+// คำที่ตอนก่อนแกะแล้ว (self-attention, embedding, vector, tensor, encoder, decoder, token, layer, weight,
+// backpropagation, positional embedding ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  attention: {
+    term: 'Attention mechanism',
+    say: 'แอทเทนชัน แมคคานิซึม',
+    meaning: 'กลไกที่ให้โมเดลเลือกว่าจะให้น้ำหนักกับส่วนไหนของอินพุตมากน้อยแค่ไหน ตอนคำนวณผลของแต่ละตำแหน่ง',
+    root: '<i>attention</i> คือความใส่ใจ <i>mechanism</i> คือกลไก',
+  },
+  rnn: {
+    term: 'Recurrent neural network (RNN)',
+    say: 'รีเคอร์เรนต์ นิวรัล เน็ตเวิร์ก',
+    meaning: 'neural network ที่อ่านข้อมูลทีละตัวตามลำดับ และส่งผลของขั้นก่อนหน้าวนกลับมาเป็นอินพุตของขั้นถัดไป จึงเหมาะกับข้อมูลที่เรียงต่อกันอย่างข้อความ',
+    root: '<i>recurrent</i> แปลว่าเกิดซ้ำ วนกลับมาอีก',
+  },
+  bahdanau: {
+    term: 'Bahdanau attention',
+    say: 'บาห์ดาเนา แอทเทนชัน',
+    meaning: 'กลไก attention สำหรับ RNN จากงานวิจัยปี 2014 ที่ให้ decoder ย้อนดูทุกคำของอินพุตได้ในทุกขั้นที่เขียน',
+    root: 'ตั้งชื่อตาม Dzmitry Bahdanau (ดมิทรี บาห์ดาเนา) ผู้เขียนคนแรกของงานวิจัยนั้น',
+    note: 'ภาคผนวก B ของเล่มมีแหล่งอ่านต่อ',
+  },
+  contextVector: {
+    term: 'Context vector',
+    say: 'คอนเท็กซ์ เวกเตอร์',
+    meaning: 'vector ผลลัพธ์ของ self-attention หนึ่งตัวต่อหนึ่ง token เป็น embedding ที่ผสมข้อมูลจาก token อื่นทั้งประโยคเข้ามาแล้ว',
+    root: '<i>context</i> คือบริบท ข้อความรอบ ๆ ที่ช่วยให้รู้ความหมาย',
+  },
+  query: {
+    term: 'Query',
+    say: 'เควียรี',
+    meaning: 'token ที่เรากำลังคำนวณให้ ในตอนนี้คือ journey ตัวที่ถามว่า token อื่นเกี่ยวกับฉันแค่ไหน',
+    root: 'แปลว่าคำถาม คำเดียวกับ query ที่ส่งไปค้นฐานข้อมูล',
+    note: 'ตอนหน้า query จะกลายเป็น vector ที่ได้จากการคูณกับ weight ที่ฝึกได้',
+  },
+  attentionScore: {
+    term: 'Attention score',
+    say: 'แอทเทนชัน สกอร์',
+    meaning: 'คะแนนดิบว่า token สองตัวเกี่ยวกันแค่ไหน ยังไม่ได้ปรับให้รวมกันเป็น 1 เล่มเขียนด้วยตัวกรีก ω (โอเมกา)',
+  },
+  dot: {
+    term: 'Dot product',
+    say: 'ด็อต โปรดักต์',
+    meaning: 'การเอา vector สองตัวมาคูณกันทีละช่องแล้วบวกผลทั้งหมด ได้ตัวเลขตัวเดียว',
+    root: 'ตั้งชื่อตามเครื่องหมายจุด (dot) ที่ใช้เขียน เช่น a · b ส่วน <i>product</i> แปลว่าผลคูณ',
+  },
+  attentionWeight: {
+    term: 'Attention weight',
+    say: 'แอทเทนชัน เว็ท',
+    meaning: 'คะแนนที่ปรับแล้วให้ทุกตัวเป็นบวกและรวมกันได้ 1 บอกว่า token แต่ละตัวมีส่วนในผลลัพธ์กี่ส่วน เล่มเขียนด้วยตัวกรีก α (แอลฟา)',
+  },
+  normalize: {
+    term: 'Normalize',
+    say: 'นอร์มัลไลซ์',
+    meaning: 'ปรับชุดตัวเลขให้อยู่ในรูปมาตรฐาน ในบทนี้คือปรับให้รวมกันได้ 1',
+    root: 'มาจาก <i>normal</i> ที่แปลว่าปกติ ตามมาตรฐาน',
+  },
+  softmax: {
+    term: 'Softmax',
+    say: 'ซอฟต์แม็กซ์',
+    meaning: 'ฟังก์ชันที่ยกกำลัง e ให้คะแนนทุกตัวก่อน แล้วหารด้วยผลรวม ได้ตัวเลขที่เป็นบวกทั้งหมดและรวมกันได้ 1',
+    root: 'เป็นฉบับนุ่ม (soft) ของการเลือกตัวที่มากที่สุด (max) ตัวที่คะแนนสูงได้ส่วนแบ่งมากที่สุด แต่ตัวอื่นยังได้ส่วนแบ่งอยู่',
+  },
+  overflow: {
+    term: 'Overflow / underflow',
+    say: 'โอเวอร์โฟลว์ / อันเดอร์โฟลว์',
+    meaning: 'ตัวเลขใหญ่หรือเล็กเกินกว่าที่คอมพิวเตอร์เก็บได้ ใหญ่เกินกลายเป็นอนันต์ เล็กเกินถูกปัดเป็น 0',
+    root: '<i>overflow</i> คือล้นออกด้านบน <i>underflow</i> คือหลุดลงด้านล่าง',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่ 7 เราเห็นว่า ID 2 ได้ vector เดียวกันเป๊ะ ไม่ว่าจะอยู่ต้นหรือท้ายประโยค บวกตำแหน่งแล้วก็รู้แค่ว่าตัวเองคือคำไหนและอยู่ช่องไหน
+  ยังไม่รู้เลยว่าคำข้าง ๆ เป็นใคร ถ้าคำเดียวกันอยู่ในสองประโยคที่ความหมายต่างกัน vector ของมันก็ยังเหมือนเดิม
+  บทที่ 3 คือการสร้างกลไกที่ให้ vector แต่ละตัวมองคำอื่นในประโยคแล้วดึงข้อมูลเข้ามาผสม
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) ส่วนที่ขึ้นต้นว่า "สมมุติ" หรือบอกว่าผมทำเอง เป็นของผม ที่เหลือเล่าตามเล่ม</p>
+
+<h2>สี่ขั้นของบทนี้</h2>
+<p class="bl-where">Chapter 3 opener · p.50-52</p>
+<p>
+  บทนี้อยู่ขั้นที่สองของช่วงแรกในแผนเก้าขั้นของเล่ม ต่อจากการเตรียมข้อมูลในบทที่ 2 และก่อนประกอบตัว LLM ทั้งตัวในบทที่ 4
+  ของที่จะสร้างเรียกว่า <ReadsTerm t={TERMS.attention} text="attention mechanism" /> เล่มดูมันแยกเดี่ยว ๆ ก่อน ยังไม่ต่อกับส่วนอื่นของโมเดล
+</p>
+<p>
+  เล่มไม่ได้เขียนตัวจริงทีเดียว แต่ไต่ขึ้นไปสี่ขั้น แต่ละขั้นต่อยอดจากขั้นก่อน
+  เริ่มจาก self-attention แบบง่ายที่ยังไม่มีอะไรให้ฝึก เพิ่ม weight ที่ฝึกได้ แล้วปิดคำอนาคต คือไม่ให้มองคำที่มาทีหลัง (causal attention)
+  สุดท้ายคือทำหลายชุดพร้อมกัน (multi-head attention) ซึ่งเป็นตัวที่ GPT ใช้จริง และจะถูกเสียบเข้าโมเดลในบทหน้า
+</p>
+<p>
+  weight ที่ฝึกได้ในขั้นที่ 2 คือ weight แบบเดียวกับในตอนก่อน ๆ ตัวเลขของโมเดลที่การฝึกค่อย ๆ ปรับ ส่วนในตอนนี้จะเจออีกคำคือ attention weight ซึ่งเป็นคนละอย่าง ตอนที่ 9 จะวางสองคำนี้เทียบกันให้ดู
+</p>
+
+<ZoomableDiagram caption="สี่ขั้นของ attention ในบทนี้ และตอนที่สอนแต่ละขั้น (ปรับจากรูป 3.2)">
+  <svg viewBox="0 0 700 199" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="สี่กล่องเรียงซ้ายไปขวา ต่อกันด้วยลูกศร 1 self-attention แบบง่าย ตอนนี้ 2 self-attention มี weight ฝึกได้ ตอนที่ 9 3 causal attention ปิดคำอนาคต ตอนที่ 10-11 4 multi-head attention ตอนที่ 11-12" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl31-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    {LADDER.map((s, i) => (
+      <g>
+        <rect x={14 + i * 172} y="30" width="152" height="96" rx="10" style={i === 0 ? 'fill:var(--rd-surface);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width={i === 0 ? 2.5 : 1.5} />
+        <text x={90 + i * 172} y="56" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">{s.n}</text>
+        <text x={90 + i * 172} y="82" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{s.a}</text>
+        <text x={90 + i * 172} y="106" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{s.b}</text>
+        <text x={90 + i * 172} y="150" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{s.ep}</text>
+        {3 > i && <line x1={167 + i * 172} y1="78" x2={185 + i * 172} y2="78" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl31-arr)" />}
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<h2>แปลทีละคำไม่ได้</h2>
+<p class="bl-where">Section 3.1 · p.52-54</p>
+<p>
+  ก่อนลงมือ เล่มย้อนไปดูว่าทำไมต้องมี attention ด้วยงานแปลภาษา ลองแปลประโยคเยอรมัน <i>"Kannst du mir helfen diesen Satz zu uebersetzen"</i> ทีละคำ
+  จะได้ <i>"Can you me help this sentence to translate"</i> ซึ่งผิดไวยากรณ์ ที่ถูกคือ <i>"Can you help me to translate this sentence"</i>
+  คำว่า translate ต้องหยิบมาจากท้ายประโยคต้นทาง ส่วน help กับ me ต้องสลับกัน คนแปลจึงต้องเห็นทั้งประโยค ไม่ใช่แค่คำตรงหน้า
+</p>
+<p>
+  ทางแก้ที่เรารู้จักจากตอนที่ 2 คือแยกเป็น encoder อ่านต้นทางทั้งประโยค กับ decoder เขียนคำแปล
+  ก่อนมี transformer ตัวที่นิยมทำสองส่วนนี้คือ <ReadsTerm t={TERMS.rnn} text="RNN" /> ซึ่งอ่านทีละคำ แล้วส่งผลของคำก่อนหน้าวนกลับมารวมกับคำถัดไป
+</p>
+<p>
+  encoder แบบ RNN จึงมีความจำก้อนเดียวที่ถูกเขียนทับไปเรื่อย ๆ ทุกครั้งที่อ่านคำใหม่ ก้อนนี้คือ hidden state ค่าข้างใน layer ที่ส่งต่อกัน คล้าย embedding ในบทที่ 2
+  ในภาพข้างล่าง h1 h2 h3 คือก้อนเดียวกันนี้ในจังหวะที่อ่านคำที่ 1 2 3 ไม่ใช่สามก้อนแยกกัน
+</p>
+<p>
+  พออ่านจบ ก้อนสุดท้ายต้องเก็บความหมายของทั้งประโยคไว้คนเดียว decoder ได้แค่ก้อนนี้ไปเขียนคำแปล ย้อนไปดูของคำก่อน ๆ ไม่ได้
+  ประโยคสั้นยังพอไหว แต่ประโยคยาวที่คำต้นประโยคต้องโยงกับคำท้ายประโยค ข้อมูลจะหล่นหายระหว่างทาง
+</p>
+
+<ZoomableDiagram caption="RNN ส่งต่อความจำก้อนเดียว attention ย้อนดูได้ทุกคำ (ปรับจากรูป 3.4 และ 3.5)">
+  <svg viewBox="0 0 700 420" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="ภาพบน RNN คำ Kannst du mir เข้าไปทีละคำ ความจำ h1 h2 h3 ส่งต่อกันไปทางขวา h3 ก้อนเดียวส่งให้ decoder ที่เขียน Can you help ภาพล่าง attention decoder ที่กำลังเขียน you มีเส้นไปหาทั้งสามคำ เส้นไปหา du หนาที่สุด" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl31-arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <text x="20" y="26" font-size="15" font-weight="700" style="fill:var(--rd-strong)">RNN: ความจำก้อนเดียวส่งต่อกันไป</text>
+    {['Kannst', 'du', 'mir'].map((w, i) => (
+      <g>
+        <rect x={40 + i * 110} y="140" width="90" height="36" rx="7" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={85 + i * 110} y="164" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{w}</text>
+        <line x1={85 + i * 110} y1="138" x2={85 + i * 110} y2="108" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl31-arr2)" />
+        <circle cx={85 + i * 110} cy="84" r="22" style={i === 2 ? 'fill:var(--rd-surface);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width={i === 2 ? 2.5 : 1.5} />
+        <text x={85 + i * 110} y="89" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">h{i + 1}</text>
+        {2 > i && <line x1={109 + i * 110} y1="84" x2={169 + i * 110} y2="84" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl31-arr2)" />}
+      </g>
+    ))}
+    <line x1="329" y1="84" x2="446" y2="84" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#bl31-arr2)" />
+    <text x="388" y="72" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">ก้อนเดียว</text>
+    <rect x="450" y="56" width="220" height="56" rx="9" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="560" y="79" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">decoder</text>
+    <text x="560" y="101" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">Can · you · help</text>
+
+    <line x1="20" y1="208" x2="680" y2="208" style="stroke:var(--rd-line)" stroke-width="1" />
+    <text x="20" y="240" font-size="15" font-weight="700" style="fill:var(--rd-strong)">attention: ย้อนดูได้ทุกคำ</text>
+    {['Kannst', 'du', 'mir'].map((w, i) => (
+      <g>
+        <rect x={40 + i * 110} y="336" width="90" height="36" rx="7" style={i === 1 ? 'fill:var(--rd-surface);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width={i === 1 ? 2.5 : 1.5} />
+        <text x={85 + i * 110} y="360" text-anchor="middle" font-size="15" style={i === 1 ? 'fill:var(--rd-accent-text)' : 'fill:var(--rd-ink)'} font-weight={i === 1 ? 700 : 400}>{w}</text>
+        <line x1="450" y1="290" x2={85 + i * 110} y2="334" style="stroke:var(--rd-accent)" stroke-width={[2.5, 6, 1.5][i]} stroke-dasharray="7 5" />
+      </g>
+    ))}
+    <rect x="450" y="262" width="220" height="56" rx="9" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2.5" />
+    <text x="560" y="285" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">decoder</text>
+    <text x="560" y="307" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">กำลังเขียน you</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>Bahdanau attention: ให้ decoder ย้อนดูได้ทุกคำ</h2>
+<p class="bl-where">Section 3.2 · p.54-55</p>
+<p>
+  ปี 2014 นักวิจัยแก้ตรงนี้ด้วย <ReadsTerm t={TERMS.bahdanau} text="Bahdanau attention" /> ตอนที่ decoder จะเขียนคำว่า you มันย้อนไปดูคำเยอรมันได้ทุกคำ และให้ความสำคัญแต่ละคำไม่เท่ากัน
+  ในครึ่งล่างของรูปข้างบน เส้นไปหา du หนาสุด เพราะ du แปลว่า you (ความหนาเส้นผมวาดประกอบ) ของจริงความสำคัญเป็นตัวเลขชุดหนึ่ง แบบของ self-attention เราจะคำนวณเองในตอนนี้
+</p>
+
+
+<p>
+  สามปีต่อมา งานวิจัยที่ให้กำเนิด transformer (ที่เล่าไว้ในตอนที่ 2) พบว่าไม่ต้องมี RNN เลยก็ได้ เก็บแค่ความคิดเรื่องย้อนดูทุกคำไว้ แล้วทำให้มันเป็น self-attention
+  คำว่า self บอกว่าการมองเกิดภายในข้อความเดียวกัน คำแต่ละคำในประโยคมองคำอื่นในประโยคเดียวกันเอง (ในรูปภาพก็ใช้ได้ คือพิกเซลมองพิกเซล)
+  ต่างจาก Bahdanau ที่มองข้ามระหว่างสองข้อความ คือคำแปลที่กำลังเขียนมองกลับไปที่ประโยคต้นทาง
+  GPT มีแต่ส่วน decoder (ตอนที่ 3) ไม่มีประโยคต้นทางแยกไว้ให้มองข้าม จึงใช้ self-attention
+</p>
+<p>
+  self-attention คือชิ้นส่วนหลักของ LLM ทุกตัวที่สร้างบน transformer รวมถึง GPT บทนี้เขียนเฉพาะชิ้นนี้ ส่วนรอบ ๆ ของ GPT รออยู่ในบทหน้า
+  เล่มบอกว่าเข้าใจตรงนี้ได้ ก็ถือว่าผ่านเรื่องที่ยากที่สุดเรื่องหนึ่งของทั้งเล่มไปแล้ว (p.55)
+</p>
+
+<h2>ตัวอย่างหกคำ และเป้าหมายของตอนนี้</h2>
+<p class="bl-where">Section 3.3-3.3.1 · p.55-57</p>
+<p>
+  เล่มใช้ประโยค <i>"Your journey starts with one step"</i> หกคำ แต่ละคำแปลงเป็น embedding ขนาด 3 มิติแล้ว (เล่มพิมพ์ตัวเลขตายตัวไว้ให้ ไม่ได้รัน embedding layer ในบทนี้)
+  ของจริงยาวหลายร้อยมิติ แต่ 3 มิติพอให้ตัวเลขทั้งแถวอยู่ในหน้าเดียว แถวแรกคือ Your เรียกว่า x(1) แถวที่สองคือ journey เรียกว่า x(2) ไปจนถึง step เป็น x(6) (ในคอมเมนต์ของโค้ดเขียน x^1 ถึง x^6)
+</p>
+
+<CodeBlock lang="python" title="อินพุตหกคำ คำละ 3 มิติ" code={inputsCode} />
+
+<p>
+  เป้าหมายของ self-attention คือสร้าง vector ใหม่ให้ทุกคำ เรียกว่า <ReadsTerm t={TERMS.contextVector} text="context vector" /> เขียนว่า z(1) ถึง z(6)
+  มองได้ว่าเป็น embedding ฉบับเติมบริบท ที่ผสมข้อมูลจากทุกคำในประโยคเข้ามาแล้ว ตอนนี้เราจะคำนวณแค่ตัวเดียวก่อน คือ z(2) ของ journey
+  journey จึงเป็น <ReadsTerm t={TERMS.query} text="query" /> หรือตัวถาม ส่วนหกคำ (รวมตัวมันเอง) คือคนที่ถูกถาม งานมีสามขั้น ให้คะแนน แปลงคะแนนเป็นส่วนแบ่ง แล้วผสม
+</p>
+<p>
+  ตอนนี้ยังไม่มีตัวเลขอะไรให้ฝึก เล่มตั้งใจทำแบบง่ายก่อนให้เห็นโครง แล้วค่อยเพิ่ม weight ที่ฝึกได้ในตอนหน้า
+</p>
+
+<h2>ขั้น 1: ให้คะแนนด้วย dot product</h2>
+<p class="bl-where">Section 3.3.1 · p.57-59</p>
+<p>
+  journey เกี่ยวกับ Your แค่ไหน วัดได้ด้วยการเอา vector สองตัวมาคูณกันทีละช่องแล้วบวก
+  journey คือ [0.55, 0.87, 0.66] Your คือ [0.43, 0.15, 0.89] ได้ 0.55 × 0.43 + 0.87 × 0.15 + 0.66 × 0.89 = 0.2365 + 0.1305 + 0.5874 = 0.9544
+  วิธีนี้คือ <ReadsTerm t={TERMS.dot} text="dot product" /> ผลที่ได้เรียกว่า <ReadsTerm t={TERMS.attentionScore} text="attention score" /> ทำแบบเดียวกันกับทั้งหกคำ
+</p>
+
+<CodeBlock lang="python" title="คะแนนของ journey กับทุกคำ" code={scoreCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={scoreOut} />
+
+<p>
+  เล่มเขียนลูปคูณทีละช่องเทียบกับ <code>torch.dot</code> ให้ดูว่าได้เลขเดียวกัน คือ 0.9544 ตรงกับที่เราคิดมือเมื่อกี้
+</p>
+
+<CodeBlock lang="python" title="dot product ด้วยลูป เทียบกับ torch.dot" code={dotCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={dotOut} />
+
+<p>
+  ทำไมตัวเลขนี้ถึงบอกความเกี่ยวข้องได้ ดูจากผลรัน journey [0.55, 0.87, 0.66] กับ starts [0.57, 0.85, 0.64] ช่องที่ใหญ่อยู่ตรงกัน คูณกันแล้วได้เลขใหญ่ทุกช่อง คะแนนจึงสูงถึง 1.4754
+  ส่วน one [0.77, 0.25, 0.10] ใหญ่แค่ช่องแรก ตรงช่องที่สองซึ่ง journey ใหญ่ที่สุด one กลับเล็ก ได้แค่ 0.7070
+</p>
+<p>
+  สรุปเป็นกฎได้ว่า vector สองตัวที่มีช่องใหญ่ตรงกันจะได้ dot product สูง (ในทางเรขาคณิตเรียกว่าชี้ไปทางเดียวกัน) dot product จึงใช้วัดความคล้ายได้
+  ตัวเลขของ journey กับ starts ใกล้กันตั้งแต่ในอินพุต เล่มบอกว่าเป็นความบังเอิญของเลขที่ตั้งขึ้น ไม่ได้มีความหมายพิเศษ (p.57)
+</p>
+
+<h2>ขั้น 2: แปลงคะแนนเป็นส่วนแบ่งด้วย softmax</h2>
+<p class="bl-where">Section 3.3.1 · p.59-60</p>
+<p>
+  คะแนนทั้งหกรวมกันได้ 6.5617 ซึ่งไม่ได้บอกอะไร ขั้นต่อไปจึงปรับให้รวมกันได้ 1 พอดี ได้ตัวเลขที่เรียกว่า <ReadsTerm t={TERMS.attentionWeight} text="attention weight" />
+  การปรับแบบนี้เรียกว่า <ReadsTerm t={TERMS.normalize} text="normalize" /> เล่มบอกว่ามันช่วยให้อ่านความหมายง่าย (journey ได้กี่ส่วนจากทั้งหมด) และช่วยให้การฝึกนิ่ง
+  ทางตรงที่สุดคือหารด้วยผลรวม journey ได้ 1.4950 / 6.5617 = 0.2278
+</p>
+<p>
+  แต่ที่ใช้กันจริงคือ <ReadsTerm t={TERMS.softmax} text="softmax" /> ยกกำลัง e ให้ทุกคะแนนก่อน แล้วค่อยหารด้วยผลรวม
+  e คือค่าคงที่ทางคณิตศาสตร์ ประมาณ 2.718 เอามายกกำลังอะไรก็ได้ผลเป็นบวกเสมอ และคะแนนยิ่งมาก ผลก็ยิ่งมาก
+  ของ journey คือ e<sup>1.4950</sup> = 2.718<sup>1.4950</sup> = 4.4593 หารด้วยผลรวมของทั้งหกตัว 18.7453 ได้ 0.2379
+  เล่มเขียน <code>softmax_naive</code> เองตามสูตรนี้ แล้วเทียบกับ <code>torch.softmax</code> ได้เลขเท่ากัน (<code>dim=0</code> บอกให้รวมตามมิติแรก ซึ่งเป็นมิติเดียวของคะแนนชุดนี้)
+</p>
+
+<CodeBlock lang="python" title="หารด้วยผลรวม เทียบกับ softmax" code={normCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={normOut} />
+
+<p>
+  เทียบสองแถวแรกจะเห็นว่า softmax ให้ส่วนแบ่งกับคะแนนสูงมากขึ้นอีกนิด journey ขยับจาก 0.2278 เป็น 0.2379 ส่วน Your ที่คะแนนต่ำกว่าลดจาก 0.1455 เป็น 0.1385
+  ความต่างจะเห็นชัดเมื่อคะแนนติดลบ ซึ่งเกิดได้จริง (dot product ติดลบได้เมื่อ vector มีเลขลบปน ซึ่ง embedding จริงก็มี)
+</p>
+<p>
+  สมมุติคะแนนสองตัวคือ 2 กับ -1 หารด้วยผลรวม (ซึ่งคือ 1) ได้ส่วนแบ่ง 2 กับ -1 ส่วนแบ่งติดลบอ่านความหมายไม่ได้เลย
+  softmax ได้ 0.9526 กับ 0.0474 ยังรวมกันเป็น 1 และไม่ติดลบ ถ้าใช้ยกกำลังสองแทน e ก็ไม่ติดลบเหมือนกัน แต่ -2 กับ 2 จะได้ส่วนแบ่งเท่ากัน ลำดับคะแนนหายไป e ไม่มีปัญหานี้
+</p>
+
+<CodeBlock lang="python" title="ลองรันจริง: คะแนนติดลบ (ตัวอย่างของผม)" code={negCode} />
+<CodeBlock lang="text" title="ผล" code={negOut} />
+
+<p>
+  เล่มให้เหตุผลว่า softmax รับมือกับค่าที่สุดโต่งได้ดีกว่า ทำให้การฝึกเดินได้ดีกว่า และผลเป็นบวกเสมอ จึงอ่านเป็นความน่าจะเป็นหรือส่วนแบ่งความสำคัญได้ (p.59)
+</p>
+<p>
+  ส่วน <code>softmax_naive</code> ใช้สอนได้ แต่ใช้จริงไม่ได้ เพราะ e ยกกำลังเลขใหญ่ ๆ จะใหญ่เกินที่คอมพิวเตอร์เก็บได้ (เลขติดลบมาก ๆ ก็เล็กจนปัดเป็น 0) ปัญหานี้เรียกว่า <ReadsTerm t={TERMS.overflow} text="overflow และ underflow" />
+  <code>torch.softmax</code> ของ PyTorch จัดการเรื่องนี้ไว้แล้ว และเร็วกว่า เล่มจึงใช้ตัวนี้ตลอดบท
+</p>
+
+<h2>ขั้น 3: ผสมเป็น context vector</h2>
+<p class="bl-where">Section 3.3.1 · p.60-61</p>
+<p>
+  ได้ส่วนแบ่งแล้ว ขั้นสุดท้ายคือเอาแต่ละคำคูณกับส่วนแบ่งของมัน แล้วบวกทั้งหกตัวเข้าด้วยกัน
+  Your ได้ 0.1385 ก็เอา [0.43, 0.15, 0.89] × 0.1385 ได้ [0.0596, 0.0208, 0.1233] ทำแบบนี้ทุกคำแล้วบวกกัน ผลคือ z(2)
+</p>
+
+<CodeBlock lang="python" title="context vector ของ journey" code={ctxCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={ctxOut} />
+
+<ZoomableDiagram caption="สามขั้นของ journey ตั้งแต่คะแนนจนได้ z(2) (ลองรันจริง วาดเอง)">
+  <svg viewBox="0 0 800 346" style="display:block;margin:0 auto;max-width:960px" role="img" aria-label={`ตารางหกแถว คอลัมน์ token, x(i), คะแนน, weight และ weight × x(i) ${TOKENS.map((t, i) => `${t} คะแนน ${f4(SCORE[i])} weight ${f4(WEIGHT[i])}`).join(' ')} แถว journey เป็น query ถูกเน้น แถวล่างสุด z(2) คือผลรวมคอลัมน์ขวา ${vec4(Z2)}`} font-family="Sarabun, sans-serif">
+    <text x="20" y="34" font-size="15" font-weight="700" style="fill:var(--rd-strong)">token</text>
+    <text x="110" y="34" font-size="15" font-weight="700" style="fill:var(--rd-strong)">x(i)</text>
+    <text x="345" y="34" text-anchor="end" font-size="15" font-weight="700" style="fill:var(--rd-strong)">คะแนน</text>
+    <text x="445" y="34" text-anchor="end" font-size="15" font-weight="700" style="fill:var(--rd-strong)">weight</text>
+    <text x="560" y="34" font-size="15" font-weight="700" style="fill:var(--rd-strong)">weight × x(i)</text>
+    {TOKENS.map((t, i) => (
+      <g>
+        {i === 1 && <rect x="10" y={50 + i * 34} width="780" height="30" rx="6" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />}
+        <text x="20" y={70 + i * 34} font-size="15" font-weight={i === 1 ? 700 : 400} style={i === 1 ? 'fill:var(--rd-accent-text)' : 'fill:var(--rd-ink)'}>{t}</text>
+        <text x="110" y={70 + i * 34} font-size="14" style="fill:var(--rd-muted)">{vec2(X[i])}</text>
+        <text x="345" y={70 + i * 34} text-anchor="end" font-size="14" style="fill:var(--rd-ink)">{f4(SCORE[i])}</text>
+        <text x="445" y={70 + i * 34} text-anchor="end" font-size="14" font-weight="700" style="fill:var(--rd-strong)">{f4(WEIGHT[i])}</text>
+        <rect x="456" y={58 + i * 34} width={WEIGHT[i] * 380} height="16" rx="3" style="fill:var(--rd-accent)" />
+        <text x="560" y={70 + i * 34} font-size="14" style="fill:var(--rd-ink)">{vec4(WX[i])}</text>
+      </g>
+    ))}
+    <line x1="560" y1="258" x2="780" y2="258" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="545" y="286" text-anchor="end" font-size="15" font-weight="700" style="fill:var(--rd-strong)">รวมกัน = z(2)</text>
+    <text x="560" y="286" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">{vec4(Z2)}</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ในภาพ แถวที่ส่วนแบ่งมากมีผลกับ z(2) มาก journey กับ starts รวมกันก็เกือบครึ่งแล้ว ส่วน one ที่คะแนนต่ำสุดใส่เข้ามาน้อยที่สุด
+  z(2) จึงยังใกล้ embedding เดิมของ journey มาก แต่มีข้อมูลของคำอื่นปนเข้ามาตามส่วนแบ่ง นี่คือสิ่งที่ embedding ของบทที่ 2 ไม่มี
+  ตอนนี้ส่วนแบ่งยังมาจากความคล้ายของตัวเลขล้วน ๆ จึงยังไม่ได้ช่วยทายคำถัดไปเป็นพิเศษ ส่วนที่ทำให้มันมีประโยชน์จริงคือ weight ที่ฝึกได้ในตอนหน้า
+  ตอนหน้าจะทำแบบเดียวกันกับทั้งหกคำในคราวเดียว
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'encoder-decoder แบบ RNN มีปัญหากับประโยคยาวเพราะอะไร',
+      choices: [
+        'RNN อ่านได้ทีละภาษา จึงแปลประโยคยาวข้ามภาษาไม่ได้',
+        'decoder ได้แค่ความจำก้อนสุดท้าย ย้อนดูคำก่อน ๆ ไม่ได้',
+        'RNN ต้องแปลทีละคำตามลำดับเดิมเสมอ',
+      ],
+      answer: 1,
+      why: 'encoder อัดทั้งประโยคลงความจำก้อนเดียว ประโยคยิ่งยาวข้อมูลยิ่งหล่นหาย Bahdanau attention แก้โดยให้ decoder ย้อนดูได้ทุกคำ',
+    },
+    {
+      q: 'dot product ของ [1, 2] กับ [3, 4] ได้เท่าไร',
+      choices: ['[3, 8]', '10', '11', '24'],
+      answer: 2,
+      why: 'คูณทีละช่องแล้วบวก 1 × 3 + 2 × 4 = 3 + 8 = 11 ได้ตัวเลขตัวเดียว ไม่ใช่ vector',
+    },
+    {
+      q: 'คะแนน 2 กับ -1 ถ้าแปลงด้วยการหารผลรวม จะเกิดอะไรขึ้น',
+      choices: [
+        'ได้ 0.9526 กับ 0.0474 เท่ากับ softmax',
+        'ได้ 0.5 กับ 0.5',
+        'หารไม่ได้เพราะผลรวมเป็น 0',
+        'ได้ 2 กับ -1 ซึ่งอ่านเป็นส่วนแบ่งไม่ได้',
+      ],
+      answer: 3,
+      why: 'ผลรวมคือ 1 หารแล้วเลขเท่าเดิม มีส่วนแบ่งติดลบ softmax ยกกำลัง e ก่อนจึงได้บวกเสมอ คือ 0.9526 กับ 0.0474',
+    },
+    {
+      q: 'context vector z(2) ของ journey คืออะไร',
+      choices: [
+        'ผลรวมของทั้งหกคำ แต่ละคำคูณด้วย attention weight ของมัน',
+        'vector ของ journey ตัวเดิม คูณด้วยคะแนนสูงสุดที่มันได้จากคำอื่น',
+        'ค่าเฉลี่ยธรรมดาของทั้งหกคำ',
+      ],
+      answer: 0,
+      why: 'z(2) = 0.1385 × Your + 0.2379 × journey + ... + 0.1581 × step ได้ [0.4419, 0.6515, 0.5683] คำที่ได้ส่วนแบ่งมากมีผลมาก ไม่ใช่ทุกคำเท่ากัน',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

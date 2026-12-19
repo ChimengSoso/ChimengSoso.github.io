@@ -1,0 +1,323 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 39 ของ Build an AI Agent (From Scratch) · บทที่ 9 "Orchestrating multi-agent systems"
+// หัวข้อ 9.3 ถึง 9.3.2 หน้า 257-260 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// SequentialWorkflow, Agent, ExecutionContext เป็นของ repo ของเล่ม (scratch_agents/workflows/sequential.py)
+// รอบ stub (agent ปลอมที่หลับ 1 วินาที ไม่มีโมเดล) คือ S0 ของ SCRATCH/agent9/code
+// รอบ S1 กับ S7 รันจริงด้วย llama3.2:3b ผ่าน Ollama (temperature 0, seed 7) บน Windows 11, Python 3.13 เมื่อ 18 ธ.ค. 2026
+//   ค้นด้วยตัวค้น Wikipedia ของผม (หน้าแรก 700 ตัวอักษร) แทน Tavily, coder รันโค้ดใน sandbox Docker ของผมแทน E2B
+//   callback ที่เติมข้อความ user (nudge) เป็นของผม ไม่มีในเล่ม
+// ภาพ workflow ซ้อนวาดเองจากตัวอย่าง p.258 ภาพลำดับข้อความวาดเองจากผลรัน S7
+
+const TERMS = {
+  composable: {
+    term: 'Composable',
+    say: 'คอมโพสเซเบิล',
+    meaning: 'ประกอบซ้อนกันได้ ชิ้นเล็กหลายชิ้นต่อเป็นชิ้นใหญ่ และชิ้นใหญ่นั้นยังใช้แทนชิ้นเล็กได้อีก',
+    root: 'จาก <i>compose</i> ที่แปลว่าประกอบขึ้น คำเดียวกับการแต่งเพลงที่เอาโน้ตมาเรียงเป็นเพลง',
+  },
+  pipeline: {
+    term: 'Pipeline',
+    say: 'ไปป์ไลน์',
+    meaning: 'งานที่ไหลผ่านทีละขั้นตามลำดับ ผลของขั้นหนึ่งเป็นของเข้าของขั้นถัดไป',
+    root: 'ท่อส่งน้ำมันที่ของไหลผ่านจากต้นทางถึงปลายทาง',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const listing94 = `class SequentialWorkflow(Agent):
+    async def run(self, user_input=None, context=None, verbose=False) -> AgentResult: ...
+
+class ParallelWorkflow(Agent):
+    async def run(self, user_input=None, context=None, verbose=False) -> AgentResult: ...
+
+class LoopWorkflow(Agent):
+    async def run(self, user_input=None, context=None, verbose=False) -> AgentResult: ...
+
+# ซ้อนกันได้ (p.258)
+workflow = SequentialWorkflow(agents=[
+    researcher,
+    ParallelWorkflow(agents=[optimist, pessimist, realist]),
+    editor,
+])
+result = await workflow.run("Analyze AI trends for me")`;
+
+const listing95 = `class SequentialWorkflow(Agent):
+    def __init__(self, agents: List[Agent], name: str = "sequential_workflow"):
+        self.agents = agents
+        self.name = name
+
+    async def run(self, user_input=None, context=None, verbose=False) -> AgentResult:
+        result = None
+        for i, agent in enumerate(self.agents):
+            if context is not None:
+                context.final_result = None      # ล้างสถานะจบของตัวก่อน
+                context.current_step = 0
+            if i == 0:
+                result = await agent.run(user_input, context=context, verbose=verbose)
+            else:
+                result = await agent.run(context=context, verbose=verbose)  # ไม่ส่ง user_input ซ้ำ
+            context = result.context             # ส่ง context ต่อให้ตัวถัดไป
+        return result`;
+
+const stubRun = `agent ปลอมสามตัว แต่ละตัวหลับ 1.0 วินาทีแล้วเพิ่ม event หนึ่งรายการ (ไม่มีโมเดล)
+
+SequentialWorkflow([researcher, coder, writer]).run("...")
+  researcher  0.00 - 1.01 s
+  coder       1.01 - 2.02 s
+  writer      2.02 - 3.03 s      เห็น event ก่อนหน้า: user, researcher, coder
+                                 user_input ที่ได้รับ: None
+รวม 3.03 วินาที · events ท้ายสุด: user, researcher, coder, writer`;
+
+const s1Run = `คำถาม: How many people live in Tokyo and in Osaka? Compute how many times
+        larger Tokyo is than Osaka, then write a short summary.
+SequentialWorkflow([researcher, coder, writer])
+
+[researcher] call search_web {"query": "Tokyo population and Osaka population", "max_results": 1}
+[researcher] ได้หน้า "Osaka" ... estimated population of 2.8 million ...
+[researcher] "Tokyo has a population of approximately 38,140,000 and Osaka
+             has a population of approximately 2,800,000. Tokyo is roughly
+             13.6 times larger than Osaka."
+[coder]      ตอบว่างเปล่า 5 รอบ (ไม่เรียก execute_python เลย)
+[writer]     ตอบว่างเปล่า 3 รอบ
+
+output: None · status: complete
+LLM 10 รอบ · tool 1 ครั้ง · 84.9 วินาที · ข้อความที่ได้ทั้งหมด 71 token`;
+
+const nudgeCode = `# ของผม ไม่มีในเล่ม: callback ที่รันก่อนเรียก LLM ทุกครั้ง
+def nudge(agent_name):
+    def cb(context, request):
+        last = request.contents[-1] if request.contents else None
+        if isinstance(last, Message) and last.role == "assistant":
+            # เติมใน request ที่จะส่ง ไม่ได้เขียนลง context
+            request.contents.append(
+                Message(role="user", content=f"Now do your part as {agent_name}."))
+        return None
+    return cb
+
+coder  = Agent(..., before_llm_callbacks=[nudge("coder")])
+writer = Agent(..., before_llm_callbacks=[nudge("writer")])`;
+
+const s7cRun = `รอบที่ใส่ callback: researcher -> coder -> writer ใส่ nudge ที่ coder กับ writer
+
+[researcher] call search_web -> ได้หน้า "Keihanshin"
+[researcher] "... Tokyo ... approximately 38,140,000 and ... Osaka ...
+             approximately 20,310,000. Tokyo is roughly 1.9 times larger ..."
+[coder]      call execute_python
+               print(38_140_000 / 20_310_000)
+             stdout: 1.8778926637124569
+[coder]      "Tokyo is approximately 1.9 times larger than Osaka."
+[writer]     "... The metropolitan region of Keihanshin, which includes Tokyo
+             and Osaka ... Osaka's GDP rivaling that of Paris and London ..."
+
+LLM 5 รอบ · tool 2 ครั้ง · 66.0 วินาที`;
+---
+<p>
+  สมมุติเราอยากได้คำตอบว่าโตเกียวมีคนมากกว่าโอซากากี่เท่า พร้อมสรุปสั้น ๆ งานนี้แบ่งเป็นสามขั้นได้ตรง ๆ ค้นตัวเลขก่อน เอาไปคำนวณ แล้วเขียนสรุป ลำดับรู้ล่วงหน้าทุกครั้ง จึงเข้าทาง workflow ตอนนี้ดูแบบที่ง่ายที่สุด คือให้ agent ทำต่อกันเป็นคิว แล้วดูว่าโมเดล 3B ในเครื่องผมทำคิวนี้ได้แค่ไหน
+</p>
+<p class="ag-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" โจทย์ท้ายตอน และส่วน "ลองรันจริง" เป็นของผม โค้ดที่ติดเลข listing กับตัวอย่าง researcher writer editor เป็นของเล่ม callback ที่ผมใช้แก้ในหัวข้อท้ายไม่มีในเล่ม</p>
+
+<h2>workflow มีสามท่า</h2>
+<p class="ag-where">Section 9.3 · p.257-258</p>
+<p>
+  ใน workflow นักพัฒนาเขียนลำดับไว้ในโค้ด LLM ไม่ได้เลือกว่าใครทำต่อ เล่มเริ่มจากแบบนี้เพราะง่ายและเดาได้ที่สุด ใส่ข้อมูลเดิมก็เดินทางเดิม หาจุดพังได้ง่าย ก่อนจะไปถึงแบบที่ให้ LLM เลือกทาง
+</p>
+<ul>
+  <li><strong>Sequential</strong> ทำทีละตัวตามลำดับ ส่ง context ต่อกัน เหมาะกับงานที่มีขั้นตอนเรียงกันเอง เช่นค้น แล้วเขียน แล้วตรวจ</li>
+  <li><strong>Parallel</strong> ให้หลายตัวทำพร้อมกันบนคำถามเดียวกัน เหมาะเมื่ออยากได้หลายมุมมองในคราวเดียว</li>
+  <li><strong>Loop</strong> วนทำซ้ำจนผ่านเงื่อนไข เหมาะกับงานที่ดีขึ้นทุกรอบที่แก้ เช่นเขียนแล้วให้คนตรวจ</li>
+</ul>
+
+<h2>ให้ workflow เป็น agent ตัวหนึ่ง</h2>
+<p class="ag-where">Section 9.3.1 · p.258-259 · Listing 9.4</p>
+<p>
+  วิธีที่ง่ายที่สุดคือเขียนลูป <code>for</code> เรียก agent ทีละตัว แต่เล่มชี้ว่าแบบนั้นซ้อนกันไม่ได้ ถ้าอยากให้ขั้นกลางของคิวเป็นงานที่หลายตัวทำพร้อมกัน ลูป <code>for</code> ธรรมดาไม่มีที่ให้ใส่
+</p>
+<p>
+  ทางแก้ของเล่มคือให้ workflow ทุกตัวสืบทอด (inherit) จาก <code>Agent</code> คือรับทุกอย่างที่ <code>Agent</code> มี แล้วเขียนส่วนของตัวเองเพิ่ม และมีเมธอด <code>run()</code> หน้าตาเดียวกับ agent ปกติ รับ <code>user_input</code> กับ <code>context</code> คืน <code>AgentResult</code> ที่ไหนใส่ agent ได้ ก็ใส่ workflow ได้ ระบบจึง <ReadsTerm t={TERMS.composable} text="composable" /> ประกอบซ้อนกันได้ไม่จำกัดชั้น
+</p>
+<CodeBlock lang="python" title="workflow สามตัวสืบทอด Agent (listing 9.4 กับตัวอย่าง p.258)" code={listing94} />
+<p>
+  <code>async</code> กับ <code>await</code> ในโค้ดคือการเรียกแบบไม่ต้องนั่งรอจาก<a href="/reads/build-ai-agent/chapter-2-2/">ตอนที่ 5</a> อ่านเป็นการเรียกฟังก์ชันธรรมดาก็ได้ ส่วน <code>AgentResult</code> คือของที่ <code>run()</code> คืนมา มีคำตอบ (<code>output</code>) กับ context
+</p>
+<p>
+  ในตัวอย่างนี้ researcher ทำก่อน แล้ว optimist pessimist realist วิเคราะห์ผลค้นพร้อมกันจากสามมุม (มองโอกาส มองความเสี่ยง มองความเป็นไปได้จริง) ผลทั้งสามรวมกันส่งให้ editor ข้างในมี agent ห้าตัว แต่คนเรียกเห็นแค่ของที่มี <code>run()</code> หนึ่งตัว
+</p>
+
+<ZoomableDiagram caption="ข้างในห้าตัว ข้างนอกเรียกเหมือน agent ตัวเดียว (วาดเองจากตัวอย่าง p.258)">
+  <svg viewBox="0 0 720 300" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="กรอบใหญ่ SequentialWorkflow มีป้าย run() อยู่ด้านบน ข้างในเรียงซ้ายไปขวา researcher ลูกศรไปกรอบ ParallelWorkflow ที่มี optimist pessimist realist ซ้อนกันสามกล่อง ลูกศรไป editor" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag92a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="20" y="20" width="680" height="234" rx="14" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="40" y="48" font-size="16" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">SequentialWorkflow</text>
+    <text x="680" y="48" text-anchor="end" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-accent-text)">run(user_input, context)</text>
+    <rect x="40" y="122" width="130" height="44" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="105" y="149" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">researcher</text>
+    <rect x="222" y="66" width="276" height="166" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="360" y="90" text-anchor="middle" font-size="14" font-weight="700" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">ParallelWorkflow</text>
+    {['optimist', 'pessimist', 'realist'].map((n, i) => (
+      <g>
+        <rect x="285" y={102 + i * 42} width="150" height="34" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="360" y={124 + i * 42} text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">{n}</text>
+      </g>
+    ))}
+    <rect x="550" y="122" width="130" height="44" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="615" y="149" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">editor</text>
+    <line x1="172" y1="144" x2="218" y2="144" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag92a-arr)" />
+    <line x1="500" y1="144" x2="546" y2="144" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag92a-arr)" />
+  </svg>
+</ZoomableDiagram>
+
+<h2>SequentialWorkflow: ส่ง context ต่อเป็นทอด</h2>
+<p class="ag-where">Section 9.3.2 · p.259-260 · Listing 9.5 · Figure 9.3</p>
+<p>
+  Sequential ทำ agent ทีละตัวตามลำดับ แล้วส่ง context ของตัวก่อนให้ตัวถัดไป เล่มเทียบกับ <ReadsTerm t={TERMS.pipeline} text="pipeline" /> ที่ข้อมูลไหลผ่านทีละขั้น ตอนเขียนมีสามจุดที่ต้องระวัง
+</p>
+<ul>
+  <li><strong>ส่ง <code>user_input</code> ให้ตัวแรกตัวเดียว</strong> คำถามของผู้ใช้อยู่ใน context แล้ว ถ้าส่งให้ทุกตัว คำถามเดิมจะถูกเพิ่มซ้ำทุกขั้น</li>
+  <li><strong>ล้าง <code>final_result</code> กับ <code>current_step</code> ก่อนเรียกตัวถัดไป</strong> สองช่องนี้อยู่ใน <a href="/reads/build-ai-agent/chapter-4-2/">ExecutionContext ของตอนที่ 13</a> <code>final_result</code> คือคำตอบของตัวก่อน ถ้าไม่ล้าง ตัวถัดไปจะเห็นว่างานจบแล้วตั้งแต่ยังไม่เริ่ม <code>current_step</code> นับว่าเดินไปกี่ขั้นแล้ว ถ้าไม่ล้าง ตัวถัดไปจะนับต่อจากตัวก่อนและชนเพดาน <code>max_steps</code> เร็วกว่าที่ควร</li>
+  <li><strong>เอา <code>result.context</code> ส่งต่อ</strong> ผลของตัวสุดท้ายเป็นผลของ workflow ทั้งก้อน</li>
+</ul>
+<CodeBlock lang="python" title="SequentialWorkflow (listing 9.5 เติมคอมเมนต์ไทย)" code={listing95} />
+<p>
+  ตัวอย่างของเล่มคือ researcher writer editor เขียนบทความเรื่องเทรนด์ AI agent writer เห็นผลค้นของ researcher ใน context ส่วน editor เห็นร่างของ writer แต่ละตัวทำต่อจากที่ตัวก่อนค้างไว้
+</p>
+
+<h2>ลองรันจริง: เวลาของสามตัวที่ต่อคิว</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 9.3.2</p>
+<p>
+  ก่อนใช้โมเดลจริง ผมลองกับ agent ปลอมสามตัวที่แค่หลับหนึ่งวินาทีแล้วจดว่าตัวเองเห็น <a href="/reads/build-ai-agent/chapter-4-1/">event</a> อะไรบ้าง (event คือบันทึกหนึ่งรายการใน context ว่าใครพูดหรือทำอะไร) จะได้เห็นกลไกของ workflow ล้วน ๆ โดยไม่มีความไม่แน่นอนของโมเดลมาปน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · SequentialWorkflow กับ agent ปลอม (ไม่มี LLM)" code={stubRun} />
+<p>
+  เห็นสองเรื่อง เวลารวมคือเวลาของทุกตัวบวกกัน และ writer ไม่ได้รับคำถามตรง ๆ (<code>user_input</code> เป็น <code>None</code>) แต่เห็นคำถามกับงานของสองตัวก่อนหน้าครบใน context
+</p>
+
+<h2>ลองรันจริง: ค้น คำนวณ เขียน</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 9.3.2</p>
+<p>
+  คราวนี้ใช้ llama3.2:3b จริง researcher มีตัวค้น Wikipedia ของผม coder รันโค้ดใน sandbox Docker ของผม writer ไม่มี tool ผมสั่ง researcher ให้ค้นครั้งเดียว coder ให้ใช้ <code>execute_python</code> หาอัตราส่วน และ writer ให้สรุปสองประโยคจากตัวเลขที่อยู่ใน context
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · Sequential สามตัว (ตัดให้สั้น)" code={s1Run} />
+<p>
+  workflow รายงานว่า <code>complete</code> แต่ output เป็น <code>None</code> สถานะนี้แปลแค่ว่าเดินครบทุกตัวโดยไม่มีอะไรล้ม ไม่ได้รับรองว่ามีคำตอบ researcher ทำงานของมัน ส่วน coder กับ writer ตอบกลับเป็นข้อความว่างทุกรอบ coder ไม่เคยเรียก sandbox เลย
+</p>
+<p>
+  ตัวเลขของ researcher ก็ต้องระวัง ตัวค้นของผมให้โมเดลอ่านแค่ 700 ตัวอักษรแรกของหน้า หน้า Osaka บอก 2.8 ล้านคน ซึ่งเป็นตัวเมือง ส่วน 38 ล้านของโตเกียวไม่อยู่ในข้อความนั้น น่าจะมาจากความจำของโมเดล และเป็นตัวเลขของโตเกียวทั้งเขตมหานคร
+</p>
+<p>
+  13.6 เท่าจึงเอาตัวเลขสองแบบมาหารกัน ต่อให้ coder ทำงาน ก็ได้คำตอบที่ผิดมาตั้งแต่ข้อมูลเข้า คิวที่ต่อกันส่งต่อทั้งข้อมูลดีและข้อมูลผิด
+</p>
+
+<h2>ทำไมตอบว่างเปล่า</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ผมไม่พบเรื่องนี้ในบทนี้ของเล่ม</p>
+<p>
+  ผมพิมพ์ดูว่า writer ส่งข้อความอะไรไปให้โมเดล ทุกข้อความในคำขอมี role แบบใน<a href="/reads/build-ai-agent/chapter-2-1/">ตอนที่ 4</a> คือ system (กติกา) user (ผู้ใช้) assistant (คำตอบของโมเดล) และ tool (ผลของ tool)
+</p>
+<p>
+  ใน context ที่ใช้ร่วมกัน ข้อความของ agent ทุกตัวถูกเก็บเป็นคำตอบของโมเดล พอแปลงเป็นคำขอ ข้อความของ researcher จึงไปอยู่ใน role <code>assistant</code> คำขอของ writer เลยจบด้วยข้อความของ assistant แทนที่จะจบด้วยคำถามของผู้ใช้
+</p>
+<p>
+  โมเดลตัวนี้เจอแบบนั้นแล้วตอบว่างกลับมา (0 token ในเวลาไม่ถึงวินาที) และวงวนของ agent ไม่นับข้อความว่างเป็นคำตอบสุดท้าย มันจึงเรียกโมเดลซ้ำไปจนครบ <code>max_steps</code>
+</p>
+<p>
+  รวมแล้ว researcher 2 รอบ coder 5 รอบ writer 3 รอบ ได้ LLM 10 รอบ แต่ได้ข้อความรวมแค่ 71 token
+</p>
+<p>
+  อีกรอบที่ผมให้ writer ต่อจาก researcher ตรง ๆ (ไม่มี coder คั่น) มันตอบได้ อาการนี้จึงไม่ได้เกิดทุกครั้ง แต่เกิดกับ coder และ writer ในคิวนี้ และเกิดอีกในตอนหน้า
+</p>
+<p>
+  ทางแก้ของผมคือ <a href="/reads/build-ai-agent/chapter-5-5/">callback</a> (ฟังก์ชันที่ agent เรียกให้เองตรงจุดที่กำหนด จากตอนที่ 21) ที่รันก่อนเรียก LLM ถ้าข้อความสุดท้ายของคำขอเป็นของ assistant ก็เติมข้อความ user สั้น ๆ หนึ่งบรรทัดต่อท้าย เติมแค่ในคำขอที่จะส่ง ไม่ได้เขียนลง context ประวัติจริงจึงไม่เปลี่ยน และคืน <code>None</code> ให้ agent ทำต่อตามปกติ
+</p>
+<CodeBlock lang="python" title="callback ที่ผมเติม (ไม่มีในเล่ม)" code={nudgeCode} />
+
+<ZoomableDiagram caption="คำขอของ writer จบที่ข้อความของ assistant จนกว่าจะเติมบรรทัด user (วาดเองจากผลรัน)">
+  <svg viewBox="0 0 720 335" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="สองคอลัมน์ คอลัมน์ซ้ายไม่แก้ ข้อความที่ส่ง system user assistant tool assistant ผลคือตอบว่าง คอลัมน์ขวาแก้แล้ว system user assistant tool assistant และ user บรรทัด Now do your part as writer ผลคือตอบเป็นข้อความ" font-family="Sarabun, sans-serif">
+    <text x="180" y="30" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ไม่แก้</text>
+    <text x="540" y="30" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">เติม callback</text>
+    {[
+      { x: 40, rows: ['system', 'user', 'assistant', 'tool', 'assistant'], end: 'ตอบว่าง', bad: true },
+      { x: 400, rows: ['system', 'user', 'assistant', 'tool', 'assistant', 'user'], end: 'ตอบเป็นข้อความ', bad: false },
+    ].map((c) => (
+      <g>
+        {c.rows.map((r, i) => (
+          <g>
+            <rect x={c.x} y={44 + i * 36} width="280" height="30" rx="6" style={i === c.rows.length - 1 ? (c.bad ? 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)' : 'fill:var(--rd-good-soft);stroke:var(--rd-good)') : 'fill:var(--rd-surface);stroke:var(--rd-line-strong)'} stroke-width="1.5" />
+            <text x={c.x + 14} y={64 + i * 36} font-size="14" font-family="ui-monospace, monospace" style="fill:var(--rd-strong)">{r}</text>
+          </g>
+        ))}
+        <text x={c.x + 140} y={70 + c.rows.length * 36} text-anchor="middle" font-size="15" font-weight="700" style={c.bad ? 'fill:var(--rd-bad)' : 'fill:var(--rd-good)'}>{c.end}</text>
+      </g>
+    ))}
+    <text x="464" y="244" font-size="14" style="fill:var(--rd-muted)">"Now do your part as writer."</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ใส่ callback นี้ให้ coder กับ writer แล้วรันคำถามเดิมอีกรอบ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · Sequential สามตัว ใส่ callback ของผม (ตัดให้สั้น)" code={s7cRun} />
+<p>
+  คิวเดินครบแล้ว coder เขียนโค้ดบรรทัดเดียวรันใน sandbox ได้ 1.88 และตอบว่าราว 1.9 เท่า LLM ลดจากสิบรอบเหลือห้ารอบ แต่ผลยังไม่น่าเชื่อ รอบนี้คำค้นต่างไปนิดเดียว researcher ได้หน้า Keihanshin (เคฮันชิน เขตเมืองเกียวโต โอซากา โคเบ) แทน ตัวเลขทั้งสองก็ไม่ได้อยู่ในข้อความที่มันอ่าน และ writer ไม่พูดถึงอัตราส่วนเลย กลับเติมเรื่อง GDP ของโอซากาที่ไม่มีใครในคิวพูดถึง
+</p>
+<p>
+  callback แก้ได้แค่อาการตอบว่าง ส่วนความถูกต้องของตัวเลขต้องตรวจจากข้อความที่ค้นได้จริง ตัวเลขประชากรในกล่องข้างบนจึงอย่าเอาไปใช้ต่อ ผมไม่พบอาการตอบว่างในบทนี้ของเล่ม และไม่ได้รันกับ gpt-5 จึงไม่รู้ว่าโมเดลของเล่มจะเจอไหม
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ทำไมเล่มให้ SequentialWorkflow สืบทอดจาก Agent แทนที่จะเขียนเป็นลูป for ธรรมดา',
+      choices: [
+        'เพื่อให้ workflow ซ้อนอยู่ในที่ที่ใส่ agent ได้ เช่นมี Parallel อยู่กลางคิว',
+        'เพื่อให้ workflow เรียก LLM เองได้โดยไม่ต้องมี agent ข้างใน',
+        'เพื่อให้ agent ข้างในรันพร้อมกันได้เร็วขึ้น',
+      ],
+      answer: 0,
+      why: 'เมื่อ workflow มี run() หน้าตาเดียวกับ agent มันก็ใช้แทน agent ได้ทุกที่ ซ้อนกันได้หลายชั้น workflow ไม่ได้เรียก LLM เอง และ Sequential ก็ยังทำทีละตัว',
+    },
+    {
+      q: 'ใน SequentialWorkflow ถ้าลืมล้าง context.final_result ก่อนเรียก agent ตัวที่สอง จะเกิดอะไร',
+      choices: [
+        'ตัวที่สองได้คำถามของผู้ใช้ซ้ำอีกรอบ',
+        'context ของตัวแรกหายไป',
+        'ตัวที่สองเห็นว่างานจบแล้ว จึงไม่ทำอะไร',
+      ],
+      answer: 2,
+      why: 'วงวนของ agent หยุดเมื่อ final_result มีค่า ค่าที่ตัวแรกทิ้งไว้จึงทำให้ตัวที่สองหยุดตั้งแต่ยังไม่เริ่ม คำถามซ้ำเป็นเรื่องของการส่ง user_input ให้ทุกตัว',
+    },
+    {
+      q: 'ในการรันของผม coder กับ writer ตอบว่างเปล่า สาเหตุที่ผมเจอคืออะไร',
+      choices: [
+        'sandbox Docker ไม่มีเน็ต coder จึงค้นต่อไม่ได้',
+        'max_steps ตั้งไว้น้อยเกินไป จึงหยุดก่อนได้ตอบ',
+        'คำขอจบด้วยข้อความ assistant ของ agent ตัวก่อน',
+      ],
+      answer: 2,
+      why: 'ใน context ร่วม ข้อความของ agent ตัวก่อนถูกส่งในบทบาท assistant โมเดลตัวนี้ตอบว่าง แล้ววงวนก็เรียกซ้ำจนครบ max_steps การเติมบรรทัด user ใน callback แก้อาการนี้ได้',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

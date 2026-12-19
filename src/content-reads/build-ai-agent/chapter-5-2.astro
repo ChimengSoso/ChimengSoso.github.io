@@ -1,0 +1,412 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 18 ของ Build an AI Agent (From Scratch) · บทที่ 5 "Building knowledge bases with RAG"
+// หัวข้อ 5.3-5.3.4 หน้า 123-127 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// โค้ดที่ติดเลข listing เป็นของเล่ม (repo ทางการ shangrilar/ai-agent-from-scratch, MIT)
+// รันจริงบน Windows 11, Python 3.13 เมื่อ 10 ธ.ค. 2026
+//   embedding ใช้ nomic-embed-text ของ Ollama ในเครื่อง ผ่าน endpoint แบบเดียวกับ OpenAI (เล่มใช้ text-embedding-3-small ของ OpenAI)
+//   listing 5.1 เปลี่ยนแค่ base_url, api_key และชื่อโมเดล ตัวเลขความคล้ายทั้งหมดในตอนนี้จึงเป็นของ nomic ไม่ตรงกับเลขในเล่ม
+//   คำค้น "Which animals are kept at home?" กับ "Tell me about snakes" และการลอง chromadb เป็นของผม
+// ภาพสามเหลี่ยม ภาพหน้าต่าง chunk และกราฟคะแนนวาดเองจากผลรัน
+
+const TERMS = {
+  cosine: {
+    term: 'Cosine similarity',
+    say: 'โคไซน์ ซิมิลาริตี',
+    meaning: 'ค่าความคล้ายของเวกเตอร์สองตัว วัดจากมุมระหว่างลูกศรสองเส้น ชี้ทางเดียวกันได้ 1 ตั้งฉากได้ 0 ชี้สวนกันได้ -1',
+    root: 'ใช้ค่า <i>cosine</i> ของมุมจากวิชาตรีโกณมิติ ส่วน <i>similarity</i> แปลว่าความคล้าย',
+  },
+  euclid: {
+    term: 'Euclidean distance',
+    say: 'ยูคลิเดียน ดิสแทนซ์',
+    meaning: 'ระยะทางเป็นเส้นตรงระหว่างสองจุด แบบที่เอาไม้บรรทัดวัด ยิ่งน้อยยิ่งใกล้',
+    root: 'ตั้งชื่อตาม Euclid (ยูคลิด) นักคณิตศาสตร์กรีกผู้วางรากฐานเรขาคณิต',
+  },
+  dim: {
+    term: 'Dimension',
+    say: 'ไดเมนชัน',
+    meaning: 'จำนวนตัวเลขในเวกเตอร์หนึ่งตัว เวกเตอร์ 768 มิติคือรายการตัวเลข 768 ตัว',
+  },
+  nomic: {
+    term: 'nomic-embed-text',
+    say: 'โนมิก เอ็มเบ็ด เท็กซ์',
+    meaning: 'embedding model แบบเปิดของบริษัท Nomic AI ขนาดเล็กพอรันในเครื่องผ่าน Ollama ได้ ให้เวกเตอร์ 768 ตัวเลข',
+  },
+  chunk: {
+    term: 'Chunk',
+    say: 'ชังก์',
+    meaning: 'ชิ้นข้อความที่หั่นออกมาจากเอกสารยาว แต่ละชิ้นแปลงเป็น embedding แยกกัน การหั่นเรียกว่า chunking',
+    root: 'แปลตรงตัวว่าก้อนหรือชิ้นหนา ๆ แบบ <i>a chunk of cheese</i>',
+  },
+  overlap: {
+    term: 'Overlap',
+    say: 'โอเวอร์แลป',
+    meaning: 'ส่วนที่ชิ้นติดกันใช้ข้อความร่วมกัน ชิ้นถัดไปเริ่มย้อนกลับมาจากท้ายชิ้นก่อนหน้าเล็กน้อย',
+  },
+  bigO: {
+    term: 'O(n) (Big O)',
+    say: 'โอ เอ็น',
+    meaning: 'วิธีบอกว่างานโตตามข้อมูลแค่ไหน O(n) คือข้อมูลเพิ่มสิบเท่า งานก็เพิ่มสิบเท่า',
+  },
+  ann: {
+    term: 'ANN (Approximate Nearest Neighbor)',
+    say: 'เอ เอ็น เอ็น',
+    meaning: 'วิธีหาเพื่อนบ้านที่ใกล้ที่สุดแบบประมาณ ยอมพลาดบางครั้งเพื่อให้ไม่ต้องเทียบกับทุกชิ้น จึงเร็วกว่ามากเมื่อข้อมูลเยอะ',
+    root: '<i>approximate</i> แปลว่าประมาณ <i>nearest neighbor</i> แปลว่าเพื่อนบ้านที่ใกล้ที่สุด',
+  },
+  chroma: {
+    term: 'Chroma (chromadb)',
+    say: 'โครมา',
+    meaning: 'vector database ตัวเล็กที่รันในเครื่องได้ ติดตั้งเป็นไลบรารี Python ไม่ต้องตั้ง server แยก',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const listing51 = `from openai import OpenAI
+import numpy as np
+
+client = OpenAI(base_url="http://localhost:11434/v1",   # เล่มใช้ OpenAI() เฉย ๆ
+                api_key="ollama")
+
+def get_embeddings(texts, model="nomic-embed-text"):     # เล่มใช้ "text-embedding-3-small"
+    """Convert text to embedding vectors."""
+    if isinstance(texts, str):
+        texts = [texts]                  # ข้อความเดียวก็ห่อเป็น list
+    response = client.embeddings.create(input=texts, model=model)
+    return np.array([item.embedding for item in response.data])`;
+
+const run52 = `ประโยค: "The cat is sleeping on the couch"
+        "A kitten is playing with a toy"
+        "The dog is running in the park"
+
+shape (3, 768)   ความยาวลูกศร (norm) ของแต่ละเวกเตอร์ 1.0, 1.0, 1.0   (10.1 วินาที รวมโหลดโมเดลครั้งแรก)
+6 ตัวแรกของประโยคแมว: -0.0067, 0.0422, -0.1217, -0.0535, 0.0323, 0.0191
+
+Cat vs Kitten: 0.613      (เล่มได้ 0.385 จากโมเดลของ OpenAI)
+Cat vs Dog: 0.446         (เล่มได้ 0.200)
+Kitten vs Dog: 0.578      (ผมเติม)`;
+
+const listing53 = `def fixed_length_chunking(text, chunk_size=500, overlap=50):
+    """Split text into fixed-length chunks."""
+    chunks = []
+    start = 0
+    while start < len(text):
+        end = start + chunk_size
+        chunk = text[start:end].strip()
+        if chunk:
+            chunks.append(chunk)
+        start = end - overlap if end < len(text) else end   # ย้อนกลับเท่า overlap
+    return chunks`;
+
+const run54 = `sample = "A" * 283
+chunks = fixed_length_chunking(sample, chunk_size=100, overlap=20)
+
+Original: 283 chars -> 4 chunks    ความยาว [100, 100, 100, 43]
+(start, end) ของแต่ละรอบ: (0, 100) (80, 180) (160, 260) (240, 283)`;
+
+const listing55 = `def vector_search(query, chunks, chunk_embeddings, top_k=3):
+    """Find the most similar chunks to the query."""
+    query_embedding = get_embeddings(query)                                  # 1
+    similarities = cosine_similarity(query_embedding, chunk_embeddings)[0]   # 2
+    top_indices = similarities.argsort()[::-1][:top_k]                       # 3
+    results = []
+    for idx in top_indices:                                                  # 4
+        results.append({'chunk': chunks[idx], 'similarity': similarities[idx]})
+    return results`;
+
+const run56 = `Query: Artificial Intelligence          (listing 5.6)
+  0.602: Deep learning is a subset of machine learning
+  0.573: Machine learning uses Python extensively
+  0.507: Python is a programming language
+  0.400: Cats are popular pets
+
+Query: Which animals are kept at home?  (ผมเติม)
+  0.607: Cats are popular pets
+  0.432: Machine learning uses Python extensively
+  0.430: Deep learning is a subset of machine learning
+  0.419: Python is a programming language
+
+Query: Tell me about snakes             (ผมเติม)
+  0.538: Python is a programming language
+  0.467: Machine learning uses Python extensively
+  0.466: Cats are popular pets
+  0.411: Deep learning is a subset of machine learning`;
+
+const chromaCode = `import chromadb
+from chromadb.utils.embedding_functions import OpenAIEmbeddingFunction
+
+ef = OpenAIEmbeddingFunction(api_key="ollama",
+                             api_base="http://localhost:11434/v1",
+                             model_name="nomic-embed-text")
+db = chromadb.Client()                       # เก็บในหน่วยความจำ
+col = db.create_collection("demo", embedding_function=ef)
+col.add(ids=["d0", "d1", "d2", "d3"],
+        documents=documents,                 # สี่ประโยคเดิม
+        metadatas=[{"topic": "code"}, {"topic": "ml"},
+                   {"topic": "pets"}, {"topic": "ml"}])
+
+col.query(query_texts=["Artificial Intelligence"], n_results=4)
+col.query(query_texts=["Artificial Intelligence"], n_results=4,
+          where={"topic": "ml"})             # กรองด้วย metadata`;
+
+const chromaRun = `ไม่กรอง
+  distance 0.797  ml    Deep learning is a subset of machine learning
+  distance 0.854  ml    Machine learning uses Python extensively
+  distance 0.986  code  Python is a programming language
+  distance 1.199  pets  Cats are popular pets
+
+where={"topic": "ml"}
+  distance 0.797  ml    Deep learning is a subset of machine learning
+  distance 0.854  ml    Machine learning uses Python extensively`;
+
+const AI_BARS = [
+  { t: 'Deep learning is a subset of ML', v: 0.602 },
+  { t: 'Machine learning uses Python', v: 0.573 },
+  { t: 'Python is a programming language', v: 0.507 },
+  { t: 'Cats are popular pets', v: 0.4 },
+];
+const SNAKE_BARS = [
+  { t: 'Python is a programming language', v: 0.538 },
+  { t: 'Machine learning uses Python', v: 0.467 },
+  { t: 'Cats are popular pets', v: 0.466 },
+  { t: 'Deep learning is a subset of ML', v: 0.411 },
+];
+const WINDOWS = [
+  { s: 0, e: 100 },
+  { s: 80, e: 180 },
+  { s: 160, e: 260 },
+  { s: 240, e: 283 },
+];
+---
+<p>
+  <a href="/reads/build-ai-agent/chapter-5-1/">ตอนที่แล้ว</a>เราบอกว่าการค้นแบบ vector รู้ว่า sofa กับ couch ใกล้กัน เพราะสองประโยคได้ตัวเลขใกล้กัน คำว่าใกล้กันนี้วัดยังไง และใกล้แค่ไหนถึงเรียกว่าเกี่ยว
+</p>
+<p>
+  ตอนนี้เราจะลงมือทำตามเล่มสามขั้น แปลงข้อความเป็นตัวเลข หั่นเอกสารยาวเป็นชิ้น แล้วค้นหาชิ้นที่ใกล้คำค้นที่สุด ทุกขั้นผมรันจริงในเครื่อง
+</p>
+<p class="ag-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" และโจทย์ท้ายตอน ผมแต่งเองให้เห็นภาพ โค้ดที่ติดเลข listing เป็นของเล่ม ส่วนกล่องที่เขียนว่า "ลองรันจริง" ผมรันในเครื่องตัวเองด้วย embedding model ในเครื่องแทนของ OpenAI คำค้นที่เขียนว่า "ผมเติม" เป็นของผม</p>
+
+<h2>Embedding: แปลงข้อความเป็นตัวเลข</h2>
+<p class="ag-where">Section 5.3.1 · p.123-124 · listing 5.1-5.2</p>
+<p>
+  จากตอนที่แล้ว embedding คือชุดตัวเลขแทนความหมาย ตอนนี้มาดูว่ามันออกมาหน้าตายังไง ตัวเลขแต่ละตัวในชุดเรียกว่าหนึ่ง <ReadsTerm t={TERMS.dim} text="มิติ (dimension)" />
+</p>
+<p>
+  เล่มเขียนฟังก์ชัน <code>get_embeddings</code> ที่ส่งข้อความไปให้โมเดล <code>text-embedding-3-small</code> ของ OpenAI แล้วรับตัวเลขกลับมาเป็นตาราง NumPy (ไลบรารีคำนวณตัวเลขของ Python) ผมไม่ส่งอะไรออกไปนอกเครื่อง จึงใช้ <ReadsTerm t={TERMS.nomic} text="nomic-embed-text" /> ที่รันใน Ollama แทน
+  Ollama เปิดช่องรับคำขอหน้าตาเดียวกับ OpenAI ไว้ โค้ดจึงเปลี่ยนแค่ที่อยู่ของ server กับชื่อโมเดล ส่วน <code>api_key="ollama"</code> ใส่คำอะไรก็ได้ ไลบรารีของ OpenAI บังคับให้มีช่องนี้ แต่ Ollama ในเครื่องไม่ได้ตรวจ ตัวเลขความคล้ายทุกตัวในตอนนี้จึงเป็นของ nomic ไม่ใช่ของ OpenAI
+</p>
+<CodeBlock lang="python" title="get_embeddings (listing 5.1 เปลี่ยนที่อยู่กับชื่อโมเดล)" code={listing51} />
+<p>
+  เล่มลองกับสามประโยค แมวนอนบนโซฟา ลูกแมวเล่นของเล่น และหมาวิ่งในสวน แล้ววัดว่าประโยคแมวใกล้กับอีกสองประโยคแค่ไหนด้วย <ReadsTerm t={TERMS.cosine} text="cosine similarity" /> (ใช้ฟังก์ชันสำเร็จรูปของ scikit-learn ไลบรารี machine learning ของ Python)
+  ให้นึกว่าเวกเตอร์แต่ละตัวเป็นลูกศรที่พุ่งออกจากจุดเดียวกัน cosine similarity วัดมุมระหว่างลูกศรสองเส้น ชี้ทางเดียวกันได้ 1 ตั้งฉากกันได้ 0 ยิ่งใกล้ 1 ยิ่งคล้าย บนกระดาษเราวาดได้แค่สองมิติ แต่สูตรเดียวกันใช้กับ 768 มิติได้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · nomic-embed-text ผ่าน Ollama · listing 5.2" code={run52} />
+
+<ZoomableDiagram caption="แมวกับลูกแมวใกล้กันที่สุด ทั้งที่ไม่มีคำสำคัญซ้ำกัน (วาดเอง จากผลรัน)">
+  <svg viewBox="0 0 720 320" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="สามเหลี่ยม จุดบนซ้ายคือแมวนอนบนโซฟา จุดบนขวาคือลูกแมวเล่นของเล่น จุดล่างคือหมาวิ่งในสวน เส้นแมวกับลูกแมว 0.613 เส้นลูกแมวกับหมา 0.578 เส้นแมวกับหมา 0.446 ค่ายิ่งสูงยิ่งคล้าย" font-family="Sarabun, sans-serif">
+    <line x1="170" y1="70" x2="550" y2="70" style="stroke:var(--rd-accent)" stroke-width="4" />
+    <line x1="550" y1="70" x2="360" y2="230" style="stroke:var(--rd-line-strong)" stroke-width="2.5" />
+    <line x1="170" y1="70" x2="360" y2="230" style="stroke:var(--rd-line)" stroke-width="1.5" stroke-dasharray="6 5" />
+    <rect x="50" y="44" width="240" height="52" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="170" y="76" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">แมวนอนบนโซฟา</text>
+    <rect x="430" y="44" width="240" height="52" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="550" y="76" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ลูกแมวเล่นของเล่น</text>
+    <rect x="240" y="204" width="240" height="52" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="360" y="236" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">หมาวิ่งในสวน</text>
+    <text x="360" y="60" text-anchor="middle" font-size="18" font-weight="700" style="fill:var(--rd-accent-text)">0.613</text>
+    <text x="490" y="160" text-anchor="start" font-size="17" font-weight="700" style="fill:var(--rd-ink)">0.578</text>
+    <text x="230" y="160" text-anchor="end" font-size="17" font-weight="700" style="fill:var(--rd-muted)">0.446</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  แมวกับลูกแมวได้ 0.613 แมวกับหมาได้ 0.446 ลำดับตรงกับที่เล่มต้องการชี้ cat กับ kitten เป็นคนละคำ แต่ความหมายใกล้กัน keyword จะมองว่าสองประโยคนี้ไม่เกี่ยวกัน (คำที่ซ้ำมีแค่ is กับ the ที่ไม่ได้คะแนน) กลไกเดียวกันนี้คือสิ่งที่ทำให้ vector เจอ couch เมื่อค้นด้วย sofa
+</p>
+<p>
+  ตัวเลขของผมไม่ตรงกับเล่ม (เล่มได้ 0.385 กับ 0.200) เพราะคนละโมเดล ต้องเทียบแค่ลำดับ อย่าเทียบตัวเลขข้ามโมเดล ผมเติมคู่ลูกแมวกับหมาไว้ด้วย ได้ 0.578 สูงกว่าแมวกับหมา น่าจะเพราะสองประโยคนี้เป็นเรื่องสัตว์กำลังเล่นหรือวิ่งเหมือนกัน (ตรงนี้ผมเดาเอง โมเดลไม่ได้บอกเหตุผล)
+</p>
+<p>
+  อีกวิธีวัดที่เล่มพูดถึงคือ <ReadsTerm t={TERMS.euclid} text="Euclidean distance" /> ระยะเส้นตรงระหว่างสองจุด ต่างกันที่ทิศ cosine ยิ่งมากยิ่งคล้าย แต่ระยะทางยิ่งน้อยยิ่งคล้าย เราจะเจอแบบระยะทางอีกทีท้ายตอน
+</p>
+
+<h2>Chunking: หั่นเอกสารยาวเป็นชิ้น</h2>
+<p class="ag-where">Section 5.3.2 · p.124-125 · listing 5.3-5.4</p>
+<p>
+  สมมุติคู่มือเครื่องซักผ้าเล่มหนึ่งมีทั้งวิธีติดตั้ง วิธีแก้เมื่อเครื่องไม่ปั่น และสเปกของเครื่อง ถ้าแปลงทั้งเล่มเป็นเวกเตอร์ตัวเดียว ตัวเลขจะเฉลี่ยทุกเรื่องปนกันจนไม่เด่นสักเรื่อง ค้นว่า "ติดตั้งยังไง" คู่มือเล่มนี้อาจไม่ขึ้นมาในอันดับต้น ๆ เลย
+</p>
+<p>
+  เล่มให้เหตุผลสามข้อที่ไม่ควรทำ embedding ทั้งเอกสาร ยาวเกินจำนวน token ที่ embedding model รับได้ หลายเรื่องปนกันจนค้นไม่แม่น และพอค้นเจอก็ต้องคืนทั้งเอกสาร เปลือง context ทางแก้คือหั่นเป็น <ReadsTerm t={TERMS.chunk} text="chunk" /> แล้วทำ embedding ทีละชิ้น
+</p>
+<p>
+  แล้วชิ้นควรใหญ่แค่ไหน กลับไปที่คู่มือเครื่องซักผ้า ถ้าหั่นทีละประโยค ชิ้น "กดปุ่มนี้ค้างไว้สามวินาที" อ่านเดี่ยว ๆ ไม่รู้ว่าปุ่มไหน ถ้าหั่นทีละสิบหน้า ก็กลับไปเป็นหลายเรื่องปนกัน
+  ตัวเลขที่เล่มแนะนำคือ 200 ถึง 1,000 token (ราว 150 ถึง 750 คำภาษาอังกฤษ) เนื้อหาแน่นอย่างตารางสเปกใช้ชิ้นเล็ก เนื้อหาที่ต้องอ่านต่อเนื่องอย่างวิธีติดตั้งใช้ชิ้นใหญ่ (p.125)
+</p>
+<p>
+  อีกปัญหาคือรอยตัด ถ้าตัดตรงทุก 500 ตัวอักษร ประโยค "ถ้าเครื่องไม่ปั่น ให้เช็กว่าฝาปิดสนิท" อาจขาดตรง "ให้เช็ก" ชิ้นแรกรู้แค่อาการ ชิ้นที่สองรู้แค่วิธีแก้ ไม่มีชิ้นไหนตอบได้ครบ
+  ทางแก้คือให้ชิ้นที่ติดกันมีข้อความร่วมกันนิดหน่อย เรียกว่า <ReadsTerm t={TERMS.overlap} text="overlap" /> ประโยคที่โดนตัดจะยังอยู่ครบในชิ้นใดชิ้นหนึ่ง เล่มแนะนำ 10% ถึง 20% ของขนาดชิ้น
+</p>
+<CodeBlock lang="python" title="หั่นเป็นชิ้นยาวเท่ากัน (listing 5.3)" code={listing53} />
+<p>
+  <code>text[start:end]</code> คือหยิบตัวอักษรตั้งแต่ตำแหน่ง <code>start</code> ถึงก่อน <code>end</code> หัวใจอยู่บรรทัดสุดท้ายของวงวน ถ้ายังไม่ถึงท้ายเอกสาร ชิ้นถัดไปเริ่มที่ <code>end - overlap</code> คือถอยกลับมาเท่า overlap ถ้าถึงท้ายแล้วก็ใช้ <code>end</code> ตรง ๆ ให้วงวนจบ
+</p>
+<p>
+  เล่มลองกับข้อความตัว A 283 ตัว ชิ้นละ 100 ซ้อนกัน 20 ผมรันแล้วพิมพ์ตำแหน่งของแต่ละรอบเพิ่ม
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · listing 5.4 + ตำแหน่งของแต่ละรอบ (ผมเติม)" code={run54} />
+
+<ZoomableDiagram caption="หน้าต่างกว้าง 100 เลื่อนทีละ 80 จึงซ้อนกัน 20 และชิ้นสุดท้ายเหลือ 43 (วาดเอง จากผลรัน)">
+  <svg viewBox="0 -10 720 290" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="ไม้บรรทัดจาก 0 ถึง 283 หน้าต่างสี่ชิ้น ชิ้นที่ 1 จาก 0 ถึง 100 ชิ้นที่ 2 จาก 80 ถึง 180 ชิ้นที่ 3 จาก 160 ถึง 260 ชิ้นที่ 4 จาก 240 ถึง 283 ยาว 43 ส่วนที่ซ้อนกันยาว 20" font-family="Sarabun, sans-serif">
+    <g transform="translate(40 0)">
+      <line x1="0" y1="200" x2="622" y2="200" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+      {[0, 80, 100, 160, 180, 240, 260, 283].map((v) => (
+        <g>
+          <line x1={v * 2.2} y1="194" x2={v * 2.2} y2="206" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+          <text x={v * 2.2} y="226" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{v}</text>
+        </g>
+      ))}
+      {WINDOWS.map((w, i) => (
+        <g>
+          <rect x={w.s * 2.2} y={30 + i * 38} width={(w.e - w.s) * 2.2} height="30" rx="5" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+          <text x={w.s * 2.2 + 10} y={51 + i * 38} font-size="14" font-weight="700" style="fill:var(--rd-strong)">ชิ้นที่ {i + 1} · {w.e - w.s} ตัว</text>
+        </g>
+      ))}
+      <rect x="176" y="26" width="44" height="76" rx="4" style="fill:none;stroke:var(--rd-note)" stroke-width="2" stroke-dasharray="4 3" />
+      <text x="198" y="20" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-ink)">ซ้อน 20</text>
+    </g>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ได้สี่ชิ้นตามที่เล่มบอก แต่ละหน้าต่างเริ่มห่างจากหน้าต่างก่อนหน้า 80 ตัว (ขนาด 100 ลบ overlap 20) ชิ้นสุดท้ายเหลือแค่ 43 ตัว เล่มชี้ว่าถ้าไม่มี overlap จะได้แค่สามชิ้น ชิ้นที่เพิ่มมาคือราคาของการรักษารอยต่อ
+</p>
+
+<h2>ค้นหาชิ้นที่ใกล้คำค้นที่สุด</h2>
+<p class="ag-where">Section 5.3.3 · p.126-127 · listing 5.5-5.6</p>
+<p>
+  มีตัวเลขของทุกชิ้นแล้ว การค้นจริงเหลือแค่สี่ขั้น แปลงคำค้นเป็นเวกเตอร์ วัดความคล้ายกับทุกชิ้นในทีเดียว เรียงจากมากไปน้อยแล้วเอา <code>top_k</code> ตัวแรก สุดท้ายคืนชิ้นพร้อมคะแนน
+</p>
+<CodeBlock lang="python" title="vector_search (listing 5.5)" code={listing55} />
+<p>
+  ในขั้นที่ 3 <code>argsort()</code> คืนลำดับจากน้อยไปมาก <code>[::-1]</code> จึงกลับให้ค่ามากขึ้นก่อน
+  เล่มลองกับเอกสารสั้นสี่ประโยค เรื่อง Python, machine learning, แมว และ deep learning แล้วค้นด้วยคำว่า Artificial Intelligence ผมเพิ่มคำค้นของผมอีกสองคำ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · nomic-embed-text · สามคำค้น" code={run56} />
+
+<ZoomableDiagram caption="ค้น AI ได้ deep learning ก่อน แต่ค้นเรื่องงูกลับได้ภาษา Python ก่อน (วาดเอง จากผลรัน)">
+  <svg viewBox="0 0 720 405" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="กราฟแท่งสองชุด ชุดบนคำค้น Artificial Intelligence Deep learning 0.602 Machine learning 0.573 Python is a programming language 0.507 Cats 0.400 ชุดล่างคำค้น Tell me about snakes Python is a programming language 0.538 ขึ้นอันดับหนึ่ง Machine learning 0.467 Cats 0.466 Deep learning 0.411" font-family="Sarabun, sans-serif">
+    <text x="20" y="26" font-size="16" font-weight="700" style="fill:var(--rd-strong)">คำค้น: Artificial Intelligence</text>
+    {AI_BARS.map((b, i) => (
+      <g>
+        <text x="20" y={60 + i * 34} font-size="14" style="fill:var(--rd-ink)">{b.t}</text>
+        <rect x="290" y={45 + i * 34} width={b.v * 600} height="22" rx="3" style={i === 0 ? 'fill:var(--rd-accent)' : 'fill:var(--rd-surface-3);stroke:var(--rd-line)'} />
+        <text x={298 + b.v * 600} y={61 + i * 34} font-size="14" font-weight="700" style="fill:var(--rd-strong)">{b.v.toFixed(3)}</text>
+      </g>
+    ))}
+    <text x="20" y="216" font-size="16" font-weight="700" style="fill:var(--rd-strong)">คำค้น: Tell me about snakes (ผมเติม)</text>
+    {SNAKE_BARS.map((b, i) => (
+      <g>
+        <text x="20" y={250 + i * 34} font-size="14" style="fill:var(--rd-ink)">{b.t}</text>
+        <rect x="290" y={235 + i * 34} width={b.v * 600} height="22" rx="3" style={i === 0 ? 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)' : 'fill:var(--rd-surface-3);stroke:var(--rd-line)'} />
+        <text x={298 + b.v * 600} y={251 + i * 34} font-size="14" font-weight="700" style="fill:var(--rd-strong)">{b.v.toFixed(3)}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  คำค้นของเล่มได้ลำดับตามที่เล่มเล่า deep learning กับ machine learning ขึ้นก่อน แมวอยู่ท้าย ทั้งที่ไม่มีเอกสารไหนมีคำว่า artificial หรือ intelligence เลย keyword จะหาไม่เจอสักชิ้น (เล่มได้ 0.353 ถึง 0.048 ลำดับเดียวกับของผม)
+</p>
+<p>
+  คำค้นแรกของผมถามว่าสัตว์อะไรเลี้ยงในบ้าน "Cats are popular pets" ขึ้นที่ 0.607 ห่างอันดับสองเยอะ ทั้งที่ไม่มีคำซ้ำกันเลยเหมือนกัน
+</p>
+<p>
+  คำค้นที่สองถามเรื่องงู อันดับหนึ่งกลับเป็น "Python is a programming language" คำว่า python เป็นชื่องูหลามด้วย embedding model จึงดึงประโยคนี้ขึ้นมา ทั้งที่ประโยคนี้พูดถึงภาษาโปรแกรม ไม่เกี่ยวกับงูเลย คำที่มีสองความหมายหลอกการค้นแบบ vector ได้ ถ้าค้นด้วย keyword คำว่า snakes ก็ไม่ตรงกับประโยคไหนเลยเหมือนกัน
+</p>
+<p>
+  สังเกตอีกอย่างว่าคะแนนต่ำสุดในตารางก็ยังไม่ต่ำกว่า 0.4 ตัวเลขของโมเดลนี้ไม่ได้ลงไปใกล้ 0 สำหรับเรื่องที่ไม่เกี่ยว จะตั้งเส้นแบ่งว่าเกี่ยวหรือไม่เกี่ยว ต้องดูจากโมเดลที่ใช้จริง
+</p>
+
+<h2>ทำไมต้องมี vector database</h2>
+<p class="ag-where">Section 5.3.4 · p.127</p>
+<p>
+  <code>vector_search</code> ของเราเทียบคำค้นกับทุกชิ้นทุกครั้ง งานจึงโตตามจำนวนชิ้นแบบ <ReadsTerm t={TERMS.bigO} text="O(n)" /> มีล้านเอกสาร ค้นหนึ่งครั้งก็ต้องคำนวณล้านครั้ง
+  <a href="/reads/build-ai-agent/chapter-1-3/">ตอนที่ 3</a> เราเคยเจอชื่อ vector database แล้ว ตอนนี้เห็นว่ามันมีไว้แก้อะไร
+</p>
+<p>
+  vector database ทำสามอย่างให้ ค้นเร็วด้วยวิธี <ReadsTerm t={TERMS.ann} text="ANN" /> ที่ไม่ต้องเทียบทุกชิ้น เก็บ embedding อย่างประหยัด และกรองด้วย metadata ได้ (p.127) ตัวที่เล็กที่สุดในห้าตัวที่เล่มยกชื่อคือ <ReadsTerm t={TERMS.chroma} text="Chroma" />
+</p>
+<details class="expander">
+  <summary>อีกสี่ตัวที่เล่มยกชื่อ</summary>
+  <ul>
+    <li><strong>Pinecone</strong> บริการบนคลาวด์แบบเสียเงิน ขยายง่าย ไม่ต้องดูแลเครื่องเอง</li>
+    <li><strong>Weaviate</strong> โอเพนซอร์ส มี GraphQL API (ช่องรับคำขอแบบที่ผู้ถามเลือกได้เองว่าอยากได้ข้อมูลช่องไหน) และค้นแบบ hybrid ได้</li>
+    <li><strong>Qdrant</strong> เขียนด้วยภาษา Rust เร็วและกรองข้อมูลได้ละเอียด ตั้งเองหรือใช้บนคลาวด์ก็ได้</li>
+    <li><strong>Milvus</strong> ทำมาเพื่อเวกเตอร์ระดับพันล้านตัว ใช้ GPU เร่งได้</li>
+  </ul>
+</details>
+<p>
+  ข้อมูลของเราเล็ก และเป้าคือเข้าใจหลักการ ฟังก์ชันที่เขียนเองจึงพอ เล่มไม่ได้ลองตัวไหน ผมลองใส่สี่ประโยคเดิมลง Chroma ด้วย nomic ตัวเดิม พร้อมติดป้ายหมวดให้แต่ละประโยค เก็บไว้ในหน่วยความจำ (ปิดโปรแกรมแล้วหาย) ใน collection ชื่อ demo (กองเอกสารหนึ่งชุดในฐานข้อมูล)
+</p>
+<CodeBlock lang="python" title="ลองกับ Chroma (โค้ดของผม)" code={chromaCode} />
+<CodeBlock lang="text" title="ลองรันจริง · chromadb 1.5.2 เก็บในหน่วยความจำ" code={chromaRun} />
+<p>
+  ลำดับตรงกับฟังก์ชันของเรา แต่ตัวเลขเป็นระยะทาง น้อยคือใกล้ เพราะค่าตั้งต้นของ Chroma วัดด้วยระยะทางยกกำลังสองแทน cosine
+</p>
+<p>
+  สองค่านี้แปลงกลับกันได้เพราะเรื่องที่เห็นในผลรันแรก ลูกศรของ nomic ทุกเส้นยาวเท่ากับ 1 (ความยาวของลูกศร คนละเรื่องกับจำนวนตัวเลข 768 ตัว) พอยาว 1 ทุกเส้น cosine ก็เท่ากับเอาตัวเลขสองชุดมาคูณตัวต่อตัวแล้วบวกกัน (dot product) ผมคิดด้วยมือแบบนี้ได้ 0.613 เท่ากับ scikit-learn
+  และระยะทางยกกำลังสอง = 2 - 2 × cosine ลองแทน 0.797 จะได้ cosine ราว 0.60 ตรงกับ 0.602 ของเราด้านบน
+</p>
+<p>
+  ส่วนการค้นที่ใส่ <code>where</code> ได้กลับมาแค่สองประโยคที่ติดป้าย ml แม้ขอสี่ นี่คือการกรองด้วย metadata ที่เล่มพูดถึง ฟังก์ชันของเราทำแบบนี้ไม่ได้ถ้าไม่เขียนเพิ่ม
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'สมมุติมีข้อความ 500 ตัวอักษร หั่นด้วย chunk_size=200, overlap=50 ชิ้นที่สองเริ่มที่ตัวที่เท่าไร',
+      choices: ['200', '150', '250'],
+      answer: 1,
+      why: 'ชิ้นแรกคือ 0 ถึง 200 ยังไม่ถึงท้ายข้อความ ชิ้นถัดไปจึงเริ่มที่ end - overlap = 200 - 50 = 150 แต่ละหน้าต่างเลื่อนไป 150 ตัว แบบเดียวกับที่ตัวอย่าง 100 กับ 20 เลื่อนทีละ 80',
+    },
+    {
+      q: 'ค้นเรื่องงูแล้ว "Python is a programming language" ขึ้นอันดับหนึ่ง เกิดจากอะไร',
+      choices: [
+        'ฟังก์ชัน vector_search เรียงคะแนนกลับด้าน ค่าน้อยจึงขึ้นก่อน',
+        'คำว่า python แปลว่างูด้วย embedding จึงดึงประโยคนี้มาใกล้',
+        'Chroma ไม่ได้กรองด้วย metadata จึงได้ทุกหมวดปนกัน',
+      ],
+      answer: 1,
+      why: 'embedding จับความหมายของคำ คำที่มีสองความหมายจึงพาประโยคที่ไม่เกี่ยวให้เข้ามาใกล้ได้ การเรียงไม่ได้ผิด (คำค้น AI ยังเรียงถูก) และการรันนี้ใช้ฟังก์ชันของเราเอง ไม่ได้ใช้ Chroma',
+    },
+    {
+      q: 'ทำไมไม่ควรเทียบ 0.613 ของผมกับ 0.385 ในเล่มตรง ๆ',
+      choices: [
+        'เพราะคนละ embedding model เทียบได้แค่ลำดับ',
+        'เพราะผมพิมพ์ประโยคไม่ตรงกับในเล่ม',
+        'เพราะ cosine similarity ของ scikit-learn คำนวณผิด',
+      ],
+      answer: 0,
+      why: 'ผมใช้ nomic-embed-text เล่มใช้ text-embedding-3-small ของ OpenAI แต่ละโมเดลวางข้อความในพื้นที่ของตัวเอง ตัวเลขจึงไม่เท่ากัน สิ่งที่ตรงกันคือลำดับ แมวกับลูกแมวใกล้กว่าแมวกับหมา และผมเช็กด้วยมือแล้วว่า scikit-learn ให้ค่าเดียวกับการคูณตัวต่อตัว',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

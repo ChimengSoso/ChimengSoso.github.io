@@ -1,0 +1,484 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 9.3 ของ Akka in Action (2nd ed.) · บทที่ 9 หัวข้อ 9.2 ถึง 9.2.3 และกล่อง Buffering in Akka หน้า 180-186 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 (Scala 2.13.16) และ Pekko 1.7.1 (Scala 2.13.18), Java 22, Windows 11
+//   journal ในหน่วยความจำของ persistence test kit (ไม่ใช่ Postgres แบบ chapter09b ของเล่ม) บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch09-run.md
+
+const depLine = `val AkkaVersion = "2.6.20"
+libraryDependencies ++= Seq(
+  "com.typesafe.akka" %% "akka-persistence-typed" % AkkaVersion,
+  "com.typesafe.akka" %% "akka-persistence-testkit" % AkkaVersion % Test
+)`;
+
+const signature = `import akka.persistence.typed.scaladsl.EventSourcedBehavior
+import akka.persistence.typed.PersistenceId
+
+def apply[Command, Event, State](
+    persistenceId: PersistenceId,                              // ชื่อที่ใช้เก็บและหา event ของแอคเตอร์ตัวนี้
+    emptyState: State,                                         // สถานะตั้งต้น
+    commandHandler: (State, Command) => Effect[Event, State],  // รับ command ตัดสินว่าจะทำอะไร
+    eventHandler: (State, Event) => State                      // เอา event ไปเปลี่ยนสถานะ
+): EventSourcedBehavior[Command, Event, State]`;
+
+const listing94 = `object Container {
+  final case class Cargo(id: String, kind: String, size: Int)
+
+  sealed trait Command
+  final case class AddCargo(cargo: Cargo) extends Command with CborSerializable
+  final case class GetCargos(replyTo: ActorRef[List[Cargo]]) extends Command with CborSerializable
+
+  sealed trait Event
+  final case class CargoAdded(containerId: String, cargo: Cargo) extends Event with CborSerializable
+
+  final case class State(cargos: List[Cargo] = Nil)
+
+  def apply(containerId: String): Behavior[Command] =
+    EventSourcedBehavior[Command, Event, State](
+      PersistenceId.ofUniqueId(containerId),
+      State(),
+      commandHandler = (state, command) => commandHandler(containerId, state, command),
+      eventHandler)
+
+  def commandHandler(containerId: String, state: State, command: Command): Effect[Event, State] =
+    command match {
+      case AddCargo(cargo) =>
+        Effect.persist(CargoAdded(containerId, cargo))
+      case GetCargos(replyTo) =>
+        Effect.none.thenRun(state => replyTo ! state.cargos)
+    }
+
+  def eventHandler(state: State, event: Event): State =
+    event match {
+      case CargoAdded(containerId, cargo) =>
+        state.copy(cargos = cargo +: state.cargos)
+    }
+}`;
+
+const persistTest = `val c1 = spawn(Container("9"))
+c1 ! Container.AddCargo(Cargo("456", "sack", 22))
+c1 ! Container.AddCargo(Cargo("459", "bigbag", 15))
+c1 ! Container.GetCargos(probe.ref)        // ถามสถานะก่อนหยุด
+testKit.stop(c1)                           // หยุดแอคเตอร์ทิ้ง
+val c2 = spawn(Container("9"))             // สร้างใหม่ด้วย id เดิม
+c2 ! Container.GetCargos(probe.ref)`;
+
+const persistOut = `PERSIST state before stop = List(Cargo(459,bigbag,15), Cargo(456,sack,22))
+PERSIST journal for '9' = Vector(CargoAdded(9,Cargo(456,sack,22)), CargoAdded(9,Cargo(459,bigbag,15)))
+PERSIST state after respawn = List(Cargo(459,bigbag,15), Cargo(456,sack,22))
+PERSIST other container '11' = List()`;
+
+const testkitConf = `// ใช้ journal และที่เก็บ snapshot ในหน่วยความจำของ test kit
+PersistenceTestKitPlugin.config
+  .withFallback(PersistenceTestKitSnapshotPlugin.config)
+  .withFallback(Cfg.cluster("PContainerSpec", 19560))   // ค่าตั้งคลัสเตอร์แบบตอนที่ 9.1`;
+
+const sideEffectCode = `(state, cmd) => cmd match {
+  case Add(n) =>
+    Effect.persist(Added(n))
+      .thenRun(s => println(s"COMMANDHANDLER thenRun side effect, state now $s"))
+  ...
+},
+(state, ev) => {
+  println(s"EVENTHANDLER side effect for \${ev.n}")   // อย่าทำแบบนี้ในงานจริง
+  state + ev.n
+}`;
+
+const sideEffectOut = `EVENTHANDLER side effect for 1
+COMMANDHANDLER thenRun side effect, state now 1
+EVENTHANDLER side effect for 2
+COMMANDHANDLER thenRun side effect, state now 3
+EFFECTS now stopping and respawning se-1
+EVENTHANDLER side effect for 1
+EVENTHANDLER side effect for 2`;
+
+const spContainer = `object SPContainer {
+  val typeKey = EntityTypeKey[SPContainer.Command]("spcontainer-type-key")
+  ...
+  def apply(containerId: String): Behavior[Command] =
+    EventSourcedBehavior[Command, Event, State](
+      PersistenceId(typeKey.name, containerId),   // ชื่อชนิดต่อด้วย id
+      State(),
+      commandHandler,
+      eventHandler)
+}
+
+// ฝั่งที่สร้าง ทำแบบเดียวกับ entity ธรรมดาในตอนที่ 9.1
+val sharding = ClusterSharding(system)
+val shardRegion: ActorRef[ShardingEnvelope[SPContainer.Command]] =
+  sharding.init(Entity(SPContainer.typeKey)(entityContext => SPContainer(entityContext.entityId)))`;
+
+const crashConf = `akka.cluster.sharding {
+  remember-entities = on
+  remember-entities-store = eventsourced
+  entity-restart-backoff = 1s
+}`;
+
+const crashOut = `REMEMBER-ES before crash = List(Cargo(456,sack,22))
+REMEMBER-ES sending Crash, then waiting 4s with NO further message to the entity
+ERROR e.p.SPContainer$ - Supervisor StopSupervisor saw failure: crash on purpose
+INFO  e.p.SPContainer$ - container 9 event handler applies cargo 456
+INFO  e.p.SPContainer$ - container 9 recovered with 1 cargos
+REMEMBER-ES after the wait; now asking
+REMEMBER-ES after crash = List(Cargo(456,sack,22))`;
+
+const effectsCode = `case Persist(n, r) =>
+  Effect.persist(Ev(n)).thenRun((_: Int) => r ! "persisted").thenRun((_: Int) => r ! "second callback")
+case PersistTwo(a, b, r) => Effect.persist(List(Ev(a), Ev(b))).thenRun(s => r ! s"persisted two, state $s")
+case Nothing(r)          => Effect.none.thenRun(_ => r ! "none")
+case Bad(_)              => Effect.unhandled
+case Reply(r)            => Effect.none.thenReply(r)(_ => "reply with thenReply")
+case StopIt              => Effect.none.thenStop()`;
+
+const effectsOut = `EFFECTS persist replies: Vector(persisted, second callback)
+EFFECTS persistTwo: persisted two, state 6
+EFFECTS journal fx-1 = Vector(Ev(1), Ev(2), Ev(3))
+EFFECTS none: none
+EFFECTS thenReply: reply with thenReply
+EFFECTS journal after none/unhandled/reply = Vector(Ev(1), Ev(2), Ev(3))
+EFFECTS thenStop: actor terminated`;
+
+const pekkoDiff = `-"com.typesafe.akka" %% "akka-persistence-typed" % "2.6.20"
+-"com.typesafe.akka" %% "akka-persistence-testkit" % "2.6.20" % Test
++"org.apache.pekko" %% "pekko-persistence-typed" % "1.7.1"
++"org.apache.pekko" %% "pekko-persistence-testkit" % "1.7.1" % Test
+-import akka.persistence.typed.scaladsl.{ Effect, EventSourcedBehavior }
+-import akka.persistence.typed.PersistenceId
++import org.apache.pekko.persistence.typed.scaladsl.{ Effect, EventSourcedBehavior }
++import org.apache.pekko.persistence.typed.PersistenceId`;
+
+const TERMS = {
+  postgres: {
+    term: 'PostgreSQL',
+    say: 'โพสต์เกรสคิวแอล',
+    meaning: 'ฐานข้อมูลแบบตาราง (relational) ที่เป็นโอเพนซอร์ส คนมักเรียกสั้น ๆ ว่า Postgres (โพสต์เกรส)',
+    root: 'ต่อยอดจากโปรเจกต์ Ingres จึงเป็น post-Ingres แล้วเติม SQL ต่อท้าย',
+  },
+  command: {
+    term: 'Command',
+    say: 'คอมมานด์',
+    meaning: 'ข้อความที่ขอให้แอคเตอร์เปลี่ยนแปลงหรือทำอะไรสักอย่าง เป็นแค่ความตั้งใจ ยังไม่ใช่เรื่องที่เกิดแล้ว อาจถูกปฏิเสธได้',
+    root: 'แปลว่าคำสั่ง',
+  },
+  commandHandler: {
+    term: 'Command handler',
+    say: 'คอมมานด์ แฮนด์เลอร์',
+    meaning: 'ฟังก์ชันที่รับ command กับสถานะปัจจุบัน แล้วตัดสินว่าจะเก็บ event อะไร ตอบใคร หรือไม่ทำอะไร',
+    root: '<i>handle</i> แปลว่าจัดการ คนที่จัดการคือ <i>handler</i>',
+  },
+  eventHandler: {
+    term: 'Event handler',
+    say: 'อีเวนต์ แฮนด์เลอร์',
+    meaning: 'ฟังก์ชันที่รับ event ที่เก็บแล้วกับสถานะ แล้วคืนสถานะใหม่ ถูกเรียกทั้งตอนเก็บ event ใหม่และตอนเล่น event ซ้ำ',
+  },
+  persistenceId: {
+    term: 'Persistence ID',
+    say: 'เพอร์ซิสเทนซ์ ไอดี',
+    meaning: 'ชื่อที่ journal ใช้แยก event ของแอคเตอร์แต่ละตัว ต้องไม่ซ้ำกัน ไม่อย่างนั้นสองตัวจะเขียนลงประวัติเดียวกัน',
+  },
+  effect: {
+    term: 'Effect',
+    say: 'เอฟเฟกต์',
+    meaning: 'ใน persistence คือสิ่งที่ command handler ขอให้ Akka ทำ เช่นเก็บ event ไม่ทำอะไร ตอบกลับ หรือหยุด',
+    note: 'คนละความหมายกับ Effect ในชุดเทสต์ของตอนที่ 4.1 ที่บันทึกว่าแอคเตอร์สั่ง context ทำอะไร',
+  },
+  sideEffect: {
+    term: 'Side effect',
+    say: 'ไซด์ เอฟเฟกต์',
+    meaning: 'ผลที่โค้ดทำกับโลกภายนอก เช่นยิง HTTP เขียนฐานข้อมูล หรือพิมพ์ log นอกเหนือจากการคืนค่า',
+    root: 'แปลตรงตัวว่าผลข้างเคียง แบบผลข้างเคียงของยา',
+  },
+  replay: {
+    term: 'Replay',
+    say: 'รีเพลย์',
+    meaning: 'การอ่าน event ใน journal ตั้งแต่ต้นแล้วส่งผ่าน event handler ทีละตัว จนได้สถานะล่าสุดกลับมา',
+    root: 'เล่นซ้ำ แบบภาพรีเพลย์ในการถ่ายทอดกีฬา',
+  },
+  stash: {
+    term: 'Stash',
+    say: 'สแตช',
+    meaning: 'การเก็บ command ที่ยังไม่อยากจัดการไว้ข้าง ๆ แล้วค่อยปล่อยออกมาทีหลังตามลำดับเดิม (unstash)',
+    root: 'แปลว่าซุกเก็บไว้ในที่ลับ',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่แล้วจบที่ตู้ว่างทุกครั้งที่ถูกย้าย ถูกพัก หรือถูกปลุกขึ้นมาใหม่ ตัวตู้กลับมาได้ แต่ของข้างในหายตลอด ตอนนี้ดูว่า Akka Persistence ทำให้ของกลับมาด้วยได้ยังไง
+</p>
+<p class="ak-tone">ส่วนของผม: แก้โค้ดของเล่มให้คอมไพล์ผ่าน แอคเตอร์ทดลองเรื่อง side effect กับ effect การทำให้ entity พัง ช่วงที่ขึ้นต้นว่า "สมมุติ" ผลรันทุกชุด และภาพวาดใหม่ ที่เหลือเล่าตามเล่ม</p>
+
+<h2>ตู้ที่ถูกหยุดแล้วสร้างใหม่ยังจำของได้</h2>
+<p class="ak-where">Section 9.2 · p.180 · Figures 9.5, 9.6 · run</p>
+<p>
+  persist แปลว่าคงอยู่ต่อไป (ละติน <i>persistere</i> แปลว่ายืนหยัด) แอคเตอร์แบบ persistent คือแอคเตอร์ที่สถานะรอดแม้ตัวมันถูกหยุดหรือเริ่มใหม่ และ Akka Persistence คือโมดูลที่ทำให้เป็นแบบนั้น
+</p>
+<p>
+  ผมใส่ของสองชิ้นให้ตู้แบบ persistent หมายเลข 9 หยุดแอคเตอร์ทิ้ง แล้วสร้างใหม่ด้วย id เดิม ตู้ใหม่ตอบรายการของครบทั้งสองชิ้น ส่วนตู้หมายเลข 11 ที่ไม่เคยได้ของยังว่างอยู่
+</p>
+<CodeBlock lang="scala" title="เทสต์ของผม (ตู้คือ Listing 9.4 ข้างล่าง)" code={persistTest} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 journal ในหน่วยความจำ)" code={persistOut} />
+<p>
+  ดูบรรทัดที่สอง <a href="/reads/akka-in-action/chapter-1-3/">journal</a> ของตู้ 9 ไม่ได้เก็บรายการของล่าสุด แต่เก็บสองแถวเรียงตามที่เกิด "ใส่ 456 แล้ว" ตามด้วย "ใส่ 459 แล้ว"
+  ตู้ใหม่อ่านสองแถวนี้แล้วทำตามทีละแถว จึงได้สถานะเดิมกลับมา (รายการของเรียงใหม่ไปเก่า เพราะโค้ดเอาของใหม่ใส่หน้ารายการ)
+</p>
+<p>
+  แต่ละแถวคือ event (เหตุการณ์) เรื่องที่เกิดขึ้นแล้วกับแอคเตอร์ journal คือที่เก็บ event เหล่านี้ เพิ่มได้แค่ต่อท้าย ไม่เขียนทับ เหมือนสมุดบัญชีที่จดทุกรายการแทนการจดแค่ยอดคงเหลือ
+  การเก็บสถานะแบบนี้คือ event sourcing ที่ตอนที่ 1.3 เกริ่นไว้
+</p>
+<p>
+  แล้ว event มาจากไหน มาจาก<ReadsTerm t={TERMS.command} text="command" /> ข้อความที่ขอให้แอคเตอร์ทำอะไรสักอย่าง อย่าง AddCargo command เป็นแค่คำขอ แอคเตอร์ตรวจก่อนแล้วจะปฏิเสธก็ได้
+  สมมุติตู้รับของได้ไม่เกิน 10 ชิ้น ชิ้นที่ 11 จะถูกตอบปฏิเสธและไม่เกิด event (ตู้ของเล่มไม่มีกฎนี้ รับทุก AddCargo) ผ่านแล้วเท่านั้นถึงเกิด event ลง journal
+</p>
+<p>
+  ตอนแอคเตอร์เริ่มใหม่ มันอ่าน journal แล้ว<ReadsTerm t={TERMS.replay} text="เล่น event ซ้ำ" /> (<i>replay</i>) ทีละแถวจนได้สถานะล่าสุด ช่วงนี้เรียกว่าการฟื้น (recovery) ไม่มีการตรวจซ้ำ เพราะ event เป็นเรื่องที่เกิดไปแล้ว
+</p>
+<p>
+  ในภาพ command handler คือส่วนที่ตรวจ command ส่วน event handler คือส่วนที่เอา event ไปเปลี่ยนสถานะ (สองหัวข้อถัดไปเล่าละเอียด)
+</p>
+
+<ZoomableDiagram caption="เก็บ event แล้วเล่นซ้ำตอนเริ่มใหม่ (ปรับจากรูป 9.5 และ 9.6)">
+  <svg viewBox="0 0 758 370" role="img" aria-label="แถวบนคือตอนรับ command AddCargo 459 เข้าไปที่ command handler ซึ่งตรวจแล้วสร้าง event CargoAdded 459 ลง journal ที่ตอนนี้มีสองบรรทัด เมื่อเก็บสำเร็จ event handler จึงเปลี่ยนสถานะเป็นของสองชิ้น แถวล่างคือตอนเริ่มใหม่ journal ส่ง CargoAdded 456 และ 459 ตามลำดับกลับไปที่ event handler ได้สถานะของสองชิ้นเหมือนเดิม โดยไม่ผ่าน command handler" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <defs>
+      <marker id="ak93-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+      <marker id="ak93-arr-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-muted)" />
+      </marker>
+    </defs>
+    <text x="20" y="28" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ตอนรับ command</text>
+    <rect x="20" y="44" width="120" height="64" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="80" y="70" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">command</text>
+    <text x="80" y="94" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">AddCargo 459</text>
+    <line x1="142" y1="76" x2="192" y2="76" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak93-arr)" />
+    <rect x="194" y="44" width="130" height="64" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="259" y="70" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">command handler</text>
+    <text x="259" y="94" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ตรวจ ผ่านไหม</text>
+    <line x1="326" y1="76" x2="376" y2="76" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak93-arr)" />
+    <text x="351" y="62" text-anchor="middle" font-size="14" style="fill:var(--rd-good)">ผ่าน</text>
+
+    <rect x="378" y="36" width="176" height="150" rx="10" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="466" y="60" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">journal</text>
+    <rect x="390" y="74" width="152" height="32" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line)" stroke-width="1" />
+    <text x="466" y="95" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">1 CargoAdded 456</text>
+    <rect x="390" y="114" width="152" height="32" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="466" y="135" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-accent-text)">2 CargoAdded 459</text>
+    <text x="466" y="172" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ต่อท้ายอย่างเดียว</text>
+
+    <line x1="556" y1="130" x2="606" y2="130" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak93-arr)" />
+    <text x="581" y="116" text-anchor="middle" font-size="14" style="fill:var(--rd-good)">เก็บแล้ว</text>
+    <rect x="608" y="98" width="130" height="64" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="673" y="124" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">event handler</text>
+    <text x="673" y="148" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">สถานะ: ของ 2 ชิ้น</text>
+
+    <line x1="20" y1="212" x2="738" y2="212" style="stroke:var(--rd-line)" stroke-width="1" stroke-dasharray="4 4" />
+    <text x="20" y="242" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ตอนเริ่มใหม่ (หยุดแล้วสร้างด้วย id เดิม)</text>
+    <path d="M466 188 L466 290 L606 290" style="fill:none;stroke:var(--rd-muted)" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ak93-arr-m)" />
+    <text x="480" y="278" font-size="14" style="fill:var(--rd-ink)">เล่นซ้ำ 1 แล้ว 2</text>
+    <rect x="608" y="258" width="130" height="64" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="673" y="284" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">event handler</text>
+    <text x="673" y="308" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">สถานะ: ของ 2 ชิ้น</text>
+    <text x="20" y="290" font-size="14" style="fill:var(--rd-muted)">ไม่ผ่าน command handler</text>
+    <text x="20" y="312" font-size="14" style="fill:var(--rd-muted)">ไม่มีการตรวจซ้ำ</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>ส่วนผสมของแอคเตอร์ที่เก็บ event</h2>
+<p class="ak-where">Section 9.2.1 · p.180-182</p>
+<p>
+  ต้องเพิ่ม dependency สองตัว ตัวที่สองคือ persistence test kit ไลบรารีสำหรับเทสต์ที่มี journal ในหน่วยความจำ
+</p>
+<CodeBlock lang="scala" title="build.sbt (p.180-181)" code={depLine} />
+<p>
+  การรันของผมใช้ journal ในหน่วยความจำตัวนี้ เก็บ event ไว้ใน ActorSystem ของเทสต์ ส่วนเล่มเก็บลง <ReadsTerm t={TERMS.postgres} text="Postgres" /> ในโปรเจกต์ chapter09b (ตอนถัดไปเล่าตารางของเล่ม) กลไกฝั่งแอคเตอร์เหมือนกัน ต่างแค่ที่เก็บ
+  ค่าตั้งข้างล่างเปิด journal กับที่เก็บ snapshot (สำเนาสถานะ เล่าในตอนถัดไป) ของ test kit
+</p>
+<CodeBlock lang="scala" title="ค่าตั้งของ journal ในเทสต์ (ของผม)" code={testkitConf} />
+<p>
+  แอคเตอร์แบบ persistent มีพฤติกรรมชนิดพิเศษชื่อ <code>EventSourcedBehavior</code> สร้างจากสี่ค่า คือ <code>persistenceId</code>, <code>emptyState</code> (สถานะตั้งต้น), <code>commandHandler</code> และ <code>eventHandler</code>
+  และมีสามชนิดในวงเล็บเหลี่ยม <code>[Command, Event, State]</code> บอกว่าแอคเตอร์ตัวนี้รับ command ชนิดไหน เก็บ event ชนิดไหน และถือสถานะชนิดไหน
+</p>
+<CodeBlock lang="scala" title="รูปร่างของ EventSourcedBehavior (ร่างจาก p.181 ชื่อตามไลบรารี)" code={signature} />
+<p>
+  ชื่อ Command, Event, State เป็นแค่ชื่อที่เราตั้งเองในแอคเตอร์แต่ละตัว ไม่ได้มีชนิดชื่อนี้อยู่ในไลบรารี แต่คนนิยมใช้ชื่อเดิม <code>Effect</code> คือสิ่งที่ command handler ขอให้ Akka ทำ (หัวข้อถัดไป)
+</p>
+<p>
+  <ReadsTerm t={TERMS.persistenceId} text="persistenceId" /> ต้องไม่ซ้ำ ถ้าซ้ำ สองแอคเตอร์จะเขียนลงประวัติเดียวกัน เล่มยกสองกรณีที่ซ้ำได้
+  กรณีแรก ในคลัสเตอร์ สองโหนดสร้างแอคเตอร์ id เดียวกันพร้อมกันได้ เพราะ Akka Persistence ไม่มีกลไกตรวจข้ามโหนด ส่วนนี้ sharding ช่วยได้ (entity หนึ่ง id มีตัวเดียว)
+  กรณีที่สอง entity สองชนิดใช้ id เดียวกัน วิธีแก้คือเอาชื่อ key ของชนิดต่อหน้า id (<code>PersistenceId(entityTypeHint, entityId)</code> ในหัวข้อ persistent entity ข้างล่าง)
+</p>
+<p>
+  state ง่ายที่สุด เป็นคลาสที่ถือสถานะปัจจุบัน ของตู้คือรายการของ <code>State(cargos: List[Cargo] = Nil)</code>
+</p>
+
+<h2>command handler ตัดสิน event handler แค่ลงบัญชี</h2>
+<p class="ak-where">Section 9.2.1 · p.182-184 · Listing 9.4</p>
+<p>
+  <ReadsTerm t={TERMS.commandHandler} text="command handler" /> รับ command กับสถานะปัจจุบัน แล้วคืน<ReadsTerm t={TERMS.effect} text="effect" /> คือสิ่งที่ขอให้ Akka ทำ เช่น persist (เก็บ event), reply (ตอบ), stop (หยุด)
+  handler เลือกทางตามชนิดของ command อย่างเดียว (แบบที่เล่มใช้) หรือดูสถานะปัจจุบันด้วยก็ได้ (เล่มเก็บแบบหลังไว้บทที่ 12) กฎธุรกิจอย่าง "ตู้เต็มห้ามเพิ่ม" ตรวจที่นี่ ก่อนขอ persist
+</p>
+<p>
+  <ReadsTerm t={TERMS.eventHandler} text="event handler" /> ทำงานหลัง event ถูกเก็บสำเร็จแล้วเท่านั้น รับ event กับสถานะ คืนสถานะใหม่ ที่ต้องรอให้เก็บก่อน เพราะตอนฟื้น event ที่เก็บแล้วจะผ่าน event handler อีกรอบ
+  สถานะจึงต้องมาจากสิ่งที่อยู่ใน journal เท่านั้น ถ้าเปลี่ยนสถานะก่อนเก็บแล้วเก็บไม่สำเร็จ สถานะในหน่วยความจำจะมีของที่ journal ไม่มี
+</p>
+<p>
+  ตู้ของเล่มทำตามนี้ ได้ AddCargo ก็ขอเก็บ <code>CargoAdded</code> เก็บสำเร็จแล้ว event handler จึงเอาของใส่รายการ ส่วน GetCargos ไม่เกิด event (<code>Effect.none</code>) แค่ตอบสถานะกลับไปด้วย <code>thenRun</code> (งานที่ทำต่อหลัง effect เสร็จ)
+</p>
+<CodeBlock lang="scala" title="Container.scala แบบ persistent (Listing 9.4 ตัด import)" code={listing94} />
+<p>
+  ในโค้ดข้างบน <code>PersistenceId.ofUniqueId(containerId)</code> สร้าง persistence id จาก id ของตู้ตรง ๆ และตรวจว่าค่าไม่ว่างและไม่เป็น null <code>state.copy(cargos = ...)</code> คือสร้างสถานะใหม่ที่เปลี่ยนแค่ช่อง cargos ตู้ในการรันข้างบนคือโค้ดนี้
+</p>
+
+<h3>side effect ต้องอยู่ฝั่ง command handler</h3>
+<p>
+  <ReadsTerm t={TERMS.sideEffect} text="side effect" /> คือของอย่างยิง HTTP หรือ insert ฐานข้อมูล เล่มให้ทำใน command handler โดยต่อท้าย effect ด้วย <code>thenRun</code> และเตือนว่าห้ามทำใน event handler เพราะตอนฟื้น event handler ถูกเรียกซ้ำทุก event
+  ผมลองให้เห็น ใส่ <code>println</code> ไว้ทั้งสองที่ ส่ง Add(1) กับ Add(2) แล้วหยุดแอคเตอร์และสร้างใหม่
+</p>
+<CodeBlock lang="scala" title="แอคเตอร์ทดลองของผม" code={sideEffectCode} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20)" code={sideEffectOut} />
+<p>
+  ตอนรับ command ในหนึ่งรอบ event handler ทำก่อน แล้ว <code>thenRun</code> ถึงทำ โดยเห็นสถานะใหม่แล้ว (state now 1 แล้ว 3)
+  หลังสร้างใหม่ บรรทัด EVENTHANDLER โผล่อีกสองครั้งทั้งที่ไม่มีใครส่ง command เลย สมมุติบรรทัดนั้นเป็นการส่งอีเมลยืนยันการสั่งของ ลูกค้าจะได้อีเมลซ้ำทุกครั้งที่แอคเตอร์ฟื้น
+</p>
+
+<h2>persistent entity: persistence บนคลัสเตอร์</h2>
+<p class="ak-where">Section 9.2.2 · p.184</p>
+<p>
+  จะให้ persistent actor มีตัวเดียวในคลัสเตอร์ ก็ทำมันเป็น entity ของ sharding เพิ่ม <code>EntityTypeKey</code> แล้วใช้ตัวสร้าง <code>PersistenceId(entityTypeHint, entityId)</code> เอาชื่อ key ต่อกับ id ของตู้
+</p>
+<CodeBlock lang="scala" title="SPContainer (p.184 ส่วนที่เปลี่ยน)" code={spContainer} />
+<p>
+  ในการรันของผม persistence id ที่ได้หน้าตาเป็น <code>spcontainer-type-key|9</code> คือชื่อ key คั่นด้วย <code>|</code> แล้วตามด้วย id ตู้ 9 ของชนิดอื่นจึงไม่ชนกับตู้นี้
+</p>
+
+<h3>กลับไปที่ตู้ว่างของตอนที่แล้ว</h3>
+<p>
+  ตอนที่แล้ว remember entities ปลุกตู้ได้แต่ของไม่กลับมา ผมเลยลองคู่ที่เล่มชี้ไว้ เปิด remember entities แบบ eventsourced กับตู้ SPContainer ใส่ของหนึ่งชิ้น แล้วส่งคำสั่ง <code>Crash</code> ที่ผมเติมให้โยน exception
+  จากนั้นรอ 4 วินาทีโดยไม่ส่งอะไรหาตู้เลย (<code>entity-restart-backoff</code> ในค่าตั้งคือเวลาที่ sharding รอก่อนปลุกตู้ที่พัง)
+</p>
+<CodeBlock lang="hcl" title="ค่าตั้ง (ของผม)" code={crashConf} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 ตัด stack trace)" code={crashOut} />
+<p>
+  ตู้พังแล้วถูกหยุด (supervision ค่าปกติของ entity คือหยุด) ระหว่างที่รอ sharding ปลุกตู้ 9 ขึ้นมาเองเพราะจำไว้ว่ามี id นี้ และตู้ที่ตื่นขึ้นมาก็เล่น event ซ้ำจนได้ของคืน (recovered with 1 cargos)
+  ทั้งที่ไม่มีข้อความใหม่ไปปลุก นี่คือคำตอบของคำถามท้ายตอนที่แล้ว sharding พาตัวตู้กลับมา persistence พาของกลับมา ฝั่ง Pekko ได้ลำดับเดียวกัน
+</p>
+
+<h2>effect ที่มีให้ใช้</h2>
+<p class="ak-where">Section 9.2.3 · p.184-185 · run</p>
+<p>
+  <code>Effect</code> เป็นตัวสร้างปฏิกิริยาต่อ command เล่มแบ่งเป็นสามตัวหลักที่ใช้ได้ทีละตัว
+</p>
+<ul>
+  <li><code>persist</code> เก็บ event หนึ่งตัวหรือหลายตัว เล่มบอกว่าหลายตัวเก็บแบบทั้งหมดหรือไม่เลย</li>
+  <li><code>none</code> ไม่เก็บอะไร เพราะไม่ใช่ทุก command ที่เกิด event เช่น GetCargos</li>
+  <li><code>unhandled</code> บอกว่าตั้งใจไม่รับ command นี้ ต่างจาก none ตรงที่ Akka ส่งข้อความนี้ออกไปเป็น unhandled message ให้เห็นใน log ได้ ส่วนถ้าไม่เขียน case ให้ command นั้นเลย การ match ของ Scala จะโยน exception (MatchError) แอคเตอร์พัง</li>
+</ul>
+<p>
+  แล้วต่อท้ายได้อีก
+</p>
+<ul>
+  <li><code>thenRun</code> (callback งานที่ทำหลัง effect เสร็จ) ต่อได้หลายตัว เรียงทำตามลำดับ ได้สถานะมาดูและไม่ต้องคืนอะไร ถ้า persist ล้ม callback จะไม่ถูกเรียก</li>
+  <li><code>thenReply</code> ตอบกลับ เขียนสั้นกว่าตอบใน thenRun</li>
+  <li><code>thenStop</code> หยุดแอคเตอร์ เช่นตู้ที่ว่างแล้ว</li>
+</ul>
+<p>
+  ผมเขียนแอคเตอร์ที่ใช้ครบทุกตัว สถานะเป็นผลรวมของตัวเลข แล้วส่งให้ทีละ command
+</p>
+<CodeBlock lang="scala" title="command handler ของแอคเตอร์ทดลอง (ของผม)" code={effectsCode} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20)" code={effectsOut} />
+<p>
+  thenRun สองตัวทำตามลำดับ persist สอง event เข้า journal ทั้งคู่ (สถานะ 1+2+3 = 6) ส่วน none, unhandled และ thenReply ไม่เพิ่มอะไรใน journal
+  unhandled ไม่ตอบและไม่ทำให้แอคเตอร์พัง command ถัดไปยังได้คำตอบ ท้ายสุด thenStop หยุดแอคเตอร์จริง ฝั่ง Pekko ผลเหมือนกันทุกบรรทัด
+</p>
+<p>
+  เล่มเตือนเรื่องลำดับไว้ข้อหนึ่ง ทำ effect อื่นก่อนแล้วค่อย persist ได้ แต่ไม่ควร เพราะ persist ล้มได้เสมอ ตัวอย่างของเล่มคือตู้แจ้งแอคเตอร์อื่นว่าเพิ่มของแล้วก่อน แล้ว persist ล้ม แอคเตอร์นั้นจะเชื่อเรื่องที่ไม่ได้เกิดจริง (ผมไม่ได้ลองข้อนี้)
+</p>
+
+<h3>พัก command ไว้ก่อน: stash</h3>
+<p>
+  กล่องเสริมของเล่มพูดถึงตอนที่อยากรอให้แอคเตอร์พร้อมก่อน เช่นยังไม่รับ command ไหนจนโหลดค่าตั้งต้นจากฐานข้อมูลเสร็จ ต่อท้าย effect ด้วย <code>stash</code> เพื่อ<ReadsTerm t={TERMS.stash} text="เก็บ command ไว้ข้าง ๆ" /> แล้วปล่อยออกมาทีหลังด้วย <code>thenUnstashAll</code>
+</p>
+<p>
+  ที่พักนี้อยู่ในหน่วยความจำ แอคเตอร์รีสตาร์ตหรือหยุดเมื่อไหร่ ของในนั้นหาย ยกเว้นกรณี persist ล้มที่ตั้งให้รีสตาร์ตแบบรอ (ตอนถัดไปลองให้ดู)
+  และระหว่าง persist ทุกครั้ง Akka stash command ที่เข้ามาให้เอง พอเก็บสำเร็จก็ปล่อยออกมา (ผมไม่ได้ลอง stash เอง)
+</p>
+<p>
+  ฝั่ง Pekko เปลี่ยนชื่อโมดูลกับ import ส่วนชื่อคลาสทุกตัวในตอนนี้ (<code>EventSourcedBehavior</code>, <code>Effect</code>, <code>PersistenceId</code>, test kit plugin) เหมือนเดิม
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>p.181 เรียกค่าที่สองว่า state แต่ไลบรารีตั้งชื่อพารามิเตอร์ว่า <code>emptyState</code> (โค้ดใน p.186 ของเล่มเองก็ใช้ชื่อนี้) ผมส่งค่าตามตำแหน่ง</li>
+    <li><code>.withEnforceReplies</code> ใส่ให้แอคเตอร์แล้ว คอมไพเลอร์จะไม่ยอมถ้า command ไหนลืมตอบ (เล่าตามเล่ม p.185)</li>
+    <li>ใน Listing 9.4 ผมย้าย <code>Cargo</code> ไปไว้ระดับ package ให้ตู้ทุกแบบในบทใช้ร่วมกัน ตู้ SPContainer มีคำสั่ง <code>Crash</code> และบรรทัด log ที่ผมเติม</li>
+    <li>ต่อ <code>thenRun(_ =&gt; ...)</code> สองตัวติดกันคอมไพล์ไม่ผ่าน (<code>missing parameter type</code>) ต้องบอกชนิดของสถานะ <code>(_: Int) =&gt;</code></li>
+    <li>ไม่ได้ลอง: persist หลายตัวแล้วล้มกลางทาง (ทั้งหมดหรือไม่เลย), withEnforceReplies, persist หลัง effect อื่น, stash กับ thenUnstashAll, Postgres</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'หยุดตู้ persistent "9" แล้วสร้างใหม่ด้วย id เดิม ตู้ใหม่ได้ของคืนมาจากไหน',
+      choices: ['จากสำเนาสถานะล่าสุดที่ Akka เขียนทับไว้ทุกครั้ง', 'จากตู้ตัวเก่าที่ส่งของต่อให้ก่อนหยุด', 'จากการเล่น CargoAdded สองรายการใน journal ซ้ำ'],
+      answer: 2,
+      why: 'journal เก็บ event ไม่ได้เก็บสถานะ ผลรันพิมพ์ journal ของตู้ 9 เป็น CargoAdded 456 กับ 459 ตู้ใหม่เล่นซ้ำสองรายการนี้จนได้สถานะเดิม',
+    },
+    {
+      q: 'ทำไม event handler ถึงเปลี่ยนสถานะได้หลังจาก event ถูกเก็บแล้วเท่านั้น',
+      choices: ['ตอนฟื้นมีแค่ journal ให้เล่นซ้ำ สถานะจึงต้องตรงกับ journal', 'เพราะ event handler ทำงานช้ากว่า command handler จึงต้องรอคิว', 'เพราะ journal ต้องรู้สถานะใหม่ทั้งก้อนก่อนจะเก็บ event ได้'],
+      answer: 0,
+      why: 'ถ้าเปลี่ยนสถานะก่อนแล้วเก็บไม่สำเร็จ สถานะในหน่วยความจำจะมีของที่ journal ไม่มี และหายไปตอนฟื้น',
+    },
+    {
+      q: 'ใส่ println ไว้ใน event handler แล้วหยุดแอคเตอร์และสร้างใหม่ เกิดอะไร',
+      choices: ['ไม่พิมพ์อะไร เพราะไม่มี command ใหม่', 'พิมพ์ซ้ำทุก event ระหว่างเล่นซ้ำ', 'พิมพ์ครั้งเดียวรวมทุก event'],
+      answer: 1,
+      why: 'ผลรันมี EVENTHANDLER side effect for 1 และ for 2 อีกรอบหลังสร้างใหม่ ทั้งที่ไม่มี command เลย side effect จึงควรอยู่ใน thenRun ของ command handler',
+    },
+    {
+      q: 'PersistenceId(typeKey.name, containerId) ช่วยเรื่องอะไร',
+      choices: ['ทำให้เก็บ event ได้เร็วขึ้นเพราะแยกตาราง', 'ทำให้ไม่ต้องใช้ serializer กับ event', 'ตู้ id 9 ของชนิดหนึ่งไม่ชนกับ id 9 ของชนิดอื่น'],
+      answer: 2,
+      why: 'persistence id ที่ได้คือชื่อ key คั่นด้วย | แล้วตามด้วย id เช่น spcontainer-type-key|9 ส่วนการมีตัวเดียวในคลัสเตอร์ได้มาจาก sharding',
+    },
+    {
+      q: 'remember entities แบบ eventsourced กับตู้ SPContainer ที่พัง แล้วรอโดยไม่ส่งข้อความ ผลเป็นยังไง',
+      choices: ['ตู้ถูกปลุกเองและได้ของคืน', 'ตู้ไม่กลับมาจนกว่าจะมีข้อความใหม่ส่งถึง id 9', 'ตู้ถูกปลุกเอง แต่ว่างเปล่าแบบตู้ธรรมดาในตอนที่แล้ว'],
+      answer: 0,
+      why: 'log มี recovered with 1 cargos ระหว่างที่รอ และคำถามหลังจากนั้นได้ List(Cargo(456,sack,22)) sharding ปลุกตัวตู้ persistence คืนของ',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

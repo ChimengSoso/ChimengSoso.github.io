@@ -1,0 +1,563 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 5 ของบทที่ 7 · หัวข้อ 7.7-7.8 หน้า 224-231 ของเล่ม
+// รันจริงบน Windows 11, Next.js 16.5.0 + next-auth 5.0.0-beta.32, FastAPI 0.166.0, nginx 1.31.10 ใน Docker (compose project fin7),
+// Playwright (Python) บน Edge ที่ติดตั้งในเครื่อง (SCRATCH fin7/run-notes/run.md ส่วน 0.9-0.11, run-logs h1, i1, j1, k1, n2, n3, o1, o2)
+// ของเรา: authenticate action, หน้าตา login, AlertMessage, โลโก้ (วาดเอง), พอร์ต 22443/22080 แทน 443/80, Host $http_host
+// กุญแจของใบรับรองสร้างตอน build ใน image ไม่ได้ออกมานอก container
+// ภาพ: ch7-login.png (1280x720) ตัดช่วง x 400-880, y 50-500 วางกว้าง 360, ch7-cert-warning.png (1100x700) ตัดช่วง x 220-880, y 80-450 วางกว้าง 528
+
+const middleware = `// listing 7.38 (p.224) middleware.ts
+export default NextAuth(authConfig).auth;
+
+export const config = {
+    matcher: ['/uploads'],
+};
+
+// listing 7.39 (p.224-225 ย่อ) auth.config.ts
+export const authConfig = {
+    debug: true,
+    pages: { signIn: '/login' },
+    callbacks: {
+        authorized({ auth, request: { nextUrl } }) {
+            const isLoggedIn = !!auth?.user;
+            const isOnDashboard = nextUrl.pathname.startsWith('/uploads');
+            if (isOnDashboard) {
+                return isLoggedIn;
+            } else if (isLoggedIn) {
+                return Response.redirect(new URL('/login', nextUrl));
+            }
+            return true;
+        },
+        async redirect({ url, baseUrl }) { ... }   // ไปที่ callbackUrl ถ้ามี
+    },
+    providers: [],
+} satisfies NextAuthConfig;`;
+
+const creds = `// listing 7.40 (p.225-226 ย่อ) auth.ts
+const validUsers = [
+    { email: 'admin@futuristicfintech.com', password: 'password' },
+    { email: 'user@futuristicfintech.com', password: 'password' },
+];
+
+export const { auth, signIn, signOut } = NextAuth({
+    ...authConfig,
+    providers: [
+        Credentials({
+            async authorize(credentials) {
+                const parsedCredentials = z.object({
+                    email: z.string(),
+                    password: z.string(),
+                }).safeParse(credentials);
+                if (!parsedCredentials.success) return null;
+                const { email, password } = parsedCredentials.data;
+                const user = validUsers.find(user =>
+                    user.email === email && user.password === password);
+                if (!user) return null;
+                return { email: user.email };
+            },
+        }),
+    ],
+});`;
+
+const buildWarn = `ลองรันจริง (next build บน Next.js 16.5.0)
+⚠ The "middleware" file convention is deprecated. Please use "proxy" instead.
+...
+ƒ Proxy (Middleware)`;
+
+const loginRun = `ลองรันจริง (Playwright บน Edge, dashboard บนเครื่อง)
+test_login_screen               PASSED
+test_login_exception_message    PASSED
+test_wrong_password_is_refused  PASSED
+test_login_then_upload          PASSED
+4 passed in 15.77s`;
+
+const token = `// listing 7.42 (p.227-228) หน้าจอแนบ token ไปกับ POST
+axios.post(\`\${apiUrl}/files\`, formData, {
+    headers: {
+        'Content-Type': 'multipart/form-data',
+        'Authorization': \`Bearer token_string_that_is_assigned_after_login\`,
+    },
+})
+
+# listing 7.43-7.44 (p.228) API ตรวจ token
+async def verify_token(Authorization: str = Header(...)):
+    if Authorization != "Bearer secret_token":
+        raise HTTPException(status_code=400, detail="Invalid token")
+    return Authorization
+
+@router.post("", status_code=status.HTTP_201_CREATED,
+             tags=["ACH Files"], dependencies=[Depends(verify_token)])`;
+
+const tokenRun = `ลองรันจริง POST /api/v1/files
+ไม่มี header Authorization   -> 422 {"detail":[{"type":"missing","loc":["header","Authorization"],"msg":"Field required",...}]}
+token ผิด                    -> 400 {"detail":"Invalid token"}
+Bearer secret_token          -> 201`;
+
+const nginxCompose = `# listing 7.45 (p.229) service ใหม่ใน docker-compose.yml
+nginx:
+  build:
+    context: ./nginx
+    dockerfile: Dockerfile
+  ports:
+    - 443:443
+    - 80:80
+
+# listing 7.46 (p.229-230 ย่อ) nginx/Dockerfile
+FROM nginx:latest
+RUN apt-get update && apt-get install -y openssl
+RUN mkdir -p /etc/ssl/certs
+RUN mkdir -p /etc/ssl/private
+RUN chmod 700 /etc/ssl/private
+RUN openssl req -x509 -nodes -days 365 -newkey rsa:2048 \\
+    -keyout /etc/ssl/private/localhost.key -out /etc/ssl/certs/localhost.crt \\
+    -subj "/C=US/ST=YourState/L=YourCity/O=YourOrganization/OU=YourUnit/CN=localhost"
+COPY ./dashboard.conf /etc/nginx/conf.d/default.conf
+CMD ["nginx", "-g", "daemon off;"]`;
+
+const conf747 = `# listing 7.47 (p.230) dashboard.conf
+server {
+    listen 443 ssl;
+    server_name localhost 127.0.0.1;
+    ssl_certificate /etc/ssl/certs/localhost.crt;
+    ssl_certificate_key /etc/ssl/private/localhost.key;
+
+    location / {
+        proxy_pass http://dashboard:3000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+
+server {
+    listen 80;
+    server_name localhost 127.0.0.1;
+    location / {
+        return 301 https://localhost:443$request_uri;
+    }
+}`;
+
+const certRun = `ลองรันจริง (curl ไปที่ nginx พอร์ต 22443)
+curl: (60) schannel: SEC_E_UNTRUSTED_ROOT (0x80090325) - The certificate chain
+was issued by an authority that is not trusted.
+curl -k ...  -> 200
+
+ใบรับรองที่ openssl สร้าง (อ่านจาก container)
+subject=C=US, ST=YourState, L=YourCity, O=YourOrganization, OU=YourUnit, CN=localhost
+issuer=C=US, ST=YourState, L=YourCity, O=YourOrganization, OU=YourUnit, CN=localhost
+No extensions in certificate`;
+
+const redirectRun = `ลองรันจริง (พอร์ต 80 ของ nginx เปิดออกมาที่ 22080)
+HTTP/1.1 301 Moved Permanently
+Location: https://localhost:443/uploads
+curl -L ... -> curl: (7) Failed to connect to localhost port 443 after 2253 ms`;
+
+const hostRun = `ลองรันจริง (login ผ่าน https://localhost:22443 ด้วย Host $host ตามที่พิมพ์)
+3 ใน 4 เทสต์ของ Playwright ล้ม
+
+log ของ container dashboard
+x-forwarded-host header with value localhost does not match origin header
+with value localhost:22443 from a forwarded Server Actions request. Aborting the action.
+Invalid Server Actions request
+
+หน้าเว็บ: "This page couldn't load" และเทสต์หนึ่งถูกพาไปที่
+https://localhost:22443/login?callbackUrl=https%3A%2F%2Flocalhost%3A3000%2Fuploads`;
+
+const hostFix = `# ของผม: ส่งชื่อเครื่องพร้อมพอร์ตตามที่เบราว์เซอร์ใช้
+proxy_set_header Host $http_host;
+proxy_set_header X-Forwarded-Host $http_host;`;
+
+const TERMS = {
+  audit: {
+    term: 'Audit trail',
+    say: 'ออดิต เทรล',
+    meaning: 'บันทึกย้อนหลังว่าใครทำอะไรกับข้อมูลเมื่อไร เช่นใครอัปโหลดหรือลบ batch ไหน ใช้ตรวจสอบเมื่อมีเรื่อง',
+    root: '<i>audit</i> แปลว่าการตรวจบัญชี <i>trail</i> แปลว่ารอยทาง',
+  },
+  nextAuth: {
+    term: 'NextAuth.js (Auth.js)',
+    say: 'เน็กซ์ ออท',
+    meaning: 'ไลบรารี open source สำหรับระบบ login ของ Next.js รองรับทั้งรหัสผ่านที่เราตรวจเอง และ login ผ่านผู้ให้บริการอื่นอย่าง Google, Apple, Auth0',
+    root: 'auth ย่อจาก <i>authentication</i> การยืนยันว่าเป็นใคร',
+  },
+  middleware: {
+    term: 'Middleware (Next.js)',
+    say: 'มิดเดิลแวร์',
+    meaning: 'โค้ดที่รันก่อนคำขอจะถึงหน้าเว็บ ดูคำขอแล้วตัดสินว่าให้ผ่าน พาไปหน้าอื่น หรือห้าม matcher บอกว่าใช้กับที่อยู่ไหนบ้าง',
+    root: 'ของที่อยู่ตรงกลาง (<i>middle</i>) ระหว่างคำขอกับหน้า',
+  },
+  callback: {
+    term: 'Callback',
+    say: 'คอลแบ็ก',
+    meaning: 'ฟังก์ชันที่เราส่งให้ไลบรารีไว้ แล้วไลบรารีเรียกกลับมาเองเมื่อถึงจังหวะ เช่นทุกครั้งที่ต้องตัดสินว่าผู้ใช้เข้าหน้านี้ได้ไหม',
+  },
+  credentials: {
+    term: 'Credentials provider',
+    say: 'เครเดนเชียลส์ โพรไวเดอร์',
+    meaning: 'วิธี login ของ NextAuth ที่รับอีเมลกับรหัสผ่านจากฟอร์ม แล้วให้ฟังก์ชัน authorize ของเราตัดสินว่าใช่ผู้ใช้จริงไหม คืนข้อมูลผู้ใช้ถ้าใช่ คืน null ถ้าไม่ใช่',
+  },
+  zod: {
+    term: 'zod',
+    say: 'ซอด',
+    meaning: 'ไลบรารี TypeScript สำหรับตรวจรูปร่างของข้อมูลตอนรัน คล้าย Pydantic ฝั่ง Python safeParse คืนผลว่าผ่านหรือไม่แทนการโยน error',
+  },
+  serverAction: {
+    term: 'Server Action',
+    say: 'เซิร์ฟเวอร์ แอกชัน',
+    meaning: 'ฟังก์ชันใน Next.js ที่เขียนอยู่ในโปรเจกต์เดียวกับหน้าเว็บ แต่รันบน server เมื่อฟอร์มเรียก เบราว์เซอร์ส่งคำขอไปให้ server รันแทน',
+  },
+  bearer: {
+    term: 'Authorization: Bearer <token>',
+    say: 'ออโทไรเซชัน แบเรอร์',
+    meaning: 'header ของ HTTP ที่ใช้แนบ token ไปกับคำขอ server ดูค่านี้แล้วตัดสินว่ายอมให้ทำไหม',
+    root: '<i>bearer</i> แปลว่าผู้ถือ ใครถือ token ก็ได้สิทธิ์ตามนั้น',
+  },
+  depends: {
+    term: 'Depends (FastAPI)',
+    say: 'ดีเพนส์',
+    meaning: 'วิธีของ FastAPI ที่ให้ route เรียกฟังก์ชันอื่นก่อนทุกครั้ง เช่นตรวจ token ถ้าฟังก์ชันนั้นโยน HTTPException คำขอจะหยุดตรงนั้น',
+  },
+  oidc: {
+    term: 'OpenID Connect',
+    say: 'โอเพน ไอดี คอนเน็กต์',
+    meaning: 'มาตรฐานการ login ผ่านผู้ให้บริการยืนยันตัวตน (เช่นบัญชีบริษัท) ที่ส่ง token ซึ่งพิสูจน์ได้ว่าออกให้ใคร ใช้แทน token ที่เขียนตายตัว',
+  },
+  tls: {
+    term: 'TLS (Transport Layer Security)',
+    say: 'ที-แอล-เอส',
+    meaning: 'การเข้ารหัสข้อมูลที่วิ่งบนเครือข่าย ระหว่างเบราว์เซอร์กับ server คนกลางทางแอบอ่านหรือแก้ไม่ได้ HTTPS คือ HTTP ที่วิ่งบน TLS เป็นรุ่นต่อจาก SSL',
+  },
+  cert: {
+    term: 'Certificate · CA · self-signed',
+    say: 'เซอร์ทิฟิเคต · ซี-เอ · เซลฟ์ ไซน์',
+    meaning: 'ใบรับรองบอกว่า server นี้คือชื่อนี้ และมีกุญแจสำหรับเข้ารหัส CA (Certificate Authority) คือหน่วยงานที่เบราว์เซอร์เชื่อ ทำหน้าที่ลงนามรับรองใบ ส่วน self-signed คือใบที่เจ้าของลงนามรับรองตัวเอง เบราว์เซอร์จึงไม่เชื่อ',
+  },
+  certbot: {
+    term: 'certbot',
+    say: 'เซิร์ตบอต',
+    meaning: 'โปรแกรมที่ขอใบรับรองฟรีจาก Let\'s Encrypt (CA ที่เบราว์เซอร์เชื่อ) และต่ออายุให้อัตโนมัติ',
+  },
+  reverseProxy: {
+    term: 'Reverse proxy',
+    say: 'รีเวิร์ส พร็อกซี',
+    meaning: 'server ที่ยืนหน้าระบบ รับคำขอจากผู้ใช้แล้วส่งต่อไปยัง server ตัวจริงข้างหลัง ผู้ใช้เห็นแค่ตัวหน้า',
+  },
+  redirect301: {
+    term: '301 Moved Permanently',
+    say: 'สาม-ศูนย์-หนึ่ง',
+    meaning: 'สถานะ HTTP ที่บอกเบราว์เซอร์ว่า URL นี้ย้ายไปถาวร ให้ไปที่ URL ใน header Location แทน',
+  },
+  forwarded: {
+    term: 'X-Forwarded-* · Host',
+    say: 'เอ็กซ์ ฟอร์เวิร์ดเด็ด',
+    meaning: 'header ที่ reverse proxy เติมให้ server ข้างหลังรู้ว่าคำขอเดิมมาจากไหน Host คือชื่อเครื่องที่ผู้ใช้พิมพ์ X-Forwarded-For คือ IP ของผู้ใช้ X-Forwarded-Proto คือ http หรือ https',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ใครเปิด dashboard ได้ก็อัปโหลดไฟล์ได้ และทุกอย่างวิ่งบน HTTP ธรรมดา ตอนนี้ล็อกหน้าอัปโหลดด้วยหน้า login ดูว่าล็อกหน้าแล้ว API ปลอดภัยหรือยัง แล้วเข้ารหัสทางที่ข้อมูลวิ่งด้วย TLS
+</p>
+<p class="fs-tone">
+  ช่วงที่บอกว่า "ลองรันจริง" คือผลที่รันเองบน Windows 11 กับ Next.js 16.5 + next-auth 5 beta, FastAPI และ nginx ใน Docker พอร์ตบนเครื่องผมไม่ตรงกับเล่ม (HTTPS อยู่ที่ 22443 แทน 443)
+  ฟังก์ชัน authenticate หน้าตาหน้า login และโลโก้เป็นของผม ภาพหน้าจอถ่ายจากเครื่องผม ภาพที่บอกว่าวาดเองเป็นของผม ที่เหลือเล่าตามเล่ม
+</p>
+
+<h2>ทำไมต้องมีหน้า login</h2>
+<p class="fs-where">Section 7.7 · p.224</p>
+<p>
+  สิ่งที่ได้จากการรู้ว่าใครอัปโหลด คือ <ReadsTerm t={TERMS.audit} text="audit trail" /> ว่าใครโหลดไฟล์ไหน ใครลบ batch ไหน ไว้ตามตัวคนที่ไม่พอใจหรือตั้งใจร้าย และวันหน้าก็ส่งแจ้งเตือนถึงคนนั้นได้เมื่อไฟล์โหลดสำเร็จหรือถูกปฏิเสธ เล่มบอกว่าจะเปิดให้คนนอกหรือใช้แค่ในบริษัทก็ต้องมี
+</p>
+<p>
+  เล่มใช้ <ReadsTerm t={TERMS.nextAuth} text="NextAuth.js" /> ผู้ใช้เขียนตายตัวไว้ในโค้ด แต่ต่อยอดไปใช้ผู้ให้บริการ login อย่าง Auth0 (บริการรับทำระบบ login), Apple หรือ Google ได้
+</p>
+
+<h2>NextAuth ในสามไฟล์</h2>
+<p class="fs-where">Section 7.7 · p.224-227 · Listings 7.38-7.41 · Figure 7.10</p>
+<p>
+  ไฟล์แรกคือ <ReadsTerm t={TERMS.middleware} text="middleware" /> ที่บอกว่าใช้กับ /uploads เท่านั้น ไฟล์ที่สองตั้งค่า ให้หน้า sign-in เป็นหน้า /login ของเราแทนหน้าเปล่า ๆ ของไลบรารี และมี <ReadsTerm t={TERMS.callback} text="callback" /> สองตัว
+  authorized ตัดสินว่าคำขอผ่านได้ไหม (ชื่อมาจาก authorization คือการตัดสินว่าใครทำอะไรได้ ต่างจาก authentication ที่ยืนยันว่าเป็นใคร) ถ้า path ขึ้นต้นด้วย /uploads ต้อง login แล้วเท่านั้น ส่วน redirect พาผู้ใช้ไปหน้าที่ตั้งใจจะไปตั้งแต่แรก (ค่า callbackUrl) หลัง login
+</p>
+<CodeBlock lang="ts" title="listing 7.38-7.39 (p.224-225 ย่อ)" code={middleware} />
+<p>
+  <code>!!auth?.user</code> แปลว่ามีข้อมูลผู้ใช้ไหม ได้ true หรือ false ส่วน <code>satisfies NextAuthConfig</code> ให้ TypeScript ตรวจว่า object นี้ตรงกับรูปของค่าตั้ง
+</p>
+<p>
+  สองข้อสังเกต ข้อแรกจากการอ่านโค้ด ชื่อตัวแปร isOnDashboard จริง ๆ เช็กว่าอยู่หน้า /uploads และเงื่อนไข <code>else if (isLoggedIn)</code> ที่พาคนที่ login แล้วไปหน้า login จะไม่มีวันทำงาน เพราะ matcher ส่งมาแต่คำขอของ /uploads ซึ่งเข้าเงื่อนไขแรกเสมอ
+</p>
+<p>
+  ข้อสองจากตอนรัน Next.js 16 ยังใช้ middleware.ts ได้ แต่เตือนว่าชื่อนี้กำลังจะเลิกใช้ ให้เปลี่ยนเป็น proxy
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={buildWarn} />
+<p>
+  ไฟล์ที่สามคือตัวตรวจรหัสผ่าน ใช้ <ReadsTerm t={TERMS.credentials} text="credentials provider" /> ฟังก์ชัน authorize ตรวจรูปร่างของข้อมูลด้วย <ReadsTerm t={TERMS.zod} text="zod" /> แล้วหาในรายชื่อผู้ใช้ที่เขียนไว้ เจอก็คืนอีเมล ไม่เจอคืน null
+  เล่มเตือนเองว่าการเขียนชื่อผู้ใช้และรหัสผ่านไว้ในโค้ดไม่ใช่เรื่องดีเลย ตัวอย่างนี้แค่โชว์แนวคิด
+</p>
+<CodeBlock lang="ts" title="listing 7.40 (p.225-226 ย่อ)" code={creds} />
+<p>
+  หน้า login เป็นฟอร์มธรรมดา โค้ดส่วนใหญ่เป็นเรื่องจัดหน้า เล่มพิมพ์แค่ส่วนสำคัญ ฟอร์มส่งข้อมูลให้ action ชื่อ authenticate ผ่าน <code>useFormState</code> (hook ของ React ที่เก็บผลล่าสุดของ action ไว้ให้ฟอร์มใช้) ถ้าผลเป็น <code>'success'</code> พาไป /uploads ถ้าไม่ใช่เปิดกล่องแจ้ง "Error Signing In"
+  ตัว authenticate เล่มไม่ได้พิมพ์ ผมเขียนเป็น <ReadsTerm t={TERMS.serverAction} text="server action" /> ที่เรียก signIn ของ credentials แล้วคืน <code>'success'</code> หรือ <code>'error'</code> โลโก้ในภาพของผมวาดเอง
+</p>
+
+<ZoomableDiagram caption="หน้า login ของผม กรอกอีเมลและรหัสผ่านตามตัวอย่างในเล่ม (ภาพจากเครื่องผม)">
+  <svg viewBox="0 0 680 383" role="img" aria-label="ภาพหน้าจอ Sign in to the ACH dashboard มีโลโก้ Futuristic Fintech ช่อง Email ที่กรอก admin@futuristicfintech.com ช่อง Password และปุ่ม SIGN IN ป้าย 1 ชี้สองช่องกรอก ป้าย 2 ชี้ปุ่ม" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <svg x="20" y="0" width="360" height="337" viewBox="400 50 480 450">
+      <image href="/reads/financial-software-genai/ch7-login.png" x="0" y="0" width="1280" height="720" />
+    </svg>
+    <rect x="20" y="0" width="360" height="337" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1" />
+    <rect x="72" y="126" width="256" height="112" rx="6" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <rect x="72" y="254" width="256" height="38" rx="6" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <circle cx="350" cy="182" r="12" style="fill:var(--rd-accent)" />
+    <text x="350" y="187" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">1</text>
+    <circle cx="350" cy="273" r="12" style="fill:var(--rd-accent)" />
+    <text x="350" y="278" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">2</text>
+    <text x="400" y="176" font-size="15" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-accent-text)">1</tspan> อีเมลกับรหัสผ่าน ส่งไปให้ authorize</text>
+    <text x="418" y="200" font-size="15" style="fill:var(--rd-ink)">เทียบกับ validUsers ใน auth.ts</text>
+    <text x="400" y="268" font-size="15" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-accent-text)">2</tspan> Sign In เรียก authenticate</text>
+    <text x="418" y="292" font-size="15" style="fill:var(--rd-ink)">ผ่านไป /uploads ไม่ผ่านเปิดกล่อง error</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ลองรันจริง เปิด /uploads ตอนยังไม่ login ถูกพาไป <code>/login?callbackUrl=...</code> รหัสผิดได้กล่อง "Error Signing In" รหัสถูกเข้า /uploads แล้วอัปโหลดไฟล์ได้ เทสต์ Playwright สี่ตัวของผมผ่านหมด (วิธีเขียนเทสต์พวกนี้อยู่ใน<a href="/reads/financial-software-genai/chapter-7-6/">ตอนที่ 34</a>)
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={loginRun} />
+
+<ZoomableDiagram caption="เส้นทางของผู้ใช้ที่ยังไม่ login เมื่อเปิดหน้า /uploads (วาดเอง)">
+  <svg viewBox="0 0 760 342" role="img" aria-label="ขั้นที่ 1 เปิด /uploads ไป middleware ถามว่า login แล้วหรือยัง ถ้ายัง ขั้นที่ 2 พาไป /login?callbackUrl ขั้นที่ 3 กด Sign In เรียก authenticate และ authorize ถ้าผ่าน ขั้นที่ 4 กลับไป /uploads ถ้าไม่ผ่านเปิดกล่อง Error Signing In" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:900px">
+    <defs>
+      <marker id="fs75-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+      <marker id="fs75-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-bad)" />
+      </marker>
+    </defs>
+    <rect x="10" y="20" width="170" height="70" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="95" y="50" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">1 เปิด /uploads</text>
+    <text x="95" y="74" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ยังไม่ login</text>
+    <line x1="180" y1="55" x2="226" y2="55" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs75-arr)" />
+    <rect x="230" y="20" width="200" height="70" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="330" y="50" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">middleware</text>
+    <text x="330" y="74" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">authorized: ไม่ผ่าน</text>
+    <line x1="430" y1="55" x2="526" y2="55" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs75-arr)" />
+    <rect x="530" y="20" width="220" height="70" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="640" y="50" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">2 หน้า /login</text>
+    <text x="640" y="74" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">?callbackUrl=/uploads</text>
+    <line x1="640" y1="90" x2="640" y2="136" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs75-arr)" />
+    <rect x="490" y="140" width="260" height="70" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="620" y="170" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">3 กด Sign In</text>
+    <text x="620" y="194" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">authenticate → authorize</text>
+    <path d="M 490 175 L 100 175 L 100 236" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs75-arr)" />
+    <text x="300" y="165" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ผ่าน</text>
+    <rect x="10" y="240" width="200" height="56" rx="10" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="2" />
+    <text x="110" y="274" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">4 เข้า /uploads</text>
+    <line x1="620" y1="210" x2="620" y2="236" style="stroke:var(--rd-bad)" stroke-width="2" marker-end="url(#fs75-bad)" />
+    <text x="636" y="228" font-size="14" style="fill:var(--rd-bad)">ไม่ผ่าน</text>
+    <rect x="490" y="240" width="260" height="56" rx="10" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="2" />
+    <text x="620" y="274" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">กล่อง Error Signing In</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>หน้าล็อกแล้ว แต่ API ยังเปิดอยู่</h2>
+<p class="fs-where">Section 7.7 · p.227-228 · Listings 7.42-7.44 · Figure 7.11</p>
+<p>
+  หน้า login กันได้แค่หน้า /uploads แต่ API ที่รับไฟล์อยู่ข้างหลังยังเปิดอยู่ ใครรู้ URL ก็ POST ตรงได้ เล่มบอกว่าขั้นต่อไปคือให้หน้าจอแนบ <a href="/reads/financial-software-genai/chapter-4-3/">token</a> (ข้อความลับที่แทนตัวผู้เรียก) ไปกับคำขอใน header <ReadsTerm t={TERMS.bearer} text="Authorization" /> แล้วให้ API ตรวจทุกครั้ง
+  ฝั่ง FastAPI เขียนฟังก์ชันตรวจที่โยน <code>HTTPException</code> (error ที่ FastAPI แปลงเป็นคำตอบพร้อมสถานะ) เมื่อ token ไม่ตรง แล้วผูกกับ route ด้วย <ReadsTerm t={TERMS.depends} text="Depends" />
+</p>
+<CodeBlock lang="python" title="listing 7.42-7.44 (p.227-228)" code={token} />
+<CodeBlock lang="text" title="ลองรันจริง" code={tokenRun} />
+<p>
+  ทั้งสามกรณีตรงกับโค้ด ไม่แนบ header เลยได้ 422 เพราะ <code>Header(...)</code> บอกว่าต้องมี token ผิดได้ 400 ตามที่เล่มเขียน (ปกติกรณีนี้มักใช้ 401 Unauthorized ที่แปลว่ายังยืนยันตัวตนไม่ผ่าน แต่ผมคงไว้ตามเล่ม)
+</p>
+<details class="expander">
+  <summary>ปุ่ม Authorize ในรูป 7.11 ที่ของผมไม่มี</summary>
+  <p>
+    เล่มบอกว่าเปิด /docs แล้วจะเห็นปุ่ม Authorize ให้ใส่ token แล้วลองยิงได้ ของผมไม่มีปุ่มนี้ มีแค่ช่อง Authorization ที่ต้องกรอกเองในฟอร์มของ POST
+  </p>
+  <p>
+    สาเหตุคือเอกสาร OpenAPI ไม่มีส่วนที่ประกาศวิธียืนยันตัวตน (<code>securitySchemes</code>) ปุ่มนี้จะขึ้นเมื่อใช้คลาสด้านความปลอดภัยของ FastAPI อย่าง HTTPBearer ซึ่งเล่มไม่ได้พิมพ์ และผมไม่ได้ลองทำ
+  </p>
+</details>
+<p>
+  ในเล่ม หน้าจอเว้นที่ไว้ให้ token ที่ได้หลัง login (<code>token_string_that_is_assigned_after_login</code>) ผมใส่ค่าตายตัวของ server ลงไปเพื่อให้รันได้ แล้วมันก็ไปอยู่ใน JavaScript เพราะโค้ดหน้าจอทุกบรรทัดถูกส่งไปที่เบราว์เซอร์ ผมค้นไฟล์ที่ build ออกมา เจอคำว่า <code>secret_token</code> อยู่ในนั้น
+</p>
+<p>
+  บทเรียนคือ token ตายตัวที่ใช้ร่วมกันทุกคนแล้วฝังในหน้าจอ ใครเปิดดูไฟล์ของหน้าเว็บก็เห็น กันได้แค่คนที่เดาเรียก API เอง เล่มเองก็บอกว่าค่าตายตัวใช้แค่สาธิต และชี้ไปที่วิธีที่แข็งแรงกว่าอย่าง <ReadsTerm t={TERMS.oidc} text="OpenID Connect" /> ที่ token ออกให้แต่ละคนหลัง login
+</p>
+
+<h2>TLS: เข้ารหัสทางที่ข้อมูลวิ่ง</h2>
+<p class="fs-where">Section 7.8 · p.229-231 · Listings 7.45-7.47</p>
+<p>
+  login กับ token ดูแลว่าใครทำอะไรได้ แต่ยังมีอีกชั้นคือทางที่ข้อมูลวิ่งบนเครือข่าย ตลอดเล่มเราใช้ URL แบบ http ไม่ใช่ <a href="/reads/financial-software-genai/chapter-3-3/">https</a> รหัสผ่านที่กรอกในหน้า login จึงวิ่งไปแบบอ่านออกได้ ตอนพัฒนาไม่เป็นไร แต่ระบบจริงต้องมี <ReadsTerm t={TERMS.tls} text="TLS" />
+</p>
+<p>
+  เล่มบอกว่าแล้วแต่ขนาดบริษัทและหน้าที่ของเรา เราอาจไม่ต้องตั้งเองเลยก็ได้ แต่รู้ขั้นตอนไว้ช่วยมากเวลาต้องไล่ปัญหา
+</p>
+<p>
+  วิธีที่เล่มเลือกง่ายที่สุด เพิ่ม nginx (<a href="/reads/financial-software-genai/chapter-3-2/">ตอนที่ 10</a>) เป็น <ReadsTerm t={TERMS.reverseProxy} text="reverse proxy" /> ยืนหน้า dashboard nginx ถือใบรับรอง (เอกสารยืนยันว่า server นี้คือชื่อนี้) รับ HTTPS ที่พอร์ต 443 แล้วส่งต่อให้ dashboard ด้วย HTTP ธรรมดาในเครือข่ายของ Docker
+</p>
+<p>
+  ช่วงหลังนี้ไม่เข้ารหัส เล่มไม่ได้พูดถึง แต่ในชุดนี้มันเป็นทางภายในของ Docker บนเครื่องเดียวกัน ไม่ได้ออกไปนอกเครื่อง พอร์ต 80 เปิดไว้ด้วยเพื่อพาคนที่เข้าแบบ http ไปที่ https ถ้าไม่เปิด คนพิมพ์ http จะต่อไม่ติด
+</p>
+<p>
+  เล่มไม่ปิดพอร์ต http เดิมของ dashboard เพราะเป็นเครื่องพัฒนา
+</p>
+
+<ZoomableDiagram caption="nginx รับ HTTPS แล้วส่งต่อให้ dashboard ส่วนพอร์ต 80 แค่พาไป HTTPS (วาดเอง)">
+  <svg viewBox="0 0 760 330" role="img" aria-label="เบราว์เซอร์ส่ง https พอร์ต 443 เป็นเส้นทึบมีป้าย เข้ารหัสด้วย TLS ไปที่ nginx ซึ่งส่ง http ไป dashboard:3000 ในเครือข่าย Docker ด้านล่าง เบราว์เซอร์ส่ง http พอร์ต 80 ไป nginx ได้ 301 กลับมาให้ไปที่ https" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:900px">
+    <defs>
+      <marker id="fs75-arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+      <marker id="fs75-mut" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-muted)" />
+      </marker>
+    </defs>
+    <rect x="10" y="40" width="150" height="200" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="85" y="146" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">เบราว์เซอร์</text>
+    <rect x="300" y="20" width="440" height="250" rx="12" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="720" y="44" text-anchor="end" font-size="15" font-weight="700" style="fill:var(--rd-muted)">Docker</text>
+    <rect x="320" y="60" width="150" height="160" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="395" y="132" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">nginx</text>
+    <text x="395" y="156" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ใบรับรอง</text>
+    <rect x="560" y="60" width="160" height="70" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="640" y="92" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">dashboard</text>
+    <text x="640" y="116" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">:3000</text>
+    <line x1="160" y1="96" x2="316" y2="96" style="stroke:var(--rd-accent)" stroke-width="3" marker-end="url(#fs75-arr2)" />
+    <text x="238" y="86" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">https :443</text>
+    <text x="238" y="120" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">เข้ารหัสด้วย TLS</text>
+    <line x1="470" y1="96" x2="556" y2="96" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#fs75-arr2)" />
+    <text x="513" y="86" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-ink)">http</text>
+    <line x1="160" y1="180" x2="316" y2="180" style="stroke:var(--rd-muted)" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#fs75-mut)" />
+    <text x="238" y="170" text-anchor="middle" font-size="14" font-family="monospace" style="fill:var(--rd-muted)">http :80</text>
+    <line x1="320" y1="206" x2="164" y2="206" style="stroke:var(--rd-muted)" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#fs75-mut)" />
+    <text x="238" y="232" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">301 ไปที่ https</text>
+  </svg>
+</ZoomableDiagram>
+
+<CodeBlock lang="dockerfile" title="listing 7.45-7.46 (p.229-230 ย่อ)" code={nginxCompose} />
+<p>
+  Dockerfile ใช้ openssl สร้าง <ReadsTerm t={TERMS.cert} text="ใบรับรองแบบ self-signed" /> อายุ 365 วันตอน build image (<code>-x509</code> คือสร้างใบรับรองเลย <code>-nodes</code> คือไม่ตั้งรหัสให้กุญแจ <code>-newkey rsa:2048</code> คือสร้างกุญแจใหม่แบบ RSA ยาว 2048 บิต) กุญแจลับ (private key) เก็บในโฟลเดอร์ที่ตั้งสิทธิ์ 700 (เจ้าของเท่านั้นที่เข้าได้) อีกทางคือ <ReadsTerm t={TERMS.certbot} text="certbot" /> แต่สำหรับเครื่องพัฒนา self-signed ก็พอ ระบบจริงต้องได้ใบจาก CA ที่เบราว์เซอร์เชื่อ
+  ที่เก็บใบรับรอง /etc/ssl เล่มบอกว่าอาจต่างไปตามระบบปฏิบัติการ
+</p>
+<CodeBlock lang="text" title="listing 7.47 (p.230)" code={conf747} />
+<p>
+  server ตัวแรกฟัง 443 พร้อมคำว่า ssl ชี้ใบรับรองกับกุญแจ แล้วส่งทุกคำขอต่อไปที่ <code>dashboard:3000</code> พร้อมเติม <ReadsTerm t={TERMS.forwarded} text="header" /> สี่ตัวบอกว่าคำขอเดิมมาจากไหน server ตัวที่สองฟัง 80 แล้วตอบ <ReadsTerm t={TERMS.redirect301} text="301" /> พาไปที่ https
+</p>
+
+<h3>เบราว์เซอร์ไม่เชื่อใบรับรองของเรา</h3>
+<p>
+  ลองรันจริง เปิดหน้า login ผ่าน nginx Edge ขึ้นหน้าเตือนเต็มจอ เพราะใบนี้เราลงนามรับรองตัวเอง ไม่มี CA ไหนรับรองให้ curl ก็ปฏิเสธเหมือนกัน (schannel คือชั้น TLS ของ Windows ที่ curl ใช้ <code>SEC_E_UNTRUSTED_ROOT</code> แปลว่าไม่รู้จักผู้ออกใบ) ต้องเติม <code>-k</code> (ยอมรับใบที่ไม่น่าเชื่อ) จึงได้ 200
+</p>
+
+<ZoomableDiagram caption="Edge ไม่เชื่อใบรับรองที่เราลงนามเอง (ภาพจากเครื่องผม)">
+  <svg viewBox="0 0 560 386" role="img" aria-label="ภาพหน้าจอ Edge สามเหลี่ยมเตือนสีแดง หัวข้อ Your connection isn't private ป้าย 1 ชี้รหัส NET::ERR_CERT_AUTHORITY_INVALID ปุ่ม Advanced และ Go back" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:700px">
+    <svg x="16" y="0" width="528" height="296" viewBox="220 80 660 370">
+      <image href="/reads/financial-software-genai/ch7-cert-warning.png" x="0" y="0" width="1100" height="700" />
+    </svg>
+    <rect x="16" y="0" width="528" height="296" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1" />
+    <rect x="38" y="190" width="166" height="24" rx="4" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <circle cx="222" cy="202" r="12" style="fill:var(--rd-accent)" />
+    <text x="222" y="207" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">1</text>
+    <text x="16" y="326" font-size="15" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-accent-text)">1</tspan> ERR_CERT_AUTHORITY_INVALID: ไม่มี CA ที่เชื่อถือได้รับรองใบนี้</text>
+  </svg>
+</ZoomableDiagram>
+
+<CodeBlock lang="text" title="ลองรันจริง" code={certRun} />
+<p>
+  ผู้ถือใบ (subject) กับผู้ออกใบ (issuer) เป็นชื่อเดียวกัน คือลักษณะของใบที่ลงนามเอง ใบนี้ยังไม่มีรายชื่อเครื่องที่ใช้ได้ (subjectAltName) ซึ่งเบราว์เซอร์รุ่นใหม่ใช้ตรวจ ถ้าจะให้เครื่องเราเชื่อใบนี้จริงต้องเติม ส่วนกุญแจลับผมปล่อยไว้ใน image ไม่ได้คัดลอกออกมาไว้ที่ไหน
+</p>
+
+<h3>redirect ที่ฝังพอร์ต 443 ไว้</h3>
+<p>
+  เล่มเปิด nginx ที่พอร์ต 443 และ 80 ของเครื่องตรง ๆ เครื่องผมใช้ 22443 กับ 22080 แทน พอเข้าแบบ http ได้ 301 ไปที่ <code>https://localhost:443</code> ซึ่งที่เครื่องผมไม่มีใครฟังอยู่
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={redirectRun} />
+<p>
+  ตามเล่มที่เปิดพอร์ต 443 ตรง ๆ จะไม่เจอเรื่องนี้ แต่ถ้าใครย้ายพอร์ต ต้องแก้ URL ใน redirect ตามด้วย ผมแก้เป็น 22443 แล้วพาไปถูกที่ ในหัวข้อแก้ปัญหาท้ายบท เล่มก็เจอ error ต่อพอร์ต 443 ไม่ติดเหมือนกัน แต่สาเหตุคือลืมเปิดพอร์ตใน compose
+</p>
+
+<h3>header Host ที่ทำให้ login พังหลัง nginx</h3>
+<p>
+  เรื่องนี้ใช้เวลาไล่นานที่สุดในบท dashboard ตรง ๆ ที่พอร์ต 22400 login ได้ แต่พอเข้าผ่าน nginx ที่ 22443 login พัง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={hostRun} />
+<p>
+  ต้นเหตุอยู่ที่บรรทัด <code>proxy_set_header Host $host</code> ตัวแปร <code>$host</code> ของ nginx เก็บแค่ชื่อเครื่อง ไม่มีพอร์ต dashboard จึงได้ยินว่าคำขอมาที่ <code>localhost</code> ขณะที่เบราว์เซอร์บอกว่าหน้าเว็บมาจาก <code>localhost:22443</code>
+  server action ของ Next.js เทียบสองค่านี้เพื่อกันคำขอปลอมจากเว็บอื่น พอไม่ตรงกันก็ปฏิเสธ ส่วน callbackUrl ที่กลายเป็นพอร์ต 3000 น่าจะมาจากเรื่องเดียวกัน แอปไม่รู้พอร์ตที่เบราว์เซอร์ใช้ จึงใช้พอร์ต 3000 ของตัวเองใน container
+</p>
+<CodeBlock lang="text" title="ของผม (แก้สองบรรทัดใน dashboard.conf)" code={hostFix} />
+<p>
+  <code>$http_host</code> คือค่า Host ที่เบราว์เซอร์ส่งมาทั้งก้อน รวมพอร์ต แก้แล้วเทสต์ทั้งสี่ตัวผ่านทาง https
+</p>
+<p>
+  ถ้าใช้พอร์ต 443 ตามเล่ม เบราว์เซอร์จะไม่ใส่พอร์ตลงใน origin สองค่าจึงเป็น <code>localhost</code> เท่ากัน ไฟล์ของเล่มน่าจะใช้ได้ แต่ผมทดสอบพอร์ต 443 บนเครื่องนี้ไม่ได้
+  ที่แน่ ๆ คือเรื่องนี้ตรงกับคำเตือนท้ายหัวข้อ 7.8 ของเล่มเอง header อย่าง X-Real-IP ที่ตั้งไว้ใน nginx ถ้าแอปพึ่งมันแล้ววันหนึ่งมีคนลบหรือเปลี่ยน ก็เกิดบั๊กที่ไล่ยากได้
+</p>
+<p>
+  ยังเหลืออีกจุดหนึ่ง หน้าเว็บที่มาทาง https ยังเรียก API ด้วย http ธรรมดา เบราว์เซอร์ยอมเพราะ API อยู่บนเครื่องตัวเอง (127.0.0.1) ระบบจริง API ก็ต้องมี TLS ด้วย เล่มทำ TLS ให้แค่ dashboard
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'หลังเพิ่มหน้า login ด้วย NextAuth แล้ว ทำไม API ที่รับไฟล์ยังไม่ปลอดภัย',
+      choices: [
+        'กันแค่หน้า /uploads ใครรู้ URL ของ API ก็ POST ตรงได้',
+        'NextAuth ใช้ได้แค่กับผู้ให้บริการ login อย่าง Google',
+        'หน้า /login ส่งรหัสผ่านไปให้ API เก็บไว้แบบไม่เข้ารหัส',
+      ],
+      answer: 0,
+      why: 'login กันแค่หน้าเว็บ เล่มจึงต่อด้วย token ใน header Authorization ที่ API ตรวจทุกคำขอผ่าน Depends',
+    },
+    {
+      q: 'ถ้าใส่ token ตายตัว secret_token ไว้ในหน้าจอแล้วแนบไปกับคำขอ กันใครได้บ้าง',
+      choices: [
+        'กันได้ทุกคน เพราะไม่มีใครเดาคำว่า secret_token ได้',
+        'กันได้แค่คนที่เดาเรียก API เอง เพราะ token อยู่ใน JavaScript',
+        'กันได้ทุกคนที่ยังไม่ได้ login เข้าหน้า /uploads',
+      ],
+      answer: 1,
+      why: 'เล่มเว้นที่ไว้ให้ token ที่ได้หลัง login ผมใส่ค่าตายตัวลงไปให้รันได้ แล้วค้นไฟล์ JavaScript ที่ build ออกมาก็เจอคำนี้จริง เล่มเองก็บอกว่าค่าตายตัวใช้แค่สาธิต และชี้ไปที่ OpenID Connect',
+    },
+    {
+      q: 'ผ่าน nginx ที่พอร์ต 22443 login ใช้ไม่ได้ จนเปลี่ยน Host $host เป็น $http_host เพราะอะไร',
+      choices: [
+        'nginx ส่งต่อคำขอ https ให้ dashboard ที่ฟังแค่ http ไม่ได้',
+        'ใบรับรอง self-signed ทำให้เบราว์เซอร์ไม่ยอมส่งรหัสผ่าน',
+        '$host ไม่มีพอร์ต จึงไม่ตรงกับ origin และ server action ถูกปฏิเสธ',
+      ],
+      answer: 2,
+      why: 'log ของ dashboard บอกว่า x-forwarded-host เป็น localhost แต่ origin เป็น localhost:22443 ถ้าใช้พอร์ต 443 ตามเล่ม สองค่านี้น่าจะตรงกัน',
+    },
+  ]}
+/>
+
+<style>
+  .fs-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .fs-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

@@ -1,0 +1,372 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 9 ของ Build a Large Language Model (From Scratch) · บทที่ 3 Section 3.3.2-3.4.1 (p.61-70)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0) ผลรันทุกบรรทัดรันจริง:
+// Windows 11, Python 3.12, torch 2.15.0 CPU ผลตรงกับที่เล่มพิมพ์ทุกตัว
+// ของผมเอง: ค่า W_query/W_key/W_value หลัง seed 123 (เล่มไม่ได้พิมพ์), คะแนนหลังหาร √2,
+// และการทดลอง softmax กับ vector สุ่ม 2/64/1024 มิติ (torch.manual_seed(0)) ใน code/ch03.py
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-3.md
+
+const TOKENS = ['Your', 'journey', 'starts', 'with', 'one', 'step'];
+// attention weights ของทั้งหกคำ แบบง่าย (ลองรันจริง ตรงกับเล่ม)
+const AW = [
+  [0.2098, 0.2006, 0.1981, 0.1242, 0.122, 0.1452],
+  [0.1385, 0.2379, 0.2333, 0.124, 0.1082, 0.1581],
+  [0.139, 0.2369, 0.2326, 0.1242, 0.1108, 0.1565],
+  [0.1435, 0.2074, 0.2046, 0.1462, 0.1263, 0.172],
+  [0.1526, 0.1958, 0.1975, 0.1367, 0.1879, 0.1295],
+  [0.1385, 0.2184, 0.2128, 0.142, 0.0988, 0.1896],
+];
+// key, value ของทุกคำ คะแนนกับ q(2), คะแนนหาร √2 และ weight (ลองรันจริง)
+const KEYS = [
+  [0.3669, 0.7646],
+  [0.4433, 1.1419],
+  [0.4361, 1.1156],
+  [0.2408, 0.6706],
+  [0.1827, 0.3292],
+  [0.3275, 0.9642],
+];
+const VALUES = [
+  [0.1855, 0.8812],
+  [0.3951, 1.0037],
+  [0.3879, 0.9831],
+  [0.2393, 0.5493],
+  [0.1492, 0.3346],
+  [0.3221, 0.7863],
+];
+const SC = [1.2705, 1.8524, 1.8111, 1.0795, 0.5577, 1.544];
+const SC_SCALED = [0.8984, 1.3098, 1.2806, 0.7633, 0.3944, 1.0918];
+const W2 = [0.15, 0.2264, 0.2199, 0.1311, 0.0906, 0.182];
+const f2 = (v: number): string => v.toFixed(2);
+const f4 = (v: number): string => v.toFixed(4);
+const vec4 = (v: number[]): string => `[${v.map(f4).join(', ')}]`;
+
+const allCode = `attn_scores = inputs @ inputs.T          # แทนลูปซ้อนสองชั้น
+attn_weights = torch.softmax(attn_scores, dim=-1)
+print(attn_weights)
+print("All row sums:", attn_weights.sum(dim=-1))
+all_context_vecs = attn_weights @ inputs
+print(all_context_vecs)`;
+
+const allOut = `tensor([[0.2098, 0.2006, 0.1981, 0.1242, 0.1220, 0.1452],
+        [0.1385, 0.2379, 0.2333, 0.1240, 0.1082, 0.1581],
+        [0.1390, 0.2369, 0.2326, 0.1242, 0.1108, 0.1565],
+        [0.1435, 0.2074, 0.2046, 0.1462, 0.1263, 0.1720],
+        [0.1526, 0.1958, 0.1975, 0.1367, 0.1879, 0.1295],
+        [0.1385, 0.2184, 0.2128, 0.1420, 0.0988, 0.1896]])
+All row sums: tensor([1.0000, 1.0000, 1.0000, 1.0000, 1.0000, 1.0000])
+tensor([[0.4421, 0.5931, 0.5790],
+        [0.4419, 0.6515, 0.5683],
+        [0.4431, 0.6496, 0.5671],
+        [0.4304, 0.6298, 0.5510],
+        [0.4671, 0.5910, 0.5266],
+        [0.4177, 0.6503, 0.5645]])`;
+
+const qkvCode = `x_2 = inputs[1]
+d_in = inputs.shape[1]   # 3
+d_out = 2
+
+torch.manual_seed(123)
+W_query = torch.nn.Parameter(torch.rand(d_in, d_out), requires_grad=False)
+W_key   = torch.nn.Parameter(torch.rand(d_in, d_out), requires_grad=False)
+W_value = torch.nn.Parameter(torch.rand(d_in, d_out), requires_grad=False)
+
+query_2 = x_2 @ W_query
+print(query_2)
+keys = inputs @ W_key
+values = inputs @ W_value
+print("keys.shape:", keys.shape)`;
+
+const qkvOut = `tensor([0.4306, 1.4551])
+keys.shape: torch.Size([6, 2])`;
+
+const wOut = `W_query: [[0.2961, 0.5166],
+          [0.2517, 0.6886],
+          [0.0740, 0.8665]]`;
+
+const scoreCode = `keys_2 = keys[1]
+print(query_2.dot(keys_2))          # ω22
+attn_scores_2 = query_2 @ keys.T    # ทุกคำในคราวเดียว
+print(attn_scores_2)
+
+d_k = keys.shape[-1]                # 2
+attn_weights_2 = torch.softmax(attn_scores_2 / d_k**0.5, dim=-1)
+print(attn_weights_2)
+
+context_vec_2 = attn_weights_2 @ values
+print(context_vec_2)`;
+
+const scoreOut = `tensor(1.8524)
+tensor([1.2705, 1.8524, 1.8111, 1.0795, 0.5577, 1.5440])
+tensor([0.1500, 0.2264, 0.2199, 0.1311, 0.0906, 0.1820])
+tensor([0.3061, 0.8210])`;
+
+const scaleOut = `d=2: max weight unscaled 0.5369  scaled 0.4195
+d=64: max weight unscaled 0.9884  scaled 0.4148
+d=1024: max weight unscaled 1.0000  scaled 0.3165`;
+
+// ศัพท์ของตอนนี้ เรียงตามลำดับที่โผล่ ครั้งแรกที่โผล่เท่านั้นที่เป็น <ReadsTerm>
+// คำที่ตอนก่อนแกะแล้ว (attention score, attention weight, softmax, dot product, context vector, query,
+// normalize, backpropagation, parameter, weight, random seed ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  matmul: {
+    term: 'Matrix multiplication',
+    say: 'เมทริกซ์ มัลติพลิเคชัน',
+    meaning: 'การคูณตารางตัวเลขสองตาราง ช่องแถว i คอลัมน์ j ของผลลัพธ์คือ dot product ของแถว i ในตารางซ้ายกับคอลัมน์ j ในตารางขวา ใน PyTorch เขียนด้วย @',
+    root: '<i>matrix</i> คือตารางตัวเลข มาจากภาษาละตินที่แปลว่าแม่พิมพ์ <i>multiplication</i> คือการคูณ',
+  },
+  transpose: {
+    term: 'Transpose',
+    say: 'ทรานสโพส',
+    meaning: 'พลิกตารางให้แถวกลายเป็นคอลัมน์ ตาราง 6 x 3 กลายเป็น 3 x 6 ใน PyTorch เขียน .T',
+    root: 'แปลว่าสลับที่ <i>trans</i> คือข้าม <i>pose</i> คือวาง',
+  },
+  scaled: {
+    term: 'Scaled dot-product attention',
+    say: 'สเกลด์ ด็อต โปรดักต์ แอทเทนชัน',
+    meaning: 'self-attention แบบที่ transformer ต้นฉบับ GPT และ LLM ส่วนใหญ่ใช้ มี weight ที่ฝึกได้สามชุด และหารคะแนนด้วยรากที่สองของจำนวนช่องใน key ก่อน softmax',
+    root: '<i>scaled</i> คือถูกย่อขนาด ตรงกับการหารด้วยราก',
+  },
+  key: {
+    term: 'Key',
+    say: 'คีย์',
+    meaning: 'vector ของแต่ละ token ที่เอาไว้เทียบกับ query คะแนนคือ dot product ของ query กับ key',
+    root: 'คำเดียวกับ key ในฐานข้อมูล ป้ายที่ใช้ค้นหาของ',
+  },
+  value: {
+    term: 'Value',
+    say: 'แวลู',
+    meaning: 'vector ของแต่ละ token ที่จะถูกผสมเข้า context vector ตามส่วนแบ่งของ attention weight',
+    root: 'คำเดียวกับ value ในคู่ key-value ของฐานข้อมูล ตัวข้อมูลที่เก็บไว้ใต้ป้าย',
+  },
+  gradient: {
+    term: 'Gradient',
+    say: 'เกรเดียนต์',
+    meaning: 'ตัวเลขที่ backpropagation คำนวณให้ weight แต่ละตัว บอกว่าควรขยับไปทางไหนและมากแค่ไหน ถ้าเกือบเป็น 0 weight ก็แทบไม่ขยับ',
+    root: 'แปลว่าความชัน เหมือนความชันของเนินที่บอกว่าเดินทางไหนจะลงเร็วที่สุด',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่แล้วเราได้ z(2) ของ journey ด้วยลูปทีละคำ ถ้าต้องทำแบบนั้นกับทุกคำ ทุกประโยค ใน LLM ที่ข้อความยาวเป็นพัน token ลูปของ Python จะช้าเกินไป
+  ตอนนี้จะย่อทั้งหมดให้เหลือการคูณตารางไม่กี่บรรทัด แล้วเพิ่มสิ่งที่ตอนที่แล้วยังขาด คือ weight ที่ฝึกได้
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) ส่วนที่ขึ้นต้นว่า "สมมุติ" หรือบอกว่าผมทำเอง เป็นของผม ที่เหลือเล่าตามเล่ม</p>
+
+<h2>ทั้งหกคำในคราวเดียว</h2>
+<p class="bl-where">Section 3.3.2 · p.61-64</p>
+<p>
+  สามขั้นเหมือนเดิม คือให้คะแนน แปลงเป็นส่วนแบ่ง แล้วผสม แค่ทำกับทุกคู่ คะแนนจึงกลายเป็นตาราง 6 x 6 ช่องแถว i คอลัมน์ j คือ dot product ของคำที่ i กับคำที่ j
+  เล่มเขียนด้วยลูปซ้อนสองชั้นก่อน แล้วบอกว่าลูปใน Python ช้า ได้ผลเดียวกันด้วย <code>inputs @ inputs.T</code> บรรทัดเดียว
+</p>
+<p>
+  <code>@</code> คือ <ReadsTerm t={TERMS.matmul} text="matrix multiplication" /> และ <code>.T</code> คือ <ReadsTerm t={TERMS.transpose} text="transpose" />
+  <code>inputs</code> ขนาด 6 x 3 พลิกแล้วเป็น 3 x 6 คอลัมน์ j ของมันคือคำที่ j ตั้งขึ้น การคูณจับแถว i ของซ้ายมา dot กับคอลัมน์ j ของขวา ได้คะแนนของคู่ i กับ j ครบ 36 ช่องในครั้งเดียว
+</p>
+
+<CodeBlock lang="python" title="ทั้งสามขั้นกับทุกคำ" code={allCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={allOut} />
+
+<p>
+  <code>dim=-1</code> บอก softmax ว่าให้ทำตามมิติสุดท้าย (-1 คือนับจากท้าย) ในตาราง 6 x 6 มิติสุดท้ายคือคอลัมน์ softmax จึงรวมช่องทั้งหกในแถวเดียวกัน ผลคือแต่ละแถวรวมกันได้ 1 (ผลรวมทุกแถวในผลรันเป็น 1.0000)
+  แถวที่สองคือ [0.1385, 0.2379, ...] ชุดเดียวกับที่เราคิดให้ journey ตอนที่แล้ว
+</p>
+
+<ZoomableDiagram caption="attention weight ของทั้งหกคำ แถวคือตัวถาม แต่ละแถวรวมกันได้ 1 (ลองรันจริง ปรับจากรูป 3.11)">
+  <svg viewBox="0 0 652 354" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label={`ตาราง 6 x 6 แถวคือคำที่เป็นตัวถาม คอลัมน์คือคำที่ถูกถาม ช่องเข้มขึ้นตามค่า ${TOKENS.map((t, i) => `แถว ${t} ${AW[i].map(f2).join(' ')}`).join(' ')} แถว journey ถูกเน้นเพราะเป็นชุดที่คิดในตอนที่แล้ว`} font-family="Sarabun, sans-serif">
+    <text x="20" y="24" font-size="14" style="fill:var(--rd-muted)">แถว = ตัวถาม · คอลัมน์ = คำที่ถูกถาม</text>
+    {TOKENS.map((t, j) => (
+      <text x={190 + j * 80} y="58" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">{t}</text>
+    ))}
+    {AW.map((row, i) => (
+      <g>
+        <text x="130" y={95 + i * 40} text-anchor="end" font-size="14" font-weight="700" style={i === 1 ? 'fill:var(--rd-accent-text)' : 'fill:var(--rd-strong)'}>{TOKENS[i]}</text>
+        {row.map((v, j) => (
+          <g>
+            <rect x={152 + j * 80} y={72 + i * 40} width="76" height="36" rx="4" style="fill:var(--rd-surface-2);stroke:var(--rd-line)" stroke-width="1" />
+            <rect x={152 + j * 80} y={72 + i * 40} width="76" height="36" rx="4" style="fill:var(--rd-accent)" fill-opacity={((v - 0.09) / 0.16 * 0.55).toFixed(2)} />
+            <text x={190 + j * 80} y={95 + i * 40} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{f2(v)}</text>
+          </g>
+        ))}
+      </g>
+    ))}
+    <rect x="148" y="110" width="484" height="44" rx="6" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" />
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ขั้นที่สามก็เป็นการคูณตารางเหมือนกัน <code>attn_weights @ inputs</code> คือ (6 x 6) คูณ (6 x 3) ได้ 6 x 3 หนึ่งแถวต่อหนึ่งคำ
+  แต่ละแถวคือผลรวมแบบถ่วงน้ำหนักที่เราทำด้วยมือในตอนที่แล้ว แถวที่สอง [0.4419, 0.6515, 0.5683] ตรงกับ z(2) เป๊ะ เล่มใช้ข้อนี้เช็กว่าโค้ดถูก
+</p>
+
+<h2>ทำไมต้องมี weight ที่ฝึกได้</h2>
+<p class="bl-where">Section 3.4 · p.64-65</p>
+<p>
+  สมมุติว่าการทายคำถัดไปจะแม่นขึ้น ถ้า journey ดึงข้อมูลจาก Your มากกว่าที่เป็นอยู่ แบบง่ายทำให้ไม่ได้ เพราะส่วนแบ่งถูกกำหนดตายตัวจาก embedding ล้วน ๆ
+  คำที่ตัวเลขคล้ายกันก็ได้คะแนนสูงเสมอ ไม่มีตัวเลขไหนให้การฝึกปรับเลย
+</p>
+<p>
+  ตัวที่ GPT และ LLM ส่วนใหญ่ใช้จริงคือ <ReadsTerm t={TERMS.scaled} text="scaled dot-product attention" /> โครงเหมือนเดิม ต่างกันหลัก ๆ ตรงที่มีตาราง weight สามตาราง ที่ถูกขยับระหว่างฝึก (การฝึกจริงอยู่บทที่ 5) กับการหารคะแนนก่อน softmax
+  เล่มเรียกมันว่า Wq, Wk และ Wv ตอนนี้จะทำทีละขั้นด้วยมือก่อน ตอนหน้าค่อยรวบเป็นคลาสที่เอาไปใช้ในโมเดลได้
+</p>
+
+<h2>สามบทบาท: query, key, value</h2>
+<p class="bl-where">Section 3.4.1 · p.65-67, 70</p>
+<p>
+  นึกถึงตู้เก็บเอกสาร เราพิมพ์คำค้น แล้วเทียบกับป้ายบนแฟ้มแต่ละแฟ้มเพื่อดูว่าแฟ้มไหนตรง จากนั้นหยิบของในแฟ้มนั้นออกมา
+  attention ทำแบบเดียวกัน ต่างกันตรงที่มันหยิบทุกแฟ้ม แต่หยิบมากน้อยตามว่าป้ายตรงกับคำค้นแค่ไหน
+</p>
+<p>
+  แต่ละคำจะถูกคูณกับสามตาราง weight นี้ แล้วได้ vector สามตัวตามสามบทบาทในตู้ คูณ Wq ได้ query คือคำค้น คูณ Wk ได้ <ReadsTerm t={TERMS.key} text="key" /> คือป้ายแฟ้มที่ query มาเทียบ
+  คูณ Wv ได้ <ReadsTerm t={TERMS.value} text="value" /> คือของในแฟ้มที่จะถูกผสมเข้า context vector ชื่อทั้งสามเล่มบอกว่ายืมมาจากการค้นข้อมูลในฐานข้อมูล (p.70)
+</p>
+<p>
+  ทำไมต้องแยกสามตาราง ไม่ใช้ vector เดิมเป็นทั้งสามอย่าง คำอธิบายนี้ผมเติมเอง: แยกแล้วคำหนึ่งคำ "มองหา" อย่างหนึ่ง "ถูกจับคู่" ด้วยอีกอย่าง และ "ส่งต่อ" ข้อมูลอีกอย่างได้
+  แบบง่ายในตอนที่แล้วใช้ embedding ตัวเดียวทำทั้งสามหน้าที่ จึงปรับแยกกันไม่ได้
+</p>
+<p>
+  เพื่อให้ตามตัวเลขได้ เล่มให้ vector ขาเข้ายาว 3 (<code>d_in</code>) และขาออกยาว 2 (<code>d_out</code>) แต่ละตารางจึงขนาด 3 x 2 (ใน GPT สองค่านี้มักเท่ากัน)
+  ตารางเริ่มจากเลขสุ่ม ตั้ง seed 123 ไว้ <code>torch.nn.Parameter</code> ห่อ tensor ไว้ให้ PyTorch รู้ว่านี่คือ weight ของโมเดล <code>requires_grad=False</code> แปลว่ายังไม่เปิดให้ฝึก เล่มปิดไว้แค่ให้ผลที่พิมพ์ออกมาสั้นลง ถ้าจะฝึกจริงต้องเป็น True
+</p>
+
+<CodeBlock lang="python" title="สามตาราง แล้วหา query ของ journey กับ key, value ของทุกคำ" code={qkvCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={qkvOut} />
+
+<p>
+  journey ขนาด 3 คูณตาราง 3 x 2 ได้ query ขนาด 2 คือ [0.4306, 1.4551] ส่วน key และ value ของทั้งหกคำได้จากการคูณครั้งเดียว ได้ตารางละ 6 x 2
+  เล่มไม่ได้พิมพ์ค่าในตารางสุ่มไว้ ผมพิมพ์ดูเอง แถวแรกของ <code>W_query</code> คือ [0.2961, 0.5166] ตามด้านล่าง ใครรันด้วย seed 123 ควรได้ค่าชุดนี้
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง: ค่าใน W_query หลัง seed 123 (เล่มไม่ได้พิมพ์)" code={wOut} />
+
+<p>
+  ระวังคำว่า weight ซ้ำกันสองความหมาย W ในชื่อ Wq, Wk, Wv คือ weight parameter ตัวเลขของโมเดลที่ถูกปรับระหว่างฝึก แล้วคงที่หลังฝึกเสร็จ
+  ส่วน attention weight อย่าง 0.2379 คือส่วนแบ่งที่คำนวณใหม่ทุกครั้งตามประโยคที่ส่งเข้ามา ประโยคเปลี่ยน ส่วนแบ่งก็เปลี่ยน
+</p>
+
+<h2>คะแนน หารด้วย √2 แล้ว softmax</h2>
+<p class="bl-where">Section 3.4.1 · p.67-70</p>
+<p>
+  คะแนนตอนนี้ไม่ได้มาจาก dot product ของ embedding ตรง ๆ แล้ว แต่เป็น query ของ journey dot กับ key ของแต่ละคำ
+  เล่มเรียกคะแนนของคำที่ 2 กับคำที่ 2 ว่า ω22 ได้ 1.8524 แล้วใช้ <code>query_2 @ keys.T</code> หาทั้งหกตัวในครั้งเดียว
+</p>
+<p>
+  ก่อน softmax มีขั้นใหม่หนึ่งขั้น คือหารคะแนนด้วยรากที่สองของจำนวนช่องใน key (เรียกว่า d_k) key ยาว 2 ช่อง (d_k = 2) จึงหารด้วย √2 = 1.4142 คะแนน 1.8524 ของ journey เหลือ 1.3098
+  (ในโค้ดเขียน <code>d_k**0.5</code> ยกกำลัง 0.5 ก็คือรากที่สอง) แล้วจึง softmax สุดท้ายเอา weight ไปผสม value แทนอินพุตเดิม
+</p>
+
+<CodeBlock lang="python" title="คะแนน หาร √d_k softmax แล้วผสม value" code={scoreCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={scoreOut} />
+
+<ZoomableDiagram caption="ทางเดินของ journey เมื่อมี weight ที่ฝึกได้ จาก q(2) ถึง z(2) (ลองรันจริง วาดเอง)">
+  <svg viewBox="0 0 800 384" style="display:block;margin:0 auto;max-width:960px" role="img" aria-label={`บนสุด q(2) = [0.4306, 1.4551] ตารางหกแถว คอลัมน์ token, key, คะแนน, หาร √2, weight และ value ${TOKENS.map((t, i) => `${t} key ${vec4(KEYS[i])} คะแนน ${f4(SC[i])} หาร √2 ${f4(SC_SCALED[i])} weight ${f4(W2[i])}`).join(' ')} ล่างสุด z(2) = weight คูณ value รวมกัน ได้ [0.3061, 0.8210]`} font-family="Sarabun, sans-serif">
+    <rect x="10" y="10" width="300" height="36" rx="7" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="160" y="34" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">q(2) = [0.4306, 1.4551]</text>
+    <text x="330" y="34" font-size="14" style="fill:var(--rd-muted)">query ของ journey dot กับ key ของทุกคำ</text>
+    <text x="20" y="82" font-size="15" font-weight="700" style="fill:var(--rd-strong)">token</text>
+    <text x="96" y="82" font-size="15" font-weight="700" style="fill:var(--rd-strong)">key</text>
+    <text x="345" y="82" text-anchor="end" font-size="15" font-weight="700" style="fill:var(--rd-strong)">คะแนน</text>
+    <text x="432" y="82" text-anchor="end" font-size="15" font-weight="700" style="fill:var(--rd-strong)">หาร √2</text>
+    <text x="518" y="82" text-anchor="end" font-size="15" font-weight="700" style="fill:var(--rd-strong)">weight</text>
+    <text x="600" y="82" font-size="15" font-weight="700" style="fill:var(--rd-strong)">value</text>
+    {TOKENS.map((t, i) => (
+      <g>
+        {i === 1 && <rect x="10" y={96 + i * 34} width="780" height="30" rx="6" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />}
+        <text x="20" y={116 + i * 34} font-size="15" font-weight={i === 1 ? 700 : 400} style={i === 1 ? 'fill:var(--rd-accent-text)' : 'fill:var(--rd-ink)'}>{t}</text>
+        <text x="96" y={116 + i * 34} font-size="14" style="fill:var(--rd-muted)">{vec4(KEYS[i])}</text>
+        <text x="345" y={116 + i * 34} text-anchor="end" font-size="14" style="fill:var(--rd-ink)">{f4(SC[i])}</text>
+        <text x="432" y={116 + i * 34} text-anchor="end" font-size="14" style="fill:var(--rd-ink)">{f4(SC_SCALED[i])}</text>
+        <text x="518" y={116 + i * 34} text-anchor="end" font-size="14" font-weight="700" style="fill:var(--rd-strong)">{f4(W2[i])}</text>
+        <text x="600" y={116 + i * 34} font-size="14" style="fill:var(--rd-muted)">{vec4(VALUES[i])}</text>
+      </g>
+    ))}
+    <line x1="430" y1="306" x2="780" y2="306" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="585" y="334" text-anchor="end" font-size="15" font-weight="700" style="fill:var(--rd-strong)">weight × value รวมกัน = z(2)</text>
+    <text x="600" y="334" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">[0.3061, 0.8210]</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  z(2) รอบนี้ยาว 2 เพราะ value ยาว 2 ตามที่ตั้ง <code>d_out</code> ไว้ ค่าเหล่านี้ยังมาจากตารางสุ่มที่ไม่ได้ฝึก จึงยังไม่มีความหมายทางภาษา
+  ที่ได้มาคือโครงที่การฝึกในบทที่ 5 จะเข้ามาขยับค่าในตารางทั้งสาม จนคะแนนสูงตกไปอยู่กับคำที่ช่วยทายคำถัดไปจริง ๆ
+</p>
+
+<h2>หาร √d ไปทำไม</h2>
+<p class="bl-where">Section 3.4.1 box · p.69</p>
+<p>
+  ผมลองให้เห็นเป็นตัวเลขก่อน สุ่ม query หนึ่งตัวกับ key หกตัวจากการแจกแจงปกติ (<code>torch.randn</code>) ที่ขนาด 2, 64 และ 1024 มิติ แล้วดูว่า weight ที่มากที่สุดได้ส่วนแบ่งเท่าไร
+  ที่ 64 มิติ ถ้าไม่หาร คำเดียวได้ส่วนแบ่ง 0.9884 อีกห้าคำแทบไม่เหลือ หารแล้วเหลือ 0.4148
+</p>
+<p>
+  ที่ 1024 มิติ ไม่หารได้ 1.0000 เต็ม ๆ หารแล้วเหลือ 0.3165 ยังมากกว่า 1/6 เพราะ key แต่ละตัวต่างกันจริง แต่ไม่ถึงขั้นทิ้งตัวอื่นหมด (นี่คือการสุ่มชุดเดียว seed อื่นได้เลขต่างไปบ้าง)
+</p>
+<CodeBlock lang="text" title="ลองรันจริง: vector สุ่ม (torch.manual_seed(0) ตัวอย่างของผม ไม่ใช่ของเล่ม)" code={scaleOut} />
+
+<p>
+  softmax ที่ทุ่มเกือบทั้งหมดให้ตัวเดียวหน้าตาคล้ายขั้นบันได กระโดดจาก 0 ไป 1 เล่มบอกว่าตอนฝึก แบบนี้ทำให้ <ReadsTerm t={TERMS.gradient} text="gradient" /> เกือบเป็น 0 weight แทบไม่ขยับ การเรียนรู้จึงช้ามาก (p.69)
+  ยิ่ง vector ยาว ปัญหายิ่งหนัก LLM แบบ GPT ตัวใหญ่ ๆ ใช้ vector ยาวเกินพัน (GPT-2 ตัวเล็กสุดยาว 768) การหารนี้คือที่มาของคำว่า scaled ในชื่อ
+</p>
+<p>
+  ทำไมหารด้วยรากที่สองของ d ไม่ใช่ d เอง ข้อนี้เล่มไม่ได้อธิบาย ผมเติมให้: dot product ของ vector สุ่ม d ช่องมีขนาดโตตาม √d ไม่ใช่ตาม d
+  หารด้วย √d จึงดึงคะแนนกลับมาขนาดเดิมพอดี ในผลรันจะเห็นว่าหลังหาร ตัวที่มากที่สุดอยู่ราว 0.3 ถึง 0.4 ทุกขนาด
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'attn_scores = inputs @ inputs.T กับ inputs ขนาด 6 x 3 ได้ตารางขนาดเท่าไร',
+      choices: ['3 x 3', '6 x 3', '6 x 6', '3 x 6'],
+      answer: 2,
+      why: '(6 x 3) คูณ (3 x 6) ได้ 6 x 6 ทุกช่องคือ dot product ของคำคู่หนึ่ง ครบทุกคู่ 36 ช่อง',
+    },
+    {
+      q: 'ในฐานข้อมูลที่เล่มยกมาเทียบ ป้ายที่ใช้ให้คำค้นมาจับคู่คือบทบาทไหน',
+      choices: ['value', 'key', 'query'],
+      answer: 1,
+      why: 'query คือคำค้น key คือป้ายที่ query มาเทียบ value คือของข้างในที่ถูกหยิบไปผสม',
+    },
+    {
+      q: 'Wq ที่เป็นตาราง weight กับ attention weight 0.2264 ต่างกันยังไง',
+      choices: [
+        'Wq ถูกฝึกแล้วคงที่ attention weight คิดใหม่ทุกประโยค',
+        'เป็นตัวเดียวกัน แค่เขียนคนละแบบในโค้ด',
+        'attention weight ถูกฝึก ส่วน Wq คำนวณใหม่ทุกครั้ง',
+      ],
+      answer: 0,
+      why: 'W ในชื่อคือ weight parameter ของโมเดล attention weight คือส่วนแบ่งที่ได้จาก softmax ของประโยคนั้น ๆ',
+    },
+    {
+      q: 'ถ้าไม่หารคะแนนด้วย √d ตอน vector ยาวหลายร้อยมิติ จะเกิดอะไรขึ้น',
+      choices: [
+        'weight ทุกตัวเท่ากันหมด',
+        'ผลรวมของ weight ไม่เท่ากับ 1',
+        'คะแนนติดลบทั้งหมด',
+        'softmax ทุ่มให้คำเดียว การฝึกช้าลง',
+      ],
+      answer: 3,
+      why: 'ในการทดลองที่ 64 มิติ ไม่หารได้ 0.9884 ให้คำเดียว หารแล้วเหลือ 0.4148 softmax ยังรวมได้ 1 เสมอ ปัญหาอยู่ที่มันแหลมเกินไป',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

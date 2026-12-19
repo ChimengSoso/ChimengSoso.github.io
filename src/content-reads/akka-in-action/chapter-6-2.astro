@@ -1,0 +1,465 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 6.2 ของ Akka in Action (2nd ed.) · บทที่ 6 หัวข้อ 6.3 ถึง 6.3.3 หน้า 114-119 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพกับตารางวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-02 บน Akka 2.6.20 (Scala 2.13.16) และ Pekko 1.7.1 (Scala 2.13.18), sbt 1.10.3, Java 22
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch06-run.md
+// ศัพท์ที่แกะไปแล้วไม่แกะซ้ำ (Router, Routee, Receptionist, Monitor, deadLetters, Supervisor ฯลฯ)
+
+const managerCode = `import akka.actor.typed.scaladsl.{ PoolRouter, Routers }
+
+object Manager {
+  def apply(behavior: Behavior[String]): Behavior[Unit] =
+    Behaviors.setup[Unit] { context =>
+      val routingBehavior: Behavior[String] = Routers.pool(poolSize = 4)(behavior)   // ขนาด + behavior ของ routee
+      val router: ActorRef[String] = context.spawn(routingBehavior, "test-pool")    // spawn เหมือนแอคเตอร์ทั่วไป
+
+      (0 to 10).foreach { n =>
+        router ! s"hi$n"
+      }
+      Behaviors.empty      // ผมเติม: behavior ที่ไม่รับข้อความไหนเลย เล่มจบที่ foreach ซึ่งไม่คืน Behavior
+    }
+}`;
+
+const rrOut = `routee 0 got hi0,hi4,hi8
+routee 1 got hi1,hi5,hi9
+routee 2 got hi2,hi6,hi10
+routee 3 got hi3,hi7`;
+
+const randomCode = `val routingBehavior: PoolRouter[String] =
+  Routers
+    .pool(poolSize = poolSize)(behavior)
+    .withRandomRouting()`;
+
+const randomOut = `Akka รอบหนึ่ง:  $a:hi0 $d:hi1 $b:hi2 $d:hi4 $b:hi3 $d:hi5 $b:hi6 $b:hi7 $a:hi8 $a:hi9 $a:hi10
+Akka อีกรอบ:   $d:hi0 $a:hi1 $d:hi3 $b:hi2 $a:hi5 $a:hi8 $d:hi7 $c:hi4 $c:hi6 $c:hi9 $c:hi10
+Pekko:        $d:hi3 $a:hi2 $c:hi0 $b:hi1 $c:hi4 $c:hi5 $b:hi6 $a:hi7 $a:hi8 $b:hi9 $a:hi10`;
+
+const broadcastBook = `val routingBehavior: PoolRouter[String] =
+  Routers
+    .pool(poolSize = poolSize)(behavior)
+    .withBroadcastPredicate(violation => violation.level > 5)     // ตามเล่ม p.117`;
+
+const broadcastOurs = `val r = spawn(Routers.pool(3)(behavior).withBroadcastPredicate(_.startsWith("!")), "bc")
+r ! "!alarm"
+r ! "normal"`;
+
+const broadcastOut = `$a:!alarm $b:!alarm $c:!alarm
+$a:normal`;
+
+const patrolCode = `object HighWayPatrol {
+  sealed trait Command
+  final case class Violation(plateNumber: String) extends Command
+  final case class WithinLimits(plateNumber: String) extends Command
+  ...
+}
+
+val dataCheckerRouter: PoolRouter[HighWayPatrol.Command] =
+  Routers
+    .pool(poolSize = 4)(behavior)
+    .withBroadcastPredicate(msg => msg.isInstanceOf[HighWayPatrol.Violation])`;
+
+const failCode = `def boom(counter: AtomicInteger): Behavior[String] =
+  Behaviors.receiveMessage { m =>
+    if (m == "boom") throw new RuntimeException("boom")
+    counter.incrementAndGet(); Behaviors.same
+  }
+
+val rStop    = spawn(Routers.pool(2)(boom(stopC)), "stopPool")
+val rRestart = spawn(Routers.pool(2)(Behaviors.supervise(boom(rc)).onFailure(SupervisorStrategy.restart)), "restartPool")
+// ทั้งสอง pool: ส่ง "boom" สองครั้ง แล้วส่ง "x" กับ "y"`;
+
+const failOut = `ERROR SupervisorStrategy - boom
+ERROR SupervisorStrategy - boom
+INFO SupervisorStrategy - Last pool child stopped, stopping pool [akka://PoolRoutersSpec/user/stopPool]
+INFO LocalActorRef - Message [java.lang.String] to Actor[akka://PoolRoutersSpec/user/stopPool#1782305595] was not delivered. [1] dead letters encountered. ...
+INFO LocalActorRef - Message [java.lang.String] to Actor[akka://PoolRoutersSpec/user/stopPool#1782305595] was not delivered. [2] dead letters encountered. ...
+ERROR Behavior$ - Supervisor RestartSupervisor saw failure: boom
+ERROR Behavior$ - Supervisor RestartSupervisor saw failure: boom
+default strategy: processed after 2 failures = 0
+restart strategy: processed after 2 failures = 2`;
+
+const cameraCode = `object PhotoProcessor {
+  val key = ServiceKey[String]("photo-processor-key")
+  def apply(): Behavior[String] = ...
+}
+
+object Camera {
+  final case class Photo(url: String)
+
+  def apply(): Behavior[Photo] = Behaviors.setup[Photo] { context =>
+    val routingBehavior: GroupRouter[String] =
+      Routers.group(PhotoProcessor.key).withRoundRobinRouting()      // ส่งแค่ key ไม่ต้องบอกจำนวน
+    val router: ActorRef[String] = context.spawn(routingBehavior, "photo-processor-pool")
+
+    Behaviors.receiveMessage {
+      case Photo(url) =>
+        router ! url          // เล่มเขียน pool ! url ซึ่งไม่มีตัวแปรชื่อ pool
+        Behaviors.same
+    }
+  }
+}`;
+
+const groupSpec = `"a group router" should {
+  "send messages to all photo processors registered" in {
+    val photoProcessor1 = TestProbe[String]()
+    val pp1Monitor = Behaviors.monitor(photoProcessor1.ref, PhotoProcessor())
+    val photoProcessor2 = TestProbe[String]()
+    val pp2Monitor = Behaviors.monitor(photoProcessor2.ref, PhotoProcessor())
+
+    system.receptionist ! Receptionist.Register(PhotoProcessor.key, spawn(pp1Monitor))
+    system.receptionist ! Receptionist.Register(PhotoProcessor.key, spawn(pp2Monitor))
+    Thread.sleep(500)                   // ผมเติม รอให้ลงชื่อเสร็จ
+    val camera = spawn(Camera())
+    Thread.sleep(500)                   // ผมเติม รอให้ router ได้รายชื่อฉบับแรก
+    camera ! Camera.Photo("A")
+    camera ! Camera.Photo("B")
+
+    photoProcessor1.receiveMessages(1)  // processor แต่ละตัวได้หนึ่งรูป
+    photoProcessor2.receiveMessages(1)
+  }
+}`;
+
+const droppedOut = `INFO LocalActorRef - Message [java.lang.String] to Actor[akka://empty/user/$a/photo-processor-pool#-1065016358] was dropped. No routees in group router for [ServiceKey[java.lang.String](photo-processor-key)]. [1] dead letters encountered. ...`;
+
+const TERMS = {
+  strategy: {
+    term: 'Routing strategy',
+    say: 'เราติง สแตรทิจี',
+    meaning: 'กติกาที่ router ใช้เลือกว่าข้อความนี้ไปหา routee ตัวไหน',
+    root: '<i>strategy</i> มาจากกรีก <i>strategos</i> แปลว่าแม่ทัพ เดิมคือวิธีวางทัพ',
+  },
+  pool: {
+    term: 'Pool',
+    say: 'พูล',
+    meaning: 'กลุ่มของที่เตรียมไว้ใช้ร่วมกัน ใน Akka คือ router ที่สร้าง routee ของตัวเองตามจำนวนที่สั่ง',
+    root: 'มาจากวงไพ่ที่ทุกคนลงเงินกองรวมกัน แบบเดียวกับ <i>car pool</i> ที่หลายคนใช้รถคันเดียวกัน',
+  },
+  group: {
+    term: 'Group',
+    say: 'กรุ๊ป',
+    meaning: 'router ที่ไม่สร้าง routee เอง แต่หา routee ที่คนอื่นสร้างและลงชื่อไว้กับ ServiceKey ผ่าน receptionist',
+  },
+  roundRobin: {
+    term: 'Round-robin',
+    say: 'ราวด์ โรบิน',
+    meaning: 'วนตามคิว ตัวที่ 1, 2, 3 จนครบแล้วกลับไปตัวที่ 1 ใหม่',
+    root: 'เรื่องที่เล่ากันบ่อยคือคำร้องเรียนที่เซ็นชื่อเรียงเป็นวงกลม (<i>ruban rond</i> ริบบิ้นวงกลม) จะได้ไม่มีใครเป็นชื่อแรก แต่ยังไม่มีหลักฐานยืนยันชัด',
+  },
+  broadcast: {
+    term: 'Broadcast',
+    say: 'บรอดแคสต์',
+    meaning: 'ส่งข้อความเดียวให้ทุกตัวพร้อมกัน',
+    root: 'เดิมเป็นคำของชาวนา แปลว่าหว่านเมล็ดให้กระจายไปทั่วแปลง ต่อมาใช้กับวิทยุที่ส่งไปทุกบ้าน',
+  },
+  predicate: {
+    term: 'Predicate',
+    say: 'เพรดิเคต',
+    meaning: 'ฟังก์ชันที่รับค่าหนึ่งแล้วตอบ true หรือ false ว่าค่านั้นเข้าเงื่อนไขไหม',
+    root: 'ละติน <i>praedicare</i> แปลว่าประกาศว่าเป็นอย่างนั้น ในไวยากรณ์คือภาคแสดงที่บอกอะไรบางอย่างเกี่ยวกับประธาน',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่แล้วกล้องในระบบใบสั่งความเร็วมีรูปมาเรื่อย ๆ และการอ่านรูปหนึ่งรูปกินเวลา ถ้า processor มีตัวเดียว รูปจะกองรอ ทางแก้คือสร้าง processor หลายตัวแล้วแจกรูปให้
+  ตอนนี้ดูว่า router สำเร็จรูปของ Akka แจกงานยังไง มีกี่แบบ และเลือกตัวรับด้วยกติกาอะไรได้บ้าง
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่มที่ผมแก้ให้คอมไพล์ผ่าน เทสต์ที่ไม่มีในเล่ม (random, broadcast, routee พัง, ไม่มีใครลงชื่อ) เป็นของผม บอกไว้ตรงจุดนั้น ผลรันทั้งหมดรันจริง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>router กับกติกาเลือกตัวรับ</h2>
+<p class="ak-where">Section 6.3 · p.114-115 · Figure 6.4</p>
+<p>
+  เล่มบอกว่าเหตุผลข้อหนึ่งที่ใช้ router คือแบ่งภาระให้แอคเตอร์หลายตัว จะเป็นแอคเตอร์ในเครื่องเดียวกัน (scale up) หรือบนเซิร์ฟเวอร์อื่น (scale out) ก็ได้
+  และความง่ายในการแจกงานแบบนี้คือจุดขายข้อหนึ่งของ Akka
+</p>
+<p>
+  พอกล้องได้รูปมา router ต้องเลือกว่าจะส่งให้ processor ตัวไหน วิธีเลือกเรียกว่า<ReadsTerm t={TERMS.strategy} text="วิธีเลือกตัวรับ" /> (<i>routing strategy</i>)
+  Akka แยกของสองอย่างออกจากกัน ตัวกติกา (routing logic) ที่ตัดสินว่าเลือก routee ตัวไหน กับตัวแอคเตอร์ router ที่ถือกติกานั้นไว้และดูแลรายชื่อ routee
+  พูดง่าย ๆ กติกาคือสูตรเลือก router คือแอคเตอร์ที่ใช้สูตรนั้น เปลี่ยนสูตรได้โดยแอคเตอร์ router ยังสร้างแบบเดิม (เห็นในหัวข้อ random ข้างล่าง ที่ต่อท้ายแค่บรรทัดเดียว)
+</p>
+
+<h2>pool กับ group</h2>
+<p class="ak-where">Section 6.3 · p.115-116 · Figure 6.5</p>
+<p>router สำเร็จรูปมีสองแบบ ต่างกันที่ว่าใครเป็นคนสร้าง routee ทั้งสองแบบถือรายชื่อ routee ไว้ส่งข้อความ</p>
+<ul>
+  <li><strong><ReadsTerm t={TERMS.pool} text="pool" /></strong> สร้าง routee เองตามจำนวนที่สั่ง routee จึงเป็นลูกของ router และถูกลบออกจากรายชื่อเมื่อหยุด เหมาะเมื่อ routee ยังไม่มีอยู่และเกิดพร้อม router ไม่มีใครอื่นต้องคุยกับ routee ตรง ๆ และ routee เป็นงานง่าย ๆ (p.116)</li>
+  <li><strong><ReadsTerm t={TERMS.group} text="group" /></strong> ไม่สร้าง routee แอปสร้างไว้ที่ไหนก็ได้ แล้วลงชื่อกับ receptionist router หาเจอผ่าน ServiceKey เหมาะเมื่อเราอยากคุมเองว่า routee เกิดที่ไหนและเกิดยังไง</li>
+</ul>
+
+<ZoomableDiagram caption="routee ของ pool เป็นลูกของ router ส่วน routee ของ group เป็นลูกของใครก็ได้ (ปรับจากรูป 6.5)">
+  <svg viewBox="5 0 720 350" role="img" aria-label="ซ้ายคือ pool router สร้าง routee 1 และ routee 2 เป็นลูก ถ้า router หยุด ลูกหยุดตาม ขวาคือ RouteeCreator สร้าง routee 1 และ routee 2 ส่วน group router อยู่ด้านล่าง ชี้เส้นประขึ้นไปหา routee ทั้งสองที่หาเจอผ่าน receptionist" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <defs>
+      <marker id="ak62-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+      <marker id="ak62-arr-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-muted)" />
+      </marker>
+    </defs>
+    <line x1="355" y1="14" x2="355" y2="300" style="stroke:var(--rd-line)" stroke-width="1" stroke-dasharray="4 4" />
+
+    <text x="180" y="28" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">pool</text>
+    <rect x="110" y="48" width="140" height="44" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="180" y="75" text-anchor="middle" font-size="14" font-weight="700" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">pool router</text>
+    {[40, 200].map((x, i) => (
+      <g>
+        <rect x={x} y="140" width="120" height="44" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={x + 60} y="167" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">{`routee ${i + 1}`}</text>
+      </g>
+    ))}
+    <line x1="160" y1="92" x2="112" y2="136" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak62-arr)" />
+    <line x1="200" y1="92" x2="248" y2="136" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak62-arr)" />
+    <text x="180" y="126" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">สร้าง</text>
+    <text x="180" y="220" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">routee เป็นลูกของ pool router</text>
+    <text x="180" y="244" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">router หยุด ลูกหยุดตาม</text>
+
+    <text x="540" y="28" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">group</text>
+    <rect x="470" y="48" width="140" height="44" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="540" y="75" text-anchor="middle" font-size="14" font-weight="700" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">RouteeCreator</text>
+    {[390, 570].map((x, i) => (
+      <g>
+        <rect x={x} y="140" width="120" height="44" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={x + 60} y="167" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">{`routee ${i + 1}`}</text>
+      </g>
+    ))}
+    <line x1="520" y1="92" x2="462" y2="136" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak62-arr)" />
+    <line x1="560" y1="92" x2="618" y2="136" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak62-arr)" />
+    <text x="540" y="126" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">สร้าง</text>
+    <rect x="470" y="232" width="140" height="44" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="540" y="259" text-anchor="middle" font-size="14" font-weight="700" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">group router</text>
+    <line x1="520" y1="232" x2="462" y2="188" style="stroke:var(--rd-muted)" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ak62-arr-m)" />
+    <line x1="560" y1="232" x2="618" y2="188" style="stroke:var(--rd-muted)" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ak62-arr-m)" />
+    <text x="540" y="300" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">เส้นประ = หาเจอผ่าน receptionist</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>ทั้งสองแบบเลือกกติกาได้จากชุดเดียวกัน</p>
+<div class="ak-scroll">
+  <table class="ak-table">
+    <thead><tr><th>กติกา</th><th>เลือก routee ยังไง</th></tr></thead>
+    <tbody>
+      <tr><td>round-robin</td><td>วนตามคิว ตัวแรก ตัวที่สอง ไปจนครบแล้วเริ่มใหม่ (ค่าเริ่มต้นของ pool)</td></tr>
+      <tr><td>random</td><td>สุ่มหนึ่งตัวทุกข้อความ (ค่าเริ่มต้นของ group)</td></tr>
+      <tr><td>consistent hashing</td><td>เลือกจากเนื้อข้อความ ข้อความที่มี id ตรงกันไปตัวเดิม เหมาะเมื่อจำนวน routee เปลี่ยนไปมา (อธิบายในตอนถัดไป)</td></tr>
+      <tr><td>broadcast predicate</td><td>ข้อความที่เข้าเงื่อนไขส่งให้ทุกตัว</td></tr>
+    </tbody>
+  </table>
+</div>
+<p class="ak-where">Table 6.1 · p.116 (เรียบเรียงใหม่ ค่าเริ่มต้นจาก p.117-118)</p>
+
+<h2>pool router: สั่งจำนวนแล้วส่งได้เลย</h2>
+<p class="ak-where">Section 6.3.1 · p.116-117</p>
+<p>
+  สร้าง pool ใช้ของสองอย่าง จำนวน routee กับ behavior ที่จะใช้สร้าง routee แต่ละตัว ได้ <code>Behavior</code> มาแล้วก็ spawn เหมือนแอคเตอร์ทั่วไป ได้ ActorRef ไว้ส่งข้อความ
+  ชนิดข้อความของ router ต้องตรงกับของ routee ที่นี่คือ String ทั้งคู่
+</p>
+<CodeBlock lang="scala" title="Manager ส่งสิบเอ็ดข้อความให้ pool สี่ตัว (p.117)" code={managerCode} />
+<p>
+  Manager แค่ส่งข้อความออก ไม่รอรับอะไร ชนิดของมันจึงเป็น <code>Behavior[Unit]</code> (Unit คือชนิดที่แปลว่าไม่มีค่าอะไร) <code>(0 to 10).foreach</code> วนเลข 0 ถึง 10 ส่งหนึ่งข้อความต่อรอบ
+  ส่งเสร็จก็จบด้วย <code>Behaviors.empty</code> ซึ่งต่างจาก <code>Behaviors.same</code> (อยู่ต่อด้วยพฤติกรรมเดิม) และ <code>Behaviors.stopped</code> (หยุด) ตรงที่แอคเตอร์ยังอยู่ แต่ไม่รับข้อความไหนเลย
+</p>
+<p>
+  เล่มส่ง "hi" เฉย ๆ ทุกรอบ ผมเติมเลขลงไปเป็น hi0 ถึง hi10 จะได้เห็นว่าข้อความไหนไปตัวไหน แล้วให้ routee แต่ละตัวส่งต่อสิ่งที่ได้รับให้ probe ของตัวเอง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 และ Pekko 1.7.1 ได้ผลเดียวกันทุกตัวอักษร)" code={rrOut} />
+<p>
+  นี่คือ<ReadsTerm t={TERMS.roundRobin} text="round-robin" /> ตรงตามตำรา hi0 ไปตัวที่ 0, hi1 ไปตัวที่ 1 จนครบสี่ตัว แล้ว hi4 วนกลับมาตัวที่ 0
+  สิบเอ็ดข้อความหารสี่ไม่ลงตัว สามตัวแรกจึงได้สามข้อความ ตัวสุดท้ายได้สอง
+</p>
+
+<h3>routee ที่พังแล้วหาย</h3>
+<p>
+  routee พังแล้ว pool จะเป็นยังไง ผมลองดู pool สองตัว ตัวละสอง routee ส่ง "boom" สองข้อความ (ทำให้ routee โยน exception) แล้วส่ง "x" กับ "y" ตามไป
+  pool แรก routee ไม่ได้ห่ออะไร pool ที่สองห่อ routee ด้วย supervise แบบ restart (counter ในโค้ดนับว่าทำงานสำเร็จไปกี่ข้อความ ใช้ AtomicInteger ของ Java ซึ่งเป็นตัวนับที่หลายเธรดบวกพร้อมกันได้โดยไม่นับพลาด)
+</p>
+<CodeBlock lang="scala" title="routee ที่พังเมื่อได้ boom (ผมเขียนเพิ่ม)" code={failCode} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 ตัด stack trace)" code={failOut} />
+<p>
+  pool แรก routee ทั้งสองตัวถูก stop pool ขึ้น log ว่า routee ตัวสุดท้ายหยุดแล้ว และหยุดตัวเองตาม "x" กับ "y" ส่งไปตกที่ dead letters ไม่มีใครทำงานเลย (0)
+  pool ที่สอง routee สองตัวพังแล้วกลับมาใหม่ pool ยังอยู่ และทำ "x" กับ "y" ครบ (2)
+</p>
+<p>
+  ผลนี้ตรงกับที่เล่มอธิบาย routee ก็เป็นแอคเตอร์ธรรมดา พังแล้วถูก stop ตามค่าเริ่มต้นจาก<a href="/reads/akka-in-action/chapter-5-2/">ตอนที่ 5.2</a>
+  pool สร้าง routee ได้ แต่กู้ตัวที่พังคืนมาไม่ได้ routee ที่เหลือน้อยลงเรื่อย ๆ งานก็ช้าลง เล่มจึงแนะนำให้ห่อ routee ด้วย supervise แบบ restart
+</p>
+<p>
+  และเพราะ pool เป็นแม่ของ routee ทุกตัว pool หยุด routee หยุดหมด กลับกัน routee หยุดครบทุกตัว pool ก็หยุดตัวเอง แบบที่เห็นใน log ข้างบน
+</p>
+<p>
+  มีช่องหนึ่งที่เล่มเตือนไว้ ตอน routee หยุด pool ได้สัญญาณ Terminated (สัญญาณบอกว่าแอคเตอร์ที่เฝ้าดูหยุดแล้ว จาก<a href="/reads/akka-in-action/chapter-5-4/">ตอนที่ 5.4</a>) แล้วตัดมันออกจากรายชื่อ
+  แต่ระหว่างที่สัญญาณยังมาไม่ถึง router อาจส่งข้อความหา routee ตัวนั้นไปแล้ว ข้อความนั้นตกที่ deadLetters
+</p>
+
+<h2>เปลี่ยนกติกา: random กับ broadcast</h2>
+<p class="ak-where">Section 6.3.2 · p.117-118</p>
+<p>
+  ค่าเริ่มต้นของ pool คือ round-robin อยากได้แบบสุ่มก็ต่อท้ายด้วย <code>withRandomRouting()</code>
+</p>
+<CodeBlock lang="scala" title="สลับเป็นแบบสุ่ม (p.117)" code={randomCode} />
+<CodeBlock lang="text" title="ลองรันจริง สิบเอ็ดข้อความ pool สี่ตัว (ผลสุ่มต่างกันทุกรอบ)" code={randomOut} />
+<p>
+  routee ของ pool ไม่มีชื่อที่เราตั้ง ระบบตั้งให้เป็น $a ถึง $d แต่ละรอบได้คนละแบบ ในรอบแรก $c ไม่ได้ข้อความเลยสักข้อ ส่วน $a ได้สี่ ส่วนลำดับที่พิมพ์ออกมาเป็นลำดับที่ probe ได้รับ ซึ่งสลับกันได้ระหว่าง routee
+</p>
+<p>
+  กติกาที่สามคือ<ReadsTerm t={TERMS.broadcast} text="ส่งให้ทุกตัว" /> (<i>broadcast</i>) เฉพาะข้อความที่เข้าเงื่อนไข เงื่อนไขนี้เป็น<ReadsTerm t={TERMS.predicate} text="ฟังก์ชันตอบใช่หรือไม่" /> (<i>predicate</i>) ที่รับข้อความแล้วคืน Boolean
+  เล่มยกตัวอย่าง data checker ที่เจอการทำผิดร้ายแรง แล้วอยากให้ตำรวจทางหลวงทุกนายรู้
+</p>
+<CodeBlock lang="scala" title="broadcast ตามระดับความผิด (p.117 รันไม่ได้ ดูข้างล่าง)" code={broadcastBook} />
+<p>
+  snippet นี้รันตรง ๆ ไม่ได้ เพราะเล่มไม่ได้ให้ข้อความที่มี <code>level</code> และ router ประกาศชนิดเป็น String ผมจึงลองเงื่อนไขกับ String แทน ข้อความที่ขึ้นต้นด้วย "!" ส่งให้ทุกตัว
+  ถ้าข้อความของเรามีช่อง level จริง ก็ประกาศชนิดของ router เป็นชนิดข้อความนั้นแทน String แล้วเงื่อนไขแบบในเล่มก็ใช้ได้
+</p>
+<p>
+  <code>_.startsWith("!")</code> ในโค้ดข้างล่างเป็นทางลัดของ Scala <code>_</code> ตรงนี้แทนพารามิเตอร์ของฟังก์ชัน เขียนเต็มคือ <code>msg =&gt; msg.startsWith("!")</code> คนละความหมายกับ <code>_</code> ใน pattern ที่แปลว่าไม่สนใจค่า
+</p>
+<CodeBlock lang="scala" title="broadcast กับ String (ผมเขียนเพิ่ม)" code={broadcastOurs} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 และ Pekko 1.7.1)" code={broadcastOut} />
+<p>
+  "!alarm" ถึงครบสามตัว ส่วน "normal" ไม่เข้าเงื่อนไข จึงไปตามกติกาปกติของ pool ถึงตัวเดียว และไม่มีสำเนาอื่นตามมา
+</p>
+<p>
+  นอกจากดูค่าในข้อความ เงื่อนไขยังดูชนิดของข้อความก็ได้ เช่น protocol ของตำรวจทางหลวงที่มีทั้ง Violation (ทำผิด) และ WithinLimits (ไม่เกินกำหนด) ส่งเฉพาะ Violation ให้ทุกนาย
+  <code>msg.isInstanceOf[HighWayPatrol.Violation]</code> ถามว่าข้อความนี้เป็นชนิด Violation ไหม ได้ true หรือ false
+</p>
+<CodeBlock lang="scala" title="broadcast ตามชนิดข้อความ (p.118 เป็นโครง ไม่ได้รัน)" code={patrolCode} />
+
+<h2>group router: หา routee ผ่าน receptionist</h2>
+<p class="ak-where">Section 6.3.3 · p.118-119 · Listing 6.3</p>
+<p>
+  สมมุติ processor ต้องไปเกิดบนอีกเครื่องหนึ่ง หรือมีแอคเตอร์อื่นสร้างไว้แล้ว pool ช่วยไม่ได้ เพราะ pool สร้าง routee เองเป็นลูกของมันเท่านั้น group router ส่งต่อข้อความเหมือน pool ทุกอย่าง ต่างแค่ routee ถูกสร้างนอก router แล้วลงชื่อกับ receptionist ด้วย ServiceKey
+</p>
+<p>
+  สร้าง group ง่ายกว่า pool ด้วยซ้ำ ส่งแค่ ServiceKey ของ routee ไม่ต้องบอกจำนวน เพราะจำนวนคือเท่ากับที่ลงชื่ออยู่ ณ ตอนนั้น กติกาเริ่มต้นของ group คือแบบสุ่ม
+  ได้ <code>GroupRouter[String]</code> (คู่กับ PoolRouter ของ pool) แล้ว spawn เหมือนกัน
+</p>
+<CodeBlock lang="scala" title="PhotoProcessor กับ Camera (p.118-119 แก้ให้คอมไพล์ผ่าน)" code={cameraCode} />
+<p>
+  เทสต์ของเล่มสร้าง processor สองตัว ห่อแต่ละตัวด้วย <code>Behaviors.monitor</code> จาก<a href="/reads/akka-in-action/chapter-4-2/">ตอนที่ 4.2</a> ให้ probe เห็นทุกข้อความที่มันได้ แล้วลงชื่อทั้งสองตัวกับ receptionist
+  จากนั้นกล้องส่งรูป A กับ B ถ้าแจกแบบ round-robin จริง processor แต่ละตัวต้องได้หนึ่งรูป
+</p>
+<p>
+  ก่อนดูโค้ด รู้ไว้อย่างหนึ่ง group router เองก็ Subscribe รายชื่อจาก receptionist ตอนมันเกิด ถ้ารูปมาถึงก่อน router ได้รายชื่อฉบับแรก router ยังไม่รู้จัก processor สักตัว
+  ผมจึงเติม <code>Thread.sleep(500)</code> สองบรรทัด ให้เทสต์รอครึ่งวินาทีก่อนทำขั้นถัดไป
+</p>
+<CodeBlock lang="scala" title="Listing 6.3 · RoutingExamplesSpec (แก้ให้คอมไพล์ผ่าน)" code={groupSpec} />
+<p>
+  ลองรันจริงทั้ง Akka และ Pekko เทสต์ผ่าน A กับ B ไปคนละตัว
+</p>
+
+<h3>ถ้ายังไม่มีใครลงชื่อ</h3>
+<p>
+  เล่มบอกสั้น ๆ ว่ารูปจะถึง processor ไม่ได้จนกว่าจะมีอย่างน้อยหนึ่งตัวลงชื่อ ผมลองสร้างกล้องใน ActorSystem ที่ไม่มี processor เลย แล้วส่งรูปไปหนึ่งรูป
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 ฝั่ง Pekko ข้อความเดียวกัน ขึ้นต้นด้วย pekko://)" code={droppedOut} />
+<p>
+  รูปถูกทิ้ง ระบบเขียน log หนึ่งบรรทัดว่าไม่มี routee ใน group router สำหรับ key นี้ ไม่มี exception ไม่มีการลองส่งใหม่ และถ้า processor ลงชื่อทีหลัง รูปนั้นก็ไม่กลับมา
+  เพราะฉะนั้นอย่าคิดว่า router ช่วยเก็บข้อความไว้รอ
+</p>
+
+<h2>ฝั่ง Pekko</h2>
+<p>
+  <code>Routers</code>, <code>PoolRouter</code>, <code>GroupRouter</code> และกติกาทุกตัวชื่อเหมือนเดิม อยู่ใน <code>org.apache.pekko.actor.typed.scaladsl</code>
+  เทสต์ห้าชุดของบทนี้ผ่านบน Pekko 1.7.1 หมด ต่างแค่ address ใน log ขึ้นต้นด้วย <code>pekko://</code> ส่วนผลแบบสุ่มก็ต่างกันทุกรอบเหมือนฝั่ง Akka
+</p>
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม</summary>
+  <ul>
+    <li>Manager (p.117) จบด้วย foreach ซึ่งคืนค่า Unit แทน Behavior ผมเติม <code>Behaviors.empty</code></li>
+    <li>Camera (p.119) ตั้งตัวแปรชื่อ <code>router</code> แต่ส่งรูปด้วย <code>pool ! url</code> ผมแก้เป็น <code>router ! url</code></li>
+    <li>p.118 เรียกสิ่งที่กล้องแจกงานให้ว่า pool of PhotoProcessors แต่โค้ดสร้าง group router</li>
+    <li>Listing 6.3 ใช้ <code>PhotoProcessor.Key</code> แต่ object ประกาศชื่อ <code>key</code> (ตัวเล็ก), <code>TestProbe[String]</code> ต้องมีวงเล็บต่อท้าย และวงเล็บปีกกาปิดท้ายเทสต์หายไป</li>
+    <li>เล่มบอกว่าตัวอย่าง pool ทดสอบใน PoolRoutersSpec.scala ของโปรเจกต์ผู้เขียน ผมไม่ได้ดึงมา เขียนเทสต์ของตัวเองที่ส่ง hi0 ถึง hi10 แทน</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'pool router กับ group router ต่างกันที่อะไร',
+      choices: ['pool เร็วกว่า group ในทุกงาน', 'group ส่งได้แค่แบบ round-robin เท่านั้น', 'pool สร้าง routee เอง group หาที่ลงชื่อไว้'],
+      answer: 2,
+      why: 'ความต่างอยู่ที่ใครสร้าง routee pool สร้างเองตามจำนวนที่สั่ง group ใช้ ServiceKey หาตัวที่ลงชื่ออยู่',
+    },
+    {
+      q: 'ส่ง hi0 ถึง hi10 ให้ pool สี่ตัวแบบ round-robin routee ตัวที่ 3 ได้ข้อความอะไร',
+      choices: ['hi0, hi4, hi8', 'hi3, hi7', 'hi3, hi7, hi10'],
+      answer: 1,
+      why: 'วนตามคิวทีละตัว ตัวที่ 3 ได้ทุกข้อความที่สี่เริ่มจาก hi3 คือ hi3 กับ hi7 ส่วน hi10 ตกที่ตัวที่ 2',
+    },
+    {
+      q: 'routee ทุกตัวของ pool พังด้วย exception โดยไม่ได้ห่อ supervise อะไรเกิดขึ้น',
+      choices: ['pool สร้าง routee ใหม่ให้อัตโนมัติ', 'routee ถูก resume แล้วทำงานต่อ', 'routee หยุดหมด pool หยุดตาม'],
+      answer: 2,
+      why: 'ค่าเริ่มต้นของแอคเตอร์ที่พังคือ stop และเมื่อลูกหยุดครบ pool ก็หยุด ในการรันจริงงานที่ทำได้หลังจากนั้นเป็น 0',
+    },
+    {
+      q: 'broadcast predicate ที่ตั้งเงื่อนไข _.startsWith("!") ไว้กับ pool สามตัว ข้อความ "normal" ไปถึงกี่ตัว',
+      choices: ['ตัวเดียว ตามกติกาปกติ', 'ครบทั้งสามตัว', 'ไม่ถึงใครเลยสักตัว'],
+      answer: 0,
+      why: 'ข้อความที่ไม่เข้าเงื่อนไขไม่ถูกส่งให้ทุกตัว แต่ไปตามกติกาเดิม ผลรันจริงคือถึง $a ตัวเดียว',
+    },
+    {
+      q: 'กล้องส่งรูปเข้า group router ตอนที่ยังไม่มี processor ลงชื่อเลย รูปนั้นเป็นยังไง',
+      choices: ['router เก็บไว้รอจนมีคนลงชื่อ', 'ถูกทิ้ง พร้อม log ว่าไม่มี routee', 'โยน exception กลับไปที่กล้อง'],
+      answer: 1,
+      why: 'ผลรันจริงคือ log บรรทัดเดียวแบบ dead letters ว่า No routees in group router รูปนั้นหายไปเลย',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  .ak-scroll{
+    overflow-x:auto;
+    margin:1rem 0 0.4rem;
+  }
+  .ak-table{
+    border-collapse:collapse;
+    font-size:0.92rem;
+    color:var(--rd-ink);
+    min-width:32rem;
+  }
+  .ak-table th,
+  .ak-table td{
+    padding:0.5rem 0.9rem 0.5rem 0;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+  }
+  .ak-table th{
+    font-weight:700;
+    color:var(--rd-strong);
+  }
+  .ak-table td:first-child{
+    color:var(--rd-strong);
+    min-width:9rem;
+    white-space:nowrap;
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

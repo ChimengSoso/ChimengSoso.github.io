@@ -1,0 +1,400 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 5 ของ Build an AI Agent (From Scratch) · บทที่ 2 "The brain of AI agents: LLMs"
+// หัวข้อ 2.2.4-2.2.6 หน้า 27-31 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// บทนี้ไม่เรียก LLM จริง (เจ้าของเลือกให้เริ่มรันคู่กับ Ollama ที่บทที่ 3)
+// ส่วนที่ไม่ต้องใช้ LLM ผมรันจริงบน Windows 11, Python 3.13.9, pydantic 2.12.5 (venv ของ repo เล่ม) เมื่อ 7 ธ.ค. 2026:
+//   list messages ที่โตขึ้น, schema กับการตรวจของ Pydantic, เวลาของ gather และ Semaphore โดยใช้ fake_llm ที่แค่รอ
+// ภาพทั้งสามวาดเอง
+
+const TERMS = {
+  stateless: {
+    term: 'Stateless',
+    say: 'สเตตเลส',
+    meaning: 'ไม่เก็บสถานะ แต่ละคำขอจบในตัว ฝั่งเซิร์ฟเวอร์ไม่จำว่าคำขอก่อนหน้าเป็นอะไร',
+    root: '<i>state</i> แปลว่าสถานะ <i>-less</i> แปลว่าไม่มี',
+  },
+  pydantic: {
+    term: 'Pydantic',
+    say: 'ไพแดนติก',
+    meaning: 'ไลบรารี Python ที่ให้เขียนหน้าตาข้อมูลเป็นคลาส แล้วตรวจให้ว่าข้อมูลที่เข้ามามีช่องครบและชนิดถูกไหม',
+    root: 'ชื่ออ่านแล้วพ้องกับ <i>pedantic</i> ที่แปลว่าจู้จี้เรื่องรายละเอียด เข้ากับงานตรวจของมันพอดี (ข้อสังเกตของผม เล่มไม่ได้เล่า)',
+  },
+  schema: {
+    term: 'Schema',
+    say: 'สคีมา',
+    meaning: 'แบบที่บอกว่าข้อมูลต้องมีช่องอะไรบ้าง แต่ละช่องเป็นชนิดไหน ช่องไหนบังคับ',
+    root: 'มาจากกรีก แปลว่ารูปร่างหรือโครง',
+  },
+  coroutine: {
+    term: 'Coroutine',
+    say: 'โครูทีน',
+    meaning: 'ฟังก์ชันที่หยุดพักกลางทางได้ ระหว่างพักให้งานอื่นทำไปก่อน แล้วกลับมาทำต่อจากจุดเดิม',
+    root: '<i>co-</i> แปลว่าร่วมกัน <i>routine</i> คือชุดคำสั่ง หลายชุดผลัดกันทำงาน',
+  },
+  rateLimit: {
+    term: 'Rate limit',
+    say: 'เรต ลิมิต',
+    meaning: 'เพดานที่ผู้ให้บริการตั้งไว้ว่าเราส่งคำขอได้กี่ครั้งต่อช่วงเวลา เกินแล้วโดนปฏิเสธ',
+  },
+  backoff: {
+    term: 'Exponential backoff',
+    say: 'เอ็กซ์โพเนนเชียล แบ็กออฟ',
+    meaning: 'พังแล้วลองใหม่ โดยรอนานขึ้นเป็นทวีคูณทุกรอบ เช่น 1 วินาที 2 วินาที 4 วินาที ให้ฝั่งโน้นมีเวลาฟื้น',
+    root: '<i>back off</i> แปลว่าถอยออกมาก่อน',
+  },
+  semaphore: {
+    term: 'Semaphore',
+    say: 'เซมาฟอร์',
+    meaning: 'ตัวนับที่คุมว่างานทำพร้อมกันได้ไม่เกินกี่งาน ใครเข้าต้องขอสิทธิ์ เต็มแล้วต้องรอคนออกก่อน',
+    root: 'แปลตรงตัวว่าเสาสัญญาณ แบบแขนสัญญาณข้างทางรถไฟที่บอกว่ารถเข้าได้หรือต้องรอ รากกรีก <i>sema</i> (สัญญาณ) กับ <i>phoros</i> (ผู้ถือ)',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const listing25 = `from litellm import completion
+
+# First call
+response1 = completion(
+    model="gpt-5-mini",
+    messages=[{"role": "user", "content": "My name is Jungjun."}]
+)
+print(response1.choices[0].message.content)
+
+# Second call
+response2 = completion(
+    model="gpt-5-mini",
+    messages=[{"role": "user", "content": "What is my name?"}]
+)
+print(response2.choices[0].message.content)`;
+
+const listing26 = `messages = []
+
+# First exchange
+messages.append({"role": "user", "content": "My name is Jungjun."})
+response1 = completion(model="gpt-5-mini", messages=messages)
+assistant_message1 = response1.choices[0].message.content
+messages.append({"role": "assistant", "content": assistant_message1})
+
+# Second exchange - includes previous conversation history
+messages.append({"role": "user", "content": "What is my name?"})
+response2 = completion(model="gpt-5-mini", messages=messages)`;
+
+const runMessages = `call 1 sends 1 message(s): ['user']
+call 2 sends 3 message(s): ['user', 'assistant', 'user']
+call 3 sends 5 message(s): ['user', 'assistant', 'user', 'assistant', 'user']`;
+
+const listing27 = `from pydantic import BaseModel
+from litellm import completion
+
+class ExtractedInfo(BaseModel):
+    name: str
+    email: str
+    phone: str | None = None
+
+response = completion(
+    model="gpt-5-mini",
+    messages=[{
+        "role": "user",
+        "content": "My name is John Smith, my email is john@example.com, and my phone is 555-1234."
+    }],
+    response_format=ExtractedInfo
+)
+
+result = response.choices[0].message.content`;
+
+const runSchema = `>>> ExtractedInfo.model_json_schema()["required"]
+['name', 'email']
+
+>>> ExtractedInfo.model_validate_json('{"name": "John Smith", "email": "john@example.com"}')
+ExtractedInfo(name='John Smith', email='john@example.com', phone=None)
+
+>>> ExtractedInfo.model_validate_json('{"name": "John Smith"}')
+1 validation error for ExtractedInfo
+email
+  Field required [type=missing, input_value={'name': 'John Smith'}, input_type=dict]`;
+
+const listing28 = `import asyncio
+from litellm import acompletion
+
+async def get_response(prompt: str) -> str:
+    response = await acompletion(
+        model="gpt-5-mini",
+        messages=[{"role": "user", "content": prompt}]
+    )
+    return response.choices[0].message.content
+
+prompts = [
+    "What is 2 + 2?",
+    "What is the capital of Japan?",
+    "Who wrote Romeo and Juliet?"
+]
+
+# Execute all requests concurrently
+tasks = [get_response(p) for p in prompts]
+results = await asyncio.gather(*tasks)`;
+
+const ourFake = `import asyncio, time
+
+async def fake_llm(prompt: str) -> str:
+    await asyncio.sleep(1)          # แทนการรอคำตอบ 1 วินาที ไม่ได้เรียกโมเดลจริง
+    return f"answer to {prompt!r}"
+
+async def main():
+    t = time.perf_counter()
+    for p in prompts:               # ทีละข้อ
+        await fake_llm(p)
+    print(f"one by one: {time.perf_counter() - t:.2f} s")
+
+    t = time.perf_counter()
+    await asyncio.gather(*[fake_llm(p) for p in prompts])   # พร้อมกัน
+    print(f"gather:     {time.perf_counter() - t:.2f} s")
+
+asyncio.run(main())`;
+
+const runGather = `one by one: 3.02 s
+gather:     1.01 s`;
+
+const listing29 = `semaphore = asyncio.Semaphore(10)   # Limit to 10 concurrent requests
+
+async def call_llm(prompt: str) -> str:
+    async with semaphore:
+        response = await acompletion(
+            model="gpt-5-mini",
+            messages=[{"role": "user", "content": prompt}],
+            num_retries=3  # Automatic retry with exponential backoff
+        )
+        return response.choices[0].message.content
+
+prompts = [f"What is {i} + {i}?" for i in range(100)]
+tasks = [call_llm(p) for p in prompts]
+results = await asyncio.gather(*tasks, return_exceptions=True)`;
+
+const runSemaphore = `total 5.09 s, peak running at once = 10
+results: 100 errors: 1 -> [RuntimeError('pretend network error on task 42')]
+results[41..43]: [82, RuntimeError('pretend network error on task 42'), 86]`;
+
+const SEQ = [0, 1, 2];
+---
+<p>
+  สมมุติคุณบอกแชตบอตว่า "ผมชื่อต้น" แล้วถามต่อว่า "ผมชื่ออะไร" มันตอบว่าต้น เราชินกับเรื่องนี้จนไม่เคยถามว่ามันจำได้ยังไง
+  แต่ถ้าเขียนโค้ดเรียก API ตรง ๆ แบบที่<a href="/reads/build-ai-agent/chapter-2-1/">ตอนที่ 4</a> เรียก แล้วเรียกครั้งที่สอง โมเดลจะไม่รู้เลยว่าคุณเป็นใคร
+</p>
+<p>
+  ตอนนี้ว่าด้วยของสามอย่างที่ต้องเข้าใจก่อนสร้าง agent คือ ความจำของบทสนทนา คำตอบที่โปรแกรมอ่านได้ และการยิงคำขอหลายอันพร้อมกัน
+</p>
+<p class="ag-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" และโจทย์ท้ายตอน ผมแต่งเองให้เห็นภาพ โค้ดที่ติดเลข listing เป็นของเล่ม ผมไม่ได้รันเพราะต้องเรียกโมเดลจริง ส่วนกล่องที่เขียนว่า "ลองรันจริง" เป็นส่วนที่ไม่ต้องใช้โมเดล ผมรันเองแล้ว</p>
+
+<h2>API ไม่จำอะไรเลย</h2>
+<p class="ag-where">Section 2.2.4 · p.27-28</p>
+<p>
+  เว็บอย่าง ChatGPT หรือ Claude ดูเหมือนจำได้ แต่ API ของ LLM เป็นแบบ <ReadsTerm t={TERMS.stateless} text="stateless" /> ทุกครั้งที่เรียกคือเริ่มใหม่หมด
+  เล่มให้ลองเรียกสองครั้งติดกัน ครั้งแรกแนะนำตัว ครั้งที่สองถามชื่อ
+</p>
+<CodeBlock lang="python" title="เรียกสองครั้งแยกกัน (listing 2.5)" code={listing25} />
+<p>
+  ครั้งที่สองส่งไปแค่ข้อความ "What is my name?" ข้อความเดียว โมเดลไม่มีทางรู้ว่าเคยมีครั้งแรก ความจำทั้งหมดจึงเป็นหน้าที่ของเรา
+  วิธีของเล่มคือเก็บทุกข้อความไว้ใน list ชื่อ <code>messages</code> แล้วส่งทั้ง list ไปทุกครั้ง
+</p>
+<CodeBlock lang="python" title="เก็บประวัติเอง (listing 2.6 ตัดบรรทัด import, print และการเก็บคำตอบครั้งที่สอง)" code={listing26} />
+<p>
+  ข้อความของผู้ใช้ใส่ role <code>user</code> คำตอบของโมเดลใส่ role <code>assistant</code> ต่อท้ายไปเรื่อย ๆ
+  ผมลองไล่ดูว่าแต่ละครั้งส่งไปกี่ข้อความ โดยใส่ข้อความแทนคำตอบของโมเดลเอง (ไม่ได้เรียกโมเดล) และเติมคำถามครั้งที่สามเข้าไป
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · Windows 11, Python 3.13.9 · นับข้อความที่ส่งแต่ละครั้ง" code={runMessages} />
+
+<ZoomableDiagram caption="ทุกครั้งที่เรียก ส่งประวัติทั้งหมดไปใหม่ list จึงยาวขึ้นเรื่อย ๆ (วาดเอง)">
+  <svg viewBox="0 0 720 300" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="สามแถว ครั้งที่ 1 ส่ง 1 ข้อความคือ user ครั้งที่ 2 ส่ง 3 ข้อความคือ user assistant user ครั้งที่ 3 ส่ง 5 ข้อความ แต่ละแถวยาวกว่าแถวก่อน ข้อความล่าสุดในแต่ละแถวมีกรอบเน้น" font-family="Sarabun, sans-serif">
+    {[1, 3, 5].map((n, row) => (
+      <g>
+        <text x="20" y={58 + row * 80} font-size="15" font-weight="700" style="fill:var(--rd-strong)">ครั้งที่ {row + 1}</text>
+        <text x="20" y={78 + row * 80} font-size="14" style="fill:var(--rd-muted)">ส่ง {n} ข้อความ</text>
+        {Array.from({ length: n }, (_, k) => (
+          <g>
+            <rect x={140 + k * 112} y={40 + row * 80} width="104" height="44" rx="6" style={k % 2 === 0 ? (k === n - 1 ? 'fill:var(--rd-surface-2);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)') : 'fill:var(--rd-note-soft);stroke:var(--rd-note)'} stroke-width={k === n - 1 ? 2.5 : 1.5} />
+            <text x={192 + k * 112} y={68 + row * 80} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{k % 2 === 0 ? 'user' : 'assistant'}</text>
+          </g>
+        ))}
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+<p>
+  สำหรับ agent เรื่องนี้หนักกว่าแชตบอตธรรมดา เพราะของที่ต้องต่อท้าย list ไม่ได้มีแค่บทสนทนา ยังมีผลจาก tool ผลค้นเว็บ และขั้นคิดระหว่างทาง
+  list ยิ่งยาว token ที่ส่งแต่ละครั้งยิ่งมาก ทั้งแพงขึ้นและตอบช้าลง และถ้ายาวเกิน context window ก็ส่งไม่ได้ทั้งก้อน ต้องตัดหรือย่อบางส่วนออก (ส่วนนี้ผมเติม) เล่มเก็บวิธีคุมความยาวไว้ลงลึกในบทที่ 6
+</p>
+
+<h2>ให้ LLM ตอบเป็นแบบฟอร์ม</h2>
+<p class="ag-where">Section 2.2.5 · p.28-29</p>
+<p>
+  สมมุติลูกค้าพิมพ์มาว่า "My name is John Smith, my email is john@example.com, and my phone is 555-1234."
+  ระบบสมาชิกของเราอยากได้สามช่อง ชื่อ อีเมล เบอร์โทร ถ้า LLM ตอบกลับเป็นประโยคสวย ๆ โปรแกรมก็ต้องมานั่งแกะเองอีกรอบ
+</p>
+<p>
+  structured output แก้ตรงนี้ เราบอกแบบฟอร์มไป แล้ว LLM ตอบเป็น JSON ตามแบบนั้น เล่มเขียนแบบฟอร์มด้วย <ReadsTerm t={TERMS.pydantic} text="Pydantic" />
+  สร้างคลาสที่สืบทอดจาก <code>BaseModel</code> (เขียน <code>BaseModel</code> ในวงเล็บหลังชื่อคลาส คลาสของเราก็ได้ความสามารถตรวจข้อมูลของ Pydantic มาทั้งหมด) แล้วประกาศช่องพร้อมชนิด คลาสนี้คือ <ReadsTerm t={TERMS.schema} text="schema" /> ของคำตอบ
+</p>
+<CodeBlock lang="python" title="แบบฟอร์มสามช่อง (listing 2.7)" code={listing27} />
+<p>
+  <code>name</code> กับ <code>email</code> เป็นข้อความที่ต้องมี ส่วน <code>phone: str | None = None</code> อ่านว่าเป็นข้อความหรือ <code>None</code> (ไม่มีค่า) ก็ได้ และถ้าไม่ส่งมาให้เป็น <code>None</code>
+  ส่งคลาสนี้ใน <code>response_format</code> แล้ว LLM จะสร้าง JSON ที่ตรงกับแบบ
+</p>
+<p>
+  เล่มบอกว่าหยิบผลจาก <code>content</code> ไปใช้ได้เลย แต่ค่าใน <code>result</code> เป็นข้อความ JSON ยังไม่ใช่ออบเจกต์ <code>ExtractedInfo</code>
+  โค้ดของเล่มเองตอนสอบ GAIA (<a href="/reads/build-ai-agent/chapter-2-4/">ตอนที่ 7</a>) จึงแปลงด้วย <code>model_validate_json</code> ก่อนใช้ และตอนแปลงนี่แหละที่ Pydantic ตรวจว่าช่องครบไหม
+</p>
+<p>
+  ส่วนนี้ไม่ต้องใช้โมเดล ผมเลยลองกับคลาสเดียวกันใน Python แบบพิมพ์ทีละบรรทัด (บรรทัดที่ขึ้นต้นด้วย <code>&gt;&gt;&gt;</code> คือที่พิมพ์ บรรทัดใต้มันคือผล) ว่า Pydantic เห็นช่องไหนเป็นช่องบังคับ และถ้า JSON ที่ได้มาขาดช่อง จะเกิดอะไรขึ้น
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · Python 3.13.9, pydantic 2.12.5 · ไม่ได้เรียกโมเดล (ตัดบรรทัดลิงก์ท้าย error)" code={runSchema} />
+<p>
+  ขาดเบอร์โทรไม่เป็นไร ได้ <code>phone=None</code> แต่ขาดอีเมลแล้ว Pydantic ปฏิเสธทันทีพร้อมบอกว่าช่องไหนหาย ของเสียจึงถูกจับได้ตั้งแต่ทางเข้า ไม่ไหลไปพังที่อื่น
+</p>
+<p>
+  เล่มบอกว่าเรื่องนี้สำคัญกับ agent มาก เพราะตอนเรียก tool (บทที่ 3) LLM ก็ต้องตอบเป็นโครงสร้างเหมือนกัน ว่าจะเรียก tool ไหน ด้วยค่าอะไร
+  สมมุติลูกค้าร้านต้นไม้ถามว่ามอนสเตอร่ายังมีไหม LLM อาจตอบออกมาเป็น <code>{`{"tool": "check_stock", "name": "มอนสเตอร่า"}`}</code> ให้โปรแกรมไปเช็กสต็อกต่อได้ทันที
+</p>
+
+<h2>ถามหลายข้อพร้อมกัน</h2>
+<p class="ag-where">Section 2.2.6 · p.29-31</p>
+<p>
+  agent มักต้องยิงคำขอหลายอันในเวลาเดียวกัน เช่นรันข้อสอบ benchmark ทีละหลายสิบข้อ ถามคำถามเดียวกับหลายโมเดลเพื่อเทียบ หรือให้หลาย agent ทำงานไปพร้อมกัน
+</p>
+<p>
+  ถ้าส่งทีละข้อแล้วรอ เวลารวมคือเวลาของทุกข้อบวกกัน แต่ถ้าส่งแบบ asynchronous (สั่งแล้วไม่นั่งรอ อย่างที่เจอใน<a href="/reads/build-ai-agent/chapter-1-1/">ตอนที่ 1</a>) เราส่งทุกข้อออกไปก่อน แล้วรับคำตอบตามที่ทยอยกลับมา เวลารวมจึงเหลือราวเวลาของข้อที่ช้าที่สุด
+</p>
+<p>
+  Python ทำแบบนี้ด้วยคำว่า <code>async</code> กับ <code>await</code> และไลบรารี <code>asyncio</code> ส่วน LiteLLM มี <code>acompletion</code> เป็นคู่แฝงแบบ asynchronous ของ <code>completion</code>
+</p>
+<CodeBlock lang="python" title="สามคำถามพร้อมกัน (listing 2.8 ตัดส่วน print ออก)" code={listing28} />
+<p>
+  ฟังก์ชันที่ขึ้นต้นด้วย <code>async def</code> เรียกว่า <ReadsTerm t={TERMS.coroutine} text="coroutine" />
+  <code>await</code> คือจุดที่บอกว่า "รอตรงนี้ ระหว่างรอให้งานอื่นไปก่อน" ระหว่างรอคำตอบข้อแรก โปรแกรมไม่ต้องนั่งเฉย ไปส่งข้อสองกับข้อสามต่อได้เลย
+  ส่วน <code>asyncio.gather</code> รับหลาย coroutine ไปรันพร้อมกัน (ดาวใน <code>*tasks</code> คือกาง list ออกเป็นทีละตัว) แล้วคืนผลทั้งหมดมาเป็น list ตามลำดับเดิม
+</p>
+<p>
+  เล่มบอกว่าถ้าแต่ละข้อใช้ 1 วินาที ส่งทีละข้อจะใช้ 3 วินาที ส่งพร้อมกันจะใช้ราว 1 วินาที คือเท่ากับข้อที่ช้าที่สุด
+  ผมลองดูโดยไม่เรียกโมเดล แทนการรอคำตอบด้วย <code>asyncio.sleep(1)</code> ในภาพใต้ผลรัน แต่ละแท่งคือหนึ่งคำถามที่รอ 1 วินาที
+</p>
+<CodeBlock lang="python" title="fake_llm.py (โค้ดของผม ตัวแทนที่แค่รอ)" code={ourFake} />
+<CodeBlock lang="text" title="ลองรันจริง · Windows 11, Python 3.13.9" code={runGather} />
+
+<ZoomableDiagram caption="ทีละข้อรอต่อกันสามวินาที ส่งพร้อมกันรอทับกันเหลือราวหนึ่งวินาที (วาดเอง จากผลที่รัน)">
+  <svg viewBox="0 0 720 311" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="แกนเวลา 0 ถึง 3 วินาที ซ้ายบนคือทีละข้อ แถบสามแถบต่อกันเป็นขั้นบันได จบที่ 3.02 วินาที ล่างคือ gather แถบสามแถบซ้อนกันตั้งแต่ 0 ถึง 1 วินาที จบที่ 1.01 วินาที" font-family="Sarabun, sans-serif">
+    <text x="20" y="40" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ทีละข้อ</text>
+    {SEQ.map((i) => (
+      <rect x={140 + i * 170} y={24 + i * 26} width="166" height="20" rx="4" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    ))}
+    <text x="654" y="91" font-size="14" font-weight="700" style="fill:var(--rd-strong)">3.02 s</text>
+    <text x="20" y="160" font-size="15" font-weight="700" style="fill:var(--rd-strong)">gather</text>
+    {SEQ.map((i) => (
+      <rect x="140" y={144 + i * 26} width="170" height="20" rx="4" style="fill:var(--rd-accent);stroke:var(--rd-accent)" stroke-width="1.5" />
+    ))}
+    <text x="350" y="186" font-size="14" font-weight="700" style="fill:var(--rd-strong)">1.01 s</text>
+    <line x1="140" y1="236" x2="650" y2="236" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    {[0, 1, 2, 3].map((s) => (
+      <g>
+        <line x1={140 + s * 170} y1="230" x2={140 + s * 170} y2="242" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={140 + s * 170} y="262" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{s} s</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+<p>
+  ตัวเลขตรงกับที่เล่มบอก ข้อสังเกตหนึ่ง โค้ดของเล่มเขียน <code>await</code> ไว้นอกฟังก์ชันได้เลย เพราะรันใน Jupyter ซึ่งยอมให้ทำแบบนั้น
+  ถ้าเอาไปรันเป็นไฟล์ <code>.py</code> ธรรมดา ต้องห่อด้วย <code>async def main()</code> แล้วเรียก <code>asyncio.run(main())</code> แบบโค้ดของผมข้างบน
+</p>
+
+<h3>ยิงร้อยข้อพร้อมกัน แล้วโดนอะไร</h3>
+<p>
+  สมมุติคุณได้ใจ ยิงร้อยคำถามพร้อมกันทีเดียว เล่มบอกว่าจะเจอสองปัญหา ปัญหาแรกคือชน <ReadsTerm t={TERMS.rateLimit} text="rate limit" /> ของผู้ให้บริการ
+  ปัญหาที่สองคือบางคำขอพังชั่วคราวเพราะเน็ตสะดุดหรือเซิร์ฟเวอร์ปลายทางรับงานไม่ไหว
+</p>
+<p>
+  ปัญหาแรกแก้ด้วย <code>asyncio.Semaphore</code> คิดภาพว่าเป็นห้องที่มีเก้าอี้สิบตัว งานไหนจะเรียก API ต้องได้นั่งก่อน เก้าอี้เต็มก็ต่อคิว พอใครลุก คนถัดไปก็เข้าได้
+  ตัวนับเก้าอี้แบบนี้เรียกว่า <ReadsTerm t={TERMS.semaphore} text="semaphore" />
+</p>
+<p>
+  ปัญหาที่สองแก้ด้วยค่า <code>num_retries</code> ของ LiteLLM ที่ลองใหม่ให้เองแบบ <ReadsTerm t={TERMS.backoff} text="exponential backoff" />
+</p>
+<CodeBlock lang="python" title="จำกัดสิบงานพร้อมกัน (listing 2.9 ตัด import กับ docstring)" code={listing29} />
+<p>
+  จุดสำคัญคือ <code>async with semaphore</code> ครอบตัวที่เรียก <code>acompletion</code> ไว้ บรรทัดนี้คือขอเก้าอี้ก่อนเข้า และคืนเก้าอี้ให้เองตอนออกจากบล็อก
+  ต่อให้สร้างงานพร้อมกันร้อยงาน ช่วงที่เรียก API จริงก็มีได้ไม่เกินสิบ
+</p>
+<p>
+  ผมลองแบบเดียวกันกับ fake_llm ร้อยงาน งานละครึ่งวินาที นับว่ามีงานอยู่ข้างในพร้อมกันมากสุดกี่งาน และแกล้งให้งานที่ 42 พัง
+  งานที่ i ตอบเลข i + i เหมือนคำถามในโค้ดของเล่ม งานที่ 41 จึงได้ 82
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · Semaphore(10), 100 งาน งานละ 0.5 วินาที" code={runSemaphore} />
+<p>
+  มีงานอยู่ข้างในพร้อมกันไม่เกิน 10 ร้อยงานจึงเดินเป็นสิบรอบ รอบละครึ่งวินาที รวมราว 5 วินาที
+  ส่วนงานที่ 42 ที่พัง กลายเป็นค่าตัวหนึ่งใน list ส่วนงานอื่นอีก 99 งานยังได้คำตอบครบ นี่คืองานของ <code>return_exceptions=True</code>
+  จากนั้นเราไล่ดูใน list ได้ว่าตัวไหนเป็น error แล้วส่งเฉพาะข้อนั้นใหม่ หรือจดไว้ว่าพัง (ส่วนนี้ผมเติม)
+</p>
+<p>
+  ถ้าไม่ใส่ค่านี้ <code>gather</code> จะโยน error ของงานแรกที่พังออกมาทันที และผลของงานอื่นไม่กลับมาถึงมือเรา
+  เล่มเล่าว่าเป็นการยกเลิกงานอื่นทั้งหมด แต่ตอนผมลอง งานอื่นยังรันต่อจนจบ แค่ผลหายไป (ผลสุดท้ายเหมือนกัน คือเสียคำตอบที่ได้มาแล้ว)
+</p>
+<p>
+  เล่มบอกว่าการกันแบบนี้จำเป็นมากตอนรัน benchmark อย่าง GAIA ที่มีหลายร้อยข้อ
+  ในโค้ดสอบ GAIA ของ<a href="/reads/build-ai-agent/chapter-2-4/">ตอนที่ 7</a> เล่มกันเรื่องเดียวกันอีกแบบ คือจับ error ไว้ในฟังก์ชันของแต่ละข้อเอง
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'สมมุติ agent คุยกับผู้ใช้ไปแล้ว 20 รอบ แล้วผู้ใช้ถามถึงสิ่งที่บอกไว้ในรอบแรก ถ้าใช้วิธีของ listing 2.6 โมเดลรู้คำตอบได้ยังไง',
+      choices: [
+        'ผู้ให้บริการ API เก็บประวัติของ session นี้ไว้ให้ที่เซิร์ฟเวอร์',
+        'รอบที่ 21 เราส่งข้อความทั้งหมดตั้งแต่รอบแรกไปใน messages ด้วย',
+        'โมเดลจำข้อความรอบแรกไว้ใน weights หลังตอบเสร็จ',
+      ],
+      answer: 1,
+      why: 'API เป็น stateless ไม่จำอะไรข้ามการเรียก โมเดลก็ไม่ได้เรียนรู้จากบทสนทนาระหว่างใช้งาน ทางเดียวคือเราต่อท้าย list messages ไว้แล้วส่งไปทั้งหมดทุกครั้ง ซึ่งทำให้ token ต่อครั้งเพิ่มขึ้นเรื่อย ๆ',
+    },
+    {
+      q: 'ExtractedInfo มี name: str, email: str และ phone: str | None = None ถ้า LLM ตอบ {"name": "Ann", "phone": "555"} มา จะเกิดอะไรขึ้นตอนตรวจด้วย Pydantic',
+      choices: [
+        'ผ่าน และ email จะเป็น None',
+        'ผ่าน และ email จะเป็นข้อความว่าง',
+        'ไม่ผ่าน เพราะ email เป็นช่องบังคับ',
+      ],
+      answer: 2,
+      why: 'ช่องที่ไม่มีค่าเริ่มต้นคือช่องบังคับ email จึงขาดไม่ได้ ในการรันของผม JSON ที่ขาด email ได้ error ว่า Field required มีแค่ phone ที่ขาดได้ เพราะตั้งค่าเริ่มต้นเป็น None ไว้',
+    },
+    {
+      q: 'สมมุติต้องถาม LLM 60 ข้อ ข้อละราว 2 วินาที และใช้ Semaphore(20) กับ gather เวลารวมน่าจะใกล้ข้อไหนที่สุด (ถ้าไม่มีอะไรพัง)',
+      choices: [
+        'ราว 6 วินาที เพราะทำได้ทีละ 20 ข้อ สามรอบ',
+        'ราว 2 วินาที เพราะ gather ส่งทุกข้อออกไปพร้อมกันหมด',
+        'ราว 120 วินาที เพราะ semaphore ทำให้ต้องรอทีละข้อ',
+      ],
+      answer: 0,
+      why: 'gather สร้างงานครบ 60 งาน แต่ semaphore ปล่อยให้เรียก API พร้อมกันได้แค่ 20 จึงเดินเป็นสามรอบ รอบละราว 2 วินาที เหมือนที่ผมลองร้อยงานกับ Semaphore(10) แล้วได้สิบรอบ ราว 5 วินาที',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  li strong{
+    color:var(--rd-strong);
+  }
+</style>

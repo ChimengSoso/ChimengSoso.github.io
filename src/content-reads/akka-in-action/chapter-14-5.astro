@@ -1,0 +1,359 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 14.5 ของ Akka in Action (2nd ed.) · บทที่ 14 หัวข้อ 14.4 ถึง Summary หน้า 300-305 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-03 บน Akka 2.6.20 + akka-stream-alpakka-csv 4.0.0 (Scala 2.13.16)
+//   และ Pekko 1.7.1 + pekko-connectors-csv 1.1.0 (Scala 2.13.18), Java 22, Windows 11 · CSVSpec ห้าเทสต์ผ่านทั้งสองฝั่ง
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch14-run.md (หัวข้อ 14.4)
+
+const deps = `val AkkaStreamAlpakka = "4.0.0"
+val AkkaVersion = "2.6.20"
+
+libraryDependencies ++= Seq(
+  "com.lightbend.akka" %% "akka-stream-alpakka-csv" % AkkaStreamAlpakka,
+  "com.typesafe.akka" %% "akka-stream" % AkkaVersion
+)`;
+
+const listing145 = `import akka.stream.alpakka.csv.scaladsl.CsvParsing
+import akka.util.ByteString
+
+class CSVSpec extends AnyFlatSpec with Matchers with ScalaFutures {
+  implicit val system = ActorSystem(Behaviors.empty, "alpakkaExamples")
+
+  "A CSV" should "be readable in shorter test" in {
+    val result: Future[Seq[List[ByteString]]] =
+      Source
+        .single(ByteString("Alice,Pleasence,19\\nBob,Marley,30\\n"))   // ByteString ก้อนเดียว
+        .via(CsvParsing.lineScanner())                                // แยกเป็นบรรทัดและช่อง
+        .runWith(Sink.seq)
+
+    val lines = result.futureValue                                   // รอ Future แล้วหยิบค่า
+    lines.head should be(
+      List(ByteString("Alice"), ByteString("Pleasence"), ByteString("19")))
+  }
+}`;
+
+const linesRun = `# ทั้งสองฝั่ง (พิมพ์ทุกช่องเป็นข้อความด้วย utf8String)
+LINES = Vector(List(Alice, Pleasence, 19), List(Bob, Marley, 30))`;
+
+const listing146 = `result.onComplete {                    // Listing 14.6 (p.301) ตามที่เล่มพิมพ์
+  case Success(lines) =>
+    lines.head should be(List(ByteString("Alice"), ByteString("Pleasence ")))
+    lines(1) should be(List(ByteString("Bob"), ByteString("Marley"), ByteString("Jung")))
+}`;
+
+const listing148 = `"A CSV with NO headers" should "be able to get into a Map" in {
+  val result: Future[Seq[Map[String, ByteString]]] =
+    Source
+      .single(ByteString("Alice,Pleasence,19\\nBob,Marley,30\\n"))
+      .via(CsvParsing.lineScanner())
+      .via(CsvToMap.withHeaders("name", "surname", "age"))   // ตั้งชื่อคอลัมน์เอง
+      .runWith(Sink.seq)
+
+  val lines = result.futureValue
+  lines.head should be(Map(
+    "name" -> ByteString("Alice"),
+    "surname" -> ByteString("Pleasence"),
+    "age" -> ByteString("19")))
+}`;
+
+const mapsRun = `# ทั้งสองฝั่ง
+withHeaders           = Vector(Map(name -> ByteString(65, 108, 105, 99, 101), surname -> ByteString(80, ...), age -> ByteString(49, 57)), Map(name -> ByteString(66, 111, 98), ...))
+
+# input "name,surname,age\\nAlice,Pleasence,19\\n" (บรรทัดแรกเป็นหัวคอลัมน์)
+toMap                 = Vector(Map(name -> ByteString(65, 108, 105, 99, 101), surname -> ..., age -> ByteString(49, 57)))
+toMapAsStrings        = Vector(Map(name -> Alice, surname -> Pleasence, age -> 19))
+
+# input "Alice,Pleasence,19\\n" กับ withHeadersAsStrings(UTF_8, "a", "b", "c")
+withHeadersAsStrings  = Vector(Map(a -> Alice, b -> Pleasence, c -> 19))`;
+
+const charactersCsv = `name,surname,age
+Alice,Pleasence,19
+Bob,Marley,30
+Benjamin,Button,2`;
+
+const listing149 = `import akka.stream.scaladsl.FileIO
+import java.nio.file.FileSystems
+
+"A CSV file" should "be able to be read and write another CSV file" in {
+  val fs = FileSystems.getDefault
+  val source: Source[ByteString, Future[akka.stream.IOResult]] =
+    FileIO.fromPath(fs.getPath("./src/test/resources/characters.csv"))   // เล่มใช้ ./chapter14/src/...
+
+  val filterAndGetValues: Flow[Map[String, String], Seq[String], NotUsed] =
+    Flow[Map[String, String]]
+      .filter(eachMap => eachMap("age").toInt > 18)     // เหลือคนที่อายุเกิน 18
+      .map(eachMap => eachMap.values.toSeq)             // เหลือแค่ค่า ทิ้งชื่อคอลัมน์
+
+  source
+    .via(CsvParsing.lineScanner())
+    .via(CsvToMap.toMapAsStrings())                     // บรรทัดแรกเป็นหัวคอลัมน์
+    .via(filterAndGetValues)
+    .via(CsvFormatting.format())                        // กลับเป็น ByteString
+    .runWith(FileIO.toPath(fs.getPath("./src/test/resources/result.csv")))
+}`;
+
+const fileRun = `# ทั้งสองฝั่ง (ผมเขียนผลลง target/result.csv แล้วอ่านกลับ \\r\\n คือท้ายบรรทัดที่เห็นจริงในไฟล์)
+IOResult = IOResult(35,Success(Done))
+result.csv = Alice,Pleasence,19\\r\\nBob,Marley,30\\r\\n`;
+
+const formatRun = `# ทั้งสองฝั่ง
+CsvFormatting.format()                         List("a,b", "c\\"d", "e")  ->  "a,b","c""d",e\\r\\n
+format(delimiter = SemiColon, endOfLine = "\\n")  List("a;b", "c", "e")    ->  "a;b";c;e\\n`;
+
+const pekkoDiff = `-"com.lightbend.akka" %% "akka-stream-alpakka-csv" % "4.0.0"
++"org.apache.pekko" %% "pekko-connectors-csv" % "1.1.0"
+-import akka.stream.alpakka.csv.scaladsl.{ CsvFormatting, CsvParsing, CsvToMap }
++import org.apache.pekko.stream.connectors.csv.scaladsl.{ CsvFormatting, CsvParsing, CsvToMap }
+-import akka.util.ByteString
++import org.apache.pekko.util.ByteString`;
+
+const TERMS = {
+  csv: {
+    term: 'CSV',
+    say: 'ซี เอส วี',
+    meaning: 'ไฟล์ข้อความที่เก็บตาราง หนึ่งบรรทัดคือหนึ่งแถว ช่องในแถวคั่นด้วยตัวคั่น ส่วนใหญ่เป็นจุลภาค',
+    root: 'ย่อจาก <i>comma-separated values</i> ค่าที่คั่นด้วยจุลภาค',
+  },
+  delimiter: {
+    term: 'Delimiter',
+    say: 'ดีลิมิเตอร์',
+    meaning: 'ตัวอักษรที่ใช้คั่นช่องในแต่ละแถว เช่นจุลภาค อัฒภาค หรือแท็บ',
+    root: 'จาก delimit กำหนดขอบเขต',
+  },
+  byteString: {
+    term: 'ByteString',
+    say: 'ไบต์ สตริง',
+    meaning: 'ชนิดของ Akka ที่เก็บลำดับไบต์แบบแก้ไม่ได้ (immutable) ใช้ข้ามเธรดได้ปลอดภัย connector ส่วนใหญ่ของ Alpakka รับส่งข้อมูลเป็นชนิดนี้',
+  },
+  scalaFutures: {
+    term: 'ScalaFutures',
+    say: 'สกาลา ฟิวเจอร์ส',
+    meaning: 'trait ของ ScalaTest ที่เติมเมธอด futureValue ให้ Future รอจนเสร็จแล้วคืนค่า ถ้า Future ล้มหรือช้าเกินเวลาที่กำหนด เทสต์ก็ไม่ผ่าน',
+  },
+  header: {
+    term: 'Header',
+    say: 'เฮดเดอร์',
+    meaning: 'แถวแรกของไฟล์ CSV ที่บอกชื่อคอลัมน์ ไม่ใช่ข้อมูล',
+    root: 'แปลว่าส่วนหัว',
+  },
+  crlf: {
+    term: 'CRLF',
+    say: 'ซี อาร์ แอล เอฟ',
+    meaning: 'การจบบรรทัดด้วยสองตัวอักษร \\r ตามด้วย \\n แบบที่ Windows ใช้ และเป็นแบบที่มาตรฐาน CSV (RFC 4180) กำหนด',
+    root: 'ย่อจาก <i>carriage return, line feed</i> มาจากเครื่องพิมพ์ดีดที่ต้องดันแคร่กลับซ้ายแล้วเลื่อนกระดาษขึ้นหนึ่งบรรทัด',
+  },
+} satisfies Record<string, ReadTerm>;
+
+// ภาพ pipeline ของ Listing 14.9
+const stages = [
+  { name: 'FileIO.fromPath', data: 'ByteString ของทั้งไฟล์ (4 บรรทัด)' },
+  { name: 'CsvParsing.lineScanner()', data: 'List(Alice, Pleasence, 19) ทีละบรรทัด' },
+  { name: 'CsvToMap.toMapAsStrings()', data: 'Map(name -> Alice, ..., age -> 19)' },
+  { name: 'filterAndGetValues', data: 'Seq(Alice, Pleasence, 19) · Benjamin ตกไป' },
+  { name: 'CsvFormatting.format()', data: 'ByteString "Alice,Pleasence,19\\r\\n"' },
+  { name: 'FileIO.toPath', data: 'result.csv สองบรรทัด 35 ไบต์' },
+];
+const sy = (i: number) => 20 + i * 62;
+---
+<p>
+  สี่ตอนที่แล้วเป็น stream ที่ไม่มีวันจบ ตอนนี้ปิดบทด้วย connector ตัวที่สองของเล่ม คือไฟล์ <ReadsTerm t={TERMS.csv} text="CSV" /> ซึ่งอ่านหมดไฟล์แล้ว stream ก็จบ
+  เล่มบอกว่า API ของมันเล็กกว่า Kafka มาก และเป้าหมายท้ายหัวข้อคืออ่านไฟล์รายชื่อ กรองคนที่อายุไม่ถึง แล้วเขียนเป็นไฟล์ใหม่
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่ม ผมแก้ให้คอมไพล์ได้และรันในเครื่องผม ส่วนข้อมูลที่ใช้ทดสอบ toMap กับ format ภาพวาด และผลรันเป็นของผม ที่เหลือเล่าตามเล่ม</p>
+
+<h2>ByteString เข้า รายการช่องออก</h2>
+<p class="ak-where">Section 14.4 · p.300-301 · Listing 14.5</p>
+<p>
+  การอ่าน CSV ต้องรู้ว่าช่องคั่นด้วยอะไร เรียกว่า <ReadsTerm t={TERMS.delimiter} text="delimiter" /> ซึ่งตั้งได้ตอนแยกบรรทัด และเล่มบอกว่ามันรองรับ encoding (วิธีแปลงตัวอักษรเป็นไบต์) แค่สามแบบ UTF-8, ISO-8859-1 และ ASCII เริ่มด้วย dependency สองบรรทัด
+</p>
+<CodeBlock lang="scala" title="build.sbt ตามเล่ม (p.300)" code={deps} />
+<p>
+  connector ของ Alpakka ส่วนใหญ่รวมทั้ง CSV ให้ Source ของ <ReadsTerm t={TERMS.byteString} text="ByteString" /> เล่มอธิบายว่ามันเป็นโครงสร้างที่เก็บไบต์ แก้ไม่ได้ เร็วกว่า String และใช้ข้ามเธรดได้ปลอดภัย
+  ก่อนอ่านไฟล์จริง เล่มเริ่มจาก Source ที่มี ByteString ก้อนเดียว ข้างในคือสองแถว Alice กับ Bob ต่อด้วย Flow ที่แยกบรรทัด
+</p>
+<CodeBlock lang="scala" title="Listing 14.5 กับ 14.7 รวมกัน (p.300-302)" code={listing145} />
+<p>
+  <code>CsvParsing.lineScanner()</code> เป็น <code>Flow[ByteString, List[ByteString], NotUsed]</code> รับไบต์ แล้วทุกครั้งที่เจอการขึ้นบรรทัดใหม่ ก็ปล่อยรายการช่องของบรรทัดนั้นออกมาหนึ่งรายการ เพราะเป็น Flow จึงต่อด้วย <code>.via</code>
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 และ Pekko 1.7.1)" code={linesRun} />
+<p>
+  สองบรรทัดได้สองรายการ แต่ละรายการมีสามช่อง ค่าในช่องยังเป็น ByteString อยู่ ผมแปลงเป็นข้อความตอนพิมพ์เท่านั้น
+</p>
+
+<h3>รอผลของ Future ในเทสต์</h3>
+<p class="ak-where">Section 14.4 · p.301-302 · Listing 14.6-14.7</p>
+<p>
+  ผลของการรัน stream เป็น Future จึงต้องรอก่อนตรวจ Listing 14.6 ใช้ <code>onComplete</code> (ต้องมี execution context และจับคู่กับ <code>Success</code>) ส่วน Listing 14.7 ผสม <ReadsTerm t={TERMS.scalaFutures} text="ScalaFutures" /> เข้ามาแล้วเรียก <code>result.futureValue</code> ซึ่งรอผลแล้วคืนค่าให้เลย สั้นกว่า
+</p>
+<CodeBlock lang="scala" title="Listing 14.6 ตามที่เล่มพิมพ์ (p.301)" code={listing146} />
+<p>
+  ค่าที่ Listing 14.6 คาดไว้ไม่ตรงกับ input สองจุด (ดูกล่องท้ายตอน) ผลจริงของ lineScanner คือ List(Alice, Pleasence, 19) กับ List(Bob, Marley, 30) ตรงกับ Listing 14.7
+  ผมเดาว่าเล่มไม่เห็นความผิดเพราะ assertion ใน onComplete ไปรันในอีกเธรดหลังเทสต์จบแล้ว พังก็ไม่ทำให้เทสต์ไม่ผ่าน (ผมไม่ได้รันแบบนั้น) ซึ่งเป็นอีกเหตุผลให้ใช้ futureValue
+</p>
+<p>
+  ถ้าพิมพ์ ByteString ตรง ๆ จะเห็นเป็นเลขของแต่ละไบต์ เช่น Alice เป็น <code>ByteString(65, 108, 105, 99, 101)</code> เทสต์ของเล่มจึงเทียบกับ <code>ByteString("Alice")</code> แทนการเทียบกับข้อความ
+</p>
+
+<h2>เรียกช่องด้วยชื่อคอลัมน์</h2>
+<p class="ak-where">Section 14.4.1 · p.302-303 · Listing 14.8</p>
+<p>
+  รายการช่องต้องจำว่าช่องที่สามคืออายุ ถ้าอยากเรียกด้วยชื่อต้องมีชื่อคอลัมน์ ซึ่งมีสองทางแล้วแต่ว่าไฟล์มี<ReadsTerm t={TERMS.header} text="แถวหัว" />หรือไม่
+  ไฟล์ที่มีแถวหัวใช้ <code>CsvToMap.toMap()</code> ซึ่งเอาแถวแรกเป็นชื่อ ไฟล์ที่ไม่มีใช้ <code>CsvToMap.withHeaders(...)</code> แล้วตั้งชื่อเอง ทั้งสองแบบได้ Map[String, ByteString] หนึ่งตัวต่อแถว
+</p>
+<CodeBlock lang="scala" title="Listing 14.8 (p.302-303)" code={listing148} />
+<p>
+  เล่มชี้ว่า Map ที่ได้เอาไปใช้ต่อได้ หัวข้อถัดไปใช้กรองตามอายุ ผมลองทั้งสองแบบ และแบบที่ค่าเป็นข้อความด้วย
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 และ Pekko 1.7.1 ย่อ ByteString ยาว)" code={mapsRun} />
+<p>
+  withHeaders เก็บแถวแรก (Alice) เป็นข้อมูล ส่วน toMap กินแถวแรกไปเป็นชื่อคอลัมน์ ผลจึงเหลือแค่ Alice ไม่มีแถว name,surname,age
+</p>
+<p>
+  ในกล่องข้างของ p.303 เล่มแนะนำแบบที่ค่าเป็น String คือ <code>toMapAsStrings()</code> และ <code>withHeadersAsStrings(...)</code> ได้ Map ที่ค่าเป็น String ใช้ง่ายกว่า เช่นเรียก <code>toInt</code> กับอายุได้เลยในหัวข้อถัดไป (ByteString ไม่มีเมธอดนี้)
+  ตัวหลังต้องส่ง Charset (ชื่อ encoding เช่น UTF-8) เป็นอาร์กิวเมนต์แรก ตามผลรันข้างบน ชื่อที่เล่มพิมพ์ผิดอยู่ในกล่องท้ายตอน
+</p>
+
+<h2>อ่านไฟล์ กรอง แล้วเขียนไฟล์ใหม่</h2>
+<p class="ak-where">Section 14.4.2 · p.303-305 · Listing 14.9</p>
+<p>
+  ไฟล์ characters.csv มีแถวหัวและคนสามคน เป้าหมายคือเหลือแค่คนที่อายุเกิน 18 แล้วเขียนเป็นไฟล์ใหม่ ซึ่งควรเหลือ Alice กับ Bob
+</p>
+<CodeBlock lang="text" title="characters.csv (p.303)" code={charactersCsv} />
+<p>
+  อ่านไฟล์ด้วย <code>FileIO.fromPath</code> ได้เนื้อไฟล์เป็น ByteString เขียนไฟล์ด้วย <code>FileIO.toPath</code> ซึ่งรับ ByteString เหมือนกัน ตรงกลางจึงต้องแปลงไบต์เป็นสิ่งที่กรองได้ แล้วแปลงกลับเป็นไบต์ด้วย <code>CsvFormatting.format()</code>
+</p>
+<CodeBlock lang="scala" title="Listing 14.9 (p.304 เปลี่ยน path)" code={listing149} />
+
+<ZoomableDiagram caption="ไบต์เข้า แปลงเป็นแถว เป็น Map กรอง แล้วกลับเป็นไบต์ (ลองรันจริง)">
+  <svg viewBox="-59 0 720 420" role="img" aria-label="หกขั้นเรียงลงล่าง แต่ละขั้นมีชื่อทางซ้ายและรูปข้อมูลทางขวา FileIO.fromPath ได้ ByteString ของทั้งไฟล์ CsvParsing.lineScanner ได้ List ของแต่ละบรรทัด CsvToMap.toMapAsStrings ได้ Map ชื่อคอลัมน์กับค่า filterAndGetValues ได้ Seq ของค่าและ Benjamin ตกไป CsvFormatting.format ได้ ByteString ที่จบด้วย CRLF FileIO.toPath ได้ไฟล์ result.csv สองบรรทัด 35 ไบต์" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <defs>
+      <marker id="ak145-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    {stages.map((s, i) => (
+      <g>
+        <rect x="20" y={sy(i)} width="290" height="40" rx="8" style={i === 0 || i === 5 ? 'fill:var(--rd-surface-3);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width="1.5" />
+        <text x="165" y={sy(i) + 25} text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">{s.name}</text>
+        <text x="330" y={sy(i) + 25} font-size="14" style={i === 3 ? 'fill:var(--rd-strong)' : 'fill:var(--rd-ink)'}>{s.data}</text>
+        {i < stages.length - 1 && (
+          <line x1="165" y1={sy(i) + 40} x2="165" y2={sy(i + 1) - 2} style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak145-arr)" />
+        )}
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 และ Pekko 1.7.1)" code={fileRun} />
+<p>
+  ไฟล์ผลมีสองบรรทัด Alice กับ Bob ตามที่เล่มแสดง Benjamin อายุ 2 ตกไป และไม่มีแถวหัว เพราะ toMapAsStrings กินแถวหัวไปเป็นชื่อคอลัมน์แล้ว IOResult คือสรุปผลที่ FileIO.toPath คืนมา เลข 35 ในนั้นคือจำนวนไบต์ที่เขียน
+  อีกเรื่องที่เล่มไม่ได้บอกคือแต่ละบรรทัดจบด้วย <ReadsTerm t={TERMS.crlf} text="CRLF" /> (\r\n) ไม่ใช่ \n แบบไฟล์ต้นทาง นับได้ 20 ไบต์สำหรับแถว Alice กับ 15 ไบต์สำหรับแถว Bob รวม 35 พอดี
+</p>
+<p>
+  จุดเล็กที่ควรรู้ถ้าจะใช้จริง
+</p>
+<ul>
+  <li>เล่มบอกว่ากรองคนที่อายุน้อยกว่า 18 ออก แต่โค้ดเขียน <code>&gt; 18</code> คนที่อายุ 18 พอดีจะถูกกรองออกด้วย ข้อมูลชุดนี้ไม่มีใครอายุ 18 ผลจึงออกมาเหมือนกัน</li>
+  <li><code>eachMap.values.toSeq</code> เรียงค่าตามลำดับคอลัมน์ในการรันนี้ เพราะ Map ที่มีไม่เกินสี่คู่ของ Scala จำลำดับที่ใส่ไว้ ถ้ามีห้าคอลัมน์ขึ้นไป Scala ใช้ HashMap ซึ่งไม่รับประกันลำดับ คอลัมน์ในไฟล์ผลอาจสลับกันได้ ข้อนี้ผมอ่านจากไลบรารีของ Scala ไม่ได้ลองรันกับห้าคอลัมน์ ทางเลี่ยงที่ผมคิดคือดึงค่าตามชื่อเอง เช่น <code>Seq(m("name"), m("surname"), m("age"))</code></li>
+  <li>เล่มให้เพิ่ม dependency akka-stream-alpakka-file สำหรับหัวข้อนี้ แต่ FileIO อยู่ใน akka-stream อยู่แล้ว โปรเจกต์ของผมไม่มี alpakka-file และ Listing 14.9 ก็รันผ่าน</li>
+</ul>
+
+<h3>format เลือกตัวคั่นและท้ายบรรทัดได้</h3>
+<p>
+  เล่มบอกว่า CsvFormatting.format() เลือกตัวคั่น เครื่องหมายคำพูด ท้ายบรรทัด และอื่น ๆ ได้ด้วย ผมลองสองแบบ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 และ Pekko 1.7.1)" code={formatRun} />
+<p>
+  ช่องที่มีตัวคั่นอยู่ข้างในหรือมีเครื่องหมายคำพูด จะถูกครอบด้วยเครื่องหมายคำพูด และเครื่องหมายคำพูดข้างในกลายเป็นสองตัว ช่องธรรมดาไม่ถูกครอบ พอเปลี่ยนตัวคั่นเป็นอัฒภาค (;) ช่องที่มีอัฒภาคก็ถูกครอบแทน และท้ายบรรทัดเป็น \n ตามที่ตั้ง
+</p>
+
+<h3>FileIO กับ File connector ของ Alpakka</h3>
+<p>
+  ใน Listing 14.9 <code>FileSystems.getDefault</code> เป็นของ Java ไม่เกี่ยวกับ Akka ไว้สร้าง path ของไฟล์ เล่มเตือนอีกเรื่องว่าอย่าสับสน FileIO กับ File connector ของ Alpakka
+  FileIO อ่านไฟล์เป็น stream ที่จบเมื่ออ่านหมด ส่วน File connector เปิด stream ที่ไม่จบ ค้างไว้กับไฟล์ที่เปิดอยู่แล้วคอยอ่านบรรทัดที่เพิ่มเข้ามาท้ายไฟล์ เหมือนการดู log ที่กำลังเขียน และมีตัวเลือกมากกว่า ผมไม่ได้รัน File connector
+</p>
+
+<h3>ฝั่ง Pekko</h3>
+<p>
+  Alpakka CSV ฝั่ง Pekko ชื่อ pekko-connectors-csv ชื่อ CsvParsing, CsvToMap, CsvFormatting และเมธอดทุกตัวเหมือนเดิม รวมทั้ง withHeadersAsStrings ที่รับ Charset ก่อน ห้าเทสต์ผ่านทั้งสองฝั่งด้วยผลเดียวกันทุกตัวอักษร
+</p>
+<CodeBlock lang="diff" title="Akka เทียบ Pekko (ลองรันจริงทั้งสองฝั่ง)" code={pekkoDiff} />
+
+<details class="expander">
+  <summary>ทั้งบทในสามบรรทัด</summary>
+  <ul>
+    <li>อ่าน Kafka: plainSource ไม่จำตำแหน่ง auto-commit จำแต่อาจทำของหาย committableSource commit หลังทำเสร็จ (<a href="/reads/akka-in-action/chapter-14-1/">14.1</a>, <a href="/reads/akka-in-action/chapter-14-2/">14.2</a>)</li>
+    <li>เขียน Kafka: plainSink, committableSink และ Transactional.sink ไล่จาก at-most-once ไป effectively-once (<a href="/reads/akka-in-action/chapter-14-3/">14.3</a>, <a href="/reads/akka-in-action/chapter-14-4/">14.4</a>)</li>
+    <li>CSV: lineScanner แยกแถว CsvToMap ให้ชื่อคอลัมน์ CsvFormatting กลับเป็นไบต์ FileIO อ่านเขียนไฟล์</li>
+  </ul>
+</details>
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>Listing 14.6 (p.301) คาดแถวแรกเป็น <code>ByteString("Pleasence ")</code> มีเว้นวรรคท้ายและมีแค่สองช่อง กับแถวสองที่มีนามสกุล <code>Jung</code> ซึ่งไม่มีใน input ผลจริงคือสามช่องแบบ Listing 14.7</li>
+    <li>p.303 เรียกชื่อว่า toMapAsString กับ withHeadersAsString (ไม่มี s ท้าย) ชื่อนี้คือ error ตัวแรกที่ผมเจอตอนคอมไพล์ ที่ถูกคือ <code>toMapAsStrings</code> กับ <code>withHeadersAsStrings(StandardCharsets.UTF_8, "name", "surname", "age")</code></li>
+    <li>Listing 14.9 ใช้ path <code>./chapter14/src/test/resources/...</code> ตามโครงของ repo เล่มที่มีหลายโปรเจกต์ย่อย โปรเจกต์ของผมมีโปรเจกต์เดียวจึงเป็น <code>./src/test/resources/...</code> และผมเขียนผลลง target/ แทน resources/</li>
+    <li>ไม่ได้รัน: Listing 14.6 แบบ onComplete ตามที่พิมพ์, ห้าคอลัมน์ขึ้นไป, File connector ของ Alpakka</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'ByteString "Alice,Pleasence,19\\nBob,Marley,30\\n" ผ่าน CsvParsing.lineScanner() ได้อะไร',
+      choices: ['String เดียวที่ตัดจุลภาคออก', 'Map ที่มีชื่อคอลัมน์ name, surname, age', 'List สองตัว ตัวละสามช่อง'],
+      answer: 2,
+      why: 'lineScanner ปล่อยรายการช่องหนึ่งรายการต่อหนึ่งบรรทัด ผลรันคือ List(Alice, Pleasence, 19) กับ List(Bob, Marley, 30) ส่วนชื่อคอลัมน์ต้องใช้ CsvToMap',
+    },
+    {
+      q: 'ไฟล์มีแถว name,surname,age เป็นแถวแรก ใช้ toMapAsStrings() แล้วแถวนั้นหายไปไหน',
+      choices: ['ถูกเขียนลงไฟล์ผลเป็นแถวแรก', 'ทำให้ stream ล้มเพราะ age ไม่ใช่ตัวเลข', 'กลายเป็นชื่อคอลัมน์ของ Map ทุกตัว'],
+      answer: 2,
+      why: 'toMap และ toMapAsStrings เอาแถวแรกเป็นชื่อคอลัมน์ ผลจึงไม่มีแถวนั้น และไฟล์ result.csv ก็ไม่มีแถวหัว',
+    },
+    {
+      q: 'result.csv ที่ได้จาก Listing 14.9 มีอะไร',
+      choices: ['แถวหัวกับคนสามคน จบบรรทัดด้วย \\n', 'Alice กับ Bob สองบรรทัด จบบรรทัดด้วย \\r\\n', 'Alice กับ Bob และ Benjamin ที่ถูกย้ายไปท้ายไฟล์'],
+      answer: 1,
+      why: 'filter เหลือคนที่อายุเกิน 18 แถวหัวถูก toMapAsStrings ใช้ไปแล้ว และ CsvFormatting.format จบบรรทัดด้วย CRLF รวม 35 ไบต์',
+    },
+    {
+      q: 'ทำไม Listing 14.7 ใช้ result.futureValue แทน onComplete',
+      choices: ['เพราะ onComplete ใช้กับ Future ที่ได้จาก Source ของ ByteString ไม่ได้เลย', 'เพราะ futureValue ทำให้ stream เร็วขึ้น', 'futureValue รอผลให้ในเทสต์ สั้นกว่า และไม่ต้องมี ExecutionContext'],
+      answer: 2,
+      why: 'เล่มบอกว่า ScalaFutures ช่วยตัดการจับคู่ Success และ ExecutionContext ออก futureValue รอ Future จนเสร็จแล้วคืนค่า ถ้าล้มเทสต์ก็ไม่ผ่าน',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

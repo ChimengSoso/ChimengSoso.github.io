@@ -1,0 +1,325 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 5.4 ของ Akka in Action (2nd ed.) · บทที่ 5 หัวข้อ 5.4 หน้า 98-100 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// โค้ดเป็นของเล่ม (Listing 5.1 และเทสต์ MonitoringExample) แอคเตอร์ Boss เป็นของผม เขียนไว้ลอง ChildFailed กับ DeathPactException
+// รันจริงเมื่อ 2026-12-02 บน Akka 2.6.20 และ Pekko 1.7.1 (Scala 2.13.16 ทั้งสองฝั่ง), sbt 1.9.9, Java 22
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch05-run.md
+
+const watcherCode = `import akka.actor.typed.{ ActorRef, Behavior, ChildFailed, Terminated }
+import akka.actor.typed.scaladsl.{ Behaviors }
+
+object SimplifiedFileWatcher {
+
+  sealed trait Command
+  final case class Watch(ref: ActorRef[String]) extends Command
+
+  def apply(): Behavior[Command] =
+    Behaviors
+      .receive[Command] { (context, message) =>
+        message match {
+          case Watch(ref) =>
+            context.watch(ref)      // เฝ้าแอคเตอร์ตัวไหนก็ได้ จะเป็นลูกหรือไม่ก็ได้
+            Behaviors.same
+        }
+      }
+      .receiveSignal {
+        case (context, Terminated(ref)) =>   // ตัวที่ถูกเฝ้าหยุดแล้ว
+          context.log.info("terminated")
+          Behaviors.same
+      }
+}`;
+
+const testCode = `class MonitoringExample extends ScalaTestWithActorTestKit with AnyWordSpecLike {
+
+  "Among two actors, NO parent/child related, the watcher" must {
+
+    "be able to be notified with Terminated when watched actor stops" in {
+      val watcher = spawn(SimplifiedFileWatcher())
+
+      val logprocessor = spawn(Behaviors.receiveMessagePartial[String] {
+        case "stop" =>
+          Behaviors.stopped
+      })
+
+      watcher.ref ! SimplifiedFileWatcher.Watch(logprocessor.ref)
+
+      LoggingTestKit.info("terminated").expect {
+        logprocessor ! "stop"
+      }
+    }
+  }
+}`;
+
+const testOut = `INFO  [SimplifiedFileWatcher$$anonfun$apply$2] - terminated
+[info] - must be able to be notified with Terminated when watched actor stops
+[info] Tests: succeeded 1, failed 0, canceled 0, ignored 0, pending 0
+[info] All tests passed.`;
+
+const unhandledOut = `INFO  [LocalActorRef] - Message [java.lang.String] to Actor[akka://unhandled/user/lp#-630443592] was unhandled. [1] dead letters encountered.`;
+
+const bossCode = `object Boss {
+  sealed trait Command
+  case object Start extends Command
+
+  def apply(): Behavior[Command] =
+    Behaviors
+      .receive[Command] { (ctx, _) =>
+        val quiet = ctx.spawn(Behaviors.receiveMessage[String] {
+          case "stop" => Behaviors.stopped
+          case _      => Behaviors.same
+        }, "quiet")
+        val crashy = ctx.spawn(Behaviors.receiveMessage[String] { m => throw new RuntimeException(m) }, "crashy")
+        ctx.watch(quiet)
+        ctx.watch(crashy)
+        quiet ! "stop"
+        crashy ! "kaboom"
+        Behaviors.same
+      }
+      .receiveSignal {
+        case (ctx, ChildFailed(ref, cause)) => ctx.log.info(s"ChildFailed \${ref.path.name} cause=\${cause}"); Behaviors.same
+        case (ctx, Terminated(ref))         => ctx.log.info(s"Terminated \${ref.path.name}"); Behaviors.same
+      }
+}`;
+
+const bossOut = `ERROR [SupervisorStrategy] - kaboom
+java.lang.RuntimeException: kaboom
+INFO  [SupervisorStrategy] - Terminated quiet
+INFO  [SupervisorStrategy] - ChildFailed crashy cause=java.lang.RuntimeException: kaboom`;
+
+const wrongOrder = `.receiveSignal {
+  case (ctx, Terminated(ref))         => ctx.log.info(s"WRONG ORDER: matched Terminated \${ref.path.name}"); Behaviors.same
+  case (ctx, ChildFailed(ref, cause)) => ctx.log.info(s"ChildFailed \${ref.path.name}"); Behaviors.same
+}`;
+
+const wrongOut = `ERROR [SupervisorStrategy] - kaboom
+java.lang.RuntimeException: kaboom
+INFO  [SupervisorStrategy] - WRONG ORDER: matched Terminated crashy`;
+
+const noSigCode = `Behaviors
+  .supervise(Behaviors.receive[Command] { (ctx, _) =>
+    val q = ctx.spawn(Behaviors.receiveMessage[String] {
+      case "stop" => Behaviors.stopped
+      case _      => Behaviors.same
+    }, "quiet")
+    ctx.watch(q)
+    q ! "stop"
+    Behaviors.same
+  })                                   // ไม่มี .receiveSignal
+  .onFailure(SupervisorStrategy.stop)`;
+
+const noSigOut = `ERROR [Behavior$] - Supervisor StopSupervisor saw failure: death pact with Actor[akka://nosig/user/quiet#-1300366736] was triggered
+akka.actor.typed.DeathPactException: death pact with Actor[akka://nosig/user/quiet#-1300366736] was triggered`;
+
+const pekkoOut = `ERROR [Behavior$] - Supervisor StopSupervisor saw failure: death pact with Actor[pekko://nosig/user/quiet#-215880550] was triggered
+org.apache.pekko.actor.typed.DeathPactException: death pact with Actor[pekko://nosig/user/quiet#-215880550] was triggered`;
+
+const TERMS = {
+  watch: {
+    term: 'Watch (DeathWatch)',
+    say: 'วอทช์ (เดธวอทช์)',
+    meaning: 'การขอให้ระบบบอกเราเมื่อแอคเตอร์อีกตัวหยุด ทำด้วย context.watch แล้วรอสัญญาณ Terminated',
+    root: '<i>watch</i> แปลว่าเฝ้าดู เอกสารของ Akka เรียกบริการนี้ว่า DeathWatch คือเฝ้าดูความตาย',
+  },
+  deathPact: {
+    term: 'Death pact',
+    say: 'เดธ แพกต์',
+    meaning: 'สัญญาตายตามกัน ตัวที่ถูกเฝ้าหยุดเมื่อไร ตัวที่เฝ้าก็ล้มตาม ถ้าไม่ได้รับมือกับสัญญาณ Terminated ไว้',
+    root: '<i>pact</i> แปลว่าข้อตกลงหรือสนธิสัญญา มาจากละติน <i>pactum</i>',
+  },
+  partial: {
+    term: 'Partial function',
+    say: 'พาร์เชียล ฟังก์ชัน',
+    meaning: 'ฟังก์ชันที่รับแค่บางค่า ค่าที่ไม่ได้เขียน case ไว้ถือว่าไม่รับ ใน receiveMessagePartial ข้อความแบบนั้นนับเป็นข้อความที่ไม่มีใครจัดการ (unhandled)',
+    root: '<i>partial</i> แปลว่าบางส่วน ตรงข้ามกับ total ที่รับทุกค่า',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  supervision ในสองตอนที่แล้วเป็นเรื่องของ Behavior ที่ห่อแอคเตอร์ไว้ ตัดสินแทนแอคเตอร์ตัวนั้นตัวเดียว
+  แต่บางครั้งแอคเตอร์อีกตัวก็อยากรู้ว่าตัวที่มันพึ่งอยู่หยุดไปแล้ว เช่น file watcher อยากรู้ว่า log processor ของมันยังอยู่ไหม ตอนนี้ว่าด้วยการเฝ้าดูแบบนั้น
+</p>
+<p class="ak-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" กับแอคเตอร์ Boss เป็นของผม Listing 5.1 และเทสต์เป็นของเล่ม ผลรันทั้งหมดรันจริง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>เฝ้าดูแอคเตอร์ตัวอื่น</h2>
+<p class="ak-where">Section 5.4 · p.98</p>
+<p>
+  แอคเตอร์ขอ<ReadsTerm t={TERMS.watch} text="เฝ้าดู" /> (<i>watch</i>) แอคเตอร์อีกตัวได้ด้วย <code>context.watch(ref)</code> พอตัวที่ถูกเฝ้าหยุด ตัวที่เฝ้าจะได้สัญญาณ
+  ตัวที่ถูกเฝ้าจะเป็นลูกหรือไม่ก็ได้ ขอแค่มี ActorRef ของมัน
+</p>
+<p>
+  สัญญาณที่ได้มีสองแบบ <code>Terminated</code> เมื่อแอคเตอร์หยุดแบบไม่ได้เกิดจาก exception โดยตรง กับ <code>ChildFailed</code> เมื่อลูกล้มเพราะ exception ที่ไม่มีใครรับ
+  เล่มยังบอกว่าใช้คลาสของเราเองแทนได้ จะได้ใส่ข้อมูลที่ผู้ฟังต้องใช้เพิ่ม แต่ไม่ได้แสดงวิธี (ใน Akka 2.6.20 มีเมธอด <code>context.watchWith</code> สำหรับเรื่องนี้ ผมไม่ได้ลอง)
+</p>
+
+<h2>file watcher ฉบับย่อ</h2>
+<p class="ak-where">Section 5.4 · p.98-99 · Figure 5.10 · Listing 5.1</p>
+<p>
+  เล่มย้อนกลับไปที่แอปประมวลผล log ใน<a href="/reads/akka-in-action/chapter-5-1/">ตอนที่ 5.1</a> (รูป 5.10 ของเล่มคือรูปเดียวกับรูป 5.1) แล้วเขียน file watcher ฉบับย่อชื่อ SimplifiedFileWatcher
+  มันรับข้อความ <code>Watch</code> ที่ถือ ActorRef ของใครก็ได้ แล้วเฝ้าตัวนั้น เมื่อตัวนั้นหยุดด้วยตัวเอง (ไม่ใช่เพราะ exception) มันเขียน log ว่า terminated
+</p>
+<CodeBlock lang="scala" title="Listing 5.1 · SimplifiedFileWatcher" code={watcherCode} />
+<p>
+  เทสต์ของเล่มสร้าง log processor จำลองขึ้นมาตรงนั้น ด้วย <code>Behaviors.receiveMessagePartial</code> ซึ่งรับแค่บางข้อความ (เขียนแบบ <ReadsTerm t={TERMS.partial} text="partial function" />)
+  ได้ "stop" ก็หยุดด้วย <code>Behaviors.stopped</code> ข้อความอื่นนับว่าไม่มีใครจัดการ ตัวแอคเตอร์ใช้ Behavior เดิมต่อ และระบบเขียน log บอก
+</p>
+<CodeBlock lang="scala" title="เทสต์ MonitoringExample ของเล่ม p.99 (เติมส่วนหัวคลาสที่เล่มละไว้)" code={testCode} />
+<p>
+  เทสต์ส่ง Watch ให้ watcher เฝ้า logprocessor แล้วใช้ LoggingTestKit (จาก<a href="/reads/akka-in-action/chapter-4-3/">ตอนที่ 4.3</a>) ตรวจว่าระหว่างส่ง "stop" ให้ logprocessor จะมีใครเขียน terminated ระดับ INFO
+  ทั้งสองแอคเตอร์ไม่ได้เป็นพ่อแม่ลูกกัน ต่างคนต่างถูกสร้างจากชุดเทสต์
+</p>
+<CodeBlock lang="text" title="ผลรันจริง sbt test (Akka 2.6.20 ฝั่ง Pekko ผ่านเหมือนกัน)" code={testOut} />
+<p>
+  แล้วข้อความที่ไม่มี case รับไปไหน ผมลองส่ง "hello" ให้ log processor ตัวเดียวกันนอกเทสต์ ตัวแอคเตอร์ไม่ได้เขียนอะไร คนที่เขียนคือระบบ
+  มันเขียนผ่านช่องทางเดียวกับ log ของ <a href="/reads/akka-in-action/chapter-2-2/">dead letters</a> ตัวนับท้ายบรรทัดจึงนับรวมกัน
+</p>
+<CodeBlock lang="text" title='ผลรันจริง ส่ง "hello" (Akka 2.6.20)' code={unhandledOut} />
+
+<h2>Terminated กับ ChildFailed</h2>
+<p class="ak-where">Section 5.4 · p.98</p>
+<p>
+  เพื่อดูสัญญาณทั้งสองแบบพร้อมกัน ผมเขียนแอคเตอร์ Boss ที่สร้างลูกสองตัวและเฝ้าทั้งคู่ quiet หยุดเองเมื่อได้ "stop" ส่วน crashy โยน exception ทุกข้อความ
+</p>
+<CodeBlock lang="scala" title="Boss.scala (ผมเขียน)" code={bossCode} />
+<CodeBlock lang="text" title="ผลรันจริง (Akka 2.6.20)" code={bossOut} />
+<p>
+  quiet หยุดเองจึงได้ Terminated ส่วน crashy ล้มเพราะ exception (ลูกไม่ได้ห่อ supervise จึงได้ stop ที่เป็นค่าเริ่มต้น) Boss จึงได้ ChildFailed พร้อมสาเหตุ
+  เล่มว่าสัญญาณทั้งสองถือแค่ ActorRef แต่ผลรันเห็นว่า ChildFailed มี <code>cause</code> ให้อ่านด้วย (ดูกล่องท้ายตอน)
+  ชื่อในวงเล็บเหลี่ยมเป็น SupervisorStrategy ทั้งที่ Boss เขียนเอง เพราะ Akka 2.6.20 เดาชื่อ logger จาก call stack ตอนเรียก log ครั้งแรก รอบนี้มันเดาได้ชื่อนั้น จึงอย่าใช้ชื่อ logger ตัดสินว่าใครเขียนบรรทัดนั้น
+</p>
+
+<ZoomableDiagram caption="ลูกที่หยุดเองส่ง Terminated ลูกที่ล้มเพราะ exception ส่ง ChildFailed พร้อมสาเหตุ">
+  <svg viewBox="0 0 720 300" role="img" aria-label="กล่องบนคือ Boss ที่เฝ้าลูกสองตัวด้วย context.watch กล่องล่างซ้ายคือ quiet ได้ stop แล้วหยุดเอง ลูกศรขึ้นไปหา Boss เขียนว่า Terminated กล่องล่างขวาคือ crashy โยน RuntimeException ลูกศรขึ้นไปหา Boss เขียนว่า ChildFailed พร้อม cause" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <defs>
+      <marker id="ak54-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="180" y="24" width="360" height="64" rx="12" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="360" y="51" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Boss</text>
+    <text x="360" y="73" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">context.watch ลูกทั้งสองตัว</text>
+
+    <rect x="120" y="190" width="220" height="64" rx="12" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="230" y="217" text-anchor="middle" font-size="14" font-weight="700" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">quiet</text>
+    <text x="230" y="239" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ได้ "stop" แล้วหยุดเอง</text>
+
+    <rect x="380" y="190" width="220" height="64" rx="12" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="490" y="217" text-anchor="middle" font-size="14" font-weight="700" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">crashy</text>
+    <text x="490" y="239" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">โยน RuntimeException</text>
+
+    <line x1="230" y1="188" x2="230" y2="92" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak54-arr)" />
+    <text x="240" y="146" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-accent-text)">Terminated</text>
+    <line x1="490" y1="188" x2="490" y2="92" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak54-arr)" />
+    <text x="500" y="138" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-accent-text)">ChildFailed</text>
+    <text x="500" y="156" font-size="14" style="fill:var(--rd-muted)">+ cause</text>
+  </svg>
+</ZoomableDiagram>
+
+<h3>สลับลำดับ case แล้ว ChildFailed หาย</h3>
+<p>
+  ผมลองสลับให้ case ของ Terminated มาก่อน แล้วให้ crashy ล้มเหมือนเดิม
+</p>
+<CodeBlock lang="scala" title="receiveSignal ที่เรียงผิด (ผมเขียน)" code={wrongOrder} />
+<CodeBlock lang="text" title="ผลรันจริง (Akka 2.6.20)" code={wrongOut} />
+<p>
+  สัญญาณที่ crashy ส่งมาเป็น ChildFailed จริง แต่เพราะ ChildFailed เป็น Terminated ชนิดหนึ่ง case แรกจึงจับไปก่อน case ของ ChildFailed ไม่มีวันได้ทำงาน
+  และเราจะไม่รู้เลยว่ามันล้มเพราะอะไร
+</p>
+
+<h2>เฝ้าแล้วไม่รับสัญญาณ: DeathPactException</h2>
+<p class="ak-where">Section 5.4 · p.99-100</p>
+<p>
+  เรื่องสุดท้ายของหัวข้อนี้ ถ้าแอคเตอร์เฝ้าตัวอื่นอยู่ แต่ไม่ได้เขียน receiveSignal ไว้เลย พอตัวที่ถูกเฝ้าหยุดหรือล้ม ตัวที่เฝ้าจะได้ <code>DeathPactException</code>
+  ผมลองด้วยแอคเตอร์ที่สร้างและเฝ้า quiet แบบเดิม แต่ไม่มี receiveSignal (ห่อ stop ไว้ให้เห็นชื่อ supervisor ใน log)
+</p>
+<CodeBlock lang="scala" title="ตัวเฝ้าที่ไม่รับสัญญาณ (ผมเขียน)" code={noSigCode} />
+<CodeBlock lang="text" title="ผลรันจริง (Akka 2.6.20 ตัด stack trace)" code={noSigOut} />
+<p>
+  quiet หยุดเองแบบเรียบร้อยแท้ ๆ แต่ตัวที่เฝ้ากลับล้ม และถูก stop ตามไปด้วย ชื่อ exception มาจากสัญญาตายตามกัน (<ReadsTerm t={TERMS.deathPact} text="death pact" />)
+</p>
+<p>
+  เล่มบอกว่ากรณีนี้มีสองแบบ คือลืมรับมือ หรือตั้งใจไม่รับ ถ้าตั้งใจไม่รับ ก็คือยอมให้ตัวที่เฝ้าล้มตาม แล้วให้ supervisor ของมันตัดสินใจเอง
+  สมมุติ file watcher ทำงานต่อไม่ได้เลยถ้า log processor ของมันหายไป การปล่อยให้ death pact พามันล้มไปด้วยก็สมเหตุสมผล
+  ถ้าไม่อยากให้ล้มตาม ก็แค่รับ Terminated ไว้ใน receiveSignal อย่างใน Listing 5.1
+</p>
+
+<h2>ฝั่ง Pekko</h2>
+<p>
+  import เปลี่ยนเป็น <code>org.apache.pekko.actor.typed</code> และ <code>org.apache.pekko.actor.testkit.typed.scaladsl</code> (LoggingTestKit กับ ScalaTestWithActorTestKit) เทสต์ของเล่มผ่าน (succeeded 1, failed 0)
+  ผลรอบ Boss, รอบเรียงผิด และรอบส่ง "hello" ออกมาเหมือนกัน ต่างที่ address ขึ้นต้นด้วย <code>pekko://</code> ส่วน DeathPactException อยู่ใน package ของ Pekko
+</p>
+<CodeBlock lang="text" title="ผลรันจริง รอบไม่รับสัญญาณ (Pekko 1.7.1)" code={pekkoOut} />
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ยังไม่ได้ลอง</summary>
+  <ul>
+    <li>p.99 เขียน <code>Class MonitoringExample ...</code> ด้วย C ตัวใหญ่ และละส่วนหัวคลาสไว้ ผมใช้ <code>class MonitoringExample extends ScalaTestWithActorTestKit with AnyWordSpecLike</code> เทสต์จึงเรียก spawn ได้เลย</li>
+    <li>p.98 บอกว่า Terminated กับ ChildFailed ถือแค่ ActorRef แต่ ChildFailed มี cause ด้วย (ผลรันของ Boss)</li>
+    <li>ผมทดลอง ChildFailed กับลูกเท่านั้น ไม่ได้ลองแอคเตอร์ที่ไม่ใช่ลูกแต่ล้มเพราะ exception ตามคำอธิบายในเอกสาร API (ChildFailed คือลูกที่ล้มเพราะ exception) กรณีนั้นน่าจะได้แค่ Terminated แต่ยังไม่ได้ยืนยัน</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'แอคเตอร์ A จะเฝ้าแอคเตอร์ B ได้ B ต้องเป็นอะไรกับ A',
+      choices: ['อะไรก็ได้ ขอแค่ A มี ActorRef ของ B', 'ต้องเป็นลูกที่ A สร้างเองเท่านั้น', 'ต้องเป็นแม่หรือพ่อของ A เท่านั้น'],
+      answer: 0,
+      why: 'context.watch รับ ActorRef ของใครก็ได้ ในเทสต์ของเล่ม watcher กับ logprocessor ไม่ได้เป็นพ่อแม่ลูกกัน',
+    },
+    {
+      q: 'ลูกที่ถูกเฝ้าโยน exception แล้วล้ม ตัวที่เฝ้าได้สัญญาณอะไร',
+      choices: ['Terminated พร้อม ActorRef', 'PostStop ของลูกตัวนั้น', 'ChildFailed ที่ถือ cause'],
+      answer: 2,
+      why: 'ในการรันจริง crashy ทำให้ Boss ได้ ChildFailed crashy cause=java.lang.RuntimeException: kaboom ส่วน quiet ที่หยุดเองทำให้ได้ Terminated',
+    },
+    {
+      q: 'ถ้าเขียน case Terminated ไว้ก่อน case ChildFailed จะเป็นยังไง',
+      choices: ['คอมไพล์ไม่ผ่าน เพราะ case ซ้อนกัน', 'Terminated จับไปก่อน ChildFailed ไม่ทำงาน', 'ไม่ต่างกัน Akka เลือก case ที่ตรงที่สุดเอง'],
+      answer: 1,
+      why: 'ผลรันจริงพิมพ์ WRONG ORDER: matched Terminated crashy เราจึงเสียข้อมูลว่าลูกล้มเพราะอะไร',
+    },
+    {
+      q: 'แอคเตอร์ที่ context.watch ตัวอื่นไว้ แต่ไม่มี receiveSignal จะเป็นยังไงเมื่อตัวที่ถูกเฝ้าหยุด',
+      choices: ['ไม่มีอะไรเกิด ทำงานต่อตามปกติ', 'ได้ข้อความ Terminated ใน protocol ของมัน', 'ได้ DeathPactException แล้วล้มตาม'],
+      answer: 2,
+      why: 'ในการรันจริงตัวเฝ้าได้ death pact with Actor[...] was triggered และถูก stop แม้ quiet จะหยุดเองแบบเรียบร้อย',
+    },
+    {
+      q: 'ส่ง "hello" ให้แอคเตอร์ที่เขียนด้วย receiveMessagePartial ซึ่งมีแค่ case "stop" ผลคือ',
+      choices: ['อยู่ต่อ ระบบเขียน log ว่า unhandled', 'แอคเตอร์ล้มด้วย MatchError แล้วหยุด', 'ข้อความถูกเก็บไว้ให้ทำทีหลัง'],
+      answer: 0,
+      why: 'ข้อความที่ partial function ไม่รับนับเป็น unhandled แอคเตอร์ยังอยู่ ระบบเขียน INFO บรรทัดเดียวผ่านช่องทางของ dead letters',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

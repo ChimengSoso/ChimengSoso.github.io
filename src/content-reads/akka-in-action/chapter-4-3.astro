@@ -1,0 +1,366 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 4.3 ของ Akka in Action (2nd ed.) · บทที่ 4 หัวข้อ 4.3.3-4.3.4 และ Summary หน้า 77-81 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// โค้ดเป็นของเล่ม (Listing 4.5, 4.6 และไฟล์ตั้งค่า logback ของหัวข้อ 4.3.4) CapturePassSpec กับ CaptureFailSpec ผมเขียนเพิ่มไว้ลองให้เห็นทั้งตอนผ่านและตอนตก
+// รันจริงเมื่อ 2026-12-02 บน Akka 2.6.20 (Scala 2.13.16) และ Pekko 1.7.1 (Scala 2.13.18), sbt 1.10.3, Java 22
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch04-run.md
+
+const logSpec = `class AsyncLogSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike with Matchers {
+  "a Simplified Manager" must {
+    "be able to log 'it's done'" in {
+      val manager = testKit.spawn(SimplifiedManager(), "manager")
+      LoggingTestKit.info("it's done").expect {
+        manager ! SimplifiedManager.Log
+      }
+    }
+    ...
+  }
+}`;
+
+const deadLetterTest = `"log messages to dead letters" in {
+  val behavior: Behavior[String] = Behaviors.stopped
+  val carl = spawn(behavior, "carl")
+  LoggingTestKit.empty
+    .withLogLevel(Level.INFO)
+    .withMessageRegex(".*Message.*to.*carl.*was not delivered.*2.*dead letters encountered")
+    .expect {
+      carl ! "Hello"
+      carl ! "Hello"
+    }
+}`;
+
+const deadLetterLines = `INFO LocalActorRef - Message [java.lang.String] to Actor[akka://AsyncLogSpec/user/carl#-611607908] was not delivered. [1] dead letters encountered. If this is not an expected behavior then Actor[...] may have terminated unexpectedly. This logging can be turned off or adjusted with configuration settings 'akka.log-dead-letters' and 'akka.log-dead-letters-during-shutdown'.
+INFO LocalActorRef - Message [java.lang.String] to Actor[akka://AsyncLogSpec/user/carl#-611607908] was not delivered. [2] dead letters encountered. ...`;
+
+const noisyOutput = `DEBUG AsyncLogSpec - Starting ActorTestKit
+INFO SimplifiedManager$ - it's done
+INFO CoordinatedShutdown - Running CoordinatedShutdown with reason [ActorSystemTerminateReason]`;
+
+const logbackXml = `<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder><pattern>[%date{ISO8601}] [%level] [%logger] [%marker] [%thread] - %msg</pattern></encoder>
+  </appender>
+  <appender name="CapturingAppender" class="akka.actor.testkit.typed.internal.CapturingAppender"/>
+  <logger name="akka.actor.testkit.typed.internal.CapturingAppenderDelegate">
+    <appender-ref ref="STDOUT"/>
+  </logger>
+  <root level="DEBUG"><appender-ref ref="CapturingAppender"/></root>
+</configuration>`;
+
+const captureSpecs = `class CapturePassSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike with Matchers with LogCapturing {
+  "a Simplified Manager" must {
+    "log quietly when it passes" in {
+      val manager = testKit.spawn(SimplifiedManager(), "manager")
+      val probe = createTestProbe[String]()
+      manager ! SimplifiedManager.Log
+      manager ! SimplifiedManager.Forward("x", probe.ref)
+      probe.expectMessage("x")
+    }
+  }
+}
+
+class CaptureFailSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike with Matchers with LogCapturing {
+  "a Simplified Manager" must {
+    "flush the logs when it fails" in {
+      val manager = testKit.spawn(SimplifiedManager(), "manager")
+      val probe = createTestProbe[String]()
+      manager ! SimplifiedManager.Log
+      manager ! SimplifiedManager.Forward("x", probe.ref)
+      probe.expectMessage("y") // ตั้งใจให้ตก
+    }
+  }
+}`;
+
+const passOutput = `[info] CapturePassSpec:
+[info] a Simplified Manager
+[info] - must log quietly when it passes`;
+
+const failOutput = `--> [CaptureFailSpec: a Simplified Manager must flush the logs when it fails] Start of log messages of test that [Failed(java.lang.AssertionError: expected y, found x)]
+[2026-12-02 17:00:05,654] [INFO] [akka.event.slf4j.Slf4jLogger] [] [CaptureFailSpec-akka.actor.default-dispatcher-4] - Slf4jLogger started[2026-12-02 17:00:05,679] [DEBUG] [CaptureFailSpec] [] [pool-1-thread-1] - Starting ActorTestKit[...] [INFO] [...LogCapturing] [] [...] - Logging started for test ...[...] [INFO] [SimplifiedManager$] [] [...] - it's done[...] [INFO] [...LogCapturing] [] [...] - Logging finished for test ...<-- [CaptureFailSpec: ...] End of log messages of test that [Failed(...)]
+[info] - must flush the logs when it fails *** FAILED ***
+[info]   java.lang.AssertionError: expected y, found x`;
+
+const patternFix = `<pattern>[%date{ISO8601}] [%level] [%logger] [%marker] [%thread] - %msg%n</pattern>`;
+
+const fixedOutput = `--> [CaptureFailSpec: a Simplified Manager must flush the logs when it fails] Start of log messages of test that [Failed(...)]
+[2026-12-02 17:25:06,826] [INFO] [akka.event.slf4j.Slf4jLogger] [] [...] - Slf4jLogger started
+[2026-12-02 17:25:06,848] [DEBUG] [CaptureFailSpec] [] [pool-1-thread-1] - Starting ActorTestKit
+[2026-12-02 17:25:07,068] [INFO] [akka.actor.testkit.typed.scaladsl.LogCapturing] [] [...] - Logging started for test ...
+[2026-12-02 17:25:07,093] [INFO] [SimplifiedManager$] [] [...] - it's done
+[2026-12-02 17:25:07,098] [INFO] [akka.actor.testkit.typed.scaladsl.LogCapturing] [] [...] - Logging finished for test ...
+<-- [CaptureFailSpec: a Simplified Manager must flush the logs when it fails] End of log messages of test that [Failed(...)]`;
+
+const pekkoXmlDiff = `-  <appender name="CapturingAppender" class="akka.actor.testkit.typed.internal.CapturingAppender"/>
+-  <logger name="akka.actor.testkit.typed.internal.CapturingAppenderDelegate">
++  <appender name="CapturingAppender" class="org.apache.pekko.actor.testkit.typed.internal.CapturingAppender"/>
++  <logger name="org.apache.pekko.actor.testkit.typed.internal.CapturingAppenderDelegate">`;
+
+const TERMS = {
+  regex: {
+    term: 'Regular expression (regex)',
+    say: 'เรกกิวลาร์ เอ็กซ์เพรสชัน (เร็กเอ็กซ์)',
+    meaning: 'รูปแบบตัวอักษรที่ใช้บอกว่าข้อความหน้าตาแบบไหนถือว่าตรง เช่น .* แปลว่าตัวอะไรก็ได้ ยาวเท่าไรก็ได้',
+    root: 'มาจากงานคณิตศาสตร์ของ Stephen Kleene (สตีเฟน คลีนี) ช่วงทศวรรษ 1950 ที่เรียกชุดของสายอักขระแบบหนึ่งว่า regular',
+  },
+  appender: {
+    term: 'Appender',
+    say: 'อะเพนเดอร์',
+    meaning: 'ใน logback คือตัวที่รับ log แล้วเขียนออกไปที่ใดที่หนึ่ง เช่นหน้าจอ (ConsoleAppender) หรือไฟล์',
+    root: 'append แปลว่าต่อท้าย เพราะมันเอา log ใหม่ไปต่อท้ายปลายทางทีละบรรทัด',
+  },
+  noise: {
+    term: 'Noise',
+    say: 'นอยซ์',
+    meaning: 'ข้อมูลที่ไม่ได้ช่วยอะไรตอนนั้น แต่กินที่และบังสิ่งที่สำคัญ',
+    root: 'แปลว่าเสียงรบกวน คำเดียวกับ signal-to-noise ที่ใช้พูดถึงสัญญาณที่จมอยู่ในเสียงรบกวน',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  log ในเทสต์มีสองมุม มุมแรกคือเราอยากตรวจว่าแอคเตอร์เขียน log ที่ควรเขียนจริง ซึ่งตอนที่ 4.1 ทำไปแล้วในโลกจำลอง ตอนนี้ทำแบบเดียวกันใน ActorSystem ตัวจริง และใช้ log จับข้อความที่หายไป
+  มุมที่สองคือ log ที่ไม่มีใครอยากอ่าน เพราะเทสต์ผ่านหมดแล้ว แต่มันยังพิมพ์เต็มจอ ตอนนี้ปิดบทที่ 4 ด้วยสองเรื่องนี้
+</p>
+<p class="ak-tone">CapturePassSpec กับ CaptureFailSpec เป็นของผม โค้ดอื่นกับผลรันเป็นตัวอย่างของเล่มที่ผมรันจริง ข้อสังเกตที่ผมเติมเองบอกไว้ตรงจุดนั้น ที่เหลือเล่าตามเล่ม</p>
+
+<h2>LoggingTestKit: ดัก log ระหว่างรัน</h2>
+<p class="ak-where">Section 4.3.3 · p.77-78 · Listing 4.5</p>
+<p>
+  เทสต์ log แบบ async คล้ายแบบ sync แต่ต่างกันสองข้อ ข้อแรก แบบ sync อ่าน log จากคิวของชุดเทสต์ ส่วนแบบนี้ไม่มีคิวให้อ่าน ต้องดัก log ระหว่างที่มันเกิด ด้วย <code>LoggingTestKit</code>
+  ข้อสอง เพราะดักระหว่างที่เกิด จึงไม่มี CapturedLogEvent ให้ถือไว้เทียบทีหลังแบบใน BehaviorTestKit
+</p>
+<p>
+  LoggingTestKit ต้องมี logback อยู่ในโปรเจกต์ เล่มใช้ logback-classic 1.2.3 ผมใช้ 1.2.11 กับ Akka และ 1.5.18 กับ Pekko
+  เพราะ Pekko 1.7.1 ใช้ SLF4J รุ่น 2 ซึ่ง logback 1.2 ทำงานด้วยไม่ได้ (เรื่องเดียวกับบทที่ 2 และ build.sbt ในตอนที่ 4.1)
+</p>
+<p>
+  การใช้งานต้องตั้งสองอย่าง คือ log ที่คาดว่าจะเห็น กับโค้ดที่ทำให้ log นั้นเกิด ตัวอย่างของเล่มใช้ SimplifiedManager ตัวเดิม คาดว่าจะเห็น it's done ระดับ INFO และทำให้เกิดด้วยการส่งข้อความ Log
+</p>
+<CodeBlock lang="scala" title="Listing 4.5 · AsyncLogSpec (เทสต์ข้อแรก)" code={logSpec} />
+<p>
+  <code>LoggingTestKit.info("it's done")</code> ตั้งว่าคาดอะไร ส่วนโค้ดในวงเล็บปีกกาหลัง <code>expect</code> คือตัวที่ทำให้ log เกิด
+  LoggingTestKit จะดู log ทุกบรรทัดระหว่างที่โค้ดนั้นทำงาน ถ้าไม่เจอบรรทัดที่ตรง เทสต์ตก ผมรันแล้วผ่านทั้ง Akka และ Pekko log ที่เกิดคือ <code>INFO SimplifiedManager$ - it's done</code>
+</p>
+<p>
+  สังเกตว่าเทสต์ไม่ได้บอกเลยว่าแอคเตอร์ตัวไหนต้องเป็นคนเขียน มันตรวจแค่ว่ามีใครสักคนใน ActorSystem นี้เขียน it's done ระดับ INFO
+  ต่างจาก BehaviorTestKit ในตอนที่ 4.1 ที่เห็นแค่ log ของแอคเตอร์ตัวที่มันสร้าง
+</p>
+
+<h2>จับข้อความที่หายไปที่ dead letters</h2>
+<p class="ak-where">Section 4.3.3 · p.78-79 · Listing 4.6</p>
+<p>
+  จำ deadLetters จากบทที่ 2 และ 3 ได้ไหม ข้อความที่ส่งไปหาแอคเตอร์ที่ไม่อยู่แล้ว จะไปตกที่ deadLetters และ Akka เขียน log บอก
+  เราจึงใช้ LoggingTestKit จับ log นี้ได้ เพื่อพิสูจน์ว่ามีข้อความหาย
+</p>
+<p>
+  ต้องมีแอคเตอร์ที่หยุดไปแล้ว ซึ่งสร้างง่าย ๆ ด้วย <code>Behaviors.stopped</code> ที่หยุดตั้งแต่ตอนเกิด เล่มตั้งชื่อมันว่า carl แล้วส่ง "Hello" หามันสองครั้ง
+  คราวนี้ log ที่คาดไม่ได้เป็นข้อความตายตัว จึงเริ่มจาก <code>LoggingTestKit.empty</code> แล้วเติมเงื่อนไขเอง: ระดับ log ด้วย <code>withLogLevel</code> และหน้าตาข้อความด้วย <code>withMessageRegex</code>
+  ซึ่งรับ<ReadsTerm t={TERMS.regex} text="รูปแบบตัวอักษร" /> (<i>regular expression</i> หรือ regex)
+</p>
+<CodeBlock lang="scala" title="Listing 4.6 · เทสต์ข้อที่สองใน AsyncLogSpec" code={deadLetterTest} />
+<p>
+  <code>spawn</code> ตรงนี้เรียกได้เลยโดยไม่มี <code>testKit.</code> เพราะ ScalaTestWithActorTestKit เตรียมไว้ให้ (ตอนที่แล้ว)
+  ผมรันแล้วผ่านทั้งสองฝั่ง ระหว่างรัน Akka เขียน log สองบรรทัด บรรทัดละหนึ่งข้อความที่หาย
+</p>
+<CodeBlock lang="text" title="log ระหว่างรันจริง (Akka 2.6.20 ตัดเวลาออก บรรทัดที่สองย่อท้าย)" code={deadLetterLines} />
+<p>
+  ตัวเลขในวงเล็บเหลี่ยมคือตัวนับ dead letters บรรทัดแรก [1] บรรทัดที่สอง [2]
+</p>
+<p>
+  ทีนี้อ่าน regex ทีละชิ้น <code>.*</code> แปลว่าตัวอะไรก็ได้ ยาวเท่าไรก็ได้
+  regex นี้จึงบอกว่าข้อความต้องมีคำว่า Message, to, carl, was not delivered, เลข 2 และ dead letters encountered เรียงตามลำดับนี้
+</p>
+<p>
+  ระหว่าง was not delivered กับ dead letters encountered ในข้อความจริงมีแค่ตัวนับ เลข 2 จึงต้องเป็นตัวนับเท่านั้น บรรทัด [1] ไม่ตรง บรรทัด [2] ตรง
+  เทสต์จึงผ่านเมื่อมีข้อความหายถึงชิ้นที่สอง ซึ่งพิสูจน์ว่า "Hello" ทั้งสองครั้งไปตกที่ deadLetters แทนที่จะถึง carl
+</p>
+<p>
+  ข้อควรระวัง (ข้อสังเกตของผมจากการอ่าน regex): ตัวนับนี้นับรวมทั้ง ActorSystem ไม่ได้เริ่มใหม่ทุกเทสต์ ตัวอย่างนี้ได้ [1] กับ [2] เพราะในคลาสนี้ไม่มีเทสต์อื่นทำข้อความหายมาก่อน
+  ถ้ามี ตัวนับจะเริ่มที่เลขอื่น แล้ว regex ที่ล็อกเลข 2 ไว้อาจตกทั้งที่ข้อความหายจริง หรือผ่านทั้งที่หายในเทสต์นี้แค่ชิ้นเดียว
+</p>
+<p>
+  ฝั่ง Pekko ข้อความเหมือนกันทุกคำ ต่างแค่คำว่า akka ในข้อความกลายเป็น pekko เช่น path ขึ้นต้นด้วย <code>pekko://AsyncLogSpec/...</code>
+  regex ของเล่มไม่ได้พูดถึง akka หรือ pekko จึงใช้ได้ทั้งสองฝั่งโดยไม่ต้องแก้
+</p>
+
+<h2>log ตอนเทสต์ผ่านคือเสียงรบกวน</h2>
+<p class="ak-where">Section 4.3.4 · p.79-80</p>
+<p>
+  ตอนเทสต์ผ่านหมด log คือ<ReadsTerm t={TERMS.noise} text="เสียงรบกวน" /> (<i>noise</i>) ที่บังผลเทสต์
+  ตอนเทสต์ตกเท่านั้นที่เราอยากได้ log ทุกบรรทัดมาไล่หาสาเหตุ
+</p>
+<p>
+  ลองรัน AsyncLogSpec โดยตั้ง logback ให้พิมพ์ทุกอย่างออกจอตามปกติ ก่อนผลเทสต์มี log สามบรรทัดนี้ ซึ่งเป็นสามบรรทัดเดียวกับที่เล่มแสดง
+</p>
+<CodeBlock lang="text" title="log ก่อนผลเทสต์ (ลองรันจริง Akka 2.6.20 ตัดเวลาออก)" code={noisyOutput} />
+<p>
+  เทสต์ผ่าน สามบรรทัดนี้จึงไม่มีประโยชน์ ถ้ามีเทสต์เป็นร้อยข้อ log แบบนี้จะท่วมจอจนหาผลเทสต์ไม่เจอ
+</p>
+
+<h3>เก็บ log ไว้ก่อน เทออกเฉพาะตอนตก</h3>
+<p>
+  ทางแก้ของเล่มคือเก็บ log ทุกบรรทัดของเทสต์แต่ละข้อไว้ก่อน ยังไม่พิมพ์ ข้อไหนผ่านก็ทิ้งไป ข้อไหนตกค่อยเทของข้อนั้นออกหน้าจอ
+</p>
+
+<ZoomableDiagram caption="log ทุกบรรทัดถูกเก็บไว้ก่อน เทสต์ผ่านก็ไม่พิมพ์ เทสต์ตกจึงเทออกหน้าจอ">
+  <svg viewBox="0 0 720 300" role="img" aria-label="ซ้ายสุดคือ log ทุกบรรทัดตั้งแต่ระดับ DEBUG ลูกศรไปที่ CapturingAppender ซึ่งเก็บ log ของเทสต์ข้อนี้ไว้ จากนั้นแยกสองทาง ทางบน เทสต์ผ่าน ไม่พิมพ์อะไร ทางล่าง เทสต์ตก LogCapturing สั่งเท log ผ่าน logger ชื่อ CapturingAppenderDelegate ออกไปที่ STDOUT หน้าจอ" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <defs>
+      <marker id="ak43-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="16" y="110" width="160" height="64" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="96" y="137" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">log ทุกบรรทัด</text>
+    <text x="96" y="159" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">(root DEBUG)</text>
+
+    <rect x="220" y="100" width="200" height="84" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="320" y="132" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">CapturingAppender</text>
+    <text x="320" y="158" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">เก็บ log ของเทสต์ข้อนี้ไว้</text>
+
+    <rect x="470" y="30" width="234" height="64" rx="10" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="587" y="57" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">เทสต์ผ่าน</text>
+    <text x="587" y="80" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ไม่พิมพ์อะไร เห็นแค่ผลเทสต์</text>
+
+    <rect x="470" y="170" width="234" height="84" rx="10" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="587" y="194" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">เทสต์ตก: LogCapturing สั่งเท</text>
+    <text x="587" y="217" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">CapturingAppenderDelegate</text>
+    <text x="587" y="240" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ออก STDOUT หน้าจอ</text>
+
+    <line x1="176" y1="142" x2="216" y2="142" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak43-arr)" />
+    <path d="M420 124 H445 V62 H466" style="fill:none;stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak43-arr)" />
+    <path d="M420 160 H445 V212 H466" style="fill:none;stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak43-arr)" />
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ทำได้ด้วยสองชิ้น ชิ้นแรกคือไฟล์ตั้งค่า logback ตามที่เล่มให้มา วางครั้งเดียวต่อโปรเจกต์ (ผมวางไว้ที่ <code>src/test/resources/logback-test.xml</code> ซึ่ง logback อ่านเฉพาะตอนเทสต์)
+</p>
+<CodeBlock lang="xml" title="logback-test.xml ตามเล่ม (Akka)" code={logbackXml} />
+<ul>
+  <li><code>STDOUT</code> คือ <ReadsTerm t={TERMS.appender} text="appender" /> ธรรมดาที่เขียน log ออกหน้าจอ (ConsoleAppender) ใช้ได้กับทุกแอปบน JVM</li>
+  <li><code>CapturingAppender</code> มาจากชุดเทสต์ของ Akka เป็น appender ที่เก็บ log ของเทสต์ไว้เฉย ๆ ยังไม่พิมพ์</li>
+  <li><code>root level="DEBUG"</code> ส่ง log ทุกบรรทัดตั้งแต่ระดับ DEBUG ขึ้นไปเข้า CapturingAppender ตัวเดียว ไม่มีอะไรออกจอตรง ๆ (log แต่ละบรรทัดมีระดับ เช่น DEBUG, INFO, WARN, ERROR เรียงจากละเอียดไปถึงร้ายแรง DEBUG ละเอียดที่สุด ตั้งไว้ที่ DEBUG จึงได้ทุกระดับ)</li>
+  <li><code>CapturingAppenderDelegate</code> ชื่อชวนให้คิดว่าเป็น appender แต่ในไฟล์มันเป็นชื่อ logger ที่ชี้ไป STDOUT ตอนเทสต์ตก log ที่เก็บไว้จะถูกพิมพ์ผ่านชื่อนี้ จึงไปโผล่ที่หน้าจอ</li>
+</ul>
+<p>
+  ชิ้นที่สองคือผสม trait <code>LogCapturing</code> เข้าไปในคลาสเทสต์ มันคอยบอก CapturingAppender ว่าเทสต์แต่ละข้อเริ่มและจบเมื่อไร ผ่านหรือตก ถ้าตกก็สั่งเท log ของข้อนั้นออกมา
+  ถ้ามีไฟล์ตั้งค่าแต่ไม่ผสม LogCapturing log จะเงียบ แต่ตอนตกก็จะไม่ได้ log กลับมา
+</p>
+
+<h3>ลองทั้งตอนผ่านและตอนตก</h3>
+<p>
+  เล่มบอกผลไว้เป็นคำพูด ผมเลยเขียนเทสต์เพิ่มสองคลาสไว้ดูของจริง ทั้งสองส่งข้อความ Log ให้ manager เขียน it's done แล้วส่งต่อ "x" ไปที่ probe
+  คลาสแรกตรวจว่าได้ "x" จึงผ่าน คลาสที่สองตั้งใจตรวจว่าได้ "y" จึงตก
+</p>
+<CodeBlock lang="scala" title="CaptureSpec.scala (ผมเขียนเพิ่ม)" code={captureSpecs} />
+<p>
+  คลาสที่ผ่านพิมพ์แค่ผลเทสต์ ไม่มี log สักบรรทัด
+</p>
+<CodeBlock lang="text" title="ผลรันจริง CapturePassSpec (Akka 2.6.20)" code={passOutput} />
+<p>
+  คลาสที่ตกได้ log ทั้งหมดของข้อนั้นกลับมา มีบรรทัด <code>--&gt;</code> บอกจุดเริ่มกับ <code>&lt;--</code> บอกจุดจบ พร้อมสาเหตุว่าตกเพราะได้ x แทน y
+  ระหว่างนั้นมี log จริงทั้งหมด รวมถึง it's done ของ manager และบรรทัด Logging started/finished ที่ LogCapturing เติมให้ ซึ่งเล่มไม่ได้แสดง (ส่วนที่เป็น ... ผมย่อเอง)
+</p>
+<CodeBlock lang="text" title="ผลรันจริง CaptureFailSpec (Akka 2.6.20 ย่อบางส่วน)" code={failOutput} />
+<p>
+  สังเกตว่า log ที่เทออกมาต่อกันเป็นบรรทัดเดียวยาวเหยียด เพราะ pattern ในไฟล์ตั้งค่าของเล่มไม่มี <code>%n</code> ซึ่งเป็นตัวขึ้นบรรทัดใหม่ของ logback
+  แก้โดยเติม <code>%n</code> ท้าย pattern
+</p>
+<CodeBlock lang="xml" title="pattern ที่เติม %n แล้ว" code={patternFix} />
+<p>
+  ผมรัน CaptureFailSpec ซ้ำหลังแก้ คราวนี้ log หนึ่งรายการต่อหนึ่งบรรทัด อ่านง่ายขึ้นมาก
+</p>
+<CodeBlock lang="text" title="ลองรันจริงหลังเติม %n (Akka 2.6.20 ย่อบางส่วน)" code={fixedOutput} />
+
+<h3>ฝั่ง Pekko</h3>
+<p>
+  ใช้ได้เหมือนกันทุกอย่าง ผลมีรูปเดียวกัน ต่างที่ชื่อคลาสในไฟล์ตั้งค่าต้องขึ้นต้นด้วย <code>org.apache.pekko.</code> และ import ของ LogCapturing เป็น <code>org.apache.pekko.actor.testkit.typed.scaladsl.LogCapturing</code>
+  ส่วนชื่อ logger ใน log ที่เทออกมาก็เป็นชื่อฝั่ง Pekko
+</p>
+<CodeBlock lang="diff" title="logback-test.xml: Akka เทียบ Pekko" code={pekkoXmlDiff} />
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม</summary>
+  <ul>
+    <li>หัวข้อ 4.3.4 เขียนว่า AsyncLogSpec มาจาก Listing 4.3 ที่จริงคือ Listing 4.5 (Listing 4.3 คือ CounterTimer)</li>
+    <li>เล่มใช้ logback 1.2.3 ผมใช้ 1.2.11 กับ Akka และ 1.5.18 กับ Pekko</li>
+    <li>log ที่เทออกมาตอนเทสต์ตกต่อกันเป็นบรรทัดเดียว เพราะ pattern ไม่มี <code>%n</code> เติมแล้วรันซ้ำได้บรรทัดละรายการ (ข้างบน)</li>
+  </ul>
+</details>
+
+<details class="expander">
+  <summary>ทั้งบทในสี่บรรทัด</summary>
+  <p class="ak-where">Chapter 4 summary · p.81</p>
+  <ul>
+    <li>โลกจำลองของ BehaviorTestKit มองเห็นไส้ใน ผลแน่นอน แต่ไม่มีเวลาจริงและไม่มีแอคเตอร์ตัวอื่น (ตอนที่ 4.1)</li>
+    <li>ActorTestKit ใช้ระบบจริง เทสต์ timer และแอคเตอร์หลายตัวได้ แต่มองได้แค่สิ่งที่ออกมา ScalaTestWithActorTestKit เปิดปิดระบบให้ (ตอนที่ 4.2)</li>
+    <li>monitor ให้ probe เห็นทุกข้อความที่แอคเตอร์ได้รับ และการตกปลาให้เลือกทีละข้อความว่าสนตัวไหน (ตอนที่ 4.2)</li>
+    <li>LoggingTestKit ตรวจ log ในระบบจริง ส่วน CapturingAppender กับ LogCapturing ทำให้ log เงียบตอนผ่านและกลับมาตอนตก (ตอนนี้)</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'LoggingTestKit.info("it\'s done").expect { manager ! SimplifiedManager.Log } ตรวจอะไร',
+      choices: ['ว่า manager ตัวนี้เท่านั้นที่เขียน it\'s done', 'ว่า log ถูกเก็บลงคิวของ BehaviorTestKit', 'ว่ามีใครก็ได้ในระบบเขียน it\'s done ระดับ INFO'],
+      answer: 2,
+      why: 'expectation ของ LoggingTestKit ครอบทั้ง ActorSystem ไม่ได้ระบุว่าแอคเตอร์ตัวไหนเขียน ต่างจาก BehaviorTestKit ที่เห็นแค่แอคเตอร์ตัวเดียว',
+    },
+    {
+      q: 'ส่ง "Hello" ไปหา carl ที่หยุดแล้วแค่ครั้งเดียว เทสต์ dead letters ของเล่มจะเป็นยังไง',
+      choices: ['ตก เพราะไม่มีบรรทัดที่ตัวนับเป็น 2', 'ผ่าน เพราะ regex มีคำว่า carl อยู่แล้ว', 'ผ่าน เพราะ .* ตรงกับทุกอย่าง'],
+      answer: 0,
+      why: 'เลข 2 ใน regex อยู่ระหว่าง was not delivered กับ dead letters encountered ซึ่งในข้อความจริงคือตัวนับ ต้องมีข้อความหายชิ้นที่สองถึงจะตรง',
+    },
+    {
+      q: 'ในไฟล์ logback-test.xml ของเล่ม CapturingAppenderDelegate คืออะไร',
+      choices: ['appender ที่เขียน log ลงไฟล์', 'trait ที่ต้องผสมเข้าคลาสเทสต์', 'ชื่อ logger ที่ชี้ไปที่ STDOUT'],
+      answer: 2,
+      why: 'ในไฟล์มันอยู่ในแท็ก logger ที่ชี้ไปที่ STDOUT เมื่อ LogCapturing สั่งเท log ของข้อที่ตก log จะออกทาง logger นี้ไปที่หน้าจอ ส่วน trait ที่ต้องผสมคือ LogCapturing',
+    },
+    {
+      q: 'ตั้งไฟล์ logback ตามเล่มแล้ว แต่ลืมผสม LogCapturing เข้าคลาสเทสต์ จะเป็นยังไง',
+      choices: ['log พิมพ์ทุกบรรทัดออกจอเหมือนเดิม', 'log เงียบตอนผ่าน และตอนตกก็เงียบด้วย', 'คอมไพล์ไม่ผ่าน เพราะขาด trait'],
+      answer: 1,
+      why: 'root ส่ง log ทุกบรรทัดเข้า CapturingAppender ซึ่งเก็บไว้เฉย ๆ คนที่สั่งเทตอนเทสต์ตกคือ LogCapturing ไม่มีมันก็ไม่มีใครสั่ง',
+    },
+    {
+      q: 'เทสต์ dead letters ทำไมเริ่มจาก LoggingTestKit.empty แทน LoggingTestKit.info("...")',
+      choices: ['เพราะ dead letters ไม่มีระดับ log', 'เพราะข้อความที่คาดไม่ตายตัว ต้องใช้ regex', 'เพราะ info ใช้กับแอคเตอร์ที่หยุดแล้วไม่ได้'],
+      answer: 1,
+      why: 'ข้อความ dead letters มี path กับตัวนับที่เปลี่ยนไปได้ จึงเริ่มจากเงื่อนไขว่าง แล้วเติม withLogLevel(Level.INFO) กับ withMessageRegex(...) เอง',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

@@ -1,0 +1,353 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 35 ของ Build a Large Language Model (From Scratch) · ภาคผนวก E หัวข้อเปิด, Section E.1 และ E.4 ช่วงแรก (p.322-324, 328-330)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0)
+// รันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU (เครื่องเดียวกับบทที่ 6)
+// ของผมเอง: ตัวอย่าง Linear(6, 4) rank 2 (A (6, 2), B (2, 4), 20 กับ 28 ตัว, ผลเท่ากันตอนเริ่ม ต่างกันเมื่อ B ไม่เป็นศูนย์)
+// ของผมเอง: เลขขนาดของ W_query (589,824 กับ 24,576) และคำอธิบายว่าแถวของ A·B เป็นส่วนผสมของ 16 แถวของ B
+// สูตรในเล่ม (p.322-324) PDF ทำสัญลักษณ์ Δ หล่น แต่รูป E.1 และคำบรรยายยืนยันว่าเป็น W + ΔW และ W + AB
+// แผนที่ความครบของภาคผนวกอยู่ที่ docs/reads/build-llm-from-scratch/coverage/appendix-e.md
+
+const loraCode = `import math
+
+class LoRALayer(torch.nn.Module):
+    def __init__(self, in_dim, out_dim, rank, alpha):
+        super().__init__()
+        self.A = torch.nn.Parameter(torch.empty(in_dim, rank))
+        torch.nn.init.kaiming_uniform_(self.A, a=math.sqrt(5))  # แบบ nn.Linear
+        self.B = torch.nn.Parameter(torch.zeros(rank, out_dim))  # ศูนย์ทั้งแผ่น
+        self.alpha = alpha
+        self.rank = rank
+
+    def forward(self, x):
+        x = (self.alpha / self.rank) * (x @ self.A @ self.B)
+        return x`;
+
+const linearCode = `class LinearWithLoRA(torch.nn.Module):
+    def __init__(self, linear, rank, alpha):
+        super().__init__()
+        self.linear = linear                     # Linear ตัวเดิม
+        self.lora = LoRALayer(
+            linear.in_features, linear.out_features, rank, alpha
+        )
+
+    def forward(self, x):
+        return self.linear(x) + self.lora(x)     # ผลเดิม + ส่วนของ LoRA`;
+
+const toyCode = `torch.manual_seed(123)
+lin = torch.nn.Linear(6, 4)                  # Linear เล็ก ๆ รับ 6 ส่งออก 4
+w = LinearWithLoRA(lin, rank=2, alpha=2)
+x = torch.randn(3, 6)                        # อินพุต 3 แถว
+
+print("A", tuple(w.lora.A.shape), "B", tuple(w.lora.B.shape))
+print("B เป็นศูนย์หมด:", bool((w.lora.B == 0).all()))
+print("ผลเท่ากับ Linear เดิม:", torch.equal(lin(x), w(x)))
+print("ตัวเลขของ LoRA:", sum(p.numel() for p in w.lora.parameters()),
+      "ของ Linear:", sum(p.numel() for p in lin.parameters()))
+
+with torch.no_grad():
+    w.lora.B.normal_()                       # แกล้งใส่ค่าสุ่มให้ B (_ ท้ายชื่อ = แก้ค่าในตัวเอง)
+# allclose: เท่ากันไหม โดยเผื่อทศนิยมเล็กน้อย
+print("ใส่ค่าให้ B แล้ว ผลยังเท่าเดิมไหม:", torch.allclose(lin(x), w(x)))`;
+
+const toyOut = `A (6, 2) B (2, 4)
+B เป็นศูนย์หมด: True
+ผลเท่ากับ Linear เดิม: True
+ตัวเลขของ LoRA: 20 ของ Linear: 28
+ใส่ค่าให้ B แล้ว ผลยังเท่าเดิมไหม: False`;
+
+// ศัพท์ใหม่ของตอนนี้ คำที่ตอนก่อนแกะแล้ว (fine-tuning, parameter, weight, hyperparameter, nn.Linear, bias,
+// matrix multiplication, weight initialization, backpropagation, freeze, classification head ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  lora: {
+    term: 'LoRA (Low-Rank Adaptation)',
+    say: 'ลอรา (โลว์ แรงก์ อะแดปเทชัน)',
+    meaning: 'วิธี fine-tune ที่ไม่แตะ weight เดิมของโมเดล แต่เพิ่มตารางเล็ก ๆ สองแผ่นข้าง layer แล้วฝึกเฉพาะสองแผ่นนั้น',
+    root: '<i>adaptation</i> คือการปรับให้เข้ากับงานใหม่ <i>low-rank</i> บอกว่าส่วนที่ปรับถูกจำกัดให้แคบ (เล่าในหัวข้อ ทำไมเรียกว่า low rank) เสนอโดย Hu และคณะ (หู) ปี 2021 (arXiv 2106.09685)',
+  },
+  peft: {
+    term: 'Parameter-efficient fine-tuning',
+    say: 'พารามิเตอร์ อิฟฟิเชียนต์ ไฟน์ จูนนิง',
+    meaning: 'กลุ่มวิธี fine-tune ที่ฝึกตัวเลขแค่ส่วนน้อยของโมเดล เพื่อประหยัดแรงเครื่องและที่เก็บ LoRA เป็นวิธีหนึ่งในกลุ่มนี้',
+    root: '<i>efficient</i> คือคุ้ม ใช้ของน้อยแต่ได้งาน มักย่อว่า PEFT (เพฟต์)',
+  },
+  rank: {
+    term: 'Rank (ของ LoRA)',
+    say: 'แรงก์',
+    meaning: 'ขนาดด้านในที่ A กับ B ใช้ร่วมกัน (เขียนว่า r) A กว้าง r คอลัมน์ B สูง r แถว ยิ่ง r มาก ยิ่งมีตัวเลขให้ฝึกมาก และเป็นเพดานของ rank ของตาราง A·B',
+    root: 'คำเดียวกับ rank ที่แปลว่าอันดับหรือระดับชั้น ในวิชาพีชคณิตเชิงเส้น rank ของตารางคือจำนวนแถวที่สร้างจากการผสมแถวอื่นไม่ได้',
+  },
+  alpha: {
+    term: 'Alpha (ของ LoRA)',
+    say: 'แอลฟา',
+    meaning: 'ตัวเลขที่คุมว่าส่วนของ LoRA ดังแค่ไหนเมื่อบวกเข้ากับผลเดิม โค้ดของเล่มคูณผลของ LoRA ด้วย alpha / rank',
+    root: 'α ตัวอักษรตัวแรกของกรีก ในคณิตศาสตร์นิยมใช้เป็นชื่อตัวคูณปรับขนาด',
+  },
+  kaiming: {
+    term: 'Kaiming initialization',
+    say: 'ไคหมิง อินิเชียลไลเซชัน',
+    meaning: 'วิธีสุ่มค่าเริ่มต้นของ weight ที่ตั้งช่วงสุ่มตามจำนวนอินพุตของ layer เพื่อไม่ให้ค่าที่ไหลผ่านหลายชั้นโตหรือหดเกินไป nn.Linear ของ PyTorch ใช้วิธีนี้เป็นค่าตั้งต้น',
+    root: 'ตั้งชื่อตาม Kaiming He (ไคหมิง เหอ) ผู้เขียนหลักของงานที่เสนอวิธีนี้ในปี 2015 คนเดียวกับที่เสนอ ResNet ที่เราเจอในตอนที่ 20',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่ 34 เราเซฟตัวกรองสแปมของบทที่ 6 ทั้งตัวได้ไฟล์ 548 MB สมมุติว่าบริษัทหนึ่งรับทำตัวกรองแบบนี้ให้ลูกค้าสามราย แต่ละรายมีข้อความของตัวเอง ถ้าเซฟแบบนั้นก็ต้องเก็บโมเดลเต็มตัวสามชุด ทั้งที่แต่ละชุดต่างจาก GPT-2 ตัวตั้งต้นแค่ไม่กี่ส่วน
+</p>
+<p>
+  ทางหนึ่งคือเซฟเฉพาะส่วนที่ฝึก บทที่ 6 ฝึก 7,090,946 ตัวในชั้นบนสุด ตัวละ 4 ไบต์ก็ราว 28 MB ต่อลูกค้า แต่ทางนี้เราต้องเลือกเองว่าจะปล่อยชั้นไหนให้ฝึก ชั้นที่เหลือไม่ได้ปรับให้เข้ากับงานเลย
+</p>
+<p>
+  ภาคผนวก E ทำงานสแปมเดิมอีกรอบด้วยอีกทาง weight ของ GPT-2 ไม่ขยับเลยสักตัว แต่ Linear ทุกตัวได้ส่วนปรับเล็ก ๆ ของตัวเองไว้ฝึก ตอนนี้ดูไอเดียกับโค้ดชิ้นเล็กก่อน ตอนหน้าค่อยเอาไปใส่ GPT-2 ฝึกจริง แล้ววางข้างบทที่ 6 ทั้งจำนวนตัวเลข ความแม่น และขนาดไฟล์
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม รันบนเครื่องเดียวกับบทที่ 6 ช่วงที่ขึ้นต้นว่า "สมมุติ" ตัวอย่าง Linear ขนาดเล็ก และส่วนที่บอกว่าผมเติม เป็นของผม ภาพผมวาดเอง</p>
+
+<h2>ตาราง weight หนึ่งแผ่น กับส่วนที่ต้องขยับ</h2>
+<p class="bl-where">หัวข้อเปิดภาคผนวก · Section E.1 · p.322-323</p>
+<p>
+  วิธีที่เล่มใช้ชื่อ <ReadsTerm t={TERMS.lora} text="LoRA" /> เล่มบอกว่าเป็นหนึ่งในวิธีที่คนใช้กันมากที่สุดของกลุ่ม <ReadsTerm t={TERMS.peft} text="parameter-efficient fine-tuning" /> คือ fine-tune โดยฝึกตัวเลขแค่ส่วนน้อย (ตัวเลขที่ฝึกได้ เล่มเรียก trainable parameters) เล่มสาธิตกับงานสแปมของบทที่ 6 และบอกว่าใช้กับการ fine-tune ให้ทำตามคำสั่งของบทที่ 7 ได้เหมือนกัน
+</p>
+<p>
+  เริ่มจาก layer เดียวก่อน ตัว <code>W_query</code> (ตารางที่ attention ใช้สร้าง query ของแต่ละ token จากตอนที่ 9) ใน GPT-2 small มีขนาด 768 x 768 คือ 589,824 ตัว ตอน fine-tune แบบที่เราทำมา backpropagation บอกว่าแต่ละตัวควรขยับไปเท่าไร รวมเป็นตารางของ "ส่วนที่ขยับ" ขนาดเท่า W พอดี เล่มเรียกว่า ΔW (อ่านว่า เดลตา ดับเบิลยู Δ เป็นอักษรกรีกที่คณิตศาสตร์ใช้แทนส่วนที่เปลี่ยน)
+</p>
+<p>
+  weight หลังฝึกจึงเป็น W + ΔW ตารางใหญ่เท่าไร ส่วนที่ต้องฝึกก็ใหญ่เท่านั้น 589,824 ตัวต่อ layer นี้หนึ่งตัว
+</p>
+
+<h2>ΔW จากตารางเล็กสองแผ่น</h2>
+<p class="bl-where">Section E.1 · Figure E.1 · p.323</p>
+<p>
+  LoRA ฝึกตารางเล็กสองแผ่นชื่อ A กับ B แล้วใช้ผลคูณ A·B แทน ΔW weight ที่ใช้งานจึงเป็น W + A·B
+</p>
+<p>
+  ขนาดของสองแผ่นตั้งให้คูณกันแล้วได้ 768 x 768 พอดี ถ้า A เป็น 768 x 16 และ B เป็น 16 x 768 ผลคูณจะเป็น 768 x 768 เท่า W ตามกฎการคูณ matrix ของตอนที่ 9 (ด้านในต้องเท่ากัน ด้านนอกกลายเป็นขนาดของผล)
+  สองแผ่นมีตัวเลขรวม 768 x 16 + 16 x 768 = 24,576 ตัว ราว 4.2% ของ 589,824
+</p>
+<p>
+  ขนาดด้านในที่สองแผ่นใช้ร่วมกัน (16 ในตัวอย่างนี้) เขียนว่า r และเรียกว่า <ReadsTerm t={TERMS.rank} text="rank" /> (คำนี้เคยเจอในตอนที่ 13 ในความหมายจำนวนมิติของ tensor และตอนที่ 17 ในความหมายเลขประจำโปรเซส ที่นี่เป็นความหมายที่สาม) r เป็น hyperparameter คือค่าที่เราตั้งเองก่อนฝึก
+</p>
+
+<ZoomableDiagram caption="ฝึก ΔW เต็มตาราง เทียบกับฝึก A และ B ของ W_query (ปรับจากรูป E.1)">
+  <svg viewBox="12 0 700 316" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="ซ้าย fine-tune แบบเดิม W 768 x 768 บวก Delta W 768 x 768 ต้องฝึก 589,824 ตัว ขวา LoRA W 768 x 768 บวก A 768 x 16 คูณ B 16 x 768 ฝึก 24,576 ตัว W ไม่ขยับ" font-family="Sarabun, sans-serif">
+    <text x="170" y="30" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">fine-tune แบบเดิม</text>
+    <rect x="40" y="60" width="110" height="110" rx="4" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="95" y="120" text-anchor="middle" font-size="18" font-weight="700" style="fill:var(--rd-strong)">W</text>
+    <text x="170" y="122" text-anchor="middle" font-size="22" style="fill:var(--rd-ink)">+</text>
+    <rect x="190" y="60" width="110" height="110" rx="4" style="fill:var(--rd-accent-soft);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="245" y="120" text-anchor="middle" font-size="18" font-weight="700" style="fill:var(--rd-strong)">ΔW</text>
+    <text x="95" y="196" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">768 x 768</text>
+    <text x="245" y="196" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">768 x 768</text>
+    <text x="170" y="240" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">ฝึก 589,824 ตัว</text>
+
+    <line x1="350" y1="20" x2="350" y2="270" style="stroke:var(--rd-line)" stroke-width="1" />
+
+    <text x="530" y="30" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">LoRA</text>
+    <rect x="380" y="60" width="110" height="110" rx="4" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="435" y="120" text-anchor="middle" font-size="18" font-weight="700" style="fill:var(--rd-strong)">W</text>
+    <text x="510" y="122" text-anchor="middle" font-size="22" style="fill:var(--rd-ink)">+</text>
+    <rect x="530" y="60" width="18" height="110" rx="3" style="fill:var(--rd-accent-soft);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="539" y="52" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">A</text>
+    <text x="562" y="122" text-anchor="middle" font-size="16" style="fill:var(--rd-ink)">·</text>
+    <rect x="574" y="60" width="110" height="18" rx="3" style="fill:var(--rd-accent-soft);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="629" y="100" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">B</text>
+    <text x="435" y="196" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">768 x 768</text>
+    <text x="539" y="196" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">768 x 16</text>
+    <text x="629" y="196" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">16 x 768</text>
+    <text x="435" y="240" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ไม่ขยับ</text>
+    <text x="584" y="240" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">ฝึก 24,576 ตัว</text>
+    <text x="584" y="262" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">r = 16</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>ทำไมเรียกว่า low rank</h2>
+<p class="bl-where">Section E.1 · p.322 · ตัวอย่างแถวเป็นของผม</p>
+<p>
+  ลองดู A·B ทีละแถว เริ่มจากกรณีเล็กก่อน สมมุติ r = 2 และแถวแรกของ A คือ [3, 1] แถวแรกของผลคูณจะเท่ากับ 3 x (แถว 1 ของ B) + 1 x (แถว 2 ของ B) แถวที่สองของ A อาจเป็น [0, 2] ก็ได้ 0 x (แถว 1) + 2 x (แถว 2) ทุกแถวของผลคูณคือการผสมสองแถวของ B ในสัดส่วนที่ต่างกัน
+</p>
+<p>
+  r = 16 ก็เหมือนกัน แค่ผสม 16 แถว ΔW ที่ได้จาก A·B มี 768 แถว แต่ทุกแถวสร้างจาก 16 แถวชุดเดียวกันของ B ผสมกันได้หลายสัดส่วน แต่ออกนอก 16 แถวนี้ไม่ได้ ส่วนผสมแบบนี้คือสิ่งที่วิชาพีชคณิตเชิงเส้น (คณิตศาสตร์ว่าด้วย matrix) วัดด้วย rank ของตาราง ตารางที่ทุกแถวสร้างจาก r แถวมี rank ไม่เกิน r ค่า r ที่เราตั้งจึงเป็นเพดานของ rank ของ A·B ชื่อ low rank มาจากตรงนี้ (ตัวอย่างและคำอธิบายแถวเป็นของผม)
+</p>
+<p>
+  เล่มบอกว่าการจำกัดการปรับไว้แคบแบบนี้ยังจับส่วนที่สำคัญที่สุดของการปรับได้ เล่มไม่ได้พิสูจน์ในภาคผนวก ตอนหน้าเราจะได้เห็นเองว่าพอสำหรับงานสแปมหรือไม่
+</p>
+
+<h2>แยก W กับ LoRA ไว้คนละที่</h2>
+<p class="bl-where">Section E.1 · p.323-324</p>
+<p>
+  ทำไมไม่เอา A·B บวกเข้า W ให้เป็นตารางใหม่ตารางเดียวไปเลย ทำได้ แต่ไม่จำเป็น รูปในเล่มวาด W กับส่วนที่ปรับเป็นสองทางแยกกัน เพราะการคูณ matrix มีสมบัติการแจกแจงแบบเดียวกับเลขธรรมดา ถ้า x คืออินพุต
+</p>
+<p class="bl-formula">x(W + A·B) = xW + xA·B</p>
+<p>
+  จึงคิดสองทางแยกกันแล้วบวกผลตอนท้ายได้ W ของ GPT-2 อยู่นิ่งตลอด ส่วน A กับ B เก็บเป็นไฟล์แยก แล้วค่อยต่อเข้าไปตอนใช้งาน
+</p>
+<p>
+  กลับไปที่บริษัทสมมุติ ลูกค้าสามรายจึงใช้ GPT-2 ตัวเดียวกัน แต่ละรายมีแค่ A กับ B ของตัวเอง เล่มบอกว่าวิธีนี้ประหยัดที่เก็บและขยายไปหลายงานได้ง่าย
+</p>
+
+<ZoomableDiagram caption="GPT-2 ตัวเดียวที่ไม่ขยับ กับ A และ B ของลูกค้าแต่ละราย (วาดเอง)">
+  <svg viewBox="0 0 640 270" style="display:block;margin:0 auto;max-width:768px" role="img" aria-label="GPT-2 ตัวเดียว weight ไม่ขยับ อยู่ตรงกลาง ต่อกับไฟล์ A และ B ของลูกค้า ก ข ค สามไฟล์ แต่ละไฟล์เล็ก" font-family="Sarabun, sans-serif">
+    <rect x="200" y="20" width="240" height="70" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="320" y="50" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">GPT-2 ตัวเดียว</text>
+    <text x="320" y="74" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">weight W ไม่ขยับ</text>
+    {['ก', 'ข', 'ค'].map((c, i) => (
+      <g>
+        <line x1="320" y1="90" x2={110 + i * 210} y2="160" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <rect x={40 + i * 210} y="160" width="140" height="58" rx="8" style="fill:var(--rd-accent-soft);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x={110 + i * 210} y="186" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">A, B ของลูกค้า {c}</text>
+        <text x={110 + i * 210} y="207" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ไฟล์เล็ก</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<h2>LoRALayer: A สุ่ม B เป็นศูนย์</h2>
+<p class="bl-where">Section E.4 · Figure E.2 · Listing E.5 · p.328-329</p>
+<p>
+  ในโค้ด เล่มเขียนคลาส <code>LoRALayer</code> ที่ถือ A กับ B ไว้ รับอินพุต x แล้วคืน x·A·B ออกไป (คูณตัวปรับขนาดอีกตัวหนึ่ง เล่าข้างล่าง) ขนาดของสองแผ่นมาจากอินพุตกับเอาต์พุตของ layer ที่มันจะไปเกาะ (<code>in_dim</code>, <code>out_dim</code>) กับ rank
+</p>
+
+<CodeBlock lang="python" title="Listing E.5 LoRALayer" code={loraCode} />
+
+<p>
+  A เก็บเป็นขนาด (เข้า, r) และ B เป็น (r, ออก) จึงเขียน <code>x @ A @ B</code> ได้ตรง ๆ (<code>@</code> คือคูณ matrix ใน Python) ไม่ต้องกลับด้านแบบ <code>.weight</code> ของ <code>nn.Linear</code> ที่เก็บเป็น (ออก, เข้า) ส่วน <code>torch.empty</code> แค่จองที่ไว้ ค่ายังไม่มีความหมายจนบรรทัดถัดไปสุ่มใส่
+</p>
+<p>
+  A สุ่มค่าเริ่มด้วย <ReadsTerm t={TERMS.kaiming} text="kaiming_uniform_" /> แบบเดียวกับที่ <code>nn.Linear</code> ใช้ (<code>a=math.sqrt(5)</code> ก็เป็นค่าที่ <code>nn.Linear</code> ใช้) ส่วน B เริ่มเป็นศูนย์ทั้งแผ่น ผลคูณ A·B ตอนเริ่มจึงเป็นศูนย์ ส่วนของ LoRA ยังไม่ส่งอะไรออกมาเลย เล่มบอกว่านี่ทำให้ตอนเริ่ม weight เดิมไม่ถูกเปลี่ยน โมเดลที่ใส่ LoRA ทำงานเหมือน GPT-2 เดิมทุกตัวเลข การฝึกจึงขยับออกจากจุดที่ดีอยู่แล้ว
+</p>
+<p>
+  ทำไมไม่ให้ศูนย์ทั้งสองแผ่น ผมเติมเหตุผลให้ (เล่มไม่ได้เล่า) gradient ของ B คิดจาก x·A ส่วน gradient ของ A คิดจาก B ถ้าสองแผ่นเป็นศูนย์ gradient ของทั้งคู่ก็เป็นศูนย์ ไม่มีแผ่นไหนขยับได้เลย พอ A สุ่มไว้ B ได้ gradient ตั้งแต่ก้าวแรก ก้าวแรก A ยังได้ gradient ศูนย์เพราะ B เป็นศูนย์ พอ B ขยับแล้ว A ก็เริ่มเรียนตาม
+</p>
+<p>
+  มีค่าตั้งสองตัว rank คุมขนาดของ A กับ B คือคุมว่ามีตัวเลขให้ฝึกเท่าไร เล่มมองว่าเป็นการชั่งระหว่างความยืดหยุ่นของโมเดลกับความประหยัด อีกตัวคือ <ReadsTerm t={TERMS.alpha} text="alpha" /> ตัวคูณที่คุมว่าผลของ LoRA จะดังแค่ไหนเมื่อรวมกับผลเดิม ในโค้ดผลถูกคูณด้วย alpha / rank ถ้าตั้งสองค่าเท่ากัน ตัวคูณก็เป็น 1
+</p>
+<p>
+  ทำไมต้องหารด้วย rank เล่มไม่ได้บอก งานต้นฉบับของ LoRA (Hu และคณะ) บอกว่าทำให้ไม่ต้องจูน alpha ใหม่ทุกครั้งที่เปลี่ยน rank ผมอธิบายต่อแบบนี้ x·A·B เป็นผลบวกของ r ส่วน ยิ่ง r มากผลก็มีแนวโน้มโตตาม การหารด้วย r ดึงขนาดกลับมา ผลข้างเคียงคือถ้าเพิ่ม rank แต่ alpha เท่าเดิม ตัวคูณจะเล็กลง เช่น alpha 16 rank 32 ได้ 0.5
+</p>
+
+<h2>LinearWithLoRA: ต่อข้าง Linear เดิม</h2>
+<p class="bl-where">Section E.4 · Figure E.3 · Listing E.6 · p.329-330</p>
+<p>
+  <code>LoRALayer</code> คนเดียวยังไม่มี W เล่มจึงห่อมันคู่กับ <code>nn.Linear</code> ตัวเดิมเป็นคลาส <code>LinearWithLoRA</code> อินพุตเดียวกันวิ่งสองทาง ทางหนึ่งผ่าน Linear เดิม อีกทางผ่าน A กับ B แล้วบวกผลกัน ตรงกับสูตร xW + xA·B ของหัวข้อที่แล้ว
+</p>
+
+<ZoomableDiagram caption="อินพุตเดียววิ่งสองทาง ผล Linear เดิมบวกกับผลของ A และ B (ปรับจากรูป E.2-E.3)">
+  <svg viewBox="0 0 700 290" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="อินพุต x แยกสองทาง ทางบนผ่าน Linear เดิม weight W แช่แข็ง ทางล่างผ่าน A แล้ว B แล้วคูณ alpha หาร r ทั้งสองทางมาบวกกันได้ผลลัพธ์" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="e1-arr" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="20" y="100" width="70" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="55" y="128" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">x</text>
+
+    <polyline points="90,122 120,122 120,60 166,60" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#e1-arr)" />
+    <rect x="170" y="36" width="250" height="48" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="295" y="58" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Linear เดิม (W)</text>
+    <text x="295" y="76" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">แช่แข็ง</text>
+
+    <polyline points="120,122 120,186 166,186" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#e1-arr)" />
+    <rect x="170" y="164" width="70" height="44" rx="8" style="fill:var(--rd-accent-soft);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="205" y="192" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">A</text>
+    <line x1="240" y1="186" x2="266" y2="186" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#e1-arr)" />
+    <rect x="270" y="164" width="70" height="44" rx="8" style="fill:var(--rd-accent-soft);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="305" y="192" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">B</text>
+    <line x1="340" y1="186" x2="356" y2="186" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#e1-arr)" />
+    <rect x="360" y="164" width="96" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="408" y="191" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">คูณ alpha / r</text>
+    <text x="255" y="236" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">ฝึกแค่ A กับ B</text>
+
+    <polyline points="420,60 500,60 500,104" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#e1-arr)" />
+    <polyline points="456,186 500,186 500,140" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#e1-arr)" />
+    <circle cx="500" cy="122" r="18" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="500" y="129" text-anchor="middle" font-size="20" font-weight="700" style="fill:var(--rd-strong)">+</text>
+    <line x1="518" y1="122" x2="566" y2="122" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#e1-arr)" />
+    <rect x="570" y="100" width="110" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="625" y="128" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ผลลัพธ์</text>
+  </svg>
+</ZoomableDiagram>
+
+<CodeBlock lang="python" title="Listing E.6 LinearWithLoRA" code={linearCode} />
+
+<p>
+  เพราะ B เริ่มเป็นศูนย์ ตอนเริ่ม <code>LinearWithLoRA</code> จึงให้ผลเท่า Linear เดิมทุกตัวเลข ผมลองกับ Linear เล็ก ๆ ที่รับ 6 ค่าส่งออก 4 ค่า ตั้ง rank 2 เพื่อดูให้เห็นกับตา
+</p>
+
+<CodeBlock lang="python" title="ของผม: LinearWithLoRA บน Linear(6, 4)" code={toyCode} />
+<CodeBlock lang="text" title="ลองรันจริง (CPU, torch 2.15.0, seed 123 ค่าสุ่มต่างได้ตามเวอร์ชัน)" code={toyOut} />
+
+<p>
+  A ขนาด 6 x 2 กับ B ขนาด 2 x 4 รวมกันมี 12 + 8 = 20 ตัว ส่วน Linear เดิมมี 6 x 4 = 24 ตัวบวก bias อีก 4 รวม 28 ตัว ตอนเริ่มผลเท่ากันทุกตัวเลข (<code>torch.equal</code> เช็กแบบเป๊ะ ไม่มีเผื่อทศนิยม) พอผมแกล้งใส่ค่าสุ่มให้ B ผลก็เริ่มต่าง แปลว่าทาง A กับ B มีผลจริงเมื่อมันได้ฝึก
+</p>
+<p>
+  ตัวอย่างเล็กขนาดนี้ LoRA ประหยัดได้ไม่มาก (20 กับ 28) เพราะ rank 2 ไม่ได้เล็กกว่า 4 กับ 6 สักเท่าไร ตารางยิ่งใหญ่ ส่วนต่างยิ่งชัด อย่าง <code>W_query</code> ข้างบนที่ 24,576 กับ 589,824
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'Linear ตัวแรกของ feed forward ใน GPT-2 small มี W ขนาด 768 x 3072 ถ้าใส่ LoRA ที่ rank 16 จะมีตัวเลขให้ฝึกกี่ตัว',
+      choices: ['2,359,296', '61,440', '3,840', '49,152'],
+      answer: 1,
+      why: 'A เป็น 768 x 16 = 12,288 กับ B เป็น 16 x 3072 = 49,152 รวม 61,440 หรือคิดลัดว่า 16 x (768 + 3072) ส่วน 2,359,296 คือขนาดของ W ทั้งแผ่น',
+    },
+    {
+      q: 'ทำไมโค้ดของเล่มให้ B เริ่มเป็นศูนย์',
+      choices: [
+        'เพื่อให้ฝึกเร็วขึ้น',
+        'เพราะ kaiming_uniform_ ใช้กับ B ไม่ได้',
+        'ให้ A·B เป็นศูนย์ ผลตอนเริ่มจึงเท่าเดิม',
+      ],
+      answer: 2,
+      why: 'B เป็นศูนย์ทำให้ A·B เป็นศูนย์ LinearWithLoRA จึงให้ผลเท่า Linear เดิมตอนเริ่ม แบบที่ตัวอย่าง Linear(6, 4) เช็กได้ True การฝึกค่อย ๆ ขยับจากจุดนั้น',
+    },
+    {
+      q: 'อะไรทำให้เก็บ A กับ B แยกจาก W เป็นไฟล์ของแต่ละงานได้',
+      choices: [
+        'x(W + A·B) = xW + xA·B',
+        'A กับ B มีขนาดเท่า W',
+        'W ถูกลบทิ้งหลังฝึก',
+        'alpha ตั้งเท่ากับ rank',
+      ],
+      answer: 0,
+      why: 'สมบัติการแจกแจงของการคูณ matrix ทำให้ไม่ต้องรวม A·B เข้า W W จึงอยู่นิ่ง ส่วน A กับ B เป็นของแต่ละงาน ขนาดของสองแผ่นเล็กกว่า W มาก และ W ไม่ได้ถูกลบ',
+    },
+    {
+      q: 'เพิ่ม rank จาก 16 เป็น 32 โดยไม่แตะอย่างอื่น อะไรเปลี่ยน',
+      choices: [
+        'W ใหญ่ขึ้นเป็นสองเท่า',
+        'ผลของ LoRA ดังขึ้นเป็นสองเท่าเสมอ',
+        'B เลิกเริ่มที่ศูนย์',
+        'ตัวเลขให้ฝึกเพิ่มเป็นสองเท่า',
+      ],
+      answer: 3,
+      why: 'rank คือขนาดด้านในของ A และ B ตัวเลขให้ฝึกคือ r x (เข้า + ออก) จึงโตตาม r ส่วน W ไม่เปลี่ยน และความดังของผลคุมด้วย alpha / rank (alpha เท่าเดิม ตัวคูณกลับเล็กลงเป็น 0.5)',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-formula{
+    text-align:center;
+    font-weight:700;
+    color:var(--rd-strong);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

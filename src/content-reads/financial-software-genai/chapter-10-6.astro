@@ -1,0 +1,459 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 6 ของบทที่ 10 · หัวข้อ 10.7-Summary หน้า 344-354 ของเล่ม
+// รันจริงบน Windows 11, Python 3.13, FastAPI 0.166.0, psycopg 3.3.10, PostgreSQL ใน Docker, Next.js 16.5.0, MUI X DataGrid 9.19,
+// ภาพหน้าจอจาก Edge แบบ headless (SCRATCH fin10/run-notes/run.md ข้อ 0.5, 0.15-0.18, run-logs a5, c2, g1)
+// แทนที่: รหัส exception 006 ในเล่ม = 014 ในโค้ดของเรา (006 ของเราเป็น Invalid Record Size มาตั้งแต่บทที่ 8)
+// ของเรา: แถววงเงินของ Stellar (50,000), ไฟล์ที่สองของ Elemental, 404 และข้อความเมื่อบริษัทไม่มีวงเงิน, insert_record_with_ids,
+// คอลัมน์ Severity กับ Recovery ในตาราง Exceptions จากบทที่ 8
+
+const ddl1040 = `-- listing 10.40 (p.345 ย่อ)
+CREATE TABLE company_limits (
+    company_limit_id   UUID DEFAULT uuid_generate_v4(),
+    company_id         UUID NOT NULL REFERENCES companies (company_id)
+                       ON DELETE CASCADE ON UPDATE CASCADE,
+    daily_debit_limit  NUMERIC(12, 2) DEFAULT NULL,
+    daily_credit_limit NUMERIC(12, 2) DEFAULT NULL,
+    ...
+);`;
+
+const exc1041 = `-- listing 10.41 (p.345 ย่อ)
+INSERT INTO ach_exception_codes (exception_code, exception_severity, exception_description)
+VALUES ('006', 'warning', 'Company Limits Exceeded');
+INSERT INTO ach_recovery_options (exception_code, recovery_option)
+VALUES ('006', 'Alert company their limit has been exceeded');`;
+
+const dupRun = `ลองรันจริง: listing 10.41 กับรายการรหัสของผม
+ERROR:  duplicate key value violates unique constraint "ach_exception_codes_exception_code_key"
+DETAIL:  Key (exception_code)=(006) already exists.`;
+
+const parse1043 = `# listing 10.43 (p.346-347 ย่อ) ในตัวแกะ ตอนเจอ record ชนิด 8
+case "8":
+    ...
+    self._parse_batch_control(ach_record_id, line)
+    if CompanyLimitsSql().file_exceeds_company_limits(ach_file_id):
+        AchExceptionsSql().insert_record(
+            AchExceptionSchema(
+                ach_files_id=ach_file_id,
+                ach_batch_id=current_batch_header_id,
+                record_number=sequence_number,
+                exception_code=AchExceptions.COMPANY_LIMITS_EXCEEDED.value,
+            )
+        )`;
+
+const q1044 = `-- listing 10.44 (p.347-348 ย่อ)
+WITH ach_batch_totals AS (
+    SELECT c.company_id,
+           SUM(abcr.total_credit_entry_dollar_amount) AS current_credit_total,
+           SUM(abcr.total_debit_entry_dollar_amount)  AS current_debit_total
+      FROM ach_files AS af
+     INNER JOIN ... (ไฟล์ > batch header > batch control > บริษัท)
+     WHERE af.ach_files_id = %s
+     GROUP BY c.company_id
+)
+SELECT 1
+  FROM ach_files AS af
+ INNER JOIN ... INNER JOIN company_limits AS cl USING (company_id)
+  LEFT JOIN ach_batch_totals AS abt USING (company_id)
+ WHERE af.ach_files_id = %s
+   AND ( abt.current_credit_total > cl.daily_credit_limit
+         OR abt.current_debit_total > cl.daily_debit_limit )
+ LIMIT 1
+-- Python: return result.fetchone() is not None`;
+
+const excRun = `ลองรันจริง: อัปโหลด elemental_resources.ach (2 batch, batch ละ 10 รายการ)
+exceptions: [(13, '014', 'Company Limits Exceeded'), (25, '014', 'Company Limits Exceeded')]
+ทั้งสองแถวมี id ของ batch
+
+อัปโหลด stellar_services.ach (อยู่ในวงเงิน)    ไม่มี 014
+ไฟล์ของบริษัทที่ไม่อยู่ในตาราง               file_exceeds_company_limits = False`;
+
+const q1045 = `-- listing 10.45 (p.348-349 ย่อ)
+WITH ach_batch_totals AS (
+    SELECT c.company_id, SUM(...) AS current_credit_total, SUM(...) AS current_debit_total
+      FROM ach_records_type_5 AS art5
+     INNER JOIN ... INNER JOIN companies AS c
+             ON c.ach_company_id = abh.company_identification AND c.company_id = %s
+     GROUP BY c.company_id
+)
+SELECT cl.company_limit_id, cl.daily_debit_limit, cl.daily_credit_limit,
+       COALESCE(abt.current_credit_total, 0) AS current_credit_total,
+       COALESCE(abt.current_debit_total, 0) AS current_debit_total,
+       CASE WHEN abt.current_credit_total > cl.daily_credit_limit
+            THEN TRUE ELSE FALSE END AS daily_credit_exceeded,
+       CASE WHEN abt.current_debit_total > cl.daily_debit_limit
+            THEN TRUE ELSE FALSE END AS daily_debit_exceeded
+  FROM company_limits AS cl
+  LEFT JOIN ach_batch_totals AS abt USING (company_id)
+ WHERE cl.company_id = %s`;
+
+const limitsRun = `ลองรันจริง: GET /api/v1/companies/<id>/limits (ผมย่อ UUID)
+Elemental  {"daily_debit_limit": "400.00", "daily_credit_limit": "750.00",
+            "current_credit_total": "22354.00", "current_debit_total": "22861.00",
+            "daily_credit_exceeded": true, "daily_debit_exceeded": true}
+Stellar    {"daily_debit_limit": "50000.00", "daily_credit_limit": "50000.00",
+            "current_credit_total": "1084.00", "current_debit_total": "1194.00",
+            "daily_credit_exceeded": false, "daily_debit_exceeded": false}`;
+
+const dailyRun = `ลองรันจริง: ยอดของ Elemental (เทสต์ของผม)
+หลังไฟล์แรก                                   current_debit_total = 22861.00
+อัปโหลด elemental_resources_daily_billpay.ach    current_debit_total มากกว่า 22861.00
+ย้ายวันที่ของทุกไฟล์ไป 30 วันก่อน               current_debit_total เท่ากับบรรทัดบน ไม่ลดลง
+(เทสต์เช็กว่ามากกว่าและเท่าเดิม ไม่ได้พิมพ์ยอดหลังไฟล์ที่สอง)`;
+
+const ui1046 = `// listing 10.46 (p.349-350 ย่อ)
+<Title>Company Limits</Title>
+<Typography component="p" variant="h4">Company Credits:</Typography>
+<Typography component="p" variant="h6">
+    <Typography component="span" variant="h6"
+        style={{color: response.daily_credit_exceeded ? 'red' : 'green'}}>
+        {formatCurrency(response.current_credit_total)}
+    </Typography>
+    {" of "}
+    {formatCurrency(response.daily_credit_limit)}
+</Typography>
+... (Company Debits แบบเดียวกัน)`;
+
+const q1047 = `-- listing 10.47 (p.351 ย่อ) ส่วนที่เพิ่ม
+SELECT ae.ach_exceptions_id AS id, ..., acr.unparsed_record AS unparsed_record,
+       COALESCE(c.name, abh.company_name, '') AS company_name,
+       aro.recovery_option AS recovery_option
+  FROM ach_exceptions AS ae
+ INNER JOIN ach_exception_codes AS aec USING (exception_code)
+ ...
+  LEFT JOIN ach_recovery_options AS aro USING (exception_code)
+  LEFT JOIN ach_batch_headers AS abh USING (ach_records_type_5_id)
+  LEFT JOIN companies AS c ON abh.company_identification = c.ach_company_id
+ WHERE ae.ach_files_id = %s
+   AND ae.ach_exceptions_id = %s`;
+
+const detailRun = `ลองรันจริง: รายละเอียดของ exception สองตัว (ผมย่อ)
+014  "company_name": "Elemental Resources Inc.",
+     "recovery_option": "Alert company their limit has been exceeded"
+001  "company_name": "",
+     "recovery_option": "Request a corrected file from the originator"`;
+
+const modal1049 = `// listing 10.49 (p.352-353 ย่อ)
+{ exceptionData?.company_name !== '' &&
+    <Box>
+        <Typography ... fontWeight={'fontWeightBold'}>Company Name:</Typography>
+        <Typography>{exceptionData?.company_name}</Typography>
+    </Box>
+}
+...
+<Typography>
+    {exceptionData?.recovery_option ?? 'None Provided'}
+</Typography>`;
+
+const TERMS = {
+  proactive: {
+    term: 'Proactive monitoring',
+    say: 'โปรแอ็กทีฟ มอนิเตอริ่ง',
+    meaning: 'การเฝ้าดูที่ตั้งเกณฑ์ไว้ล่วงหน้าแล้วเตือนตั้งแต่ตัวเลขเริ่มผิดปกติ แทนที่จะรอให้ลูกค้าโทรมาแจ้งว่าเกิดเรื่องแล้ว',
+    root: '<i>pro</i> แปลว่าก่อน <i>active</i> แปลว่าลงมือ คือลงมือก่อนเรื่องจะเกิด',
+  },
+  kiss: {
+    term: 'KISS (Keep It Simple, Stupid)',
+    say: 'คิส',
+    meaning: 'หลักออกแบบที่ให้เลือกทางที่เรียบง่ายที่สุดที่ยังทำงานได้ ความซับซ้อนที่ไม่จำเป็นคือที่เกิดของบั๊ก',
+    root: 'ว่ากันว่าเป็นหลักของวิศวกรเครื่องบิน Kelly Johnson (อ่านว่า เคลลี จอห์นสัน) ที่อยากให้ช่างธรรมดาซ่อมเครื่องได้ด้วยเครื่องมือพื้น ๆ คำว่า Stupid ไม่ได้ด่าใคร',
+  },
+  blank: {
+    term: 'This page intentionally left blank',
+    say: 'ดิส เพจ อินเทนชันนัลลี เลฟต์ แบลงก์',
+    meaning: 'ข้อความที่พิมพ์ไว้บนหน้าว่างของคู่มือหรือเอกสารราชการ ให้คนอ่านรู้ว่าหน้านี้ว่างโดยตั้งใจ ไม่ได้พิมพ์ตกหล่น',
+  },
+} satisfies Record<string, ReadTerm>;
+
+// ไฟล์ Elemental ทีละ record
+const recs: { n: string; what: string; note?: string; hit?: boolean }[] = [
+  { n: '1', what: 'file header' },
+  { n: '2', what: 'batch header ของ batch 1' },
+  { n: '3-12', what: 'entry 10 รายการ' },
+  { n: '13', what: 'batch control ของ batch 1', note: 'เครดิตสะสม 12,524.00 > 750.00', hit: true },
+  { n: '14', what: 'batch header ของ batch 2' },
+  { n: '15-24', what: 'entry 10 รายการ' },
+  { n: '25', what: 'batch control ของ batch 2', note: 'เครดิตสะสม 22,354.00 > 750.00', hit: true },
+  { n: '26', what: 'file control' },
+];
+
+// การ์ดวงเงิน: ตัดช่วง x 850-1256, y 120-340 จากภาพ dashboard ของ Elemental และ Stellar
+const lim = { sx: 850, sy: 120, sw: 406, sh: 220, w: 340 };
+const lk = lim.w / lim.sw;
+const lh = lim.sh * lk;
+
+// ตาราง Exceptions: ตัดช่วง x 224-1256, y 80-410 / modal: x 190-1090, y 176-584
+const ex = { sx: 224, sy: 80, sw: 1032, sh: 330, x: 20, y: 20, w: 720 };
+const ek = ex.w / ex.sw;
+const eh = ex.sh * ek;
+const epx = (x: number) => ex.x + (x - ex.sx) * ek;
+const epy = (y: number) => ex.y + (y - ex.sy) * ek;
+const md = { sx: 190, sy: 176, sw: 900, sh: 408, x: 80, y: 20, w: 600 };
+const mk = md.w / md.sw;
+const mh = md.sh * mk;
+const mpx = (x: number) => md.x + (x - md.sx) * mk;
+const mpy = (y: number) => md.y + (y - md.sy) * mk;
+---
+<p>
+  เล่มยกตัวอย่างว่า ถ้าบริษัทปกติมีรายการเดบิตไม่ถึงวันละ $10,000 แล้ววันหนึ่งมี batch $15,000 เข้ามาในชื่อบริษัท เจ้าของบริษัทย่อมอยากรู้ทันที อาจเป็นความผิดพลาด หรือเป็นกิจกรรมน่าสงสัยที่ต้องรีบดู
+  กล่องสุดท้ายของ dashboard คือวงเงินของบริษัท ตอนนี้ทำตั้งแต่ตาราง การตรวจตอนแกะไฟล์ จนถึงหน้าจอ exception ที่บอกได้ว่าเป็นเรื่องของบริษัทไหน แล้วปิดบท
+</p>
+<p class="fs-tone">
+  ช่วงที่บอกว่า "ลองรันจริง" คือผลที่รันเองบน Windows 11 กับ Python 3.13, PostgreSQL ใน Docker และ Next.js 16 วงเงินของ Stellar กับไฟล์ที่สองของ Elemental เป็นของผม
+  ภาพที่บอกว่าวาดเองหรือภาพจากเครื่องผมเป็นของผม ที่เหลือเล่าตามเล่ม
+</p>
+
+<h2>วงเงินต่อวันของบริษัท</h2>
+<p class="fs-where">Section 10.7-10.7.1 · p.344-346 · Listings 10.40-10.42 · Figure 10.5</p>
+<p>
+  เล่มเรียกกล่องนี้ว่า <ReadsTerm t={TERMS.proactive} text="proactive monitoring" /> บริษัทตั้งวงเงินไว้ ถ้ายอดชนวงเงินก็เตือน หรืออาจถึงขั้นไม่ลงรายการ ช่วยให้บริษัทเห็นกิจกรรมที่ไม่เหมือนทุกวัน
+  หลักการง่าย แสดงยอดของวันเทียบกับวงเงินที่บริษัทหรือธนาคารตั้ง การให้บริษัทหรือธนาคารตั้งวงเงินเองเป็นงานของ sprint หน้า ส่วนการเตือนลูกค้า ให้ไฟล์ผ่านเมื่อบริษัทยอมรับ หรือปฏิเสธไฟล์ เล่มบอกว่าของจริงต้องมี แต่บทนี้ยังไม่ทำ
+</p>
+<p>
+  ตาราง company_limits (listing 10.40) มีวงเงินเดบิตกับเครดิตต่อวัน ผูกกับบริษัทด้วย foreign key ที่ ON DELETE CASCADE ลบบริษัทแล้วแถวนี้หายตาม (<a href="/reads/financial-software-genai/chapter-5-1/">ตอนที่ 19</a>) เล่มย้ำว่าไม่ใช่ทุกบริษัทจะมีวงเงิน query ที่ใช้ตารางนี้ต้องรับกรณีไม่มีแถว
+</p>
+<CodeBlock lang="sql" title="listing 10.40 (p.345 ย่อ)" code={ddl1040} />
+<p>
+  ตารางไม่เก็บยอดรวม เล่มเลือกให้คำนวณสดทุกครั้ง สองจังหวะ ตอนเปิด dashboard และตอนแกะไฟล์ เพื่อจด exception เมื่อเกินวงเงิน
+  exception ใหม่ต้องมีรหัสในตารางรหัสและทางแก้ (recovery option) แบบที่ทำใน<a href="/reads/financial-software-genai/chapter-8-2/">ตอนที่ 36</a> เล่มเพิ่มรหัส 006 ระดับ warning (listing 10.41) ในโค้ดของผมรหัสนี้กลายเป็น 014 เหตุผลอยู่ใต้ผลรัน
+</p>
+<CodeBlock lang="sql" title="listing 10.41 (p.345 ย่อ)" code={exc1041} />
+<CodeBlock lang="text" title="ลองรันจริง" code={dupRun} />
+<p>
+  ชนกันเพราะรายการรหัสของผม ในบทที่ 8 เล่มพิมพ์ไว้แค่รหัส 001, 002 และ 004 ที่เหลือผมตั้งเอง และ 006 ของผมคือ Invalid Record Size ปัญหานี้จึงมาจากของที่ผมเติมเอง ผมใช้รหัส 014 แทน จากนี้ไปเลข 014 คือรหัสที่เล่มเรียก 006 (Company Limits Exceeded)
+</p>
+<p>
+  วงเงินตั้งต้น (listing 10.42) เป็นของ Elemental เดบิต $400.00 เครดิต $750.00 ต่ำมากเมื่อเทียบกับไฟล์ที่มียอดรายการละ 100 ถึง 5,000 ดอลลาร์ จึงเกินแน่ ผมเพิ่มแถวของ Stellar ที่ $50,000 ทั้งสองฝั่ง จะได้เห็นบริษัทที่ยังอยู่ในวงเงินด้วย
+</p>
+
+<h2>ตรวจตรงไหนของการแกะไฟล์</h2>
+<p class="fs-where">Section 10.7.2 · p.346-348 · Listings 10.43-10.44</p>
+<p>
+  API ของกล่องนี้ต้องตอบสามอย่าง วงเงินเท่าไร ยอดตอนนี้เท่าไร และเกินหรือยัง ส่วนการจด exception มีคำถามว่าจะตรวจตรงไหน สมมุติไฟล์มี 2 batch และ batch ที่สองทำให้ยอดเกิน เราอยากให้ exception บอกได้ว่าเป็น batch ไหน บรรทัดไหน
+</p>
+<p>
+  ที่แรกที่นึกถึงคือหลังแกะไฟล์เสร็จ ตรงที่เพิ่งเติมการอัปเดตไฟล์ที่รอรับ (<a href="/reads/financial-software-genai/chapter-10-5/">ตอนที่ 48</a>) แต่ตรงนั้นไม่รู้แล้วว่าแต่ละ record อยู่บรรทัดไหน จึงบอกไม่ได้ว่า batch ไหนทำให้เกินวงเงิน และใส่ batch header ลง exception ยาก
+  เล่มจึงตรวจตอนแกะ batch control (record ชนิด 8) ของทุก batch (listing 10.43) ตรงนั้นรู้ทั้ง id ของ batch header และเลขบรรทัด เล่มบอกว่าเป็นครั้งแรกที่ช่อง ach_batch_id ของ exception ถูกใช้จริง
+</p>
+<CodeBlock lang="python" title="listing 10.43 (p.346-347 ย่อ)" code={parse1043} />
+<p>
+  เมธอด file_exceeds_company_limits (listing 10.44) ต้องคืนแค่จริงหรือไม่จริง CTE รวมยอดเครดิตกับเดบิตจาก batch control ของไฟล์นี้แยกตามบริษัท แล้ว SELECT 1 เมื่อยอดเกินวงเงิน ถ้าได้แถวกลับมาแปลว่าเกิน <code>fetchone() is not None</code> แปลงผลเป็น True หรือ False
+  บริษัทที่ไม่มีวงเงินหลุดไปเองเพราะ INNER JOIN กับ company_limits
+</p>
+<CodeBlock lang="sql" title="listing 10.44 (p.347-348 ย่อ)" code={q1044} />
+<p>
+  ตัวแกะของผมในบทที่ 8 ใช้ insert_record ที่ไม่สนช่อง batch ผมจึงจด exception นี้ด้วยเมธอดที่ใส่ id ของ batch ได้ แล้วอัปโหลดไฟล์จริง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={excRun} />
+<p>
+  ไฟล์เดียวได้ exception สองแถว เพราะตัวแกะบันทึก batch control ลงฐานข้อมูลทีละ batch ระหว่างแกะ ตอนตรวจ batch แรกในตารางมี batch control ของไฟล์นี้แค่ตัวเดียว ตอนตรวจ batch ที่สองมีสองตัว SUM ใน query จึงได้ยอดสะสมไปเอง batch แรกก็เกินแล้ว พอถึง batch ที่สองยอดสะสมก็ยังเกิน จึงจดซ้ำอีกแถว ไฟล์ที่ข้ามวงเงินตั้งแต่ batch แรกจะได้ exception ทุก batch จากนั้นไป
+</p>
+
+<ZoomableDiagram caption="ตรวจที่ batch control ทุก batch ด้วยยอดสะสมของไฟล์ ไฟล์ของ Elemental จึงได้ 014 สองแถว (วาดเอง)">
+  <svg viewBox="0 0 760 400" role="img" aria-label="record ของไฟล์ elemental_resources.ach เรียงลงมา 1 file header, 2 batch header ของ batch 1, 3 ถึง 12 entry 10 รายการ, 13 batch control ของ batch 1 เครดิตสะสม 12,524.00 มากกว่า 750.00 จด 014, 14 batch header ของ batch 2, 15 ถึง 24 entry 10 รายการ, 25 batch control ของ batch 2 เครดิตสะสม 22,354.00 มากกว่า 750.00 จด 014, 26 file control" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <text x="40" y="30" font-size="14" font-weight="700" style="fill:var(--rd-muted)">record</text>
+    <text x="120" y="30" font-size="14" font-weight="700" style="fill:var(--rd-muted)">อะไร</text>
+    <text x="420" y="30" font-size="14" font-weight="700" style="fill:var(--rd-muted)">ตรวจวงเงิน</text>
+    {recs.map((r, i) => (
+      <>
+        <rect x="30" y={44 + i * 40} width="700" height="32" rx="5" style={r.hit ? 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line)'} stroke-width="1.2" />
+        <text x="40" y={65 + i * 40} font-size="14" style="fill:var(--rd-strong)">{r.n}</text>
+        <text x="120" y={65 + i * 40} font-size="14" style="fill:var(--rd-ink)">{r.what}</text>
+        {r.note && <text x="420" y={65 + i * 40} font-size="14" style="fill:var(--rd-ink)">{r.note}</text>}
+        {r.hit && <text x="718" y={65 + i * 40} text-anchor="end" font-size="14" font-weight="700" style="fill:var(--rd-bad)">จด 014</text>}
+      </>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<h3>ยอดของวัน ที่ไม่ใช่ของวัน</h3>
+<p class="fs-where">Section 10.7.2 · p.348-349 · Listing 10.45</p>
+<p>
+  dashboard ใช้อีก query (listing 10.45) ที่ให้ทั้งวงเงิน ยอดรวม และ flag ว่าเกินหรือยัง เล่มชอบให้ API ตัดสินแล้วส่ง flag ไปเลย ไม่ปล่อยให้หน้าจอคำนวณเอง <a href="/reads/financial-software-genai/chapter-8-3/">COALESCE</a> ให้ยอดเป็น 0 เมื่อบริษัทยังไม่มี batch เลย
+</p>
+<CodeBlock lang="sql" title="listing 10.45 (p.348-349 ย่อ)" code={q1045} />
+<CodeBlock lang="text" title="ลองรันจริง" code={limitsRun} />
+<p>
+  ยอดของ Elemental เท่ากับผลรวมบรรทัด batch control ในไฟล์ เทสต์ของผมรวมจากไฟล์เองแล้วเทียบ แต่สังเกตว่า query ไม่มีวันที่อยู่ตรงไหนเลย ทั้งที่ชื่อคอลัมน์บอกว่าเป็นวงเงินต่อวัน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={dailyRun} />
+<p>
+  ทุก batch ที่เคยเข้ามาของบริษัทถูกนับหมด เมื่อวานหรือเดือนที่แล้วก็นับ บริษัทที่ใช้งานมาสักพักจะเกินวงเงินถาวร ถ้าจะให้เป็นยอดต่อวันจริง ต้องกรองด้วยวันที่ของไฟล์ เช่น created_at::date = CURRENT_DATE ผลนี้ผมแค่รันให้เห็น ไม่ได้แก้ query ของเล่ม แอปของผมจึงยังนับแบบเดียวกัน
+</p>
+<p>
+  ส่วน listing 10.44 ที่ใช้ตอนแกะก็ไม่ใช่ยอดต่อวันเหมือนกัน ผมลองรันดู ลดวงเงินของ Stellar เหลือ $1,500 ทั้งสองฝั่ง ไฟล์ของ Stellar ไฟล์เดียวมีเครดิต $1,084 เดบิต $1,194 ยังไม่เกิน แล้วอัปโหลดไฟล์เดิมซ้ำในวันเดียวกัน ยอดรวมเป็น $2,168 กับ $2,388 กล่องบน dashboard ขึ้นว่าเกินทั้งสองฝั่ง แต่ไม่มี exception สักแถว เพราะ listing 10.44 รวมแค่ batch ของไฟล์ที่กำลังแกะ ไฟล์ที่สองเดี่ยว ๆ ยังไม่ถึงวงเงิน
+</p>
+<p>
+  บริษัทที่ไม่มีแถวในตาราง company_limits เล่มไม่ได้บอกว่าควรตอบอะไร query ไม่คืนแถว ของผมตอบ 404 แล้วกล่องขึ้นข้อความว่ายังไม่ได้ตั้งวงเงิน (No limits are set for this company.)
+</p>
+
+<h2>แดงหรือเขียว</h2>
+<p class="fs-where">Section 10.7.3 · p.349-350 · Listing 10.46</p>
+<p>
+  กล่องบนหน้าจอ (listing 10.46) ตั้งใจบอกเรื่องเดียวให้เข้าใจง่ายที่สุด เกินหรือยัง ยอดที่เกินเป็นสีแดง ยังไม่เกินเป็นสีเขียว ตามด้วยคำว่า of และวงเงิน
+</p>
+<CodeBlock lang="tsx" title="listing 10.46 (p.349-350 ย่อ)" code={ui1046} />
+
+<ZoomableDiagram caption="Elemental เกินวงเงินทั้งสองฝั่ง Stellar ยังอยู่ในวงเงิน (ภาพจากเครื่องผม ข้อมูลปลอม)">
+  <svg viewBox="0 0 760 290" role="img" aria-label="ภาพกล่อง Company Limits สองกล่องเทียบกัน ซ้ายของ Elemental Resources Inc. Company Credits 22,354.00 สีแดง of 750.00 Company Debits 22,861.00 สีแดง of 400.00 ขวาของ Stellar Services Company Credits 1,084.00 สีเขียว of 50,000.00 Company Debits 1,194.00 สีเขียว of 50,000.00" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <text x="200" y="30" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Elemental Resources Inc.</text>
+    <svg x="30" y="44" width={lim.w} height={lh} viewBox={`${lim.sx} ${lim.sy} ${lim.sw} ${lim.sh}`}>
+      <image href="/reads/financial-software-genai/ch10-dashboard-elemental.png" x="0" y="0" width="1280" height="900" />
+    </svg>
+    <rect x="30" y="44" width={lim.w} height={lh} style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1" />
+    <text x="560" y="30" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Stellar Services</text>
+    <svg x="390" y="44" width={lim.w} height={lh} viewBox={`${lim.sx} ${lim.sy} ${lim.sw} ${lim.sh}`}>
+      <image href="/reads/financial-software-genai/ch10-dashboard-stellar.png" x="0" y="0" width="1280" height="900" />
+    </svg>
+    <rect x="390" y="44" width={lim.w} height={lh} style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1" />
+  </svg>
+</ZoomableDiagram>
+
+<h2>exception ที่บอกได้ว่าเป็นของบริษัทไหน</h2>
+<p class="fs-where">Section 10.7.3 · p.350-353 · Listings 10.47-10.50 · Figure 10.6</p>
+<p>
+  ส่วนอื่นของหน้าจอได้มาฟรี เพราะใช้ระบบ exception ของบทที่ 8 ไฟล์ของ Elemental ขึ้นไอคอนเตือนในรายการไฟล์ และ exception สองแถวโผล่ในหน้า Exceptions เอง แต่เล่มเจอปัญหา เปิดดูแล้วเห็นแค่บรรทัด batch control ไม่รู้เลยว่าเป็นของบริษัทไหน
+  เล่มจึงถือโอกาสปรับหน้า Exceptions สองอย่าง
+</p>
+<p>
+  อย่างแรกง่ายที่สุด ตัดคอลัมน์รหัสออกจากตาราง ผู้ใช้อ่านคำอธิบายอยู่แล้ว รหัสจึงเกินมา
+  อย่างที่สองคือกล่องรายละเอียดใหม่ เดิมปุ่ม i เปิดกล่องข้อความธรรมดาที่โชว์บรรทัดต้นเหตุ (<a href="/reads/financial-software-genai/chapter-8-4/">ตอนที่ 38</a>) ตอนนี้ทำเป็น modal แบบ AuditModal ของ<a href="/reads/financial-software-genai/chapter-9-4/">ตอนที่ 43</a> ที่มีชื่อบริษัทและทางแก้ด้วย
+</p>
+
+<ZoomableDiagram caption="ไฟล์ Elemental ได้ Company Limits Exceeded สองแถว ที่บรรทัด 13 กับ 25 และตารางไม่มีคอลัมน์รหัสแล้ว (ภาพจากเครื่องผม ข้อมูลปลอม)">
+  <svg viewBox="0 0 760 340" role="img" aria-label="ภาพหน้า Exceptions สามแถว short_record.ach บรรทัด 2 ระดับ error Record length is not 94 characters และ elemental_resources.ach บรรทัด 13 และ 25 ระดับ warning Company Limits Exceeded ทางแก้ Alert company ป้าย 1 ชี้สองแถวของ Elemental ป้าย 2 ชี้หัวตารางที่ไม่มีคอลัมน์ Code" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <svg x={ex.x} y={ex.y} width={ex.w} height={eh} viewBox={`${ex.sx} ${ex.sy} ${ex.sw} ${ex.sh}`}>
+      <image href="/reads/financial-software-genai/ch10-exceptions.png" x="0" y="0" width="1280" height="760" />
+    </svg>
+    <rect x={ex.x} y={ex.y} width={ex.w} height={eh} style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1" />
+    <rect x={epx(296)} y={epy(254)} width={740 * ek} height={102 * ek} rx="5" style="fill:none;stroke:var(--rd-bad)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <rect x={epx(228)} y={epy(150)} width={1024 * ek} height={46 * ek} rx="5" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <circle cx={epx(296)} cy={epy(254)} r="12" style="fill:var(--rd-bad)" />
+    <text x={epx(296)} y={epy(254) + 5} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">1</text>
+    <circle cx={epx(1252)} cy={epy(150)} r="12" style="fill:var(--rd-accent)" />
+    <text x={epx(1252)} y={epy(150) + 5} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">2</text>
+    <text x="20" y="270" font-size="15" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-bad)">1</tspan> ไฟล์เดียว สอง exception (บรรทัด 13 และ 25)</text>
+    <text x="20" y="296" font-size="15" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-accent-text)">2</tspan> ไม่มีคอลัมน์ Code แล้ว (Severity กับ Recovery เป็นของผมจากบทที่ 8)</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ฝั่ง API ขยายคำตอบอีกสองช่อง ชื่อบริษัท (ถ้ามี) กับทางแก้ เล่มยก <a href="/reads/financial-software-genai/chapter-3-2/">YAGNI</a> กับ <ReadsTerm t={TERMS.kiss} text="KISS" /> มาย้ำว่า ถึงจะดึงข้อมูลได้อีกเยอะ ก็คืนแค่ที่ใช้ตอนนี้
+  query (listing 10.47) ต่อตารางทางแก้กับตารางบริษัทด้วย LEFT JOIN เพราะไม่มีอะไรรับประกันว่า exception จะมีทางแก้หรือมีบริษัท ชื่อบริษัทใช้ COALESCE แบบเดียวกับการค้น batch และเพราะ exception เก็บ id ของ batch header ไว้แล้ว จึงต่อถึง header ได้ตรง ๆ ไม่ต้องไล่จากไฟล์ลงมา
+</p>
+<CodeBlock lang="sql" title="listing 10.47 (p.351 ย่อ)" code={q1047} />
+<CodeBlock lang="text" title="ลองรันจริง" code={detailRun} />
+<p>
+  exception 001 (ความยาวไม่ใช่ 94) ไม่มี batch เพราะตัวแกะเก็บบรรทัดที่ยาวผิดไว้ตั้งแต่ขั้นแรก (<a href="/reads/financial-software-genai/chapter-8-2/">ตอนที่ 36</a>) ก่อนจะรู้ว่าบรรทัดนั้นอยู่ batch ไหน จึงได้ชื่อบริษัทเป็นข้อความว่าง ส่วน join ทางแก้ด้วยรหัสอย่างเดียวมีผลข้างเคียง ถ้ารหัสหนึ่งมีทางแก้สองข้อ query จะคืนสองแถวสำหรับ exception เดียว ของผมหยิบแถวแรก
+</p>
+<p>
+  ฝั่งหน้าจอ (listing 10.48 ถึง 10.50) ตาราง Exceptions เก็บแถวที่กดไว้ใน state แล้วเปิด ExceptionsModal ซึ่งซ่อนบรรทัดชื่อบริษัทถ้าเป็นข้อความว่าง แต่ทางแก้แสดงเสมอ ถ้าไม่มีก็ขึ้น None Provided ด้วย <a href="/reads/financial-software-genai/chapter-6-3/">operator ??</a>
+</p>
+<p>
+  เล่มให้เหตุผลว่าซ่อนชื่อบริษัทได้ เพราะบาง exception ไม่เกี่ยวกับบริษัทเลย แต่ถ้าซ่อนทางแก้ ผู้ใช้ที่พึ่งมันอยู่จะคิดว่าระบบพัง ข้อความยืนยันว่า "ไม่มีจริง ๆ" เล่มเปรียบว่าเป็น <ReadsTerm t={TERMS.blank} text="This page intentionally left blank" /> ของยุคนี้
+</p>
+<p>
+  รหัส 006 ของผม (Invalid Record Size) ไม่มีทางแก้ในตาราง ถ้าเปิดกล่องของ exception นั้นจะขึ้น None Provided ข้อนี้ผมเช็กจากฐานข้อมูล ไม่ได้เปิดกล่องดู
+</p>
+<CodeBlock lang="tsx" title="listing 10.49 (p.352-353 ย่อ)" code={modal1049} />
+<p>
+  listing 10.50 ยังเขียนคอลัมน์วันที่ด้วย <code>valueGetter: (params) =&gt;</code> ซึ่งพังบน DataGrid รุ่นใหม่ตั้งแต่บทที่ 8 (<a href="/reads/financial-software-genai/chapter-8-4/">ตอนที่ 38</a>) ผมคงแบบรับค่าตรง ๆ ไว้
+</p>
+
+<ZoomableDiagram caption="กล่องรายละเอียดใหม่ บอกรหัส บริษัท บรรทัดต้นเหตุ และทางแก้ (ภาพจากเครื่องผม ข้อมูลปลอม)">
+  <svg viewBox="0 0 760 380" role="img" aria-label="ภาพ modal Exception details มีสี่ส่วน Exception code 014 (Company Limits Exceeded), Company Name Elemental Resources Inc., Unparsed record (number 13) เป็นบรรทัด batch control ยาว และ Recovery action Alert company their limit has been exceeded ป้าย 1 ชี้ชื่อบริษัท ป้าย 2 ชี้ทางแก้" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:880px">
+    <svg x={md.x} y={md.y} width={md.w} height={mh} viewBox={`${md.sx} ${md.sy} ${md.sw} ${md.sh}`}>
+      <image href="/reads/financial-software-genai/ch10-exception-modal.png" x="0" y="0" width="1280" height="760" />
+    </svg>
+    <rect x={md.x} y={md.y} width={md.w} height={mh} style="fill:none;stroke:var(--rd-line-strong)" stroke-width="1" />
+    <rect x={mpx(206)} y={mpy(318)} width={400 * mk} height={52 * mk} rx="5" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <rect x={mpx(206)} y={mpy(446)} width={400 * mk} height={52 * mk} rx="5" style="fill:none;stroke:var(--rd-good)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <circle cx={mpx(606)} cy={mpy(318)} r="12" style="fill:var(--rd-accent)" />
+    <text x={mpx(606)} y={mpy(318) + 5} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">1</text>
+    <circle cx={mpx(606)} cy={mpy(446)} r="12" style="fill:var(--rd-good)" />
+    <text x={mpx(606)} y={mpy(446) + 5} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-surface)">2</text>
+    <text x="80" y="318" font-size="15" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-accent-text)">1</tspan> ชื่อบริษัท ซ่อนเมื่อเป็นข้อความว่าง</text>
+    <text x="80" y="344" font-size="15" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-good)">2</tspan> ทางแก้ ขึ้นเสมอ ไม่มีก็เป็น None Provided</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>ปิดบทที่ 10</h2>
+<p class="fs-where">Summary · p.353-354</p>
+<p>
+  Summary ของเล่มย้ำเรื่องออกแบบตารางให้ดีตั้งแต่ต้น เพราะทุกกล่องยืนอยู่บนมัน และเรื่องใช้ generative AI สร้างข้อมูลทดลองที่มากกว่าชื่อกับที่อยู่ ไปจนถึงโลโก้
+  บทถัดไปออกไปนอกประเทศ รายการ ACH ข้ามประเทศ หรือ IAT (International ACH Transaction อ่านว่า ไอ เอ ที) กับการตรวจรายชื่อของ <a href="/reads/financial-software-genai/chapter-5-4/">OFAC</a>
+</p>
+
+<details class="expander">
+  <summary>สรุปบทที่ 10 แบบของผม</summary>
+  <div class="expander-body">
+    <ul>
+      <li>ลูกค้าบริษัทได้ dashboard ของตัวเอง สี่กล่อง ตารางบริษัทเป็นงานที่ต้องเสร็จก่อน</li>
+      <li>ตารางบริษัทใช้ ENUM กับค่าที่ไม่ค่อยเปลี่ยน UNIQUE (phone_number, extension) ไม่กันเบอร์ซ้ำเมื่อ extension เป็น NULL</li>
+      <li>Testcontainers ให้เทสต์เปิดและปิดฐานข้อมูลของตัวเอง ไม่ต้องล้างตารางก่อนรัน</li>
+      <li>ชื่อบริษัทที่ยาวเกิน 16 ตัวดัน batch header เกิน 94 ต้องตัดชื่อตอนสร้างไฟล์</li>
+      <li>สอง LEFT JOIN ใน query เดียวคูณแถวกัน 2 ที่อยู่ x 3 เบอร์ได้ 6 แถว แก้ในโค้ดด้วย dict หรือให้ฐานข้อมูลรวมด้วย JSON_AGG</li>
+      <li>batch ในไฟล์อาจไม่ใช่ของลูกค้าเรา กล่อง batch จึงต่อตารางบริษัทด้วย LEFT JOIN แล้วหาชื่อด้วย COALESCE</li>
+      <li>loaded ของ Expected Files แปลว่าไฟล์เข้าวันเดียวกับ last_file_date ไม่ได้เทียบกับวันนี้ ข้ามวันแล้วติ๊กยังค้าง</li>
+      <li>วงเงินตรวจตอนแกะ batch control เพื่อให้ exception บอก batch กับบรรทัดได้ รหัส 006 ของเล่มชนกับของผม จึงใช้ 014</li>
+      <li>listing 10.44 รวมแค่ไฟล์ที่กำลังแกะ listing 10.45 รวมทุก batch ที่เคยเข้ามา ไม่มีตัวไหนเป็นยอดต่อวันจริง ทั้งสองต่อ batch กับบริษัทด้วย INNER JOIN</li>
+      <li>กล่องรายละเอียด exception ซ่อนชื่อบริษัทเมื่อว่าง แต่ทางแก้ขึ้นเสมอ ไม่มีก็เป็น None Provided</li>
+    </ul>
+  </div>
+</details>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ทำไมเล่มตรวจวงเงินตอนแกะ batch control แทนที่จะตรวจหลังแกะทั้งไฟล์เสร็จ',
+      choices: [
+        'เพราะหลังแกะเสร็จ ฐานข้อมูลยังไม่มียอดรวม',
+        'เพราะตรงนั้นรู้ id ของ batch กับเลขบรรทัด',
+        'เพราะ batch control เป็นบรรทัดสุดท้ายของไฟล์',
+      ],
+      answer: 1,
+      why: 'หลังแกะเสร็จไม่รู้แล้วว่าแต่ละ record อยู่บรรทัดไหน ตอนแกะ record ชนิด 8 มีทั้ง current_batch_header_id และ sequence_number ให้จดลง exception',
+    },
+    {
+      q: 'Elemental อัปโหลดไฟล์เมื่อเดือนที่แล้วหนึ่งไฟล์ และวันนี้อีกหนึ่งไฟล์ query ของ listing 10.45 นับยอดอย่างไร',
+      choices: [
+        'นับแค่ไฟล์ของวันนี้ ตามชื่อ daily ของคอลัมน์',
+        'นับแค่ไฟล์ล่าสุด',
+        'นับทั้งสองไฟล์ เพราะ query ไม่มีเงื่อนไขวันที่',
+      ],
+      answer: 2,
+      why: 'CTE รวม batch control ทุกแถวของบริษัทโดยไม่กรองวัน ผมย้ายวันที่ของไฟล์ไป 30 วันก่อน ยอดก็ยังเท่าเดิม',
+    },
+    {
+      q: 'exception ที่ไม่มี batch อย่าง 001 เปิดใน ExceptionsModal แล้วเห็นอะไร',
+      choices: [
+        'ไม่มีบรรทัดชื่อบริษัท แต่มีบรรทัดทางแก้',
+        'ชื่อบริษัทขึ้นว่า None Provided',
+        'กล่องไม่เปิด เพราะหาบริษัทไม่เจอ',
+      ],
+      answer: 0,
+      why: 'COALESCE ทำให้ชื่อบริษัทเป็นข้อความว่าง modal ซ่อนบรรทัดนั้น ส่วนทางแก้แสดงเสมอ ไม่มีก็ใช้ ?? แทนเป็น None Provided',
+    },
+  ]}
+/>
+
+<style>
+  .fs-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .fs-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

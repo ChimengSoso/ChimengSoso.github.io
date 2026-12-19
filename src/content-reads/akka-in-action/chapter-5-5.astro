@@ -1,0 +1,494 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 5.5 ของ Akka in Action (2nd ed.) · บทที่ 5 หัวข้อ 5.5 ถึง Summary หน้า 100-107 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// Listing 5.2-5.6 ของเล่มเป็นโครง มี ... แทนเนื้อในหลายจุด ผมเติมเท่าที่ต้องใช้ให้รันได้ (ทำเครื่องหมาย "ผมเติม" ในโค้ด)
+// รันจริงเมื่อ 2026-12-02 บน Akka 2.6.20 และ Pekko 1.7.1 (Scala 2.13.16 ทั้งสองฝั่ง), sbt 1.9.9, Java 22
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch05-run.md
+
+const guardianBook = `object LogProcessingImprovedDesign extends App {
+  val directories = Vector("file:///source1/", "file:///source2/")
+  val guardian = ActorSystem[Nothing](
+    LogProcessingGuardian(directories),
+    "log-processing-app")
+}
+
+object LogProcessingGuardian {
+  def apply(directories: Vector[String]) =
+    Behaviors
+      .setup[Nothing] { context =>
+        directories.foreach { directory =>
+          val fileWatcher: ActorRef[FileWatcher.Command] =
+            context.spawnAnonymous(FileWatcher(directory))
+          context.watch(fileWatcher)          // เฝ้า file watcher ทุกตัว
+        }
+        Behaviors
+          .receiveMessage[Nothing] {
+            case _: Any =>
+              Behaviors.ignore
+          }
+          .receiveSignal {
+            case (context, Terminated(actorRef)) =>
+              ...   // ถ้า file watcher หมดทุกตัว ปิดระบบ
+              Behaviors.same
+          }
+      }
+}`;
+
+const exceptionsBook = `@SerialVersionUID(1L)
+class ClosedWatchServiceException(msg: String) extends Exception(msg) with Serializable
+
+@SerialVersionUID(1L)
+class ParseException(msg: String, val file: File) extends Exception(msg) with Serializable
+
+@SerialVersionUID(1L)
+class DbBrokenConnectionException(msg: String) extends Exception(msg) with Serializable
+
+@SerialVersionUID(1L)
+class UnexpectedColumnsException(msg: String) extends Exception(msg) with Serializable`;
+
+const logProcessorOurs = `object LogProcessor {
+  sealed trait Command
+  final case class LogFile(file: File) extends Command
+
+  def apply(urls: List[String]): Behavior[Command] =
+    Behaviors
+      .supervise {
+        Behaviors.setup[Command] { context =>
+          var remaining = urls
+          def spawnWriter(): ActorRef[DbWriter.Command] = {
+            val w = context.spawnAnonymous(DbWriter(remaining.head))
+            context.watch(w)                       // สร้างแล้วเฝ้า writer
+            w
+          }
+          var writer = spawnWriter()
+          Behaviors
+            .receiveMessage[Command] { case LogFile(file) =>
+              context.log.info(s"LogProcessor: parsing \${file.getName}")
+              if (file.getName.endsWith(".bad"))
+                throw new ParseException("cannot parse line 3", file)   // ผมเติม
+              writer ! DbWriter.Line(1, s"\${file.getName}:1", "ok")       // ผมเติม: แถวจำลองสี่แถว
+              writer ! DbWriter.Line(2, s"\${file.getName}:2", "columns")
+              writer ! DbWriter.Line(3, s"\${file.getName}:3", "broken")
+              writer ! DbWriter.Line(4, s"\${file.getName}:4", "ok")
+              Behaviors.same
+            }
+            .receiveSignal { case (ctx, Terminated(ref)) =>   // writer หายไป ลอง URL ถัดไป
+              ctx.log.info(s"LogProcessor: db writer \${ref.path.name} terminated")
+              remaining = remaining.tail
+              if (remaining.isEmpty) { ctx.log.info("LogProcessor: out of urls, stopping"); Behaviors.stopped }
+              else { writer = spawnWriter(); Behaviors.same }
+            }
+        }
+      }
+      .onFailure[ParseException](SupervisorStrategy.resume)
+}`;
+
+const fileWatcherOurs = `object FileWatcher {
+  sealed trait Command
+  final case class NewFile(file: File, timeAdded: Long) extends Command
+
+  def apply(directory: String): Behavior[Command] =
+    Behaviors
+      .supervise {
+        Behaviors.setup[Command] { context =>
+          context.log.info(s"FileWatcher: listening to $directory")
+          val logProcessor = context.spawnAnonymous(LogProcessor(List("db://primary", "db://backup")))
+          context.watch(logProcessor)
+          Behaviors
+            .receiveMessage[Command] { case NewFile(file, _) =>
+              if (file.getName == "close.watch")
+                throw new ClosedWatchServiceException("watch service closed")   // ผมเติม
+              logProcessor ! LogProcessor.LogFile(file)
+              Behaviors.same
+            }
+            .receiveSignal { case (ctx, Terminated(ref)) =>   // ไม่มี log processor แล้วก็หยุดตัวเอง
+              ctx.log.info("FileWatcher: log processor gone, stopping itself")
+              Behaviors.stopped
+            }
+        }
+      }
+      .onFailure[ClosedWatchServiceException](SupervisorStrategy.restart)
+}`;
+
+const dbWriterOurs = `object DbWriter {
+  sealed trait Command
+  final case class Line(time: Long, message: String, messageType: String) extends Command
+
+  def apply(databaseUrl: String): Behavior[Command] =
+    supervisorStrategy {
+      Behaviors.setup[Command] { context =>
+        context.log.info(s"DbWriter: connection created for $databaseUrl")   // แทนการต่อฐานข้อมูลจริง
+        Behaviors
+          .receiveMessage[Command] { case Line(t, m, mt) =>
+            if (mt == "columns") throw new UnexpectedColumnsException(s"unexpected columns: $m")
+            if (mt == "broken") throw new DbBrokenConnectionException(s"broken: $m")
+            context.log.info(s"DbWriter: saved '$m'")
+            Behaviors.same
+          }
+          .receiveSignal {
+            case (ctx, PostStop)   => ctx.log.info("DbWriter: PostStop, connection closed"); Behaviors.same
+            case (ctx, PreRestart) => ctx.log.info("DbWriter: PreRestart, connection closed"); Behaviors.same
+          }
+      }
+    }
+
+  // ฟังก์ชันเดียวกับตอนที่ 5.3 ต่างแค่ minBackoff 1 วินาที (เล่มใช้ 3) ให้รันจบเร็ว
+  def supervisorStrategy(behavior: Behavior[Command]): Behavior[Command] =
+    Behaviors
+      .supervise {
+        Behaviors
+          .supervise(behavior)
+          .onFailure[UnexpectedColumnsException](SupervisorStrategy.resume)
+      }
+      .onFailure[DbBrokenConnectionException](
+        SupervisorStrategy
+          .restartWithBackoff(minBackoff = 1.second, maxBackoff = 30.seconds, randomFactor = 0.1)
+          .withResetBackoffAfter(15.seconds))
+}`;
+
+const feed = `// ผมเติมใน setup ของ LogProcessingGuardian: ป้อนไฟล์ให้มีอะไรเกิดขึ้น
+// watchers คือ Vector ของ FileWatcher ที่ guardian สร้างไว้ ตัวแรกฟัง source1 ตัวที่สองฟัง source2
+watchers.head ! FileWatcher.NewFile(new File("a.log"), 0L)        // source1
+watchers.last ! FileWatcher.NewFile(new File("b.bad"), 0L)        // source2: แยกบรรทัดไม่ได้
+watchers.last ! FileWatcher.NewFile(new File("close.watch"), 0L)  // source2: ตัวเฝ้าโฟลเดอร์พัง
+watchers.last ! FileWatcher.NewFile(new File("c.log"), 0L)        // source2`;
+
+const design2Out = `INFO  [FileWatcher$] - FileWatcher: listening to file:///source1/
+INFO  [FileWatcher$] - FileWatcher: listening to file:///source2/
+INFO  [DbWriter$] - DbWriter: connection created for db://primary
+INFO  [DbWriter$] - DbWriter: connection created for db://primary
+INFO  [LogProcessor$] - LogProcessor: parsing b.bad
+INFO  [LogProcessor$] - LogProcessor: parsing a.log
+INFO  [DbWriter$] - DbWriter: saved 'a.log:1'
+ERROR [FileWatcher$] - Supervisor RestartSupervisor saw failure: watch service closed
+ERROR [DbWriter$] - Supervisor ResumeSupervisor saw failure: unexpected columns: a.log:2
+ERROR [LogProcessor$] - Supervisor ResumeSupervisor saw failure: cannot parse line 3
+INFO  [DbWriter$] - DbWriter: PreRestart, connection closed
+ERROR [DbWriter$] - Supervisor RestartSupervisor saw failure [1]: broken: a.log:3
+INFO  [DbWriter$] - DbWriter: PostStop, connection closed
+INFO  [FileWatcher$] - FileWatcher: listening to file:///source2/
+INFO  [DbWriter$] - DbWriter: connection created for db://primary
+INFO  [LogProcessor$] - LogProcessor: parsing c.log
+INFO  [DbWriter$] - DbWriter: saved 'c.log:1'
+ERROR [DbWriter$] - Supervisor ResumeSupervisor saw failure: unexpected columns: c.log:2
+INFO  [DbWriter$] - DbWriter: PreRestart, connection closed
+ERROR [DbWriter$] - Supervisor RestartSupervisor saw failure [1]: broken: c.log:3
+INFO  [DbWriter$] - DbWriter: connection created for db://primary
+INFO  [DbWriter$] - DbWriter: saved 'c.log:4'
+INFO  [DbWriter$] - DbWriter: connection created for db://primary
+INFO  [DbWriter$] - DbWriter: saved 'a.log:4'`;
+
+const TERMS = {
+  serializable: {
+    term: 'Serializable',
+    say: 'ซีเรียลไลเซเบิล',
+    meaning: 'แปลง object เป็นลำดับไบต์ได้ จึงส่งข้ามเครือข่ายหรือเก็บลงไฟล์ได้ แล้วประกอบกลับเป็น object ที่ปลายทาง',
+    root: '<i>serial</i> แปลว่าเรียงต่อกันเป็นลำดับ',
+  },
+  anonymous: {
+    term: 'Anonymous',
+    say: 'อะนอนิมัส',
+    meaning: 'ไม่ระบุชื่อ spawnAnonymous สร้างแอคเตอร์โดยให้ระบบตั้งชื่อสุ่มให้',
+    root: 'กรีก <i>an-</i> (ไม่มี) กับ <i>onyma</i> (ชื่อ)',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  เอาเครื่องมือจากสามตอนที่ผ่านมากลับไปแก้โจทย์แอปประมวลผล log ใน<a href="/reads/akka-in-action/chapter-5-1/">ตอนที่ 5.1</a> ที่ object กับ exception ธรรมดาแก้ไม่ได้
+  เล่มลองวางแอคเตอร์สองแบบ แล้วร่างแบบที่ดีกว่าเป็นโค้ด
+</p>
+<p class="ak-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" กับเนื้อในที่ผมเติมลงในโครงของเล่มเป็นของผม (ทำเครื่องหมายไว้ในโค้ด) ผลรันทั้งหมดรันจริง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>แบบที่ 1: guardian สร้างทุกตัวเอง</h2>
+<p class="ak-where">Section 5.5 · p.100 · Section 5.5.1 · p.100-101 · Figures 5.11-5.12</p>
+<p>
+  แบบแรก แอคเตอร์ตัวแรก (guardian ชื่อ LogProcessingGuardian) สร้างทุกตัวในแอปเอง แต่ละโฟลเดอร์มี file watcher, log processor และ database writer อย่างละตัว
+  แล้วส่ง ActorRef ให้แต่ละตัวถือตัวถัดไปไว้ file watcher รู้จัก log processor และ log processor รู้จัก writer
+</p>
+<p>
+  ทุกตัวในสายนี้ต้องมีชีวิตอยู่ตลอด ถ้าตัวไหนหยุด ตัวที่ถือ ActorRef ของมันอยู่จะส่งข้อความไปตกที่ deadLetters แอปพังทั้งสาย
+  กลยุทธ์ stop จึงใช้ไม่ได้ ต้องเป็น restart เพื่อให้ ActorRef เดิมใช้ได้ต่อ
+  แต่ restart ไม่ได้ครอบทุกกรณี ตัวที่หยุดจริง เช่นเจอ exception ที่ไม่มีกลยุทธ์ไหนรับ ต้องมีใครสร้างตัวทดแทน เล่มจึงให้ guardian เฝ้าทุกตัวไว้และสร้างใหม่เมื่อจำเป็น
+</p>
+<p>
+  รูป 5.12 ของเล่มกำหนดว่าแต่ละตัวรับมือ exception แบบไหน ซึ่งใช้ต่อในแบบที่ 2 ด้วย
+</p>
+<div class="ak-scroll">
+  <table class="ak-table">
+    <thead><tr><th>แอคเตอร์</th><th>exception</th><th>กลยุทธ์</th></tr></thead>
+    <tbody>
+      <tr><td>file watcher</td><td>ClosedWatchServiceException (ตัวเฝ้าโฟลเดอร์ของระบบปิดไป)</td><td>restart</td></tr>
+      <tr><td>log processor</td><td>ParseException (แยกบรรทัดไม่ได้)</td><td>resume</td></tr>
+      <tr><td>database writer</td><td>DbBrokenConnectionException (connection ขาด)</td><td>restart</td></tr>
+      <tr><td>database writer</td><td>UnexpectedColumnsException (คอลัมน์ไม่ตรงที่คาด)</td><td>resume</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>
+  ข้อเสียคือ guardian ต้องรู้เรื่องของทั้งแอป มันเฝ้าทั้ง file watcher และ writer จึงต้องมีโค้ดรับมือสัญญาณของทุกตัวอยู่ในที่เดียว
+  และถ้า file watcher ถูกหยุดเพราะ exception ที่ไม่ได้คาดไว้ log processor กับ writer ของมันไม่หยุดตาม เพราะไม่ใช่ลูกของมัน (จำได้จากตอนที่ 5.2 ว่าลูกเท่านั้นที่ถูกหยุดตามแม่)
+</p>
+
+<ZoomableDiagram caption="แบบที่ 1 guardian แบกทุกอย่าง แบบที่ 2 แต่ละตัวดูแลแค่ตัวที่ตัวเองสร้าง (ปรับจากรูป 5.11-5.14)">
+  <svg viewBox="-19 0 720 390" role="img" aria-label="ซ้ายคือแบบที่ 1 guardian อยู่บน ลูกศรสร้างลงไปหา file watcher, log processor และ db writer ทั้งสามตัว ซึ่งเรียงกันแนวนอน ลูกศรแนวนอนบอกว่าแต่ละตัวถือ ActorRef ของตัวถัดไป หมายเหตุว่า guardian สร้างและเฝ้าทุกตัว และถ้า file watcher หยุด ตัวอื่นไม่หยุดตาม ขวาคือแบบที่ 2 เรียงลงจากบนเป็นทอด LogProcessingGuardian สร้างและเฝ้า FileWatcher หนึ่งตัวต่อโฟลเดอร์ ซึ่งสร้างและเฝ้า LogProcessor ซึ่งสร้างและเฝ้า DbWriter" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <defs>
+      <marker id="ak55-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+      <marker id="ak55-ref" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-muted)" />
+      </marker>
+    </defs>
+    <line x1="370" y1="16" x2="370" y2="340" style="stroke:var(--rd-line)" stroke-width="1" stroke-dasharray="4 4" />
+
+    <text x="190" y="28" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">แบบที่ 1: guardian สร้างทุกตัว</text>
+    <rect x="130" y="44" width="120" height="50" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="190" y="74" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">guardian</text>
+    {[
+      { x: 22, a: 'file', b: 'watcher' },
+      { x: 142, a: 'log', b: 'processor' },
+      { x: 262, a: 'db', b: 'writer' },
+    ].map((n) => (
+      <g>
+        <rect x={n.x} y="170" width="96" height="50" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={n.x + 48} y="191" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">{n.a}</text>
+        <text x={n.x + 48} y="209" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">{n.b}</text>
+      </g>
+    ))}
+    <line x1="176" y1="94" x2="76" y2="165" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak55-arr)" />
+    <line x1="190" y1="94" x2="190" y2="165" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak55-arr)" />
+    <line x1="204" y1="94" x2="304" y2="165" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak55-arr)" />
+    <line x1="121" y1="195" x2="140" y2="195" style="stroke:var(--rd-muted)" stroke-width="2" marker-end="url(#ak55-ref)" />
+    <line x1="241" y1="195" x2="260" y2="195" style="stroke:var(--rd-muted)" stroke-width="2" marker-end="url(#ak55-ref)" />
+    <text x="190" y="252" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">guardian สร้างและเฝ้าทุกตัว</text>
+    <text x="190" y="274" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ลูกศรแนวนอน = ถือ ActorRef ตัวถัดไป</text>
+    <text x="190" y="296" text-anchor="middle" font-size="14" style="fill:var(--rd-bad)">file watcher หยุด ตัวอื่นไม่หยุดตาม</text>
+
+    <text x="540" y="28" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">แบบที่ 2: สร้างต่อกันเป็นทอด</text>
+    {[
+      { y: 44, name: 'LogProcessingGuardian', sub: '' },
+      { y: 118, name: 'FileWatcher', sub: 'หนึ่งตัวต่อโฟลเดอร์' },
+      { y: 192, name: 'LogProcessor', sub: 'สร้างใหม่ได้เมื่อ writer หาย' },
+      { y: 266, name: 'DbWriter', sub: 'ปิด connection ตอนได้สัญญาณ' },
+    ].map((n, i) => (
+      <g>
+        <rect x="420" y={n.y} width="240" height="56" rx="10" style={i === 0 ? 'fill:var(--rd-note-soft);stroke:var(--rd-note)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width="1.5" />
+        <text x="540" y={n.sub ? n.y + 22 : n.y + 33} text-anchor="middle" font-size="14" font-weight="700" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">{n.name}</text>
+        {n.sub && <text x="540" y={n.y + 45} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{n.sub}</text>}
+      </g>
+    ))}
+    {[100, 174, 248].map((y) => (
+      <line x1="540" y1={y} x2="540" y2={y + 16} style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak55-arr)" />
+    ))}
+    <text x="540" y="340" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ลูกศร = สร้างและเฝ้าตัวถัดไป</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>แบบที่ 2: ต่างคนต่างสร้างตัวถัดไป</h2>
+<p class="ak-where">Section 5.5.2 · p.101-102 · Figures 5.13-5.14</p>
+<p>
+  แบบที่ 1 เป็นแบบตั้งต้นที่เล่มวางไว้ให้เห็นปัญหา แบบที่ 2 ง่ายกว่า guardian สร้างแค่ file watcher (หนึ่งตัวต่อโฟลเดอร์) file watcher สร้าง log processor และ log processor สร้าง writer ต่างคนต่างเฝ้าตัวที่ตัวเองสร้าง
+  ข้อความยังเดินเส้นทางเดิม และงานปกติกับงานกู้ยังแยกจากกันเหมือนเดิม
+</p>
+
+
+<p>
+  ข้อดีคือ log processor เฝ้า writer ของตัวเองได้ พอได้ Terminated หรือ ChildFailed มันตัดสินใจได้จากสิ่งที่มันรู้ เช่นสร้าง writer ตัวใหม่ที่ชี้ไปยังฐานข้อมูลอีกเครื่อง
+  guardian ก็ไม่ต้องเฝ้าทั้งแอปอีกแล้ว เฝ้าแค่ file watcher ถ้ามันต้องเฝ้าทั้ง file watcher และ writer มันต้องแยกให้ออกว่าสัญญาณไหนมาจากใคร โค้ดรับมือปัญหาของแต่ละส่วนก็ปนกันอีก
+</p>
+<p>
+  ปัญหาที่ลูกหลานไม่หยุดตาม file watcher ก็หายไปด้วย เพราะ log processor และ writer เป็นลูกหลานของ file watcher แล้ว file watcher หยุดหรือ restart เมื่อไร ทั้งสองตัวหยุดตาม
+</p>
+
+<h2>ร่างแบบที่ 2 เป็นโค้ด</h2>
+<p class="ak-where">Section 5.5.2 · p.102-106 · Listings 5.2-5.6</p>
+<p>
+  เล่มร่างแบบที่ 2 ให้คอมไพล์ได้ guardian สร้าง file watcher หนึ่งตัวต่อโฟลเดอร์ แล้ว file watcher สร้าง log processor
+  log processor มีกี่ตัว เล่มเล่าไว้สองแบบ p.101 ว่าหนึ่งตัวต่อโฟลเดอร์ ส่วน p.102 และ p.105 ว่าหนึ่งตัวต่อไฟล์ โค้ดในเล่มสร้างมันตอน setup ซึ่งได้หนึ่งตัวต่อโฟลเดอร์ ผมเติมโค้ดตามแบบนี้
+  ตัว App ส่งรายชื่อโฟลเดอร์เข้าไปให้ guardian
+</p>
+<CodeBlock lang="scala" title="Listing 5.2 · App กับ LogProcessingGuardian ของเล่ม (ส่วน ... เล่มละไว้)" code={guardianBook} />
+<p>
+  guardian ประกาศ protocol เป็น <code>Nothing</code> (ชนิดพิเศษของ Scala ที่ไม่มีค่าไหนเป็นชนิดนี้ได้) จึงไม่มีใครส่งข้อความหามันได้ มันทำงานผ่านสัญญาณอย่างเดียว ข้อความที่ได้รับ (ซึ่งไม่ควรมี) ถูกทิ้งด้วย <code>Behaviors.ignore</code>
+  ทุกครั้งที่ได้ Terminated มันเช็กว่ายังมี file watcher เหลือไหม ถ้าไม่เหลือก็ปิดระบบ
+</p>
+<p>
+  ตรงนี้เล่มใช้ <code>spawnAnonymous</code> ซึ่งเหมือน spawn แต่<ReadsTerm t={TERMS.anonymous} text="ไม่ต้องตั้งชื่อ" /> (<i>anonymous</i>) ระบบสุ่มชื่อให้ เหมาะตอนร่างแบบเพราะง่าย
+  แต่เล่มแนะนำว่าโค้ดที่จะ deploy จริงควรใช้ spawn และตั้งชื่อ เวลาดีบักจะได้รู้ว่าแอคเตอร์ตัวไหนเป็นตัวไหน
+</p>
+
+<h3>exception ของแอปนี้</h3>
+<CodeBlock lang="scala" title="Listing 5.3 · exception ของแอปประมวลผล log" code={exceptionsBook} />
+<p>
+  exception ทุกตัวต้องแปลงเป็นไบต์ได้ (<ReadsTerm t={TERMS.serializable} text="serializable" />) เพราะเล่มบอกว่ามันอาจต้องถูกส่งข้ามเครือข่าย <code>with Serializable</code> คือการประกาศเรื่องนี้ ส่วน <code>@SerialVersionUID(1L)</code> คือเลขรุ่นของรูปแบบไบต์ ให้ฝั่งรับเช็กได้ว่าเข้ากันกับฝั่งส่ง
+  ParseException ยังถือไฟล์ที่แยกไม่ออกไว้ด้วย จะได้รู้ว่าไฟล์ไหนมีปัญหา
+</p>
+
+<h3>file watcher, log processor และ writer</h3>
+<p>
+  Listing 5.4-5.6 ของเล่มเป็นโครง มี <code>...</code> แทนเนื้อในเกือบทุกจุด ผมเติมเท่าที่ต้องใช้ให้รันได้ ส่วนที่เป็นโครงของเล่ม (supervise, onFailure, watch, receiveSignal) คงไว้ตามเดิม ที่เปลี่ยนคือให้ LogProcessor รับรายการ URL เข้ามา จะได้มี URL สำรองให้ลอง
+</p>
+<ul>
+  <li><strong>FileWatcher</strong> (Listing 5.4)
+    <ul>
+      <li>ตอน setup เริ่มฟังโฟลเดอร์ แล้วสร้างและเฝ้า log processor</li>
+      <li>รับ NewFile เมื่อมีไฟล์ใหม่ และ FileModified เมื่อไฟล์ถูกแก้ แล้วส่งต่อให้ log processor (ผมตัด FileModified ออก เพราะไม่ได้ใช้ในการรัน)</li>
+      <li>ตัวฟังโฟลเดอร์พัง (ClosedWatchServiceException) ก็ restart exception อื่นทำให้มันหยุดพร้อมลูกและหลาน เล่มเตือนว่า restart แล้วงานอาจถูกทำซ้ำ ซึ่งอยู่นอกเรื่องของบทนี้</li>
+      <li>ถ้า log processor หายไป มันหยุดตัวเองด้วย เพราะทำงานต่อไม่ได้</li>
+    </ul>
+  </li>
+  <li><strong>LogProcessor</strong> (Listing 5.5) สร้างและเฝ้า writer ด้วย URL จากค่าตั้ง แยกบรรทัดไม่ได้ (ParseException) ก็ resume ข้ามไป ถ้า writer หายไป ลองสร้างใหม่ด้วย URL ถัดไป หมด URL ก็หยุดตัวเอง</li>
+  <li><strong>DbWriter</strong> (Listing 5.6) แปลงแถวให้ตรงกับตารางในฐานข้อมูลแล้วเขียน ใช้ supervisorStrategy ตัวเดียวกับ<a href="/reads/akka-in-action/chapter-5-3/">ตอนที่ 5.3</a> คอลัมน์ไม่ตรงก็ resume connection ขาดก็ restart แบบเว้นระยะ และปิด connection ทุกครั้งที่ได้ PostStop หรือ PreRestart กันทรัพยากรรั่ว</li>
+</ul>
+<p>
+  เหตุผลที่เล่มให้ resume ตอนคอลัมน์ไม่ตรง: ความผิดพลาดนี้เกิดจากข้อมูลแถวนั้น ไม่เกี่ยวกับสถานะหรือ connection ของแอคเตอร์ จึงแค่บันทึกไว้แล้วทำแถวถัดไป
+  ส่วนตอน restart เพราะ connection ขาด ตัวใหม่ต่อ connection ใหม่ใน setup และการเว้นระยะกันไม่ให้ writer ทุกตัวรุมต่อฐานข้อมูลพร้อมกัน
+</p>
+<CodeBlock lang="scala" title="LogProcessor ที่ผมเติมเนื้อใน (โครงตาม Listing 5.5)" code={logProcessorOurs} />
+<p>
+  ผมใช้ <code>var</code> เก็บ URL ที่เหลือกับ writer ตัวปัจจุบัน ซึ่งปลอดภัยเพราะอยู่ในแอคเตอร์ตัวเดียว แอคเตอร์ทำข้อความทีละฉบับ จึงไม่มีสอง thread แก้พร้อมกัน (แบบส่งค่าผ่าน Behavior ถัดไปในบทที่ 2 ก็ทำได้ แต่โค้ดยาวกว่า)
+</p>
+<p>
+  file watcher กับ writer ฉบับที่ผมเติมอยู่ในกล่องท้ายตอน สุดท้ายผมให้ guardian ป้อนไฟล์สี่ไฟล์ ให้แต่ละชนิดของความผิดพลาดได้เกิดสักครั้ง ไฟล์ .log แต่ละไฟล์ส่งแถวจำลองสี่แถว แถวที่ 2 คอลัมน์ไม่ตรง แถวที่ 3 ทำให้ connection ขาด
+  source1 ได้ a.log ส่วน source2 ได้ b.bad, close.watch และ c.log ตามลำดับ
+</p>
+<CodeBlock lang="scala" title="ไฟล์ที่ป้อน (ผมเติม)" code={feed} />
+
+<h3>ผลรันจริง</h3>
+<CodeBlock lang="text" title="ผลรันจริง (Akka 2.6.20 ตัด stack trace เวลาเดินราว 9 วินาที)" code={design2Out} />
+<p>
+  สองโฟลเดอร์เป็นแอคเตอร์แยกกัน log จึงสลับกันไปมา ลำดับบรรทัดระหว่างสองโฟลเดอร์ไม่แน่นอน ผมอ่านตามไฟล์ทีละไฟล์
+</p>
+<ul>
+  <li><strong>b.bad</strong> log processor ของ source2 เจอ ParseException ถูก resume (บรรทัด cannot parse line 3) ตัวเดิมยังทำงานต่อ</li>
+  <li><strong>a.log</strong> (source1) แถว 1 เขียนได้ แถว 2 คอลัมน์ไม่ตรง writer ถูก resume แถว 3 connection ขาด writer ได้ PreRestart ปิด connection แล้วรอตาม backoff ก่อนต่อใหม่ จากนั้นเขียนแถว 4 ที่ส่งมาระหว่างรอ (saved 'a.log:4')</li>
+  <li><strong>close.watch</strong> file watcher ของ source2 ล้มด้วย ClosedWatchServiceException และถูก restart ลูกและหลานของมันถูกหยุด writer ตัวเก่าได้ PostStop ปิด connection แล้ว setup ของ file watcher ตัวใหม่เริ่มฟัง source2 ใหม่ สร้าง log processor และ writer ชุดใหม่</li>
+  <li><strong>c.log</strong> ถูกส่งมาตอน file watcher ยัง restart อยู่ แต่ไม่หาย ชุดใหม่ทำต่อตามแบบ a.log ทุกขั้น จนเขียน c.log:4 หลังรอ</li>
+</ul>
+<p>
+  สิ่งที่การรันนี้ไม่ได้แสดง: writer แค่ถูก restart ไม่เคยหยุดจริง log processor จึงไม่เคยได้ Terminated และไม่เคยสลับไปใช้ db://backup ส่วน guardian ก็ไม่ได้ Terminated ภายใน 9 วินาทีที่รัน
+</p>
+<p>
+  ฝั่ง Pekko ต่างแค่ import เหตุการณ์ครบเหมือนกันทุกอย่าง (ลำดับระหว่างสองโฟลเดอร์สลับต่างไปบ้าง)
+</p>
+<p>
+  ถึงตรงนี้เราวางแอคเตอร์ให้ทนพังได้เองแล้ว เลือกกลยุทธ์ให้ exception แต่ละชนิด ให้ตัวที่สร้างเป็นคนเฝ้า และอ่าน log ออกว่าแต่ละตัวถูก resume, restart หรือ stop
+  ที่ยังขาดคือความพังระดับทั้งเครื่อง ซึ่งเล่มบอกว่าต้องใช้คลัสเตอร์
+</p>
+
+<details class="expander">
+  <summary>FileWatcher และ DbWriter ฉบับที่ผมเติม</summary>
+  <CodeBlock lang="scala" title="FileWatcher (โครงตาม Listing 5.4)" code={fileWatcherOurs} />
+  <CodeBlock lang="scala" title="DbWriter (โครงตาม Listing 5.6)" code={dbWriterOurs} />
+</details>
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่แน่ใจ</summary>
+  <ul>
+    <li>Listing 5.6 ใช้ <code>restartWithBackoff(minBackoff = 3, ...)</code>, <code>withResetBackoffAfter(15)</code> และ <code>.onFailure[...].SupervisorStrategy.resume</code> เหมือนหน้า 97 ซึ่งคอมไพล์ไม่ผ่าน ผมแก้แบบเดียวกับตอนที่ 5.3</li>
+    <li>จำนวน log processor: p.101 (ย่อหน้าแรกของ 5.5.2) ว่าหนึ่งตัวต่อโฟลเดอร์ ส่วน p.102 และ p.105 ว่าหนึ่งตัวต่อไฟล์ Listing 5.4 สร้างมันตอน setup จึงตรงกับ p.101 ผมเติมโค้ดตามนั้น</li>
+    <li>p.104 เล่มว่าแอคเตอร์ทุกตัวก็ต้อง serializable ด้วย แต่ Akka ทำให้เอง (คำของเล่ม ผมไม่ได้ตรวจ)</li>
+    <li>file watcher ของเล่มสืบทอด trait <code>FileListeningAbilities</code> ที่แยกงานคุยกับระบบไฟล์ออกไป จะได้ประกอบและเทสต์ง่าย p.104 เรียก trait นี้ทั้งชื่อ FileWatchingAbilities และ FileListeningAbilities โค้ดใช้ชื่อหลัง ผมไม่ได้ใช้ trait นี้ในการรัน</li>
+    <li>โค้ดของหัวข้อนี้อยู่ในแพ็กเกจ faulttolerance1 และ faulttolerance2 ของโปรเจกต์ผู้เขียน ผมไม่ได้ดึงมา และเล่มไม่ได้ให้โค้ดของแบบที่ 1 จึงไม่ได้รันแบบที่ 1</li>
+  </ul>
+</details>
+
+<details class="expander">
+  <summary>บทสรุปของเล่ม</summary>
+  <ul>
+    <li>let it crash ยังต้องคิดล่วงหน้าว่าจะกู้แบบไหน ต่างจากเดิมตรงที่ Akka ให้เครื่องมือมาแล้ว ไม่ต้องเขียนโค้ดกู้เองเป็นกอง และเพราะแอคเตอร์คุยกันด้วยข้อความ ตัวหนึ่งหายไป ตัวอื่นก็ยังเดินต่อได้</li>
+    <li>supervisor เลือกได้สามทาง resume, restart หรือ stop ตามแต่ละกรณี ถ้าไม่เลือกก็ได้ stop</li>
+    <li>เครื่องดับทั้งเครื่องยังกันไม่ได้ ต้องมีคลัสเตอร์ด้วย ความทนต่อความผิดพลาดจึงจะครบ</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'ในแบบที่ 1 ทำไมใช้กลยุทธ์ stop กับแอคเตอร์ในสายไม่ได้',
+      choices: ['เพราะ stop ช้ากว่า restart มากในสายยาว', 'เพราะ ActorRef ของตัวที่หยุดใช้ไม่ได้ สายขาด', 'เพราะ guardian ห้ามลูกใช้กลยุทธ์ stop'],
+      answer: 1,
+      why: 'ในแบบที่ 1 ทุกตัวถือ ActorRef ของตัวถัดไปไว้ตรง ๆ restart เก็บ ActorRef และ mailbox เดิมไว้ ส่วน stop ทำให้ ActorRef ใช้ไม่ได้',
+    },
+    {
+      q: 'ข้อดีหลักของแบบที่ 2 คืออะไร',
+      choices: ['ตัวที่สร้างเป็นคนเฝ้าและตัดสินใจเอง', 'guardian รู้ทุกอย่างในที่เดียว', 'ไม่ต้องใช้ supervision เลย'],
+      answer: 0,
+      why: 'การตัดสินใจอยู่ใกล้ตัวที่มีข้อมูลที่สุด guardian เฝ้าแค่ file watcher และเมื่อ file watcher หยุดหรือ restart ลูกหลานก็หยุดตาม',
+    },
+    {
+      q: 'ในการรันจริง ตอน file watcher ของ source2 ถูก restart เกิดอะไรกับ writer ของมัน',
+      choices: ['ทำงานต่อเหมือนเดิมกับแม่ตัวใหม่', 'ถูก resume พร้อมกับแม่ของมัน', 'ได้ PostStop แล้วมีชุดใหม่มาแทน'],
+      answer: 2,
+      why: 'ลูกและหลานถูกหยุดเมื่อแม่ restart writer ตัวเก่าจึงได้ PostStop และ setup ของ file watcher ตัวใหม่สร้าง log processor กับ writer ขึ้นมาใหม่',
+    },
+    {
+      q: 'ทำไม DbWriter ถึง resume เมื่อเจอ UnexpectedColumnsException แต่ restart เมื่อเจอ DbBrokenConnectionException',
+      choices: ['เพราะ resume เร็วกว่า จึงใช้กับเรื่องเล็กทุกเรื่อง', 'เพราะแถวเสียแค่แถวนั้น แต่ connection ขาดต้องต่อใหม่', 'เพราะ exception สองตัวนี้มาจากชนิดแม่เดียวกัน'],
+      answer: 1,
+      why: 'ข้อมูลเสียแถวเดียวไม่ได้ทำให้สถานะหรือ connection ของแอคเตอร์เสีย จึงแค่ข้ามไป แต่ connection ที่ขาดต้องสร้างใหม่ ซึ่ง restart ทำใน setup',
+    },
+    {
+      q: 'spawnAnonymous ต่างจาก spawn ยังไง และเล่มแนะนำอะไร',
+      choices: ['spawnAnonymous สร้างแอคเตอร์ที่ไม่มี mailbox', 'ไม่ต่างกัน ใช้แทนกันได้ทุกที่', 'ระบบสุ่มชื่อให้ เหมาะตอนร่าง ของจริงควรตั้งชื่อ'],
+      answer: 2,
+      why: 'ชื่อช่วยให้ดีบักได้ว่าแอคเตอร์ตัวไหนเป็นตัวไหน ชื่อสุ่มอ่านไม่ออก',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  .ak-scroll{
+    overflow-x:auto;
+    margin:1rem 0 0.4rem;
+  }
+  .ak-table{
+    border-collapse:collapse;
+    font-size:0.92rem;
+    color:var(--rd-ink);
+    min-width:32rem;
+  }
+  .ak-table th,
+  .ak-table td{
+    padding:0.5rem 0.9rem 0.5rem 0;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+  }
+  .ak-table th{
+    font-weight:700;
+    color:var(--rd-strong);
+  }
+  .ak-table td:first-child{
+    color:var(--rd-strong);
+    min-width:8rem;
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

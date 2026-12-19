@@ -1,0 +1,375 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 7 ของ Build a Large Language Model (From Scratch) · บทที่ 2 Section 2.7-2.8 กับสรุปท้ายบท (p.41-49)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0) ผลรันทุกบรรทัดรันจริง:
+// Windows 11, Python 3.12, torch 2.15.0 CPU ตาราง 6 x 3 ที่ seed 123 ได้ค่าตรงกับเล่มทุกตัว
+// ของผมเอง (code/extra.py, extra4.py ใน scratch ของบท): เทียบ one-hot, เช็ก token ซ้ำสองตำแหน่ง,
+// ค่า position vector 4 x 3 ที่ seed 123 และจำนวนพารามิเตอร์ 12,865,792
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-2.md
+
+// ตาราง weight ของ Embedding(6, 3) หลัง torch.manual_seed(123) (ลองรันจริง ตรงกับเล่ม)
+const W = [
+  [0.3374, -0.1778, -0.169],
+  [0.9178, 1.581, 1.301],
+  [1.2753, -0.201, -0.1606],
+  [-0.4015, 0.9666, -1.1481],
+  [-1.1589, 0.3255, -0.6315],
+  [-2.84, -0.7849, -1.4096],
+];
+const IDS = [2, 3, 5, 1];
+const f4 = (v: number): string => v.toFixed(4);
+
+// token ID 2 ที่ตำแหน่ง 0 กับตำแหน่ง 3 (ลองรันจริง seed 123 สร้าง Embedding(6, 3) แล้วตามด้วย Embedding(4, 3))
+const POS = [
+  { at: 0, pos: [-0.6307, 1.234, 0.3127], sum: [0.6446, 1.0331, 0.1521] },
+  { at: 3, pos: [1.1558, -1.2157, 0.1295], sum: [2.4311, -1.4166, -0.031] },
+];
+const vec = (v: number[]): string => `[${v.map(f4).join(', ')}]`;
+
+const embCode = `input_ids = torch.tensor([2, 3, 5, 1])
+vocab_size = 6
+output_dim = 3
+
+torch.manual_seed(123)
+embedding_layer = torch.nn.Embedding(vocab_size, output_dim)
+print(embedding_layer.weight)
+print(embedding_layer(torch.tensor([3])))`;
+
+const embOut = `Parameter containing:
+tensor([[ 0.3374, -0.1778, -0.1690],
+        [ 0.9178,  1.5810,  1.3010],
+        [ 1.2753, -0.2010, -0.1606],
+        [-0.4015,  0.9666, -1.1481],
+        [-1.1589,  0.3255, -0.6315],
+        [-2.8400, -0.7849, -1.4096]], requires_grad=True)
+tensor([[-0.4015,  0.9666, -1.1481]], grad_fn=<EmbeddingBackward0>)`;
+
+const embAllOut = `>>> print(embedding_layer(input_ids))
+tensor([[ 1.2753, -0.2010, -0.1606],
+        [-0.4015,  0.9666, -1.1481],
+        [-2.8400, -0.7849, -1.4096],
+        [ 0.9178,  1.5810,  1.3010]], grad_fn=<EmbeddingBackward0>)`;
+
+const oneHotCode = `onehot = torch.nn.functional.one_hot(input_ids, num_classes=6).float()
+print(torch.allclose(onehot @ embedding_layer.weight, embedding_layer(input_ids)))
+# True`;
+
+const bigCode = `vocab_size = 50257
+output_dim = 256
+token_embedding_layer = torch.nn.Embedding(vocab_size, output_dim)
+
+max_length = 4
+dataloader = create_dataloader_v1(
+    raw_text, batch_size=8, max_length=max_length,
+    stride=max_length, shuffle=False)
+inputs, targets = next(iter(dataloader))
+print(inputs.shape)
+
+token_embeddings = token_embedding_layer(inputs)
+print(token_embeddings.shape)`;
+
+const bigOut = `torch.Size([8, 4])
+torch.Size([8, 4, 256])`;
+
+const posCode = `context_length = max_length
+pos_embedding_layer = torch.nn.Embedding(context_length, output_dim)
+pos_embeddings = pos_embedding_layer(torch.arange(context_length))
+print(pos_embeddings.shape)
+
+input_embeddings = token_embeddings + pos_embeddings
+print(input_embeddings.shape)`;
+
+const posOut = `torch.Size([4, 256])
+torch.Size([8, 4, 256])`;
+
+// ศัพท์ของตอนนี้ เรียงตามลำดับที่โผล่ ครั้งแรกที่โผล่เท่านั้นที่เป็น <ReadsTerm>
+// คำที่ตอนก่อนแกะแล้ว (embedding, dimension, tensor, batch, context size, token ID, vocabulary, layer, parameter,
+// self-attention, PyTorch ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  backprop: {
+    term: 'Backpropagation',
+    say: 'แบ็กพรอพาเกชัน',
+    meaning: 'วิธีฝึก neural network ดูว่าคำตอบผิดไปเท่าไร แล้วไล่ย้อนจาก layer สุดท้ายกลับมา เพื่อคำนวณว่าตัวเลขแต่ละตัวควรขยับไปทางไหน',
+    root: '<i>back</i> คือย้อนกลับ <i>propagation</i> คือการแผ่ต่อกันไป รวมกันคือส่งความผิดพลาดย้อนกลับไปทีละชั้น',
+    note: 'ภาคผนวก A.4 ของเล่มอธิบายเรื่องนี้',
+  },
+  embeddingLayer: {
+    term: 'Embedding layer',
+    say: 'เอ็มเบ็ดดิง เลเยอร์',
+    meaning: 'layer ที่เก็บตาราง weight หนึ่งแถวต่อหนึ่ง token ID รับเลข ID แล้วคืนแถวนั้นออกมาเป็น vector ใน PyTorch คือ torch.nn.Embedding',
+  },
+  seed: {
+    term: 'Random seed',
+    say: 'แรนดอม ซีด',
+    meaning: 'เลขตั้งต้นของตัวสุ่ม ตั้งเลขเดิมแล้วจะได้ค่าสุ่มชุดเดิมทุกครั้ง ทำให้คนอื่นรันซ้ำได้ผลเท่ากัน',
+    root: '<i>seed</i> แปลว่าเมล็ด เมล็ดเดียวกันงอกออกมาเป็นต้นแบบเดียวกัน',
+  },
+  oneHot: {
+    term: 'One-hot encoding',
+    say: 'วัน ฮอต เอ็นโค้ดดิง',
+    meaning: 'การแทนเลข ID ด้วย vector ที่ยาวเท่าคลังคำ มีเลข 1 ตัวเดียวตรงตำแหน่งของ ID นั้น ที่เหลือเป็น 0 ทั้งหมด',
+    root: 'มาจากวงจรไฟฟ้า ที่สายเส้นเดียวมีไฟ (hot) ส่วนเส้นอื่นไม่มี',
+  },
+  positional: {
+    term: 'Positional embedding',
+    say: 'โพซิชันนัล เอ็มเบ็ดดิง',
+    meaning: 'vector ที่บอกตำแหน่งของ token ในข้อความ เอาไปบวกกับ embedding ของ token',
+  },
+  broadcasting: {
+    term: 'Broadcasting',
+    say: 'บรอดแคสติง',
+    meaning: 'กติกาของ PyTorch ที่ยอมให้บวก tensor ต่างขนาดกันได้ โดยใช้ตัวที่เล็กกว่าซ้ำกับทุกส่วนของตัวที่ใหญ่กว่า',
+    root: 'แปลตรงตัวว่าออกอากาศ ส่งสัญญาณเดียวไปถึงทุกเครื่องพร้อมกัน',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่แล้วจบที่ batch ขนาด 8 x 4 ซึ่งยังเป็นเลข ID ล้วน ๆ เลข 3 ไม่ได้บอกอะไรมากกว่าลำดับในคลังคำ ตอนนี้จะเปลี่ยนเลขแต่ละตัวเป็น vector ที่โมเดลปรับค่าได้
+  แล้วแก้จุดอ่อนข้อหนึ่ง คือ vector พวกนี้ไม่รู้ว่าตัวเองอยู่ตำแหน่งไหนในประโยค
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันทุกชุดรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) การเทียบกับ one-hot และการเช็ก token ซ้ำสองตำแหน่งผมทำเอง ภาพทุกภาพผมวาดเอง บางภาพปรับจากรูปในเล่มและบอกเลขรูปไว้ใต้ภาพ ที่เหลือเล่าตามเล่ม</p>
+
+<h2>embedding layer คือตารางให้เปิดหา</h2>
+<p class="bl-where">Section 2.7 · p.41-43</p>
+<p>
+  เลข ID เป็นแค่ป้ายชื่อ ขยับ 3 ไปเป็น 3.1 ไม่มีความหมาย แต่การฝึก GPT ต้องขยับตัวเลขทีละนิดไปทางที่ทำให้ทายถูกขึ้น
+  วิธีขยับนี้เรียกว่า <ReadsTerm t={TERMS.backprop} text="backpropagation" /> ตัวเลขที่จะถูกขยับจึงต้องต่อเนื่อง นี่คือเหตุผลที่ต้องแปลง ID เป็น vector
+</p>
+<p>
+  เล่มเริ่มจากตัวอย่างจิ๋ว คลังคำมีแค่ 6 คำ (ของจริงใน BPE มี 50,257) และ embedding ยาวแค่ 3 มิติ (GPT-3 ใช้ 12,288) สร้างด้วย <ReadsTerm t={TERMS.embeddingLayer} text="embedding layer" /> ของ PyTorch
+  ตั้ง <ReadsTerm t={TERMS.seed} text="seed" /> ไว้ที่ 123 ให้ใครรันก็ได้ค่าเท่ากัน
+</p>
+
+<CodeBlock lang="python" title="embedding layer ขนาด 6 x 3" code={embCode} />
+<CodeBlock lang="text" title="ลองรันจริง (torch 2.15.0 ได้ค่าตรงกับเล่มทุกตัว)" code={embOut} />
+
+<p>
+  ข้างในเป็นตาราง 6 แถว 3 คอลัมน์ แถวละหนึ่ง token ID คอลัมน์ละหนึ่งมิติ ค่าเริ่มต้นเป็นเลขสุ่มเล็ก ๆ ยังไม่มีความหมายอะไร จะถูกปรับระหว่างฝึกในบทที่ 5
+  คำที่ความหมายใกล้กันจะค่อย ๆ ไปอยู่ใกล้กันเองตอนฝึก แบบแผนที่ในตอนที่ 4 ไม่ใช่เพราะการสุ่ม คำว่า <code>requires_grad=True</code> ในผลรันก็บอกว่าตารางนี้ฝึกได้
+  เลขสุ่มของ PyTorch อาจต่างกันได้ระหว่างรุ่น แต่ครั้งนี้รุ่นที่ผมใช้ได้ค่าตรงกับที่เล่มพิมพ์ทุกตัว
+</p>
+<p>
+  พอส่ง ID 3 เข้าไป ได้ <code>[-0.4015, 0.9666, -1.1481]</code> ซึ่งคือแถวที่สี่ของตารางพอดี (Python นับแถวแรกเป็น 0 แถวที่มีเลขกำกับ 3 จึงเป็นแถวที่สี่)
+  embedding layer ก็คือการเปิดตารางหาแถวตามเลข ID นั่นเอง ส่งทั้งสี่ ID เข้าไปพร้อมกันก็ได้สี่แถว เป็นตาราง 4 x 3
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={embAllOut} />
+
+<ZoomableDiagram caption="ID แต่ละตัวหยิบแถวของตัวเองออกมาจากตาราง weight (ปรับจากรูป 2.16 ลองรันจริง)">
+  <svg viewBox="15 0 700 310" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label={`ซ้ายคือตาราง weight หกแถว แถว 1 2 3 5 ถูกเน้นเพราะถูกหยิบ ขวาคือผลของ ID ${IDS.join(' ')} สี่แถว แต่ละแถวมีค่าเท่ากับแถวที่มีเลขเดียวกันในตารางซ้าย`} font-family="Sarabun, sans-serif">
+    <text x="40" y="34" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ตาราง weight (6 x 3)</text>
+    {W.map((row, i) => (
+      <g>
+        <rect x="40" y={52 + i * 36} width="290" height="30" rx="5" style={IDS.includes(i) ? 'fill:var(--rd-surface);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line)'} stroke-width={IDS.includes(i) ? 2 : 1} />
+        <text x="56" y={72 + i * 36} font-size="14" font-weight="700" style={IDS.includes(i) ? 'fill:var(--rd-accent-text)' : 'fill:var(--rd-muted)'}>แถว {i}</text>
+        {row.map((v, k) => (
+          <text x={176 + k * 70} y={72 + i * 36} text-anchor="end" font-size="14" style={IDS.includes(i) ? 'fill:var(--rd-ink)' : 'fill:var(--rd-muted)'}>{f4(v)}</text>
+        ))}
+      </g>
+    ))}
+    <text x="400" y="34" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ผลของ ID [2, 3, 5, 1] (4 x 3)</text>
+    {IDS.map((id, j) => (
+      <g>
+        <rect x="400" y={52 + j * 36} width="290" height="30" rx="5" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x="416" y={72 + j * 36} font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">ID {id}</text>
+        {W[id].map((v, k) => (
+          <text x={536 + k * 70} y={72 + j * 36} text-anchor="end" font-size="14" style="fill:var(--rd-ink)">{f4(v)}</text>
+        ))}
+      </g>
+    ))}
+    <text x="545" y="218" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">แถว 0 กับแถว 4 ไม่ถูกหยิบ</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ใครเคยเจอ <ReadsTerm t={TERMS.oneHot} text="one-hot encoding" /> เล่มบอกว่าการเปิดตารางแบบนี้ให้ผลเท่ากับแปลง ID เป็น one-hot แล้วคูณเมทริกซ์ใน layer ธรรมดา แค่ทำได้มีประสิทธิภาพกว่า
+  เหตุผลคือ one-hot มีเลข 1 อยู่ตัวเดียว พอคูณกับตาราง (เครื่องหมาย <code>@</code> ในโค้ด) แถวอื่นคูณ 0 หายหมด เหลือแค่แถวของ ID นั้น ลองเช็กแล้ว ได้ค่าเท่ากันจริง
+</p>
+
+<CodeBlock lang="python" title="ลองรันจริง: one-hot คูณตาราง เทียบกับเปิดตาราง" code={oneHotCode} />
+
+<p>
+  ข้อนี้สำคัญกว่าที่เห็น เพราะแปลว่า embedding layer ก็คือ layer หนึ่งของ neural network ที่ backpropagation ปรับค่าในตารางได้เหมือน weight ทั่วไป
+</p>
+
+<h2>token เดิม ได้ vector เดิม ไม่ว่าอยู่ตรงไหน</h2>
+<p class="bl-where">Section 2.8 · p.43-45</p>
+<p>
+  ส่ง ID <code>[2, 3, 5, 2]</code> เข้าตารางเดิม ID 2 อยู่ทั้งตำแหน่งแรกและตำแหน่งสุดท้าย เทียบสองแถวนั้นแล้วได้ vector เดียวกันเป๊ะ (<code>torch.equal</code> ได้ True)
+  แปลว่าถ้าสลับลำดับคำในประโยค จะได้ vector ชุดเดิมทุกตัว แค่เรียงต่างกัน
+</p>
+<p>
+  ปัญหาคือบทที่ 3 จะสร้างกลไก self-attention ที่ให้ token แต่ละตัวดูว่าตัวอื่นเกี่ยวกับมันแค่ไหน มันเทียบ token กับ token ได้ แต่ไม่ดูว่าใครอยู่ช่องไหน
+  สมมุติ "หมากัดคน" กับ "คนกัดหมา" ส่งเข้าไปเป็น vector ชุดเดียวกัน ถ้าไม่มีอะไรบอกตำแหน่ง มันก็แยกไม่ออกว่าใครกัดใคร ทางแก้คือบวกข้อมูลตำแหน่งเข้าไปใน vector ของแต่ละ token ด้วย เรียกว่า <ReadsTerm t={TERMS.positional} text="positional embedding" />
+</p>
+<p>
+  เทียบกับที่นั่งในโรงหนัง แบบ absolute บอกตำแหน่งตามเลขช่อง เหมือนบอกว่านั่งที่ 1, 2, 3 ทุกช่องมี vector ประจำของมัน บวกเข้ากับ token ที่มาอยู่ช่องนั้น
+  แบบ relative บอกแค่ว่านั่งห่างกันกี่ที่ ไม่สนว่าเป็นที่เท่าไร เพราะไม่ผูกกับเลขช่อง เจอข้อความที่ยาวกว่าตอนฝึกก็ยังใช้ได้ดีกว่า เล่มบอกว่าเลือกแบบไหนก็แล้วแต่งาน
+</p>
+<p>
+  GPT ของ OpenAI ใช้แบบ absolute และ vector ตำแหน่งพวกนี้ถูกฝึกไปพร้อมกับโมเดล ต่างจาก transformer ต้นฉบับที่คำนวณค่าตำแหน่งจากสูตรคงที่ ไม่ต้องฝึก
+  ผมลองต่อจากตัวอย่างเมื่อกี้ สร้างตารางตำแหน่ง 4 x 3 แล้วบวกเข้าไป ID 2 สองตัวที่เคยเหมือนกันก็แยกจากกันทันที
+</p>
+
+<ZoomableDiagram caption="ID 2 ตัวเดียวกัน บวก vector ตำแหน่งต่างกัน ได้ผลรวมต่างกัน (ลองรันจริง วาดเอง)">
+  <svg viewBox="0 0 700 320" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label={`สองคอลัมน์ ${POS.map((p) => `ID 2 ที่ตำแหน่ง ${p.at} token vector ${vec(W[2])} บวก position vector ${vec(p.pos)} ได้ ${vec(p.sum)}`).join(' ')}`} font-family="Sarabun, sans-serif">
+    {POS.map((p, c) => (
+      <g>
+        <text x={185 + c * 330} y="32" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ID 2 ที่ตำแหน่ง {p.at}</text>
+        <rect x={35 + c * 330} y="46" width="300" height="52" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={185 + c * 330} y="66" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">token</text>
+        <text x={185 + c * 330} y="88" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{vec(W[2])}</text>
+        <text x={185 + c * 330} y="122" text-anchor="middle" font-size="20" font-weight="700" style="fill:var(--rd-strong)">+</text>
+        <rect x={35 + c * 330} y="132" width="300" height="52" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+        <text x={185 + c * 330} y="152" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ตำแหน่ง {p.at}</text>
+        <text x={185 + c * 330} y="174" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{vec(p.pos)}</text>
+        <text x={185 + c * 330} y="208" text-anchor="middle" font-size="20" font-weight="700" style="fill:var(--rd-strong)">=</text>
+        <rect x={35 + c * 330} y="218" width="300" height="52" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x={185 + c * 330} y="238" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ผลรวม</text>
+        <text x={185 + c * 330} y="260" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">{vec(p.sum)}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ผลรวมสองช่องต่างกัน ทั้งที่เป็น ID เดียวกัน โมเดลจึงรู้ทั้งว่าเป็นคำไหน และอยู่ตรงไหน
+</p>
+
+<h2>ขนาดจริง: 256 มิติ และบวกกันทั้ง batch</h2>
+<p class="bl-where">Section 2.8 · p.46-48</p>
+<p>
+  กลับมาที่ข้อมูลจริง เล่มใช้คลังคำ BPE 50,257 ตัว และ embedding 256 มิติ เล็กกว่า GPT-3 มากแต่พอสำหรับทดลอง
+  ตาราง token จึงมี 50,257 แถว x 256 คอลัมน์ รวม 12,865,792 ตัวเลข ทั้งหมดเป็น parameter ที่ต้องฝึก
+  ดึง batch แรกจาก DataLoader ของตอนที่แล้วมาผ่านตารางนี้
+</p>
+
+<CodeBlock lang="python" title="token embedding ของ batch จริง" code={bigCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={bigOut} />
+
+<p>
+  8 แถว แถวละ 4 token ทุก token กลายเป็น vector 256 ตัว จึงได้ tensor สามมิติขนาด 8 x 4 x 256 ค่าข้างในเป็นเลขสุ่มเริ่มต้น เล่มพิมพ์แค่ขนาด ผมจึงเทียบได้แค่ขนาด ซึ่งตรงกัน
+</p>
+<p>
+  ตำแหน่งแบบ absolute ของ GPT ทำง่ายมาก คือสร้าง embedding layer อีกตัว ขนาดเท่ากัน แต่มีแถวเท่ากับจำนวนช่อง แล้วส่งเลขช่อง 0, 1, 2, 3 เข้าไป (<code>torch.arange(4)</code>)
+  จำนวนช่องนี้เก็บไว้ในตัวแปร <code>context_length</code> (ตอนที่แล้วเรียก context size และในโค้ดคือ max_length ค่าเดียวกัน) คือความยาวอินพุตที่โมเดลรับได้ ตอนนี้ตั้งเท่ากับ 4 ข้อความที่ยาวกว่านี้ต้องตัดทิ้งก่อนส่งเข้า
+</p>
+
+<CodeBlock lang="python" title="บวกตำแหน่ง" code={posCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={posOut} />
+
+<p>
+  ได้ vector ตำแหน่ง 4 ตัว (4 x 256) บวกเข้ากับ tensor ขนาด 8 x 4 x 256 ได้เลย เพราะ PyTorch ทำ <ReadsTerm t={TERMS.broadcasting} text="broadcasting" />
+  ใช้ vector ตำแหน่งสี่ตัวชุดเดิมบวกซ้ำกับทั้ง 8 แถวของ batch ช่องแรกของทุกแถวได้ vector ตำแหน่ง 0 ช่องที่สองได้ vector ตำแหน่ง 1 ไปเรื่อย ๆ
+  ผลลัพธ์ <code>input_embeddings</code> ขนาด 8 x 4 x 256 คืออินพุตที่ส่วนหลักของ LLM จะรับไป เริ่มเขียนในบทที่ 3
+</p>
+
+<ZoomableDiagram caption="ขนาดของข้อมูลแต่ละขั้น จาก token ID ถึง input embeddings (ลองรันจริง วาดเอง)">
+  <svg viewBox="0 0 700 260" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="แถวบน token ID ขนาด 8 x 4 ผ่าน embedding layer 50,257 x 256 ได้ token embeddings ขนาด 8 x 4 x 256 แถวล่าง เลขช่อง 0 ถึง 3 ผ่าน embedding layer 4 x 256 ได้ vector ตำแหน่งขนาด 4 x 256 ทั้งสองบวกกันได้ input embeddings ขนาด 8 x 4 x 256 ส่งเข้าบทที่ 3" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl24-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <rect x="20" y="30" width="140" height="60" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="90" y="55" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">token ID</text>
+    <text x="90" y="78" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">8 x 4</text>
+    <line x1="162" y1="60" x2="252" y2="60" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl24-arr)" />
+    <text x="207" y="50" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">50,257 x 256</text>
+    <rect x="256" y="30" width="170" height="60" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="341" y="55" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">token embeddings</text>
+    <text x="341" y="78" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">8 x 4 x 256</text>
+
+    <rect x="20" y="150" width="140" height="60" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="90" y="175" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">เลขช่อง</text>
+    <text x="90" y="198" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">0, 1, 2, 3</text>
+    <line x1="162" y1="180" x2="252" y2="180" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl24-arr)" />
+    <text x="207" y="170" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">4 x 256</text>
+    <rect x="256" y="150" width="170" height="60" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="341" y="175" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">vector ตำแหน่ง</text>
+    <text x="341" y="198" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">4 x 256</text>
+
+    <line x1="428" y1="62" x2="465" y2="110" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl24-arr)" />
+    <line x1="428" y1="178" x2="465" y2="130" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl24-arr)" />
+    <circle cx="480" cy="120" r="16" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="480" y="127" text-anchor="middle" font-size="20" font-weight="700" style="fill:var(--rd-accent-text)">+</text>
+    <line x1="497" y1="120" x2="516" y2="120" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl24-arr)" />
+    <rect x="520" y="86" width="160" height="68" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2.5" />
+    <text x="600" y="113" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">input embeddings</text>
+    <text x="600" y="138" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">8 x 4 x 256</text>
+    <text x="600" y="184" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ส่งเข้าบทที่ 3</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>ปิดบทที่ 2</h2>
+<p class="bl-where">Summary · p.48-49</p>
+<p>
+  ย้อนดูทางที่เดินมาทั้งบท ประโยค "I HAD always thought" ถูกหั่นเป็น token ด้วย BPE ได้ห้าเลข 40, 367, 2885, 1464, 1807 (HAD แตกเป็นสองชิ้น จึงได้ห้าเลขจากสี่คำ และเป็นคนละชุดกับ 53, 44, 149, 1003 ของคลังคำเล็กที่เราสร้างเองในตอนที่ 5)
+  เลขพวกนี้ถูกตัดเป็นแถวอินพุตกับเป้าหมายด้วยหน้าต่างเลื่อน แต่ละเลขเปิดตารางได้ vector 256 ตัว แล้วบวก vector ตำแหน่งของช่องที่มันอยู่
+  บทหน้าจะเขียนกลไก attention ที่รับ vector พวกนี้ไป ให้ token แต่ละตัวมองเห็นตัวอื่นในประโยค
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'embedding layer ขนาด 6 x 3 รับ ID 3 เข้าไป แล้วคืนอะไรออกมา',
+      choices: [
+        'เลข 3 ที่ถูกคูณด้วยค่าสุ่มสามตัว แล้วปัดให้เป็นทศนิยมสี่ตำแหน่ง',
+        'แถวที่มีเลขกำกับ 3 ของตาราง weight (แถวที่สี่ เพราะนับจาก 0)',
+        'ค่าเฉลี่ยของทั้งตาราง',
+      ],
+      answer: 1,
+      why: 'embedding layer คือการเปิดตารางหาแถวตาม ID ในการรันได้ [-0.4015, 0.9666, -1.1481] ตรงกับแถวที่มีเลขกำกับ 3 พอดี',
+    },
+    {
+      q: 'ทำไมต้องบวก positional embedding เข้าไป',
+      choices: [
+        'เพราะ token เดิมได้ vector เดิมไม่ว่าอยู่ช่องไหน',
+        'เพราะ embedding ของ token ยังไม่ได้ฝึก',
+        'เพื่อให้ tensor มีขนาดเท่ากับคลังคำ',
+        'เพื่อให้ token ที่ไม่อยู่ในคลังคำมี vector ของตัวเองแทน <|unk|>',
+      ],
+      answer: 0,
+      why: 'ID 2 ที่ตำแหน่งแรกกับตำแหน่งสุดท้ายได้ vector เดียวกันเป๊ะ ถ้าไม่บวกตำแหน่ง โมเดลแยกไม่ออกว่าคำไหนมาก่อน',
+    },
+    {
+      q: 'GPT ใช้ positional embedding แบบไหน',
+      choices: [
+        'แบบ relative ที่ดูแค่ระยะห่างระหว่าง token',
+        'แบบค่าคงที่ที่คำนวณด้วยสูตรเหมือน transformer ต้นฉบับ',
+        'ไม่ใช้เลย',
+        'แบบ absolute ที่ค่าถูกฝึกไปพร้อมกับโมเดล',
+      ],
+      answer: 3,
+      why: 'GPT ให้ทุกช่องมี vector ประจำ และ vector พวกนี้เรียนรู้ระหว่างฝึก ส่วน transformer ต้นฉบับใช้ค่าตำแหน่งจากสูตรคงที่ ไม่ต้องฝึก',
+    },
+    {
+      q: 'token_embeddings ขนาด 8 x 4 x 256 บวกกับ pos_embeddings ขนาด 4 x 256 ได้ขนาดเท่าไร',
+      choices: ['4 x 256', '8 x 4 x 256', '8 x 8 x 256'],
+      answer: 1,
+      why: 'broadcasting เอา vector ตำแหน่งสี่ตัวชุดเดิมบวกซ้ำกับทั้ง 8 แถว ขนาดจึงเท่าเดิม 8 x 4 x 256',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

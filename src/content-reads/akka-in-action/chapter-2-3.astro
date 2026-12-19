@@ -1,0 +1,502 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 8 ของ Akka in Action (2nd ed.) · บทที่ 2 หัวข้อ 2.4-2.5 และ Summary หน้า 37-43 ของเล่ม (เลขหน้า PDF ลบ 24)
+// เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// โค้ดรันจริงเมื่อ 2026-12-02 (Akka 2.6.20 และ Pekko 1.7.1, Scala 2.13.16, sbt 1.9.9, Java 22)
+//   บันทึกการรันอยู่ที่ .reads-src/akka-in-action/ch02-run-chapter-2-3.md (gitignored)
+// ข้อความ Increase ฉบับท้ายใน WalletTimerApp (ส่งตอนปิดอยู่ และหลังเปิดเองแล้ว) เป็นของเรา
+// แบบ withTimers ห่อจากข้างนอก (WalletTimerOuter) เป็นของเรา รันจริงทั้งสองฝั่ง
+
+const onOffProtocol = `object WalletOnOff {
+  sealed trait Command
+  final case class Increase(amount: Int) extends Command
+  final case object Deactivate extends Command
+  final case object Activate extends Command
+  ...
+}`;
+
+const walletOnOff = `import akka.actor.typed.{ActorSystem, Behavior}
+import akka.actor.typed.scaladsl.Behaviors
+
+object WalletOnOffApp extends App {
+  val guardian: ActorSystem[WalletOnOff.Command] =
+    ActorSystem(WalletOnOff(), "wallet-on-off")
+  guardian ! WalletOnOff.Increase(1)
+  guardian ! WalletOnOff.Deactivate
+  guardian ! WalletOnOff.Increase(1)
+  guardian ! WalletOnOff.Activate
+  guardian ! WalletOnOff.Increase(1)
+
+  Thread.sleep(1000)
+  guardian.terminate()
+}
+
+object WalletOnOff {
+  sealed trait Command
+  final case class Increase(amount: Int) extends Command
+  final case object Deactivate extends Command
+  final case object Activate extends Command
+
+  def apply(): Behavior[Command] = activated(0)
+
+  def activated(total: Int): Behavior[Command] =
+    Behaviors.receive { (context, message) =>
+      message match {
+        case Increase(amount) =>
+          val current = total + amount
+          context.log.info(s"increasing to $current")
+          activated(current)
+        case Deactivate =>
+          deactivated(total)
+        case Activate =>
+          Behaviors.same
+      }
+    }
+
+  def deactivated(total: Int): Behavior[Command] =
+    Behaviors.receive { (context, message) =>
+      message match {
+        case Increase(_) =>
+          context.log.info(s"wallet is deactivated. Can't increase")
+          Behaviors.same
+        case Deactivate =>
+          Behaviors.same
+        case Activate =>
+          context.log.info(s"activating")
+          activated(total)
+      }
+    }
+}`;
+
+const onOffOutput = `13:41:24.427 INFO  [Slf4jLogger] - Slf4jLogger started
+13:41:24.484 INFO  [WalletOnOff$] - increasing to 1
+13:41:24.486 INFO  [WalletOnOff$] - wallet is deactivated. Can't increase
+13:41:24.486 INFO  [WalletOnOff$] - activating
+13:41:24.487 INFO  [WalletOnOff$] - increasing to 2
+13:41:25.501 INFO  [CoordinatedShutdown] - Running CoordinatedShutdown with reason [ActorSystemTerminateReason]`;
+
+const timerProtocol = `object WalletTimer {
+  sealed trait Command
+  final case class Increase(amount: Int) extends Command
+  final case class Deactivate(seconds: Int) extends Command
+  private final case object Activate extends Command
+  ...
+}`;
+
+const privateError = `[error] WalletTimer.scala:10:26: object Activate in object WalletTimer cannot be accessed as a member of object WalletTimer from object WalletTimerApp
+[error]   guardian ! WalletTimer.Activate
+[error]                          ^`;
+
+const timerSignature = `def startSingleTimer(msg: T, delay: FiniteDuration): Unit`;
+
+const walletTimer = `import akka.actor.typed.{ActorSystem, Behavior}
+import akka.actor.typed.scaladsl.Behaviors
+import scala.concurrent.duration._
+
+object WalletTimerApp extends App {
+  val guardian: ActorSystem[WalletTimer.Command] =
+    ActorSystem(WalletTimer(), "wallet-timer")
+  guardian ! WalletTimer.Increase(1)
+  guardian ! WalletTimer.Deactivate(3)
+  guardian ! WalletTimer.Increase(1) // ส่งตอนยังปิดอยู่
+
+  Thread.sleep(4000)
+  guardian ! WalletTimer.Increase(1) // ส่งหลังเปิดเองแล้ว
+  Thread.sleep(500)
+  guardian.terminate()
+}
+
+object WalletTimer {
+  sealed trait Command
+  final case class Increase(amount: Int) extends Command
+  final case class Deactivate(seconds: Int) extends Command
+  private final case object Activate extends Command
+
+  def apply(): Behavior[Command] = activated(0)
+
+  def activated(total: Int): Behavior[Command] =
+    Behaviors.receive { (context, message) =>
+      Behaviors.withTimers { timers =>
+        message match {
+          case Increase(amount) =>
+            val current = total + amount
+            context.log.info(s"increasing to $current")
+            activated(current)
+          case Deactivate(t) =>
+            timers.startSingleTimer(Activate, t.second)
+            deactivated(total)
+          case Activate =>
+            Behaviors.same
+        }
+      }
+    }
+
+  def deactivated(total: Int): Behavior[Command] =
+    Behaviors.receive { (context, message) =>
+      message match {
+        case Increase(_) =>
+          context.log.info(s"wallet is deactivated. Can't increase")
+          Behaviors.same
+        case Deactivate(_) =>
+          Behaviors.same
+        case Activate =>
+          context.log.info(s"activating")
+          activated(total)
+      }
+    }
+}`;
+
+const outerSnippet = `  def apply(): Behavior[Command] =
+    Behaviors.withTimers(timers => activated(0, timers))
+
+  def activated(total: Int, timers: TimerScheduler[Command]): Behavior[Command] =`;
+
+const outerOutput = `14:20:07.852 INFO  [WalletTimerOuter$] - increasing to 1
+14:20:07.860 INFO  [WalletTimerOuter$] - wallet is deactivated. Can't increase
+14:20:10.871 INFO  [WalletTimerOuter$] - activating
+14:20:11.818 INFO  [WalletTimerOuter$] - increasing to 2`;
+
+const timerOutput = `13:41:27.474 INFO  [Slf4jLogger] - Slf4jLogger started
+13:41:27.544 INFO  [WalletTimer$] - increasing to 1
+13:41:27.553 INFO  [WalletTimer$] - wallet is deactivated. Can't increase
+13:41:30.566 INFO  [WalletTimer$] - activating
+13:41:31.503 INFO  [WalletTimer$] - increasing to 2
+13:41:32.068 INFO  [CoordinatedShutdown] - Running CoordinatedShutdown with reason [ActorSystemTerminateReason]`;
+
+const pekkoTimerOutput = `13:42:50.664 INFO  [Slf4jLogger] - Slf4jLogger started
+13:42:50.719 INFO  [WalletTimer$] - increasing to 1
+13:42:50.724 INFO  [WalletTimer$] - wallet is deactivated. Can't increase
+13:42:53.746 INFO  [WalletTimer$] - activating
+13:42:54.683 INFO  [WalletTimer$] - increasing to 2
+13:42:55.233 INFO  [CoordinatedShutdown] - Running CoordinatedShutdown with reason [ActorSystemTerminateReason]`;
+
+// ภาพเส้นเวลา: วินาทีนับจาก log บรรทัด "increasing to 1" ของรอบ Akka (13:41:27.544)
+const T0 = 27.544;
+const tx = (sec: number) => Math.round(76 + (sec - T0) * 140);
+const xOpen = tx(30.566);
+const xLast = tx(31.503);
+const gapSec = (30.566 - 27.553).toFixed(1);
+
+// ตารางสถานะ x ข้อความ ของ WalletOnOff
+const STATE_TABLE = [
+  { msg: 'Increase(n)', on: 'บวกยอด คืน activated(ยอดใหม่)', off: 'ไม่บวก พิมพ์ว่าบวกไม่ได้ คืน same' },
+  { msg: 'Deactivate', on: 'คืน deactivated(total) ไปสถานะปิด', off: 'คืน same (ปิดอยู่แล้ว)' },
+  { msg: 'Activate', on: 'คืน same (เปิดอยู่แล้ว)', off: 'พิมพ์ activating คืน activated(total)' },
+];
+
+const TERMS = {
+  fsm: {
+    term: 'Finite state machine (FSM)',
+    say: 'ไฟไนต์ สเตต แมชชีน',
+    meaning: 'state machine ที่มีจำนวนสถานะจำกัด นับได้ครบ เช่นกระเป๋าที่มีแค่เปิดกับปิด ข้อความเดียวกันให้ผลต่างกันตามสถานะที่อยู่ตอนนั้น',
+    root: '<i>finite</i> แปลว่ามีขอบเขต นับจบได้',
+  },
+  caseObject: {
+    term: 'Case object',
+    say: 'เคส ออบเจกต์',
+    meaning: 'ข้อความที่ไม่ต้องถือข้อมูลอะไร มีอยู่ชิ้นเดียว ใช้เป็นคำสั่งเปล่า ๆ เช่น Activate ต่างจาก case class ที่ถือค่า เช่น Increase(amount)',
+  },
+  timer: {
+    term: 'Behaviors.withTimers',
+    say: 'บิเฮฟเวียร์ส วิท ไทเมอร์ส',
+    meaning: 'behavior factory ที่ยื่นตัวตั้งเวลา (TimerScheduler) ให้แอคเตอร์ใช้ส่งข้อความหาตัวเองเมื่อครบเวลาที่กำหนด',
+  },
+  finiteDuration: {
+    term: 'FiniteDuration',
+    say: 'ไฟไนต์ ดูเรชัน',
+    meaning: 'ชนิดข้อมูลของ Scala ที่แทนช่วงเวลาที่มีความยาวแน่นอน เช่น 3 วินาที สร้างจากตัวเลขได้ด้วย 3.second หลัง import scala.concurrent.duration._',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่แล้วกระเป๋าจำยอดด้วยการส่งค่าใหม่ไปกับ Behavior ถัดไป ตอนนี้เป็นวิธีที่สอง คือมี Behavior หลายแบบแล้วสลับกันไปมา
+  จากนั้นเติมของใหม่อย่างสุดท้ายของบท คือให้แอคเตอร์ตั้งเวลาส่งข้อความหาตัวเอง
+</p>
+<p class="ak-tone">โค้ดเป็นของเล่ม จุดที่เล่มพิมพ์พลาดรวมไว้ในกล่องพับใต้โค้ดเต็ม ข้อความลองของสองฉบับใน WalletTimerApp เป็นของผม ทั้งหมดรันจริงบน Akka และ Pekko ผลรันตัดคำเตือน SLF4J สามบรรทัดออก</p>
+
+<h2>สองพฤติกรรม: เปิดกับปิด</h2>
+<p class="ak-where">Section 2.4 · p.37-40</p>
+<p>
+  กระเป๋ารอบนี้ชื่อ WalletOnOff ตัดเพดานกับการลดยอดออกให้สั้น เหลือยอดเริ่มที่ 0 และสองสถานะ: เปิด (activated) กับปิด (deactivated)
+  ตอนเปิด ได้ Increase ก็บวกยอดเหมือนเดิม ตอนปิด ได้ Increase ก็ทิ้งไปแล้วบอกว่าไม่ได้บวก
+</p>
+<p>
+  ข้อความหน้าตาเหมือนกันทุกฉบับ ผลต่างกันตามสถานะของแอคเตอร์ตอนนั้น นี่คือจังหวะที่เล่มแนะนำให้ใช้ Behavior หลายแบบ ส่วนถ้าแค่ตัวเลขข้างในเปลี่ยน ใช้วิธีจากตอนที่แล้ว
+  (เล่มยกอีกตัวอย่างไว้ด้วย คือตัวกลางส่งต่อข้อความที่ตอนเปิดส่งต่อไปปลายทาง ตอนปิดไปแจ้งฝ่ายที่สามแทน)
+  แอคเตอร์แบบนี้คือ <ReadsTerm t={TERMS.fsm} text="finite state machine" /> (FSM) แบบเดียวกับตู้กดน้ำในตอนที่ 4
+</p>
+<CodeBlock lang="scala" title="protocol ของ WalletOnOff" code={onOffProtocol} />
+<p>
+  Activate กับ Deactivate เป็น <ReadsTerm t={TERMS.caseObject} text="case object" /> คือคำสั่งเปล่าที่ไม่ต้องถือจำนวนอะไร ส่งได้ด้วยชื่ออย่างเดียว เช่น <code>guardian ! WalletOnOff.Deactivate</code>
+  การสร้างกระเป๋าจึงไม่ต้องใส่ค่าเลย <code>WalletOnOff()</code> เรียก <code>apply()</code> ซึ่งเขียนไว้สั้น ๆ ว่า <code>activated(0)</code> คือเริ่มที่สถานะเปิด ยอด 0
+</p>
+<p>
+  ของใหม่ที่ดูธรรมดาแต่สำคัญ: ฟังก์ชันที่คืน Behavior ไม่จำเป็นต้องชื่อ <code>apply</code> เขียนกี่ตัวชื่ออะไรก็ได้ แล้วให้อ้างถึงกันไปมา กระเป๋านี้มีสองตัวคือ <code>activated</code> กับ <code>deactivated</code> แต่ละตัวถือ total ไว้ ทำอะไรกับข้อความแต่ละแบบดูได้จากตาราง
+</p>
+<div class="ak-scroll">
+  <table class="ak-table">
+    <thead>
+      <tr><th>ข้อความ</th><th>ตอนเปิด: activated(total)</th><th>ตอนปิด: deactivated(total)</th></tr>
+    </thead>
+    <tbody>
+      {STATE_TABLE.map((r) => (
+        <tr><td><code>{r.msg}</code></td><td>{r.on}</td><td>{r.off}</td></tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+<p>
+  ช่อง Activate ตอนเปิดคืน same แทน <code>activated(total)</code> เพราะไม่มีอะไรเปลี่ยน ส่ง total เดิมเข้าไปก็ได้ผลเท่ากัน แต่ same อ่านง่ายกว่า
+</p>
+<p>
+  ทำไมไม่ใช้ตัวแปร true/false ตัวเดียวบอกว่าเปิดหรือปิด ก็ทำได้ด้วยวิธีจากตอนที่แล้ว แต่ทุก case จะต้องมี if เช็กสถานะซ้ำกันทุกจุด การแยกเป็นสอง Behavior ทำให้โค้ดของแต่ละสถานะอยู่ในฟังก์ชันของมันเอง อ่านแล้วรู้ทันทีว่าตอนปิดทำอะไรได้บ้าง
+</p>
+
+<ZoomableDiagram caption="กระเป๋ามีสองสถานะ ข้อความ Increase ให้ผลต่างกันตามสถานะที่อยู่">
+  <svg viewBox="33 0 599 268" role="img" aria-label="state machine ของ WalletOnOff เริ่มที่ activated ยอด 0 ในสถานะ activated ได้ Increase ก็บวกยอด ได้ Activate ก็อยู่ที่เดิม เมื่อได้ Deactivate ไปสถานะ deactivated ซึ่งได้ Increase ก็ไม่บวก ได้ Deactivate ก็อยู่ที่เดิม เมื่อได้ Activate กลับไปสถานะ activated โดยยอดเท่าเดิม" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:719px">
+    <defs>
+      <marker id="ak23-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <circle cx="56" cy="140" r="7" style="fill:var(--rd-accent)" />
+    <line x1="63" y1="140" x2="92" y2="140" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak23-arr)" />
+    <rect x="96" y="110" width="200" height="60" rx="30" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="2" />
+    <text x="196" y="138" text-anchor="middle" font-size="15" font-weight="700" font-family="JetBrains Mono, monospace" style="fill:var(--rd-strong)">activated(total)</text>
+    <text x="196" y="158" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">เปิด</text>
+    <path d="M156 110 C 136 60, 256 60, 236 108" style="fill:none;stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak23-arr)" />
+    <text x="196" y="40" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">Increase: บวกยอด</text>
+    <text x="196" y="58" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">Activate: same</text>
+
+    <rect x="416" y="110" width="200" height="60" rx="30" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="516" y="138" text-anchor="middle" font-size="15" font-weight="700" font-family="JetBrains Mono, monospace" style="fill:var(--rd-strong)">deactivated(total)</text>
+    <text x="516" y="158" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ปิด</text>
+    <path d="M476 110 C 456 60, 576 60, 556 108" style="fill:none;stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak23-arr)" />
+    <text x="516" y="40" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">Increase: ไม่บวก แจ้งใน log</text>
+    <text x="516" y="58" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">Deactivate: same</text>
+
+    <line x1="298" y1="126" x2="412" y2="126" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#ak23-arr)" />
+    <text x="356" y="118" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">Deactivate</text>
+    <line x1="414" y1="156" x2="300" y2="156" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#ak23-arr)" />
+    <text x="356" y="178" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">Activate</text>
+    <text x="332" y="214" text-anchor="middle" font-size="15" style="fill:var(--rd-muted)">ย้ายสถานะทีไรก็ถือ total ติดไปด้วย</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>รันจริง: WalletOnOff</h2>
+<p class="ak-where">Section 2.4 · p.38-40 (Listing 2.6-2.8)</p>
+<p>
+  แอปส่งข้อความห้าฉบับ: เพิ่ม 1, ปิด, เพิ่ม 1, เปิด, เพิ่ม 1
+</p>
+<CodeBlock lang="scala" title="src/main/scala/WalletOnOff.scala" code={walletOnOff} />
+<details class="expander">
+  <summary>จุดที่เล่มพิมพ์พลาด: คอมไพล์แยกทีละจุด สามรอบ</summary>
+  <div class="expander-body">
+    <p>ผมใส่ทีละจุดลงในโค้ดข้างบนแล้วคอมไพล์แยกกัน เพราะจุดแรกเป็น error ตั้งแต่ขั้นอ่านไวยากรณ์ ซึ่งจะบังสองจุดหลังถ้าใส่พร้อมกัน</p>
+    <ul>
+      <li>หน้า 38 <code>final case object Increase(amount: Int)</code>: <code>traits or objects may not have parameters</code> ต้องเป็น <code>case class</code> อย่างที่ Listing 2.8 เขียนไว้</li>
+      <li>หน้า 39-40 <code>case Increase =&gt;</code> ใน deactivated: <code>pattern type is incompatible with expected type</code> คอมไพเลอร์แนะเองว่าให้เขียน <code>case Increase(_)</code></li>
+      <li>Listing 2.8 และ 2.9 <code>resume(current)</code>: <code>not found: value resume</code> ที่ถูกคือ <code>activated(current)</code> (โค้ดแอปหน้า 38 ยังใช้ชื่อ <code>WalletResume</code> ซึ่งไม่มีในบท ควรเป็น <code>WalletOnOff</code>)</li>
+    </ul>
+  </div>
+</details>
+<CodeBlock lang="text" title="ผลที่ได้จากการรันจริง (Akka 2.6.20)" code={onOffOutput} />
+<p>
+  สี่บรรทัดกลางตรงกับผลในเล่ม ไล่ตามข้อความทีละฉบับ: ฉบับแรกบวกเป็น 1, ฉบับที่สองย้ายไปสถานะปิดเงียบ ๆ (ไม่มี log), ฉบับที่สามโดนปฏิเสธ, ฉบับที่สี่เปิดกลับ, ฉบับที่ห้าบวกต่อจาก 1 เป็น 2
+  ยอด 1 รอดข้ามช่วงปิดมาได้เพราะ deactivated ถือ total ไว้ตลอด บน Pekko 1.7.1 ได้สี่บรรทัดเดียวกันทุกคำ
+</p>
+<p>
+  Akka ทำ FSM ได้โดยไม่ต้องมีเครื่องมือเพิ่ม เพราะกฎข้อหนึ่งของโมเดลแอคเตอร์จากบทที่ 1 คือแอคเตอร์ต้องกำหนดพฤติกรรมที่จะใช้กับข้อความฉบับถัดไป และ Akka ทำกฎนั้นตรง ๆ (เล่มปิดหัวข้อ 2.4 ด้วยข้อสังเกตนี้)
+</p>
+
+<h2>ตั้งเวลาให้แอคเตอร์ส่งหาตัวเอง</h2>
+<p class="ak-where">Section 2.5 · p.41-42</p>
+<p>
+  กระเป๋ารอบสุดท้ายชื่อ WalletTimer เหมือน WalletOnOff ทุกอย่าง ต่างแค่ข้อความปิดบอกจำนวนวินาทีมาด้วย เช่น <code>Deactivate(3)</code> คือปิด 3 วินาที
+  พอครบเวลา กระเป๋าส่ง Activate หาตัวเอง คนใช้กระเป๋าจึงไม่ต้องจำว่าต้องกลับมาเปิด
+</p>
+<p>
+  ระหว่างนั้นแอคเตอร์ไม่ได้นั่งรอ มันยังรับข้อความอื่นตามปกติ การตั้งเวลานี้ไม่มีการบล็อก (block คือหยุด thread ไว้เฉย ๆ จนกว่าจะครบเวลา) ในภาพพนักงาน เหมือนตั้งนาฬิกาปลุกไว้บนโต๊ะแล้วทำงานต่อ พอปลุกก็มีโน้ตตกลงถาดของตัวเอง
+</p>
+<CodeBlock lang="scala" title="protocol ของ WalletTimer" code={timerProtocol} />
+
+<h3>ข้อความภายใน (private)</h3>
+<p>
+  สังเกตคำว่า <code>private</code> หน้า Activate ข้อความนี้จึงถูกใช้ได้แค่ภายใน object WalletTimer ใครอยากเปิดกระเป๋าก่อนเวลาก็ส่งไม่ได้ มีแต่กระเป๋าที่เปิดตัวเอง
+  ผมลองเติม <code>guardian ! WalletTimer.Activate</code> ในแอป ได้แบบนี้
+</p>
+<CodeBlock lang="text" title="คอมไพล์จริง: ส่ง Activate จากข้างนอก" code={privateError} />
+<p>
+  การแบ่งข้อความเป็น public กับ private เป็นแบบแผนที่ใช้กันทั่วไปใน Akka ได้ทั้ง API สาธารณะ (ข้อความที่แอคเตอร์อื่นส่งได้) และ API ภายใน (ข้อความที่แอคเตอร์ใช้กับงานของตัวเอง)
+</p>
+
+<h3>withTimers กับ startSingleTimer</h3>
+<p>
+  การตั้งเวลาใช้ factory อีกตัวคือ <ReadsTerm t={TERMS.timer} text="Behaviors.withTimers" /> มันยื่นตัวตั้งเวลาชื่อ <code>timers</code> ให้ แล้วเราเรียก <code>timers.startSingleTimer</code> เพื่อตั้งข้อความที่จะส่งครั้งเดียว
+  withTimers ก็เป็น Behavior ตัวหนึ่ง จึงซ้อนกับ activated และ deactivated ได้เหมือน Behavior อื่น (ตุ๊กตาอีกชั้น)
+</p>
+<CodeBlock lang="scala" title="หน้าตาของ startSingleTimer" code={timerSignature} />
+<p>
+  ช่องแรกคือข้อความที่จะส่ง ชนิด T คือ protocol ของแอคเตอร์ (ในที่นี้ Command) ช่องที่สองคือเวลาที่ให้รอ เป็นชนิด <ReadsTerm t={TERMS.finiteDuration} text="FiniteDuration" />
+  เขียนเป็น <code>t.second</code> ได้เมื่อ t เป็น Int เพราะบรรทัด <code>import scala.concurrent.duration._</code> เติมเมธอด <code>.second</code> ให้ตัวเลข (กลไกเบื้องหลังคือ implicit ของ Scala ซึ่งเล่มเริ่มเล่าในบทที่ 3) t เป็น 3 ก็คือ 3 วินาที
+</p>
+<p>
+  ในโค้ดเต็มข้างล่าง ส่วนที่ต่างจาก WalletOnOff มีสามจุด คือ <code>withTimers</code> ที่ห่อ match ไว้, บรรทัด <code>startSingleTimer(Activate, t.second)</code> ก่อนย้ายไปสถานะปิด
+  และใน deactivated ที่เขียน <code>case Deactivate(_)</code> เพราะ Deactivate ตอนนี้ถือจำนวนวินาที (คงไว้เป็น <code>case Deactivate</code> แบบรอบก่อนจะได้ error เดียวกับ Increase ในกล่องข้างบน ผมลองแล้ว)
+</p>
+<p>
+  withTimers วางไว้ข้างใน receive ตามแบบของเล่ม เพราะต้องใช้ timers แค่ในกิ่ง Deactivate ของ activated ตัวเดียว แบบที่พบบ่อยกว่าคือห่อครั้งเดียวจากข้างนอกแล้วส่ง timers ต่อให้ทุก Behavior ผมรันทั้งสองแบบแล้ว ได้ผลเหมือนกัน (แบบข้างนอกอยู่ในกล่องพับใต้ผลรัน)
+</p>
+<CodeBlock lang="scala" title="src/main/scala/WalletTimer.scala" code={walletTimer} />
+<p>
+  แอปของเล่มส่งแค่สองฉบับ คือเพิ่ม 1 แล้วปิด 3 วินาที ผมเติมอีกสองฉบับเพื่อพิสูจน์ว่าปิดอยู่จริงและเปิดเองจริง: เพิ่ม 1 ทันทีหลังสั่งปิด และเพิ่ม 1 อีกครั้งหลังผ่านไป 4 วินาที
+</p>
+<CodeBlock lang="text" title="ผลที่ได้จากการรันจริง (Akka 2.6.20)" code={timerOutput} />
+<p>
+  ดูเวลาหน้าบรรทัด บรรทัด activating ห่างจากบรรทัดที่ปฏิเสธราว {gapSec} วินาที ตรงกับ <code>Deactivate(3)</code> ที่สั่งไว้ โดยไม่มีใครส่ง Activate จากข้างนอก
+  ฉบับท้ายที่ส่งหลัง 4 วินาทีจึงบวกต่อจาก 1 เป็น 2 ได้ ผลในเล่มมีสองบรรทัด คือ increasing to 1 กับ activating ห่างกันราว 3 วินาที เพราะแอปของเล่มไม่มีฉบับลองของสองฉบับนี้
+</p>
+<details class="expander">
+  <summary>อีกแบบ: ห่อ withTimers ครั้งเดียวจากข้างนอก</summary>
+  <div class="expander-body">
+    <p>
+      เปลี่ยนแค่ <code>apply</code> ให้สร้าง timers ครั้งเดียว แล้วเพิ่มพารามิเตอร์ <code>timers</code> ให้ทั้ง activated และ deactivated ส่งต่อกันไป (ต้อง import <code>TimerScheduler</code> เพิ่ม) ข้างใน receive จึงไม่ต้องมี withTimers อีก
+    </p>
+    <CodeBlock lang="scala" title="ส่วนที่เปลี่ยน (WalletTimerOuter.scala)" code={outerSnippet} />
+    <CodeBlock lang="text" title="ผลรันจริง (Akka 2.6.20, ตัดบรรทัดเริ่มและปิดระบบ)" code={outerOutput} />
+    <p>ห่างกันราว 3 วินาทีเท่ากัน บน Pekko 1.7.1 ก็ได้ผลแบบเดียวกัน</p>
+  </div>
+</details>
+
+<ZoomableDiagram caption="ระหว่างสามวินาทีที่ปิด แอคเตอร์ยังรับข้อความ แล้วตัวตั้งเวลาส่ง Activate มาให้เอง (เวลาจาก log จริงรอบ Akka)">
+  <svg viewBox="56 0 618 300" role="img" aria-label="เส้นเวลาตั้งแต่ 0 ถึง 4 วินาที แถบบนบอกสถานะ ช่วงแรกสั้นมากเป็นเปิด ต่อด้วยปิดยาวเกือบสามวินาที แล้วเป็นเปิด ใต้เส้นเวลาที่วินาที 0 มี Increase ยอด 1, Deactivate ตั้งเวลา 3 วินาที และ Increase ที่ไม่ถูกบวก ที่ราววินาที 3 ตัวตั้งเวลาส่ง Activate ที่ราววินาที 4 Increase ทำให้ยอดเป็น 2" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:742px">
+    <rect x="72" y="56" width="6" height="34" rx="2" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <rect x="78" y="56" width={xOpen - 78} height="34" rx="4" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x={(78 + xOpen) / 2} y="78" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ปิดอยู่ (deactivated)</text>
+    <rect x={xOpen} y="56" width={650 - xOpen} height="34" rx="4" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x={(xOpen + 650) / 2} y="78" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">เปิด</text>
+    <text x="72" y="40" font-size="14" style="fill:var(--rd-muted)">สถานะของกระเป๋า</text>
+
+    <line x1="72" y1="130" x2="650" y2="130" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    {[0, 1, 2, 3, 4].map((s) => (
+      <g>
+        <line x1={76 + s * 140} y1="124" x2={76 + s * 140} y2="136" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={76 + s * 140} y="116" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{s === 4 ? '4 วินาที' : String(s)}</text>
+      </g>
+    ))}
+
+    <line x1="76" y1="136" x2="76" y2="168" style="stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="84" y="188" font-size="14" font-family="JetBrains Mono, monospace" style="fill:var(--rd-strong)">Increase(1): ยอด 1</text>
+    <text x="84" y="208" font-size="14" font-family="JetBrains Mono, monospace" style="fill:var(--rd-strong)">Deactivate(3): ตั้งเวลา</text>
+    <text x="84" y="228" font-size="14" font-family="JetBrains Mono, monospace" style="fill:var(--rd-bad)">Increase(1): ไม่บวก</text>
+
+    <line x1={xOpen} y1="136" x2={xOpen} y2="168" style="stroke:var(--rd-good)" stroke-width="2" />
+    <text x={xOpen} y="188" text-anchor="middle" font-size="14" font-family="JetBrains Mono, monospace" style="fill:var(--rd-strong)">Activate</text>
+    <text x={xOpen} y="214" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ตัวตั้งเวลาส่งมาเอง</text>
+
+    <line x1={xLast} y1="136" x2={xLast} y2="230" style="stroke:var(--rd-accent)" stroke-width="2" />
+    <text x={xLast} y="250" text-anchor="end" font-size="14" font-family="JetBrains Mono, monospace" style="fill:var(--rd-strong)">Increase(1): ยอด 2</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  บน Pekko 1.7.1 ใช้โค้ดเดียวกันโดยเปลี่ยนแค่ import (รายละเอียดอยู่ใน <a href="/reads/akka-in-action/chapter-2-1/">ตอนที่ 6</a>) ชื่อ <code>Behaviors.withTimers</code>, <code>TimerScheduler</code> และ <code>startSingleTimer</code> เหมือนเดิม ช่วงห่างก็ราว 3 วินาที
+</p>
+<CodeBlock lang="text" title="ผลที่ได้จากการรันจริงบน Pekko 1.7.1" code={pekkoTimerOutput} />
+
+<h2>สรุปของบท</h2>
+<p class="ak-where">Summary · p.42-43</p>
+<p>
+  ท้ายบทเล่มสรุปไว้เป็นข้อ ๆ ผมเรียงตามลำดับที่เจอในสามตอนนี้ พร้อมบอกว่าแต่ละข้ออยู่ตรงไหนของโค้ด
+</p>
+<ul>
+  <li>ActorSystem คือแอคเตอร์ตัวแรก และในเวลาเดียวกันก็เป็นตัวแทนของทั้งระบบ (ตัวแปร <code>guardian</code>)</li>
+  <li>ควรปิด ActorSystem ด้วย <code>terminate()</code> ให้ส่วนที่ถือการเชื่อมต่อได้ปิดอย่างเรียบร้อย</li>
+  <li>tell หรือ <code>!</code> ใช้ส่งข้อความหาแอคเตอร์</li>
+  <li>ทุกข้อความที่แอคเตอร์ทำ ต้องบอก Behavior ของฉบับถัดไป เราจึงคิดแค่ทีละข้อความ ปัญหาจากการทำงานพร้อมกันทั้งกลุ่มหายไป</li>
+  <li>Behavior ซ้อนกันเป็นพฤติกรรมเต็มของแอคเตอร์ เหมือนฟังก์ชันที่ต่อกัน ผลของตัวหนึ่งเป็นค่าเข้าของอีกตัว</li>
+  <li>ข้อความหลายชนิดรวมกันเป็น protocol ซึ่งเป็น API ของแอคเตอร์และเป็นทางเดียวที่แอคเตอร์อื่นคุยกับมันได้</li>
+  <li>เก็บสถานะได้สองแบบ: เป็นค่าที่ส่งต่อไปกับ Behavior ถัดไป (WalletState) หรือเป็น Behavior หลายแบบที่ตอบข้อความเดียวกันต่างกัน (WalletOnOff) แบบหลังเรียกว่า FSM</li>
+  <li><code>Behaviors.withTimers</code> ใช้ตั้งเวลาส่งข้อความ ได้ทั้งเมื่อไรและถี่แค่ไหน บทนี้ใช้แค่ <code>startSingleTimer</code> ที่ส่งครั้งเดียว ตัวตั้งเวลาเดียวกันยังมี <code>startTimerWithFixedDelay</code> กับ <code>startTimerAtFixedRate</code> สำหรับส่งซ้ำเป็นรอบ (มีทั้งใน Akka 2.6.20 และ Pekko 1.7.1)</li>
+</ul>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'แอคเตอร์ที่แค่ต้องนับยอดขึ้นลง ควรเก็บสถานะแบบไหนตามคำแนะนำของเล่ม',
+      choices: ['ส่งค่าใหม่ไปกับ Behavior ถัดไป แบบ WalletState', 'แยก Behavior หนึ่งแบบต่อยอดหนึ่งค่า', 'ใช้ตัวตั้งเวลาเก็บยอด'],
+      answer: 0,
+      why: 'Behavior หลายแบบใช้เมื่อข้อความเดียวกันต้องให้ผลต่างกันตามสถานะ ถ้าแค่ตัวเลขเปลี่ยน เล่มให้ใช้วิธีส่งค่าต่อจากหัวข้อ 2.3',
+    },
+    {
+      q: 'WalletOnOff ได้ Increase(1), Deactivate, Increase(1), Activate, Increase(1) ตามลำดับ ยอดสุดท้ายเป็นเท่าไร',
+      choices: ['1', '2', '3'],
+      answer: 1,
+      why: 'ฉบับที่สามมาตอนปิดจึงถูกปฏิเสธ deactivated ถือยอด 1 ไว้ พอเปิดกลับ ฉบับที่ห้าบวกเป็น 2 ตรงกับผลรันจริง increasing to 2',
+    },
+    {
+      q: 'ระหว่างสามวินาทีหลัง Deactivate(3) แอคเตอร์ WalletTimer ทำอะไรอยู่',
+      choices: ['บล็อก thread รอครบสามวินาที', 'รับข้อความอื่นตามปกติในสถานะปิด แล้วตัวตั้งเวลาส่ง Activate มาให้เมื่อครบเวลา', 'หยุดทำงานจนกว่าจะมีคนส่ง Activate จากข้างนอก'],
+      answer: 1,
+      why: 'การตั้งเวลาไม่บล็อก ผลรันจริงมี "wallet is deactivated. Can\'t increase" ระหว่างช่วงปิด และ activating ขึ้นเองหลังราว 3 วินาที',
+    },
+    {
+      q: 'ทำไมแอปที่เขียน guardian ! WalletTimer.Activate ถึงคอมไพล์ไม่ผ่าน',
+      choices: ['เพราะ Activate เป็น private ใช้ได้แค่ภายใน object WalletTimer', 'เพราะ Activate ต้องใส่จำนวนวินาที', 'เพราะห้ามส่ง case object หาแอคเตอร์'],
+      answer: 0,
+      why: 'Activate เป็น API ภายในของกระเป๋า มีแต่กระเป๋าที่ส่งให้ตัวเองผ่านตัวตั้งเวลาได้ คอมไพเลอร์บอกว่า cannot be accessed from object WalletTimerApp',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+  .ak-scroll{
+    overflow-x:auto;
+    margin:1rem 0 0.4rem;
+  }
+  .ak-table{
+    border-collapse:collapse;
+    font-size:0.9rem;
+    color:var(--rd-ink);
+    min-width:34rem;
+  }
+  .ak-table th,
+  .ak-table td{
+    padding:0.45rem 0.9rem 0.45rem 0;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+  }
+  .ak-table th{
+    font-weight:700;
+    color:var(--rd-strong);
+  }
+</style>

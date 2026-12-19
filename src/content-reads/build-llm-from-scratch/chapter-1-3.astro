@@ -1,0 +1,402 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 3 ของ Build a Large Language Model (From Scratch) · บทที่ 1 Section 1.5-1.7 กับสรุปท้ายบท (p.10-16)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด
+// บทนี้ไม่มีโค้ดและไม่มีการรัน ตัวเลข "ใช้ฝึกจริง" กับจำนวนรอบในหัวข้อ GPT-3 เป็นเลขคณิตของเราเอง
+// คิดจากตาราง 1.1 (p.11): สัดส่วนของแต่ละชุด x 300,000 ล้าน token ที่ใช้ฝึกจริง
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-1.md
+
+// ตาราง 1.1 ของเล่ม (p.11): จำนวน token (หน่วยพันล้าน) และสัดส่วนในข้อมูลฝึก
+const TRAINED_BN = 300;
+const DATASETS = [
+  { name: 'CommonCrawl', bn: 410, share: 60 },
+  { name: 'WebText2', bn: 19, share: 22 },
+  { name: 'Books1', bn: 12, share: 8 },
+  { name: 'Books2', bn: 55, share: 8 },
+  { name: 'Wikipedia', bn: 3, share: 3 },
+].map((d) => {
+  const used = (d.share / 100) * TRAINED_BN;
+  return { ...d, used, passes: used / d.bn };
+});
+const TOTAL_BN = DATASETS.reduce((s, d) => s + d.bn, 0); // 499
+const SHARE_SUM = DATASETS.reduce((s, d) => s + d.share, 0); // 101 เพราะปัดเศษ
+const fmtBn = (bn: number): string => `${(bn * 1000).toLocaleString('en-US')} ล้าน`;
+const fmtX = (x: number): string => x.toFixed(x < 1 ? 2 : 1);
+const WT2 = DATASETS[1];
+const CC = DATASETS[0];
+const WIKI = DATASETS[4];
+
+// สเกลแท่งในภาพ: 1 พันล้าน token = 0.85 หน่วย
+const PX = 0.85;
+const BAR_X = 170;
+
+// ประโยคตัวอย่างของเรา หั่นเป็นคำเพื่อให้เห็นภาพ (วิธีหั่นข้อความจริงอยู่บทที่ 2)
+const WORDS = ['วันนี้', 'ฝน', 'ตก', 'หนัก', 'มาก'];
+const PAIRS = WORDS.slice(1).map((label, i) => ({ input: WORDS.slice(0, i + 1).join(' '), label }));
+const ITER = PAIRS.slice(0, 3);
+
+// แผนของเล่ม (รูป 1.9, p.14) กับบทที่สอนแต่ละขั้น
+const STAGES = [
+  {
+    title: 'ช่วง 1: สร้าง LLM',
+    steps: ['1 เตรียมข้อมูล · บท 2', '2 กลไก attention · บท 3', '3 โครงสร้าง LLM · บท 4'],
+    out: '',
+  },
+  {
+    title: 'ช่วง 2: pretrain',
+    steps: ['4 pretraining · บท 5', '   5 วนฝึก', '   6 วัดผลโมเดล', '   7 โหลด weight'],
+    out: 'ได้ foundation model',
+  },
+  {
+    title: 'ช่วง 3: fine-tune',
+    steps: ['8 ตัวจำแนกข้อความ · บท 6', '9 ผู้ช่วยส่วนตัว · บท 7'],
+    out: '',
+  },
+];
+
+// ศัพท์ของตอนนี้ เรียงตามลำดับที่โผล่ ครั้งแรกที่โผล่เท่านั้นที่เป็น <ReadsTerm>
+// คำที่ตอนที่ 1-2 แกะแล้ว (LLM, parameter, transformer, label, pretraining, fine-tuning, foundation model,
+// self-supervised learning, decoder, encoder, GPT, BERT, few-shot, zero-shot, prompt, PyTorch, open source ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  token: {
+    term: 'Token',
+    say: 'โทเคน',
+    meaning: 'หน่วยของข้อความที่โมเดลอ่านทีละชิ้น จำนวน token ในชุดข้อมูลใกล้เคียงกับจำนวนคำรวมเครื่องหมายวรรคตอน',
+    root: 'แปลตรงตัวว่าเหรียญหรือชิ้นแทน แบบเหรียญที่ใช้แทนเงินในตู้เกม',
+    note: 'การหั่นข้อความเป็น token (<i>tokenization</i>) อยู่ในบทที่ 2',
+  },
+  commonCrawl: {
+    term: 'CommonCrawl',
+    say: 'คอมมอน ครอว์ล',
+    meaning: 'โครงการที่เก็บหน้าเว็บจากทั่วอินเทอร์เน็ตแล้วเปิดให้ใช้ฟรี',
+    root: '<i>crawl</i> แปลว่าคลาน โปรแกรมเก็บหน้าเว็บเรียกว่า <i>web crawler</i> เพราะมันไต่ไปตามลิงก์ทีละหน้า',
+  },
+  llama: {
+    term: 'Llama',
+    say: 'ลามะ',
+    meaning: 'ตระกูล LLM ของบริษัท Meta ที่เปิดให้คนทั่วไปดาวน์โหลด weight ไปใช้ได้',
+    root: 'ชื่อพ้องเสียงกับตัวลามะ สัตว์ในอเมริกาใต้ รุ่นแรกเขียนว่า LLaMA ย่อมาจาก Large Language Model Meta AI',
+  },
+  trainingLoop: {
+    term: 'Training loop',
+    say: 'เทรนนิง ลูป',
+    meaning: 'วงวนของการฝึก ป้อนข้อมูลให้โมเดลทาย วัดว่าทายผิดแค่ไหน แล้วปรับพารามิเตอร์ วนซ้ำไปเรื่อย ๆ',
+  },
+  autoregressive: {
+    term: 'Autoregressive',
+    say: 'ออโตรีเกรสซีฟ',
+    meaning: 'แบบที่เอาผลลัพธ์ของตัวเองรอบก่อน ป้อนกลับเป็นอินพุตของรอบถัดไป',
+    root: '<i>auto</i> แปลว่าตัวเอง <i>regressive</i> มาจากคำทางสถิติ <i>regression</i> คือการทำนายค่าจากค่าอื่น รวมกันคือทำนายจากค่าเดิมของตัวเอง',
+  },
+  layer: {
+    term: 'Layer',
+    say: 'เลเยอร์',
+    meaning: 'ชั้นการคำนวณหนึ่งชั้นใน neural network แต่ละชั้นรับตัวเลขจากชั้นก่อนแล้วส่งต่อ',
+  },
+  emergent: {
+    term: 'Emergent behavior',
+    say: 'อิเมอร์เจนต์ บีเฮฟวิเยอร์',
+    meaning: 'ความสามารถที่โมเดลไม่ได้ถูกฝึกให้ทำโดยตรง แต่โผล่ออกมาเองจากการได้เห็นข้อมูลจำนวนมาก',
+    root: '<i>emerge</i> แปลว่าโผล่ขึ้นมา เช่นโผล่พ้นน้ำ',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ข้อความดิบที่ใช้ pretrain LLM หนึ่งตัวใหญ่แค่ไหน มีอะไรอยู่ข้างใน และต้องจ่ายเท่าไร
+  ตอนนี้ดูตัวเลขจริงของ GPT-3 แล้วเปิดดูข้างใน GPT ซึ่งเป็นแบบที่เล่มจะสร้าง ปิดท้ายด้วยแผนของทั้งเล่ม
+</p>
+<p class="bl-tone">ตัวอย่างที่ขึ้นต้นว่า "สมมุติ" ประโยคตัวอย่างในภาพ และเลขที่คิดต่อจากตาราง 1.1 ผมทำเองให้เห็นภาพ ที่เหลือเล่าตามเล่ม</p>
+
+<h2>GPT-3 อ่านอะไรมาบ้าง</h2>
+<p class="bl-where">Section 1.5 · p.10-11</p>
+<p>
+  GPT-3 คือ base model ของ ChatGPT รุ่นแรก เล่มยกข้อมูลที่ใช้ pretrain มันมาให้ดูเป็นตาราง (ตาราง 1.1) นับเป็นจำนวน <ReadsTerm t={TERMS.token} text="token" />
+  token คือหน่วยของข้อความที่โมเดลอ่าน จำนวน token ใกล้เคียงกับจำนวนคำรวมเครื่องหมายวรรคตอน วิธีหั่นข้อความเป็น token จริง ๆ เป็นเรื่องของบทที่ 2
+</p>
+<p>
+  ชุดใหญ่ที่สุดคือ <ReadsTerm t={TERMS.commonCrawl} text="CommonCrawl" /> ซึ่งเป็นหน้าเว็บที่เก็บมาจากทั่วอินเทอร์เน็ต (ผ่านการกรองแล้ว) มี {fmtBn(CC.bn)} token
+  รองลงมาคือ WebText2 ซึ่งก็เป็นข้อมูลจากเว็บเหมือนกัน หนังสือสองชุดคือ Books1 กับ Books2 และ Wikipedia ซึ่งเล่มเรียกว่าข้อความคุณภาพสูง
+</p>
+
+<p>
+  รวมทุกชุดได้ {fmtBn(TOTAL_BN)} token แต่เล่มเล่าว่า GPT-3 ฝึกจริงแค่ {fmtBn(TRAINED_BN)} token และบอกว่าคนเขียนงานวิจัย GPT-3 ไม่ได้อธิบายว่าทำไมไม่ใช้ให้หมด
+  ตารางยังมีอีกคอลัมน์คือสัดส่วน ซึ่งเป็นสัดส่วนของข้อมูลที่ถูกสุ่มมาฝึก ไม่ได้บอกขนาดของชุดข้อมูล (บวกกันได้ {SHARE_SUM}% เพราะปัดเศษ)
+</p>
+<p>
+  ถ้าเอาสัดส่วนคูณ {fmtBn(TRAINED_BN)} ดู จะเห็นเรื่องที่ตารางไม่ได้บอกตรง ๆ
+  WebText2 ได้ {WT2.share}% คือราว {fmtBn(WT2.used)} token ทั้งที่ทั้งชุดมีแค่ {fmtBn(WT2.bn)} แปลว่าโมเดลอ่านชุดนี้ซ้ำราว {fmtX(WT2.passes)} รอบ
+  Wikipedia ก็ถูกอ่านราว {fmtX(WIKI.passes)} รอบ ส่วน CommonCrawl ถูกอ่านไม่ถึงครึ่งชุด ชุดเล็กบางชุดจึงมีน้ำหนักในการฝึกมากกว่าขนาดของมันเยอะ
+</p>
+<p>
+  ภาพข้างล่างวางสองแท่งเทียบกันทุกชุด แท่งบนคือจำนวน token ที่ชุดนั้นมี แท่งล่างคือที่ใช้ฝึกจริงซึ่งผมคิดด้วยวิธีเมื่อกี้ พร้อมจำนวนรอบที่อ่านซ้ำ
+</p>
+
+<ZoomableDiagram caption="token ที่มีกับที่ใช้ฝึกจริงของ GPT-3 (ปรับจากตาราง 1.1)">
+  <svg viewBox="0 0 624 348" style="display:block;margin:0 auto;max-width:749px" role="img" aria-label={`กราฟแท่งห้าชุดข้อมูล แต่ละชุดมีแท่งบนคือจำนวน token ที่มี และแท่งล่างคือที่ใช้ฝึกจริงโดยประมาณ ${DATASETS.map((d) => `${d.name} มี ${fmtBn(d.bn)} ใช้ราว ${fmtBn(d.used)}`).join(' ')}`} font-family="Sarabun, sans-serif">
+    <rect x={BAR_X} y="14" width="14" height="12" style="fill:var(--rd-line-strong)" />
+    <text x={BAR_X + 20} y="25" font-size="14" style="fill:var(--rd-ink)">token ที่มี</text>
+    <rect x={BAR_X + 130} y="14" width="14" height="12" style="fill:var(--rd-accent)" />
+    <text x={BAR_X + 150} y="25" font-size="14" style="fill:var(--rd-ink)">ใช้ฝึกจริง (ราว ๆ)</text>
+    {DATASETS.map((d, i) => (
+      <g>
+        <text x="20" y={68 + i * 52} font-size="15" font-weight="700" style="fill:var(--rd-strong)">{d.name}</text>
+        <text x="20" y={86 + i * 52} font-size="14" style="fill:var(--rd-muted)">{d.share}% ของข้อมูลฝึก</text>
+        <rect x={BAR_X} y={54 + i * 52} width={Math.max(d.bn * PX, 2)} height="14" style="fill:var(--rd-line-strong)" />
+        <text x={BAR_X + Math.max(d.bn * PX, 2) + 8} y={66 + i * 52} font-size="14" style="fill:var(--rd-ink)">{fmtBn(d.bn)}</text>
+        <rect x={BAR_X} y={72 + i * 52} width={Math.max(d.used * PX, 2)} height="14" style="fill:var(--rd-accent)" />
+        <text x={BAR_X + Math.max(d.used * PX, 2) + 8} y={84 + i * 52} font-size="14" style="fill:var(--rd-accent-text)">{fmtBn(d.used)} · {fmtX(d.passes)} รอบ</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ความใหญ่และความหลากหลายของข้อมูลแบบนี้ ทำให้โมเดลทำงานได้หลายแบบ ทั้งเรื่องไวยากรณ์ ความหมาย บริบท ไปจนถึงงานที่ต้องใช้ความรู้รอบตัว
+</p>
+
+<details class="expander">
+  <summary>เกร็ดจากเล่ม: ข้อมูลพวกนี้ใหญ่แค่ไหนบนดิสก์ และหาชุดที่เปิดได้จากไหน</summary>
+  <div class="expander-body">
+    <p>
+      CommonCrawl ชุดเดียวที่ GPT-3 ใช้ กินที่ราว 570 GB โมเดลรุ่นหลังอย่าง <ReadsTerm t={TERMS.llama} text="Llama" /> ของ Meta เติมแหล่งใหม่เข้าไปอีก
+      เช่นงานวิจัยจาก arXiv (อาร์ไคฟ์ เว็บรวมงานวิจัย, 92 GB) และถามตอบเรื่องโค้ดจาก StackExchange (สแตก เอ็กซ์เชนจ์, 78 GB)
+    </p>
+    <p>
+      คนทำ GPT-3 ไม่ได้เปิดชุดข้อมูลของตัวเอง ชุดที่ใกล้เคียงและเปิดให้ใช้คือ Dolma (โดลมา, Soldaini และคณะ, 2024) ขนาดสามล้านล้าน token
+      แต่เล่มเตือนว่าในนั้นอาจมีงานที่มีลิขสิทธิ์ปนอยู่ ใช้ได้แค่ไหนขึ้นกับว่าจะเอาไปทำอะไร และอยู่ประเทศไหน
+    </p>
+  </div>
+</details>
+
+<h2>pretrain แพง จึงต้องใช้ซ้ำ</h2>
+<p class="bl-where">Section 1.5 · p.11-12</p>
+<p>
+  โมเดลที่ pretrain แล้วเอาไป fine-tune ต่อเป็นงานปลายทางได้อีกหลายงาน เล่มบอกว่านี่คือที่มาของชื่อ base model หรือ foundation model
+  ส่วนตัว pretrain เองแพงมาก เล่มอ้างการประเมินว่าค่า pretrain GPT-3 คิดเป็นค่าเช่าเครื่องบนคลาวด์ราว 4.6 ล้านดอลลาร์ เงินระดับนี้คนทั่วไปจ่ายไม่ไหว จึงคุ้มกว่าที่จะเอาโมเดลที่ pretrain แล้วมาใช้ซ้ำ
+</p>
+<p>
+  ข่าวดีคือมี LLM ที่ pretrain แล้วเป็นโอเพนซอร์สให้ใช้หลายตัว
+  เอามาใช้เขียน ดึงข้อมูล หรือแก้ข้อความที่ไม่เคยอยู่ในข้อมูลฝึกได้เลย และถ้าจะ fine-tune ก็ใช้ข้อมูลชุดเล็กกว่า กินเครื่องน้อยลง และทำงานนั้นได้ดีขึ้น
+</p>
+<p>
+  แผนของเล่มจึงเป็นแบบนี้ เราจะเขียนโค้ด pretrain เอง แต่ฝึกโมเดลเล็ก ๆ เพื่อการเรียน ซึ่งรันได้บนคอมพิวเตอร์ทั่วไป
+  จากนั้นค่อยโหลด weight (ค่าพารามิเตอร์ทั้งชุด) ที่มีคนเปิดให้ใช้ มาใส่ในโมเดลที่เราเขียนเอง เพื่อข้ามช่วง pretrain ที่แพงไปตอนจะ fine-tune
+</p>
+
+<h2>ประโยคเดียว ได้โจทย์ฝึกหลายข้อ</h2>
+<p class="bl-where">Section 1.6 · p.12</p>
+<p>
+  GPT เปิดตัวในงานวิจัยของ Radford (แรดฟอร์ด) และคณะจาก OpenAI ชื่อ <i>"Improving Language Understanding by Generative Pre-Training"</i>
+  GPT-3 คือรุ่นที่ขยายให้ใหญ่ขึ้น มีพารามิเตอร์มากกว่าและฝึกด้วยข้อมูลมากกว่า ส่วนโมเดลแรกใน ChatGPT ได้มาจากการเอา GPT-3 ไป fine-tune ด้วยชุดคำสั่งขนาดใหญ่ ตามวิธีในงานวิจัย InstructGPT (อินสตรักต์ จีพีที) ของ OpenAI
+</p>
+<p>
+  โมเดลพวกนี้เขียนต่อข้อความได้ดี และยังทำงานอื่นได้ด้วย เช่นแก้คำสะกดผิด จำแนกข้อความ หรือแปลภาษา ทั้งที่ pretrain ด้วยงานง่าย ๆ อย่างทายคำถัดไปเท่านั้น
+  ตอนที่ 2 บอกไว้ว่าช่วงนี้ไม่ต้องมีคนติด label เพราะโมเดลสร้าง label เอง
+  ลองดูว่าสร้างยังไง สมมุติมีประโยค "วันนี้ ฝน ตก หนัก มาก" (หั่นเป็นคำให้เห็นภาพ วิธีหั่นจริงอยู่บทที่ 2)
+</p>
+
+<ZoomableDiagram caption="ประโยคเดียวแตกเป็นโจทย์ฝึกได้หลายข้อ คำถัดไปคือ label (วาดเอง)">
+  <svg viewBox="90 0 560 290" style="display:block;margin:0 auto;max-width:672px" role="img" aria-label={`ตารางสองคอลัมน์ อินพุตกับ label ${PAIRS.map((p) => `${p.input} ได้ label ${p.label}`).join(' ')}`} font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl13-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <text x="250" y="30" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">อินพุต (คำที่มาก่อน)</text>
+    <text x="560" y="30" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">label (คำถัดไป)</text>
+    {PAIRS.map((p, i) => (
+      <g>
+        <rect x="110" y={46 + i * 52} width="280" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="126" y={72 + i * 52} font-size="16" style="fill:var(--rd-ink)">{p.input}</text>
+        <line x1="394" y1={66 + i * 52} x2="486" y2={66 + i * 52} style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#bl13-arr)" />
+        <rect x="490" y={46 + i * 52} width="140" height="40" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x="560" y={72 + i * 52} text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">{p.label}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ประโยคห้าคำให้โจทย์ฝึกได้สี่ข้อ ทุกข้อมีคำตอบที่ถูกอยู่ในประโยคแล้ว คือคำที่ตามมา นี่คือ self-supervised learning ที่เล่มบอกว่าเป็นการติดป้ายให้ตัวเอง
+  เพราะสร้าง label ได้ทันทีจากโครงสร้างของข้อความ จึงเอาข้อความดิบกองมหึมามาฝึกได้ โดยไม่ต้องจ้างคนติดป้าย
+</p>
+
+<h2>เขียนทีละคำ แล้ววนกลับเป็นอินพุต</h2>
+<p class="bl-where">Section 1.6 · p.12-13</p>
+<p>
+  ตอนที่ 2 เห็นแล้วว่า GPT ใช้แค่ครึ่ง decoder ของ transformer ตัวแรก โครงของมันจึงง่ายกว่ามาก เวลาใช้งาน มันเขียนคำถัดไปหนึ่งคำ แล้วเอาคำนั้นต่อท้ายอินพุตเดิมเป็นอินพุตของรอบถัดไป
+</p>
+
+<ZoomableDiagram caption="แต่ละรอบ decoder เขียนหนึ่งคำ แล้วคำนั้นกลายเป็นส่วนหนึ่งของอินพุตรอบถัดไป (ปรับจากรูป 1.8)">
+  <svg viewBox="0 0 700 314" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label={`สามรอบเรียงจากซ้ายไปขวา ${ITER.map((p, i) => `รอบ ${i + 1} อินพุต ${p.input} เข้า decoder ได้คำว่า ${p.label}`).join(' ')} เส้นประพาคำที่ได้ไปต่อท้ายอินพุตของรอบถัดไป`} font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl13-arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    {ITER.map((p, i) => (
+      <g>
+        <text x={120 + i * 230} y="26" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">รอบ {i + 1}</text>
+        <rect x={70 + i * 230} y="40" width="100" height="38" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x={120 + i * 230} y="65" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-accent-text)">{p.label}</text>
+        <line x1={120 + i * 230} y1="128" x2={120 + i * 230} y2="82" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#bl13-arr2)" />
+        <rect x={50 + i * 230} y="130" width="140" height="52" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={120 + i * 230} y="162" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">Decoder</text>
+        <line x1={120 + i * 230} y1="228" x2={120 + i * 230} y2="186" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#bl13-arr2)" />
+        <rect x={30 + i * 230} y="230" width="180" height="38" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={120 + i * 230} y="255" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{p.input}</text>
+      </g>
+    ))}
+    {[0, 1].map((i) => (
+      <path d={`M ${171 + i * 230} 59 C ${215 + i * 230} 59, ${215 + i * 230} 249, ${257 + i * 230} 249`} style="fill:none;stroke:var(--rd-accent)" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#bl13-arr2)" />
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  โมเดลที่ป้อนผลลัพธ์ของตัวเองกลับเป็นอินพุตแบบนี้เรียกว่า <ReadsTerm t={TERMS.autoregressive} text="autoregressive" />
+  คำใหม่ทุกคำจึงเลือกจากทุกคำที่มาก่อนหน้า ซึ่งช่วยให้ข้อความที่ได้ต่อเนื่องกัน
+</p>
+<p>
+  ง่ายกว่าแต่ใหญ่กว่ามาก transformer ตัวแรกมี encoder หกชั้นกับ decoder หก<ReadsTerm t={TERMS.layer} text="ชั้น" />
+  ส่วน GPT-3 มี transformer 96 ชั้น และพารามิเตอร์รวม 175,000 ล้านตัว
+</p>
+<p>
+  GPT-3 ออกปี 2020 ซึ่งในวงการ deep learning นับว่านานมากแล้ว แต่เล่มบอกว่าโมเดลรุ่นใหม่กว่าอย่าง Llama ของ Meta ก็ยังใช้แนวคิดพื้นฐานเดิม แค่ปรับรายละเอียดเล็กน้อย
+  เข้าใจ GPT จึงยังได้ประโยชน์เต็ม ๆ เราจะสร้างโครงหลักของ GPT แล้วชี้ว่าโมเดลอื่นปรับตรงไหนบ้าง
+</p>
+
+<h2>ความสามารถที่ไม่มีใครสอน</h2>
+<p class="bl-where">Section 1.6 · p.13-14</p>
+<p>
+  transformer ตัวแรกถูกออกแบบมาเพื่อแปลภาษาโดยเฉพาะ แต่ GPT ซึ่งฝึกแค่ทายคำถัดไป กลับแปลภาษาได้ด้วย
+  สมมุติเราป้อน prompt แบบ zero-shot จากตอนที่ 2 ว่า "แปลเป็นภาษาอังกฤษ: ฝนตก =&gt;" (ผมไม่ได้รันจริง ยกมาให้เห็นรูปแบบ) ตอนฝึกไม่เคยมีโจทย์แปลแบบนี้เลย มีแต่โจทย์ทายคำถัดไป
+  เล่มบอกว่าเรื่องที่ GPT แปลได้นี้ นักวิจัยเองก็ไม่ได้คาดไว้
+</p>
+<p>
+  ความสามารถที่โมเดลไม่ได้ถูกฝึกให้ทำตรง ๆ แต่โผล่ออกมาเองแบบนี้ เรียกว่า <ReadsTerm t={TERMS.emergent} text="emergent behavior" />
+  มันเกิดจากที่โมเดลได้เห็นข้อมูลหลายภาษาในบริบทที่หลากหลายจำนวนมหาศาล ผลที่ได้คือโมเดลเดียวทำได้หลายงาน ไม่ต้องมีโมเดลแยกงานละตัว
+</p>
+
+<h2>แผนของเล่ม: สามช่วง เก้าขั้น</h2>
+<p class="bl-where">Section 1.7 · p.14-15</p>
+<p>
+  ปูพื้นครบแล้ว ที่เหลือของเล่มคือลงมือเขียน โดยใช้แนวคิดของ GPT เป็นแบบ เล่มแบ่งงานเป็นสามช่วง รวมเก้าขั้น
+</p>
+<ul>
+  <li>ช่วง 1 สร้าง LLM: (1) เตรียมข้อมูลข้อความและสุ่มตัวอย่างไปฝึก (บทที่ 2) (2) เขียนกลไก attention ที่เป็นหัวใจของ LLM ทุกตัว (บทที่ 3) (3) ประกอบโครงสร้าง LLM ทั้งตัว (บทที่ 4) จบช่วงนี้เราจะมีโมเดลครบทั้งตัว แต่ยังไม่ได้ฝึก จึงยังทายอะไรไม่เป็น</li>
+  <li>ช่วง 2 pretrain: (4) pretrain โมเดล ซึ่งในบทที่ 5 แตกเป็น (5) เขียน<ReadsTerm t={TERMS.trainingLoop} text="วนฝึก (training loop)" /> (6) วัดผลโมเดล และ (7) โหลด weight ที่มีคนเปิดให้ใช้ ผลที่ได้คือ foundation model</li>
+  <li>ช่วง 3 fine-tune: เอา foundation model ไปทำเป็น (8) ตัวจำแนกข้อความ (บทที่ 6) และ (9) ผู้ช่วยส่วนตัวที่ทำตามคำสั่ง (บทที่ 7)</li>
+</ul>
+
+<ZoomableDiagram caption="สามช่วงของการสร้าง LLM ตามแผนของเล่ม เลขบทมาจากสารบัญ (ปรับจากรูป 1.9)">
+  <svg viewBox="0 0 700 300" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="สามกล่องเรียงซ้ายไปขวา ช่วง 1 สร้าง LLM ขั้น 1 เตรียมข้อมูล บท 2 ขั้น 2 กลไก attention บท 3 ขั้น 3 โครงสร้าง LLM บท 4 ช่วง 2 pretrain ขั้น 4 pretraining บท 5 ประกอบด้วยขั้น 5 วนฝึก ขั้น 6 วัดผลโมเดล ขั้น 7 โหลด weight ได้ foundation model ช่วง 3 fine-tune ขั้น 8 ตัวจำแนกข้อความ บท 6 ขั้น 9 ผู้ช่วยส่วนตัว บท 7" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl13-arr3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    {STAGES.map((s, i) => (
+      <g>
+        <rect x={14 + i * 232} y="20" width="208" height="230" rx="10" style={i === 1 ? 'fill:var(--rd-surface);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width={i === 1 ? 2.5 : 1.5} />
+        <text x={118 + i * 232} y="50" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">{s.title}</text>
+        <line x1={30 + i * 232} y1="64" x2={206 + i * 232} y2="64" style="stroke:var(--rd-line)" stroke-width="1" />
+        {s.steps.map((st, k) => (
+          <text x={30 + i * 232 + (st.startsWith(' ') ? 18 : 0)} y={94 + k * 30} font-size="14" style={st.startsWith(' ') ? 'fill:var(--rd-muted)' : 'fill:var(--rd-ink)'}>{st.trim()}</text>
+        ))}
+        {s.out && (
+          <text x={118 + i * 232} y="232" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">{s.out}</text>
+        )}
+      </g>
+    ))}
+    <line x1="224" y1="135" x2="244" y2="135" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#bl13-arr3)" />
+    <line x1="456" y1="135" x2="476" y2="135" style="stroke:var(--rd-accent)" stroke-width="2.5" marker-end="url(#bl13-arr3)" />
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ช่วงที่ 2 เล่มฝึกด้วยชุดข้อมูลเล็ก ๆ เพื่อการเรียน เพราะการ pretrain โมเดลแบบ GPT ตั้งแต่ศูนย์ใช้ค่าคำนวณตั้งแต่หลักพันไปถึงหลักล้านดอลลาร์
+  ส่วนช่วงที่ 3 เลือกงานสองแบบที่ใช้มากที่สุดทั้งในงานจริงและงานวิจัย คือทำตามคำสั่งกับจำแนกข้อความ
+</p>
+<p>
+  บทหน้าเริ่มช่วงที่ 1 ด้วยงานแรกสุด คือทำให้ข้อความกลายเป็นตัวเลขที่โมเดลอ่านได้
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ตาราง 1.1 บอกว่า WebText2 มี 19,000 ล้าน token แต่ได้สัดส่วน 22% ของข้อมูลฝึก 300,000 ล้าน token แปลว่าอะไร',
+      choices: [
+        'ตารางพิมพ์ผิด เพราะชุดเล็กแบบนี้ไม่น่าได้สัดส่วนมากกว่าชุดหนังสือ',
+        'โมเดลอ่าน WebText2 ซ้ำหลายรอบ ราว 66,000 ล้าน token',
+        'โมเดลอ่าน WebText2 แค่ 22% ของชุด',
+      ],
+      answer: 1,
+      why: 'สัดส่วนคือส่วนแบ่งในข้อมูลที่สุ่มมาฝึก ไม่ใช่ส่วนของชุดข้อมูล 22% ของ 300,000 ล้านคือราว 66,000 ล้าน มากกว่าขนาดชุดเกือบ 3.5 เท่า',
+    },
+    {
+      q: 'ทำไม pretraining ด้วยการทายคำถัดไปจึงใช้ข้อความบนอินเทอร์เน็ตได้ทั้งกองโดยไม่ต้องจ้างคนติดป้าย',
+      choices: [
+        'เพราะคำถัดไปในข้อความคือ label อยู่แล้ว',
+        'เพราะเว็บส่วนใหญ่ติดป้ายหมวดหมู่ไว้ให้แล้ว เช่นข่าว กีฬา บันเทิง',
+        'เพราะโมเดลไม่ต้องใช้ label ในการฝึกเลยสักช่วง',
+      ],
+      answer: 0,
+      why: 'ประโยคเดียวแตกเป็นโจทย์ได้หลายข้อ คำตอบของแต่ละข้อคือคำที่ตามมา เรียกว่า self-supervised learning ส่วนขั้น fine-tuning ยังต้องมี label',
+    },
+    {
+      q: 'คำว่า autoregressive บอกอะไรเกี่ยวกับ GPT',
+      choices: [
+        'มันมีทั้ง encoder และ decoder ทำงานพร้อมกัน',
+        'มันปรับพารามิเตอร์ของตัวเองใหม่ทุกครั้งที่เราใช้งาน',
+        'คำที่มันเขียนแต่ละรอบ ถูกเอากลับไปเป็นอินพุตของรอบถัดไป',
+      ],
+      answer: 2,
+      why: 'GPT เป็น decoder อย่างเดียว เขียนทีละคำแล้วเอาคำนั้นต่อท้ายอินพุต ตอนใช้งานพารามิเตอร์ไม่เปลี่ยน',
+    },
+    {
+      q: 'GPT แปลภาษาได้ทั้งที่ไม่ได้ฝึกให้แปลโดยตรง เล่มเรียกความสามารถแบบนี้ว่าอะไร',
+      choices: [
+        'Emergent behavior',
+        'Fine-tuning',
+        'Masked word prediction',
+      ],
+      answer: 0,
+      why: 'emergent behavior คือความสามารถที่โผล่เองจากการเห็นข้อมูลจำนวนมาก fine-tuning คือการฝึกต่อด้วยข้อมูลมี label ส่วน masked word prediction เป็นวิธีฝึกของ BERT',
+    },
+    {
+      q: 'ขั้น "โหลด weight ที่มีคนเปิดให้ใช้" อยู่ช่วงไหนของแผน และมีไว้ทำไม',
+      choices: [
+        'ช่วง 3 ใช้แทนการ fine-tune ทั้งหมด',
+        'ช่วง 2 เพื่อข้ามการ pretrain ที่แพงมาก แล้วเอาโมเดลไป fine-tune ต่อ',
+        'ช่วง 1 เพื่อให้ไม่ต้องเขียนกลไก attention เอง',
+      ],
+      answer: 1,
+      why: 'pretrain แบบจริงจังใช้เงินหลักพันถึงหลักล้านดอลลาร์ เล่มจึงฝึกโมเดลเล็กเพื่อการเรียน แล้วโหลด weight ที่เปิดให้ใช้มาใส่ในโมเดลที่เราเขียนเอง',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+</style>

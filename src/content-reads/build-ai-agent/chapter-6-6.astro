@@ -1,0 +1,436 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 27 ของ Build an AI Agent (From Scratch) · บทที่ 6 "Adding memory to your agent" ช่วงท้าย
+// หัวข้อ 6.4-6.4.5 กับ Summary หน้า 186-200 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// TaskMemoryManager, TaskMemory, MemoryTool, Agent ที่รันเป็นของ repo ของเล่ม ไม่ได้แก้
+// รันจริงบน Windows 11, Python 3.13, chromadb ใน venv ของ repo, Ollama กับ llama3.2:3b เมื่อ 10 ธ.ค. 2026
+//   embedding ใช้ nomic-embed-text ผ่าน endpoint แบบ OpenAI ของ Ollama (เปลี่ยนแค่ api_base กับชื่อโมเดลใน OpenAIEmbeddingFunction) เล่มใช้ text-embedding-3-small
+//   ความจำสามรายการที่ใช้ค้น ผมเขียนเองด้วยมือ เพราะโมเดล 3B คัดความจำจากการรันไม่สำเร็จทั้งสองครั้ง
+//   คำถามคูณเลข คำถามที่ใช้ค้น และคำถามของ agent ตัวที่สอง เป็นของผม
+// ภาพแนวนอนกับแนวตั้งปรับจากรูป 6.8 ภาพขั้นตอน save() วาดเองจากตาราง 6.3 ภาพระยะวาดเองจากผลรัน
+
+const TERMS = {
+  mem0: {
+    term: 'Mem0 · Graphiti',
+    say: 'เมมซีโร · กราฟิตี',
+    meaning: 'ไลบรารีจัดการความจำของ agent สองตัวที่เล่มยกเป็นตัวอย่าง ทั้งคู่ใช้ LLM คัดว่าข้อมูลไหนควรเก็บ',
+  },
+  immutable: {
+    term: 'Immutable',
+    say: 'อิมมิวเทเบิล',
+    meaning: 'เปลี่ยนไม่ได้ เขียนแล้วไม่แก้ไม่ลบ มีแต่เพิ่มของใหม่',
+    root: '<i>im-</i> แปลว่าไม่ <i>mutable</i> แปลว่าเปลี่ยนได้',
+  },
+  collection: {
+    term: 'Collection',
+    say: 'คอลเล็กชัน',
+    meaning: 'กลุ่มเอกสารใน ChromaDB ที่เก็บข้อความ vector และ metadata ไว้ด้วยกัน คล้ายตารางหนึ่งตารางในฐานข้อมูล',
+  },
+  inject: {
+    term: 'Inject',
+    say: 'อินเจ็กต์',
+    meaning: 'แทรกข้อมูลเข้าไปใน request ก่อนส่งให้ LLM โดยที่ LLM ไม่ได้ขอเอง',
+    root: 'แปลตรงตัวว่าฉีด เหมือนฉีดยาเข้าไป',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const listing627 = `class TaskMemory(BaseModel):
+    task_summary: str = Field(description="What the problem asked")
+    approach: str = Field(description="Methods and tools used to solve it")
+    final_answer: str = Field(description="The agent's submitted answer")
+    is_correct: bool = Field(description="Whether the answer was correct")
+    error_analysis: str | None = Field(default=None,
+                                       description="Why the attempt failed, if it did")
+
+    def to_embedding_text(self) -> str:
+        return f"Task: {self.task_summary}"     # ค้นด้วยโจทย์อย่างเดียว
+
+class DuplicateCheckResult(BaseModel):
+    decision: str = Field(description="ADD (new information) or SKIP (duplicate)")
+    reason: str = Field(description="Explanation for the decision")
+
+# เรียก LLM แบบสั้นด้วย ask() ที่เพิ่มเข้า LlmClient
+memory = await llm_client.ask(prompt, response_format=TaskMemory)`;
+
+const runChroma = `listing 6.29 กับ nomic-embed-text (ขอ n_results=2 เพื่อดูทั้งสองตัว)
+  คำค้น: "Where is the cat resting"
+    The cat is sleeping on the sofa    ระยะ 0.283
+    The dog is playing in the park     ระยะ 0.469`;
+
+const listing633 = `async def save(self, context: ExecutionContext) -> str | None:
+    history = self._format_execution_history(context.events)   # 1. event เป็นข้อความ
+    memory = await self._extract_memory(history)                # 2. LLM คัดเป็น TaskMemory
+    if memory is None:
+        return None                                             #    พังก็จบเงียบ ๆ
+    existing = self.collection.query(                          # 3. หาของคล้ายกัน 3 ชิ้น
+        query_texts=[memory.to_embedding_text()], n_results=3)
+    if await self._is_duplicate(memory, existing):              #    LLM ตอบ SKIP ก็ไม่เก็บ
+        return None
+    memory_id = str(uuid.uuid4())                               # 4. เก็บลง ChromaDB
+    metadata = {k: ("" if v is None else v) for k, v in memory.model_dump().items()}
+    self.collection.add(ids=[memory_id], documents=[memory.to_embedding_text()],
+                        metadatas=[metadata])
+    return memory_id
+
+async def search(self, query: str, top_k: int = 5) -> list[TaskMemory]:
+    results = self.collection.query(query_texts=[query], n_results=top_k)
+    if not results["metadatas"] or not results["metadatas"][0]:
+        return []
+    return [TaskMemory(**meta) for meta in results["metadatas"][0]]`;
+
+const runExtract = `agent มีเครื่องคิดเลข และ memory_manager=TaskMemoryManager (embedding เป็น nomic-embed-text)
+คำถาม: "What is 17 multiplied by 23? Use the calculator."
+  คำตอบ: The answer to 17 multiplied by 23 is 391.
+  Memory extraction failed: 4 validation errors for TaskMemory
+    task_summary  Field required [input_value={'description': 'Structur...
+    (approach, final_answer, is_correct ก็ขาดเหมือนกัน)
+  ความจำที่เก็บได้: 0 รายการ`;
+
+const handMemories = `ความจำสามรายการที่ผมเขียนเองด้วยมือ (ใช้ TaskMemory ของเล่ม เก็บลง collection ตรง ๆ)
+  1  Find the population of a country in a given year using web search
+     approach: search_web then read the table · answer: 67 million · ถูก
+  2  Multiply two large numbers
+     approach: Used the calculator tool with operator multiply · answer: 391 · ถูก
+  3  Count the pages of a PDF attachment
+     approach: Tried read_file on the PDF as text · answer: unknown · ผิด
+     error_analysis: read_file cannot parse PDF binary; needed a PDF tool`;
+
+const runSearch = `ค้นด้วยคำถามที่ใช้คำต่างจากที่เก็บ (ระยะ ยิ่งน้อยยิ่งใกล้)
+  How many people lived in France in 2019?         ประชากร 0.426   ถัดไป 0.642
+  What is 45 times 12?                             คูณเลข  0.542   ถัดไป 0.577
+  How many pages are in this attached PDF file?    นับหน้า PDF 0.213   ถัดไป 0.610
+  Write a poem about autumn                        ประชากร 0.591   ถัดไป 0.645`;
+
+const listing637 = `class MemoryTool(BaseTool):
+    def __init__(self):
+        super().__init__(name="recall_memory", description="...",
+                         tool_definition=None)          # LLM มองไม่เห็น tool นี้
+
+    async def execute(self, context, query: str) -> str:
+        memories = await context.memory_manager.search(query, top_k=3)
+        return self._format_memories(memories) if memories else ""
+        # _format_memories: [Record i] Problem / Approach / Answer / Result
+        #                   ถ้าผิดและมี error_analysis ก็ใส่ Error analysis ต่อท้าย
+
+    async def process_llm_request(self, context, request) -> None:
+        user_msgs = [c for c in request.contents
+                     if isinstance(c, Message) and c.role == "user"]
+        if not user_msgs:
+            return
+        result = await self.execute(context, user_msgs[-1].content)
+        if result:
+            request.append_instructions(
+                "The following are records from similar problems solved in the past:"
+                f"\\n\\n<PAST_EXPERIENCES>\\n{result}\\n</PAST_EXPERIENCES>\\n\\n"
+                "Reference successful approaches and avoid approaches that led to failures.")
+
+# ใน _prepare_llm_request() ของ Agent (listing 6.38)
+llm_tools = [t for t in self.tools if t.tool_definition is not None]
+# ... สร้าง LlmRequest ด้วย llm_tools ...
+for tool in self.tools:
+    await tool.process_llm_request(context, request)`;
+
+const runInject = `process_llm_request กับคำถาม "How many pages are in this attached PDF file?"
+  ข้อความที่ถูกต่อท้าย instructions:
+  <PAST_EXPERIENCES>
+  [Record 1]
+  - Problem: Count the pages of a PDF attachment
+  - Approach: Tried read_file on the PDF as text
+  - Answer: unknown
+  - Result: Incorrect
+  - Error analysis: read_file cannot parse PDF binary; needed a PDF tool
+  [Record 2] ... population ... Result: Correct
+  [Record 3] ... Multiply two large numbers ... Result: Correct
+  </PAST_EXPERIENCES>
+
+agent ตัวใหม่ session ใหม่ (s2) ใช้ collection เดิม
+คำถาม: "How many pages are in this attached PDF file? It is not attached,
+        so answer from what past attempts teach."
+  "Based on my past experiences, I can see that trying to parse a PDF file as text
+   using the \`read_file\` function did not work. Instead, I can use a PDF tool ...
+   the \`pdfplumber\` library ..."   (แล้วเขียนโค้ดตัวอย่างต่อ)
+  ตอนจบการรัน: Memory extraction failed (Invalid JSON) อีกรอบ`;
+
+const DIST = [
+  { q: 'ประชากรฝรั่งเศส 2019', best: 0.426, next: 0.642 },
+  { q: '45 คูณ 12', best: 0.542, next: 0.577 },
+  { q: 'PDF นี้มีกี่หน้า', best: 0.213, next: 0.61 },
+  { q: 'แต่งกลอนฤดูใบไม้ร่วง', best: 0.591, next: 0.645 },
+];
+const dx = (d: number) => 230 + Math.round(d * 560);
+---
+<p>
+  สมมุติเดือนก่อน agent ของเราตอบโจทย์ "ไฟล์ PDF ที่แนบมามีกี่หน้า" ผิด เพราะมันเอา <code>read_file</code> ไปอ่าน PDF เหมือนไฟล์ข้อความ เดือนนี้เจอโจทย์ PDF อีกข้อ ถ้ามันจำได้ว่าเคยพลาดตรงไหน ก็ไม่ต้องพลาดซ้ำ
+</p>
+<p>
+  session จาก<a href="/reads/build-ai-agent/chapter-6-4/">ตอนที่ 25</a> ช่วยเรื่องนี้ไม่ได้ เพราะโจทย์ใหม่คือ session ใหม่ ตอนสุดท้ายของบทที่ 6 จึงสร้างความจำระยะยาวที่ข้าม session ได้ เก็บของสำคัญออกไปไว้ข้างนอกหลังจบงาน (Write) แล้วค้นกลับมาใส่ context ในงานถัดไป (Retrieve)
+</p>
+<p class="ag-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" และโจทย์ท้ายตอน ผมแต่งเองให้เห็นภาพ โค้ดที่ติดเลข listing เป็นของเล่ม ส่วนกล่องที่เขียนว่า "ลองรันจริง" ผมรันโค้ดของ repo ของเล่มในเครื่องตัวเองกับ llama3.2:3b และ nomic-embed-text ความจำสามรายการที่ใช้ค้นในตอนนี้ผมเขียนเองด้วยมือ เหตุผลอยู่ในหัวข้อ "ลองรันจริง"</p>
+
+<h2>ต่อแนวนอน กับต่อแนวตั้ง</h2>
+<p class="ag-where">Section 6.4-6.4.1 · p.186-187 · รูป 6.8</p>
+<p>
+  เล่มแยกหน้าที่ไว้ชัด <code>SessionManager</code> ต่อบทสนทนาภายใน session เดียว เรียก <code>run()</code> กี่ครั้งด้วย <code>session_id</code> เดิมก็คุยต่อได้ แต่เปลี่ยน <code>session_id</code> เมื่อไรก็มองไม่เห็นของเก่า
+  ตัวใหม่คือ <code>MemoryManager</code> เก็บเรื่องสำคัญไว้หลัง session จบ ให้ session ต่อ ๆ ไปค้นมาใช้ เช่นผู้ใช้คนนี้ทำงานฝ่ายการตลาด หรือวิธีที่เคยใช้แก้โจทย์แบบนี้
+</p>
+
+<ZoomableDiagram caption="SessionManager ต่อเรื่องตามแนวนอนในแต่ละ session MemoryManager ต่อตามแนวตั้งข้ามทุก session (ปรับจากรูป 6.8)">
+  <svg viewBox="0 0 720 300" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="สาม session เรียงกัน session A มี run สามครั้ง session B มี run สามครั้ง session C มี run สองครั้ง ลูกศรแนวนอนในแต่ละ session คือ SessionManager ด้านล่างคือที่เก็บความจำ มีสามรายการ ผู้ใช้ทำงานฝ่ายการตลาด ชอบ Python โจทย์ PDF อ่านเป็นข้อความแล้วพลาด เส้นแนวตั้งจากทุก session ลงไปที่เก็บคือ MemoryManager" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag66a-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    {[
+      { x: 20, name: 'session A', runs: 3 },
+      { x: 255, name: 'session B', runs: 3 },
+      { x: 490, name: 'session C', runs: 2 },
+    ].map((s) => (
+      <g>
+        <rect x={s.x} y="20" width="210" height="96" rx="10" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="1.5" stroke-dasharray="6 4" />
+        <text x={s.x + 105} y="42" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">{s.name}</text>
+        {Array.from({ length: s.runs }, (_, i) => (
+          <g>
+            <rect x={s.x + 12 + i * 66} y="58" width="54" height="34" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+            <text x={s.x + 39 + i * 66} y="80" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">run()</text>
+            {i < s.runs - 1 && <line x1={s.x + 67 + i * 66} y1="75" x2={s.x + 77 + i * 66} y2="75" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />}
+          </g>
+        ))}
+        <line x1={s.x + 105} y1="118" x2={s.x + 105} y2="178" style="stroke:var(--rd-note)" stroke-width="2" marker-end="url(#ag66a-arr)" />
+      </g>
+    ))}
+    <text x="140" y="150" font-size="14" style="fill:var(--rd-muted)">แนวนอน: SessionManager</text>
+    <text x="372" y="150" font-size="14" style="fill:var(--rd-muted)">แนวตั้ง: MemoryManager</text>
+    <rect x="20" y="182" width="680" height="64" rx="10" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="2" />
+    <text x="360" y="204" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">ที่เก็บความจำ</text>
+    <text x="130" y="232" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">"ทำงานฝ่ายการตลาด"</text>
+    <text x="330" y="232" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">"ชอบ Python"</text>
+    <text x="545" y="232" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">"โจทย์ PDF: อ่านเป็นข้อความแล้วพลาด"</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  วิธีง่ายที่สุดคือแปลงบทสนทนาทั้งก้อนเป็น embedding เก็บไว้ แล้วค้นด้วยความคล้าย แต่เก็บทั้งก้อนก็เก็บขยะไปด้วย เรื่องสำคัญจมอยู่ข้างใน ไลบรารีความจำรุ่นใหม่อย่าง <ReadsTerm t={TERMS.mem0} text="Mem0 และ Graphiti" /> จึงให้ LLM คัดเฉพาะเรื่องที่ควรเก็บ แล้วตัดสินว่าจะทำอะไรกับความจำเดิม สมมุติผู้ใช้เคยบอกว่าทำงานฝ่ายการตลาด วันนี้บอกว่าย้ายไปฝ่ายขาย ความจำเดิมต้องถูกแก้ (UPDATE) ไลบรารีพวกนี้มีสี่ทาง ADD เพิ่มเรื่องใหม่ UPDATE แก้ของเดิม DELETE ลบของที่ขัดกัน และ SKIP ข้ามเรื่องที่มีอยู่แล้ว
+</p>
+<p>
+  เล่มทำแค่ ADD กับ SKIP เพราะสิ่งที่เก็บในบทนี้ไม่ใช่ข้อมูลผู้ใช้ แต่เป็นบันทึกการแก้โจทย์ บันทึกที่ลอง PDF แบบผิดยังอยู่อย่างนั้น ลองวิธีใหม่ก็เป็นบันทึกใหม่ (ADD) ลองแบบเดิมได้ผลเดิมก็ข้าม (SKIP)
+  ความจำแบบ <ReadsTerm t={TERMS.immutable} text="immutable" /> แบบนี้ทำให้โค้ดง่ายขึ้น เรื่องย้ายฝ่ายข้างบนจึงอยู่นอกขอบเขตของบทนี้
+</p>
+
+<h2>เก็บเป็นแบบฟอร์ม: TaskMemory</h2>
+<p class="ag-where">Section 6.4.2 · p.188-190 · listing 6.27-6.28</p>
+<p>
+  ถ้าความจำเป็นเรื่องสั้น ๆ อย่าง "ชอบ Python" เก็บเป็นประโยคเดียวก็พอ แต่บันทึกการแก้โจทย์ GAIA ต้องรู้หลายเรื่อง โจทย์ถามอะไร ใช้วิธีไหน ตอบอะไร ถูกไหม ถ้าผิดผิดเพราะอะไร agent ถึงจะเลือกวิธีที่เคยได้ผลและเลี่ยงวิธีที่เคยพลาดได้
+  เล่มจึงใช้ structured output (แบบฟอร์มคำตอบจาก<a href="/reads/build-ai-agent/chapter-2-2/">ตอนที่ 5</a>) ทำแบบฟอร์ม <code>TaskMemory</code> ห้าช่อง ตรงกับห้าเรื่องนั้น คือ <code>task_summary</code> (โจทย์) <code>approach</code> (วิธี) <code>final_answer</code> (คำตอบ) <code>is_correct</code> (ถูกไหม) และ <code>error_analysis</code> (ผิดเพราะอะไร)
+</p>
+<p>
+  จุดที่น่าสังเกตคือ <code>to_embedding_text()</code> คืนแค่ "Task: " ตามด้วยสรุปโจทย์ เวลาค้นจึงหาจากโจทย์ที่คล้ายกันอย่างเดียว วิธี คำตอบ และผล ถูกเก็บเป็น metadata ไว้อ่านหลังค้นเจอ
+</p>
+<p>
+  prompt ที่ใช้คัดความจำสั้นมาก บอกแค่ว่ากำลังวิเคราะห์บันทึกการแก้โจทย์ แล้วแปะประวัติการรันไว้ในแท็ก ประวัตินี้มีทั้งขั้นคิด tool call ผลระหว่างทาง และ feedback ที่ผู้ใช้เติมไว้ว่าตอบถูกไหม (กับ GAIA เราเทียบกับเฉลยได้ งานที่ไม่มีเฉลย เล่มไม่ได้บอกว่าใครเป็นคนตัดสิน) ก่อนเก็บยังมีการเช็กซ้ำ ให้ LLM เทียบความจำใหม่กับของเดิมที่คล้ายกัน แล้วตอบ ADD หรือ SKIP พร้อมเหตุผล
+  เกณฑ์คือโจทย์เดิมแต่วิธีหรือผลต่างนับเป็นของใหม่ โจทย์เดิมวิธีเดิมผลเดิมนับว่าซ้ำ
+</p>
+<CodeBlock lang="python" title="แบบฟอร์มความจำกับผลเช็กซ้ำ (listing 6.27-6.28 และหน้า 188)" code={listing627} />
+<p>
+  ตัวที่เรียก LLM ให้เติมแบบฟอร์มคือ <code>ask()</code> เมธอดใหม่ของ <code>LlmClient</code> รับ prompt แล้วคืนข้อความ หรือคืนออบเจกต์ตามแบบฟอร์มถ้าส่ง <code>response_format</code> มา ง่ายกว่า <code>generate()</code> ที่ต้องประกอบ <code>LlmRequest</code> ก่อน
+</p>
+
+<h2>ChromaDB: ที่เก็บ vector ในเครื่อง</h2>
+<p class="ag-where">Section 6.4.3 · p.190-191 · listing 6.29</p>
+<p>
+  บทที่ 5 เราคำนวณความคล้ายเองแล้วเรียงผล คราวนี้เล่มใช้ vector database จริง คือ ChromaDB (ชื่อเต็มของ Chroma ที่เราลองไปแล้วใน<a href="/reads/build-ai-agent/chapter-5-2/">ตอนที่ 18</a>) ติดตั้งด้วย <code>uv add chromadb</code> ไม่ต้องตั้ง server แยก
+  ของสำคัญใน ChromaDB คือ <ReadsTerm t={TERMS.collection} text="collection" /> แต่ละ collection เก็บข้อความ vector และ metadata ไว้ด้วยกัน
+</p>
+<p>
+  ถ้าส่ง <code>embedding_function</code> ตอนสร้าง collection Chroma จะแปลงข้อความเป็น vector ให้เองทั้งตอนเก็บ (<code>add()</code>) และตอนค้น (<code>query()</code>) เราส่งแค่ข้อความ ตัวอย่างในเล่มเก็บสองประโยคเรื่องแมวกับหมา แล้วถามว่าแมวนอนพักอยู่ที่ไหน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · listing 6.29 + nomic-embed-text ผ่าน Ollama" code={runChroma} />
+<p>
+  ประโยคเรื่องแมวมาก่อน ตรงกับผลในเล่ม ตัวเลขเป็นระยะ ยิ่งน้อยยิ่งใกล้ แบบเดียวกับตอนที่ 18 ส่วน metadata ที่แนบไปกับแต่ละเอกสาร เช่นหมวดหรือเวลา จะกลับมาพร้อมผลค้น <code>TaskMemory</code> ก็ฝากวิธีและผลไว้ตรงนี้
+</p>
+
+<h2>TaskMemoryManager: คัด เช็กซ้ำ แล้วเก็บ</h2>
+<p class="ag-where">Section 6.4.4 · p.191-196 · ตาราง 6.3 · listing 6.30-6.35</p>
+<p>
+  คลาสนี้รวมทุกอย่างเข้าด้วยกัน ตอนสร้างรับ <code>LlmClient</code> ของตัวเองไว้ใช้คัดความจำกับเช็กซ้ำ และสร้าง client ของ Chroma กับ collection ไว้ในตัว มีห้าเมธอด
+</p>
+<ul>
+  <li><code>_format_execution_history</code> แปลง event ทั้งหมดเป็นข้อความ (ผลของ tool ตัดไว้ 500 ตัวอักษร)</li>
+  <li><code>_extract_memory</code> ให้ LLM เติมแบบฟอร์ม ถ้าพังก็พิมพ์ว่าคัดไม่สำเร็จแล้วคืน <code>None</code></li>
+  <li><code>_is_duplicate</code> ให้ LLM ตัดสิน ADD หรือ SKIP ถ้าอ่านคำตอบไม่ออกก็ถือว่าไม่ซ้ำ เก็บไว้ก่อน</li>
+  <li><code>save()</code> เมธอดหลักขาเขียน เรียงสามตัวบนต่อกันแล้วเก็บ</li>
+  <li><code>search()</code> เมธอดหลักขาอ่าน ค้นแล้วคืนเป็น <code>TaskMemory</code></li>
+</ul>
+
+<ZoomableDiagram caption="save() ทำสี่ขั้น search() ค้นด้วยข้อความแล้วคืนเป็น TaskMemory (วาดเองจากตาราง 6.3)">
+  <svg viewBox="0 0 720 290" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="แถวบน save มีสี่ขั้น หนึ่ง _format_execution_history event เป็นข้อความ สอง _extract_memory LLM เติม TaskMemory พังก็คืน None สาม _is_duplicate ค้นของคล้าย 3 ชิ้นแล้วให้ LLM ตอบ ADD หรือ SKIP สี่ add ลง ChromaDB แถวล่าง search คำค้นไป query ใน ChromaDB ได้ top_k แล้วแปลงเป็น TaskMemory" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag66b-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="20" y="30" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">save(context)</text>
+    {[
+      { t1: '1. format', t2: 'event เป็นข้อความ' },
+      { t1: '2. extract', t2: 'LLM เติม TaskMemory' },
+      { t1: '3. duplicate', t2: 'ADD หรือ SKIP' },
+      { t1: '4. add', t2: 'เก็บลง ChromaDB' },
+    ].map((b, i) => (
+      <g>
+        <rect x={20 + i * 176} y="44" width="152" height="60" rx="8" style={i === 1 ? 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width="1.5" />
+        <text x={96 + i * 176} y="68" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">{b.t1}</text>
+        <text x={96 + i * 176} y="92" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{b.t2}</text>
+        {i < 3 && <line x1={174 + i * 176} y1="74" x2={192 + i * 176} y2="74" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag66b-arr)" />}
+      </g>
+    ))}
+    <text x="272" y="128" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-bad)">โมเดล 3B ของผมพังที่ขั้นนี้</text>
+
+    <text x="20" y="174" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">search(query, top_k)</text>
+    <rect x="20" y="188" width="200" height="50" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="120" y="218" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">collection.query(คำค้น)</text>
+    <line x1="222" y1="213" x2="266" y2="213" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag66b-arr)" />
+    <rect x="270" y="188" width="200" height="50" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="370" y="218" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">metadata ของ top_k ชิ้น</text>
+    <line x1="472" y1="213" x2="516" y2="213" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag66b-arr)" />
+    <rect x="520" y="188" width="180" height="50" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="610" y="218" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">list ของ TaskMemory</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ใน <code>save()</code> ขั้นเช็กซ้ำค้นของที่คล้ายด้วยข้อความเดียวกับที่จะใช้เก็บ (สรุปโจทย์) ช่องที่เป็น <code>None</code> ถูกเปลี่ยนเป็นข้อความว่างก่อนเก็บเป็น metadata ส่วน <code>search()</code> เป็นขาอ่าน ค้นแล้วแปลง metadata กลับเป็น <code>TaskMemory</code>
+</p>
+<CodeBlock lang="python" title="save() กับ search() (listing 6.33-6.34 ตัด docstring)" code={listing633} />
+<p>
+  สุดท้าย <code>Agent</code> รับ <code>memory_manager</code> เพิ่ม ไม่ใส่ก็ได้ ใน <code>run()</code> มันถูกส่งต่อให้ <code>ExecutionContext</code> tool จึงเรียกผ่าน <code>context.memory_manager</code> ได้ (listing 6.35) เล่มบอกตั้งแต่ต้นบทว่าคัดความจำทุกครั้งที่ <code>run()</code> จบ แต่ไม่ได้พิมพ์โค้ดส่วนที่เรียก <code>save()</code>
+  ผมเปิดดูโค้ดใน repo เจอว่า <code>run()</code> เรียก <code>save()</code> ตรง ๆ ตอนท้ายของการรัน ไม่ได้ผ่าน <code>after_run_callback</code>
+</p>
+
+<h2>ลองรันจริง: คัดความจำไม่สำเร็จ แต่ค้นได้</h2>
+<p class="ag-where">ส่วนนี้เป็นการรันของผม · ประกอบ Section 6.4.4</p>
+<p>
+  ผมให้ agent ที่มีเครื่องคิดเลขกับ <code>memory_manager</code> ตอบ 17 คูณ 23 อยากเห็นมันเก็บบันทึกเองตอนจบ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · TaskMemoryManager ของเล่ม + llama3.2:3b" code={runExtract} />
+<p>
+  agent ตอบถูก 391 แต่ขั้นคัดความจำพัง โมเดล 3B คืนตัวแบบฟอร์ม (คำอธิบายของแต่ละช่อง) แทนที่จะเติมค่าลงไป Pydantic จึงบอกว่าขาดทุกช่องที่บังคับ ลองอีกครั้งกับ agent ตัวที่สองก็พังอีก คราวนี้ JSON ขาดกลางทาง
+  ที่ดีคือ <code>try/except</code> ของเล่มทำงานตามที่ออกแบบ พิมพ์ว่าคัดไม่สำเร็จ แล้ว agent ก็จบงานตามปกติ แต่ไม่มีความจำถูกเก็บเลย
+  เล่มไม่ได้แนะนำรุ่นของโมเดลสำหรับขั้นนี้ แต่เพราะ <code>TaskMemoryManager</code> รับ <code>LlmClient</code> ของตัวเอง จะให้ตัวคัดใช้รุ่นที่ต่างจากตัว agent ก็ได้ แบบเดียวกับตัวสรุปใน<a href="/reads/build-ai-agent/chapter-6-3/">ตอนที่ 24</a>
+</p>
+<p>
+  ขั้นค้นยังลองได้ จึงเขียนความจำสามรายการเองด้วยมือ ใช้แบบฟอร์ม <code>TaskMemory</code> ของเล่ม แล้วใส่ลง collection เดียวกันตรง ๆ ไม่ได้ผ่าน LLM ตัวเลขที่ตามมาจึงทดสอบแค่ขาค้น ไม่ได้ทดสอบว่าโมเดลคัดความจำเองได้
+</p>
+<CodeBlock lang="text" title="ความจำที่ผมเขียนเองด้วยมือ" code={handMemories} />
+<CodeBlock lang="text" title="ลองรันจริง · collection.query กับ nomic-embed-text" code={runSearch} />
+
+<ZoomableDiagram caption="สามคำถามเจอความจำที่ถูก แต่คำถามที่ไม่เกี่ยวเลยก็ยังได้ของกลับมา (วาดเองจากผลรัน ระยะยิ่งน้อยยิ่งใกล้)">
+  <svg viewBox="22 0 720 320" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="สี่แถว แต่ละแถวมีจุดของความจำที่ใกล้สุดและจุดถัดไปบนแกนระยะ ประชากรฝรั่งเศส 0.426 กับ 0.642 45 คูณ 12 0.542 กับ 0.577 PDF นี้มีกี่หน้า 0.213 กับ 0.610 แต่งกลอนฤดูใบไม้ร่วง 0.591 กับ 0.645 ซึ่งไม่เกี่ยวกับความจำไหนเลย" font-family="Sarabun, sans-serif">
+    <line x1="230" y1="222" x2="690" y2="222" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    {[0.2, 0.4, 0.6].map((t) => (
+      <g>
+        <line x1={dx(t)} y1="218" x2={dx(t)} y2="226" style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={dx(t)} y="246" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{t.toFixed(1)}</text>
+      </g>
+    ))}
+    <text x="460" y="270" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ระยะ (ยิ่งซ้ายยิ่งใกล้)</text>
+    {DIST.map((r, i) => (
+      <g>
+        <text x="210" y={44 + i * 46} text-anchor="end" font-size="14" font-weight="700" style="fill:var(--rd-strong)">{r.q}</text>
+        <line x1={dx(r.best)} y1={39 + i * 46} x2={dx(r.next)} y2={39 + i * 46} style="stroke:var(--rd-line)" stroke-width="2" />
+        <circle cx={dx(r.best)} cy={39 + i * 46} r="8" style={i === 3 ? 'fill:var(--rd-bad);stroke:var(--rd-bad)' : 'fill:var(--rd-good);stroke:var(--rd-good)'} />
+        <circle cx={dx(r.next)} cy={39 + i * 46} r="6" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="2" />
+        <text x={dx(r.next) + 12} y={44 + i * 46} font-size="14" style="fill:var(--rd-ink)">{r.best.toFixed(3)} · {r.next.toFixed(3)}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  สามคำถามแรกใช้คำต่างจากที่เก็บทั้งหมด แต่ก็เจอความจำที่ถูกเป็นอันดับหนึ่ง คำถาม PDF ชัดที่สุด ระยะ 0.213 ห่างจากอันดับสองมาก ส่วนคำถามคูณเลขชนะแค่นิดเดียว (0.542 กับ 0.577)
+  แถวสุดท้ายคือเรื่องที่ต้องระวัง ขอให้แต่งกลอนฤดูใบไม้ร่วง ซึ่งไม่เกี่ยวกับความจำไหนเลย ก็ยังได้ความจำเรื่องประชากรกลับมา เพราะ <code>search()</code> ของเล่มคืน top_k ชิ้นเสมอ เล่มไม่ได้ตั้งเกณฑ์ตัดว่าไกลเกินไป อาการเดียวกับที่เราเจอใน<a href="/reads/build-ai-agent/chapter-5-3/">ตอนที่ 19</a>
+</p>
+
+<h2>เรียกความจำกลับมาใช้: สองทาง</h2>
+<p class="ag-where">Section 6.4.5 · p.196-199 · listing 6.36-6.38</p>
+<p>
+  ทางที่ตรงที่สุดคือทำเป็น tool ชื่อ <code>recall_memory</code> ให้ agent เลือกเรียกเองเมื่ออยากรู้ว่าเคยเจอโจทย์คล้ายกันไหม <code>execute()</code> ค้นสามชิ้นแล้วจัดเป็นบันทึกที่บอกโจทย์ วิธี คำตอบ และผลถูกผิด ถ้าผิดก็ต่อท้ายด้วยสาเหตุ
+</p>
+<p>
+  แต่บางเรื่องควรค้นมาใส่ทุกครั้งโดยไม่ต้องรอให้ LLM นึกได้ เช่นข้อมูลของผู้ใช้ตอนเริ่มคุย หรือเช็กว่าเคยแก้โจทย์คล้ายกันไหม จะเขียน callback แยกก็ได้ แต่ logic ของความจำจะกระจายอยู่สองที่ เล่มจึงให้ tool <ReadsTerm t={TERMS.inject} text="inject" /> ข้อมูลเข้า request เองผ่านเมธอด <code>process_llm_request()</code> ที่ถูกเรียกก่อนเรียก LLM ทุกครั้ง
+  ข้างในเรียก <code>execute()</code> ตัวเดิม ด้วยข้อความล่าสุดของ user เป็นคำค้น แล้วต่อผลท้าย instructions ในแท็ก <code>&lt;PAST_EXPERIENCES&gt;</code>
+</p>
+<p>
+  ถ้าไม่อยากให้ LLM เห็น tool นี้ ก็ตั้ง <code>tool_definition</code> เป็น <code>None</code> LLM จะเรียกเองไม่ได้ แต่ <code>process_llm_request()</code> ยังทำงานทุกครั้ง (ถ้าเป็น dict LLM ก็เห็นและเรียกได้ตามปกติ) เล่มเลือกแบบ <code>None</code> เพื่อให้เรียบง่าย
+  ฝั่ง <code>_prepare_llm_request()</code> แก้สองจุด กรอง tool ที่ไม่มี definition ออกจากรายการที่ส่งให้ LLM และวนเรียก <code>process_llm_request()</code> ของทุก tool
+</p>
+<CodeBlock lang="python" title="MemoryTool แบบ inject อัตโนมัติ (listing 6.37-6.38 ย่อ)" code={listing637} />
+<p>
+  ในโค้ดของ repo ถ้า agent มี <code>memory_manager</code> มันจะใส่ <code>MemoryTool</code> ให้เอง ผมจึงลองสร้าง agent ตัวใหม่ คู่กับ session ใหม่ แต่ใช้ collection เดิมที่มีความจำสามรายการ แล้วถามเรื่อง PDF ในประโยคถาม ผมบอกด้วยว่าไม่มีไฟล์แนบจริง ให้ตอบจากสิ่งที่เคยลองมา
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · MemoryTool ของเล่ม + llama3.2:3b (ตัดให้สั้น)" code={runInject} />
+<p>
+  ข้อจำกัดก่อน บันทึกถูกเก็บโดยสคริปต์ของผม ไม่ใช่โดยโมเดลเอง และคำถามของผมก็ชี้ทางไว้บ้าง ภายในขอบนั้น ผลชัดเจน บันทึกที่ผิดขึ้นเป็นอันดับหนึ่งพร้อมสาเหตุ และโมเดลก็หยิบไปใช้ตรง ๆ บอกว่าอ่าน PDF เป็นข้อความด้วย <code>read_file</code> ไม่ได้ผล ควรใช้ tool อ่าน PDF นี่คือความรู้ที่ข้ามจาก session หนึ่งไปอีก session ได้จริง
+  สังเกตอีกจุดว่าบันทึกเรื่องคูณเลขกับเรื่องประชากรก็ติดเข้ามาด้วย ทั้งที่ไม่เกี่ยวกับ PDF เพราะค้นสามชิ้นเสมอ ในงานจริงของที่ไม่เกี่ยวพวกนี้คือ noise ใน context แบบเดียวกับ context rot ในตอนที่ 23 ถ้าจะใช้จริงควรตั้งเกณฑ์ระยะตัดทิ้งเอง (ผมเติม เล่มไม่ได้ทำ)
+</p>
+<p>
+  อีกเรื่องที่ควรรู้ <code>chromadb.Client()</code> ในเล่มเก็บแบบ in-memory ปิดโปรแกรมแล้วความจำทั้งหมดหาย ถ้าจะใช้งานจริงต้องเก็บลงดิสก์ Chroma มีตัว <code>PersistentClient</code> ไว้สำหรับเรื่องนี้ (ส่วนนี้ผมเติม ไม่ได้ลองรัน)
+</p>
+<p>
+  บทที่ 7 จะไปที่การวางแผนและการทบทวนงานของตัวเอง
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'agent ลองแก้โจทย์เดิมด้วยวิธีใหม่แล้วตอบผิด ทั้งที่ในความจำมีบันทึกของโจทย์นี้ที่ทำด้วยวิธีเก่าอยู่แล้ว เช็กซ้ำควรตอบอะไร',
+      choices: [
+        'ADD เพราะวิธีต่างกันนับเป็นของใหม่',
+        'SKIP เพราะเป็นโจทย์เดิมที่มีบันทึกแล้ว',
+        'UPDATE แก้บันทึกเก่าให้เป็นวิธีใหม่',
+      ],
+      answer: 0,
+      why: 'เกณฑ์ใน prompt เช็กซ้ำคือโจทย์เดิมแต่วิธีหรือผลต่างนับเป็นข้อมูลใหม่ และเล่มไม่ได้ทำ UPDATE เลย บันทึกแก้โจทย์เป็นแบบ immutable เก็บทั้งวิธีที่ได้ผลและวิธีที่พลาด',
+    },
+    {
+      q: 'TaskMemory.to_embedding_text() คืนแค่ "Task: " กับสรุปโจทย์ ผลที่ตามมาคืออะไร',
+      choices: [
+        'วิธีกับคำตอบหายไป ไม่ได้ถูกเก็บไว้ที่ไหน',
+        'ค้นด้วยโจทย์ ส่วนวิธีและผลอ่านจาก metadata',
+        'ค้นด้วยวิธีที่ใช้ได้แม่นกว่าค้นด้วยโจทย์',
+      ],
+      answer: 1,
+      why: 'ข้อความที่แปลงเป็น vector มีแค่โจทย์ ตอนค้นจึงจับคู่โจทย์กับโจทย์ ส่วนช่องที่เหลือถูกเก็บเป็น metadata ด้วย model_dump() แล้ว search() แปลงกลับเป็น TaskMemory ครบห้าช่อง',
+    },
+    {
+      q: 'MemoryTool ตั้ง tool_definition=None แล้วจะเกิดอะไรขึ้น',
+      choices: [
+        'tool นี้ใช้ไม่ได้เลย ทั้ง LLM และ inject',
+        'LLM เรียก recall_memory ได้ตามปกติ แต่ไม่มี inject',
+        'LLM มองไม่เห็น แต่ process_llm_request() ยัง inject ทุกครั้ง',
+      ],
+      answer: 2,
+      why: '_prepare_llm_request() กรอง tool ที่ไม่มี definition ออกจากรายการที่ส่งให้ LLM แต่ยังวนเรียก process_llm_request() ของทุก tool ความจำจึงถูกต่อท้าย instructions เองโดย LLM ไม่ต้องขอ',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

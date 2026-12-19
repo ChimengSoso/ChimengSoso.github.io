@@ -1,0 +1,441 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 33 ของ Build a Large Language Model (From Scratch) · บทที่ 6 Section 6.6-6.7 (p.190-200)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0)
+// รันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU (Intel Core i7-1355U, 6 thread) ฝึก 5 epoch ใช้ 40.30 นาที
+// เครื่องทำงานอื่นอยู่ด้วยระหว่างฝึก เวลาแต่ละ epoch จึงไม่สม่ำเสมอ (628 / 581 / 376 / 380 / 449 วินาที)
+// log ทุกบรรทัด ความแม่นทุก epoch และความแม่นสุดท้าย 97.21 / 97.32 / 95.67 ตรงกับเล่มทุกหลัก
+// ของผมเอง: softmax ของแถวสุดท้าย [5.0598e-04, 9.9949e-01] และเวลาต่อก้าว 2.69 วินาทีตอนเครื่องว่าง
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-6.md
+
+const labelCode = `probas = torch.softmax(outputs[:, -1, :], dim=-1)
+label = torch.argmax(probas)
+print("probas", probas, "Class label:", label.item())    # ผมพิมพ์ probas เพิ่ม
+
+logits = outputs[:, -1, :]          # ไม่ผ่าน softmax ก็ได้คำตอบเดียวกัน
+label = torch.argmax(logits)
+print("Class label (no softmax):", label.item())         # ผมเติมป้ายในวงเล็บ`;
+
+const labelOut = `probas tensor([[5.0598e-04, 9.9949e-01]]) Class label: 1
+Class label (no softmax): 1`;
+
+const accCode = `def calc_accuracy_loader(data_loader, model, device, num_batches=None):
+    model.eval()
+    correct_predictions, num_examples = 0, 0
+    if num_batches is None:
+        num_batches = len(data_loader)
+    else:
+        num_batches = min(num_batches, len(data_loader))
+    for i, (input_batch, target_batch) in enumerate(data_loader):
+        if i < num_batches:
+            input_batch = input_batch.to(device)
+            target_batch = target_batch.to(device)
+            with torch.no_grad():
+                logits = model(input_batch)[:, -1, :]          # แถวของ token สุดท้าย
+            predicted_labels = torch.argmax(logits, dim=-1)    # ทายทีละข้อความ
+            num_examples += predicted_labels.shape[0]
+            correct_predictions += (predicted_labels == target_batch).sum().item()
+        else:
+            break
+    return correct_predictions / num_examples
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+model.to(device)
+torch.manual_seed(123)
+train_accuracy = calc_accuracy_loader(train_loader, model, device, num_batches=10)
+# val_accuracy, test_accuracy แบบเดียวกัน`;
+
+const accOut = `Training accuracy: 46.25%
+Validation accuracy: 45.00%
+Test accuracy: 48.75%`;
+
+const lossCode = `def calc_loss_batch(input_batch, target_batch, model, device):
+    input_batch = input_batch.to(device)
+    target_batch = target_batch.to(device)
+    logits = model(input_batch)[:, -1, :]      # จุดที่เปลี่ยน: ใช้แค่แถวสุดท้าย
+    loss = torch.nn.functional.cross_entropy(logits, target_batch)   # ไม่ต้อง flatten แล้ว
+    return loss
+
+# calc_loss_loader (Listing 6.9) เหมือนตอนที่ 24: วนทีละ batch แล้วเฉลี่ย loss
+with torch.no_grad():
+    train_loss = calc_loss_loader(train_loader, model, device, num_batches=5)
+    # val_loss, test_loss แบบเดียวกัน`;
+
+const lossOut = `Training loss: 2.453
+Validation loss: 2.583
+Test loss: 2.322`;
+
+const trainCode = `def train_classifier_simple(model, train_loader, val_loader, optimizer, device,
+                            num_epochs, eval_freq, eval_iter):
+    train_losses, val_losses, train_accs, val_accs = [], [], [], []
+    examples_seen, global_step = 0, -1             # นับข้อความ แทนการนับ token
+
+    for epoch in range(num_epochs):
+        model.train()
+        for input_batch, target_batch in train_loader:
+            optimizer.zero_grad()
+            loss = calc_loss_batch(input_batch, target_batch, model, device)
+            loss.backward()
+            optimizer.step()
+            examples_seen += input_batch.shape[0]   # ก้าวละ 8 ข้อความ
+            global_step += 1
+            if global_step % eval_freq == 0:
+                train_loss, val_loss = evaluate_model(
+                    model, train_loader, val_loader, device, eval_iter)
+                train_losses.append(train_loss)
+                val_losses.append(val_loss)
+                print(f"Ep {epoch+1} (Step {global_step:06d}): "
+                      f"Train loss {train_loss:.3f}, Val loss {val_loss:.3f}")
+
+        # จบ epoch: วัดความแม่น แทนการให้โมเดลเขียนข้อความตัวอย่าง
+        train_accuracy = calc_accuracy_loader(train_loader, model, device, num_batches=eval_iter)
+        val_accuracy = calc_accuracy_loader(val_loader, model, device, num_batches=eval_iter)
+        print(f"Training accuracy: {train_accuracy*100:.2f}% | ", end="")
+        print(f"Validation accuracy: {val_accuracy*100:.2f}%")
+        train_accs.append(train_accuracy)
+        val_accs.append(val_accuracy)
+
+    return train_losses, val_losses, train_accs, val_accs, examples_seen`;
+
+const runCode = `start_time = time.time()
+torch.manual_seed(123)
+optimizer = torch.optim.AdamW(model.parameters(), lr=5e-5, weight_decay=0.1)
+num_epochs = 5
+train_losses, val_losses, train_accs, val_accs, examples_seen = \\
+    train_classifier_simple(model, train_loader, val_loader, optimizer, device,
+                            num_epochs=num_epochs, eval_freq=50, eval_iter=5)
+execution_time_minutes = (time.time() - start_time) / 60
+print(f"Training completed in {execution_time_minutes:.2f} minutes.")`;
+
+const runOut = `Ep 1 (Step 000000): Train loss 2.153, Val loss 2.392
+Ep 1 (Step 000050): Train loss 0.617, Val loss 0.637
+Ep 1 (Step 000100): Train loss 0.523, Val loss 0.557
+Training accuracy: 70.00% | Validation accuracy: 72.50%
+Ep 2 (Step 000150): Train loss 0.561, Val loss 0.489
+Ep 2 (Step 000200): Train loss 0.419, Val loss 0.397
+Ep 2 (Step 000250): Train loss 0.409, Val loss 0.353
+Training accuracy: 82.50% | Validation accuracy: 85.00%
+Ep 3 (Step 000300): Train loss 0.333, Val loss 0.320
+Ep 3 (Step 000350): Train loss 0.340, Val loss 0.306
+Training accuracy: 90.00% | Validation accuracy: 90.00%
+Ep 4 (Step 000400): Train loss 0.136, Val loss 0.200
+Ep 4 (Step 000450): Train loss 0.153, Val loss 0.132
+Ep 4 (Step 000500): Train loss 0.222, Val loss 0.137
+Training accuracy: 100.00% | Validation accuracy: 97.50%
+Ep 5 (Step 000550): Train loss 0.207, Val loss 0.143
+Ep 5 (Step 000600): Train loss 0.083, Val loss 0.074
+Training accuracy: 100.00% | Validation accuracy: 97.50%
+Training completed in 40.30 minutes.`;
+
+const finalCode = `train_accuracy = calc_accuracy_loader(train_loader, model, device)   # ไม่ใส่ num_batches = ทุก batch
+val_accuracy = calc_accuracy_loader(val_loader, model, device)
+test_accuracy = calc_accuracy_loader(test_loader, model, device)`;
+
+const finalOut = `Training accuracy: 97.21%
+Validation accuracy: 97.32%
+Test accuracy: 95.67%`;
+
+// loss ที่ log ทุก 50 ก้าว (ตรงกับเล่ม)
+const STEPS = [0, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500, 550, 600];
+const TRAIN_LOSS = [2.153, 0.617, 0.523, 0.561, 0.419, 0.409, 0.333, 0.34, 0.136, 0.153, 0.222, 0.207, 0.083];
+const VAL_LOSS = [2.392, 0.637, 0.557, 0.489, 0.397, 0.353, 0.32, 0.306, 0.2, 0.132, 0.137, 0.143, 0.074];
+const lx = (s: number) => 70 + s * 0.9;
+const ly = (v: number) => 300 - v * 100;
+const lossLine = (arr: number[]) => arr.map((v, i) => `${lx(STEPS[i])},${ly(v)}`).join(' ');
+
+// ความแม่นตอนจบแต่ละ epoch (วัดจาก 5 batch)
+const TRAIN_ACC = [70, 82.5, 90, 100, 100];
+const VAL_ACC = [72.5, 85, 90, 97.5, 97.5];
+const ax = (e: number) => 110 + (e - 1) * 110;
+const ay = (a: number) => 300 - (a - 60) * 5.5;
+const accLine = (arr: number[]) => arr.map((v, i) => `${ax(i + 1)},${ay(v)}`).join(' ');
+
+// ศัพท์ใหม่ของตอนนี้ คำที่ตอนก่อนแกะแล้ว (softmax, argmax, logits, cross entropy, loss, AdamW, weight decay,
+// epoch, overfitting, validation set, hyperparameter, dropout ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  accuracy: {
+    term: 'Accuracy',
+    say: 'แอคคิวเรซี',
+    meaning: 'ความแม่น สัดส่วนของข้อความที่โมเดลทายประเภทถูก จากข้อความทั้งหมดที่วัด เช่นถูก 287 จาก 300 คือ 95.67%',
+    root: 'มาจากละติน <i>accuratus</i> แปลว่าทำอย่างประณีต ใส่ใจ',
+  },
+  differentiable: {
+    term: 'Differentiable',
+    say: 'ดิฟเฟอเรนเชียเบิล',
+    meaning: 'ขยับ weight นิดเดียวแล้วค่าขยับตามอย่างต่อเนื่อง ไม่กระโดดเป็นขั้นบันได จึงรู้ได้ว่าควรขยับไปทางไหน ในคณิตศาสตร์เรียกว่าหาอนุพันธ์ได้ backward() ต้องใช้สมบัตินี้คิด gradient',
+    root: '<i>differentiate</i> ในคณิตศาสตร์คือหาอนุพันธ์ <i>-able</i> คือทำได้',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่แล้ว GPT-2 ที่เปลี่ยนหัวแล้วให้สองค่าออกมาจากแถวสุดท้าย [-3.5983, 3.9902] ตอนนี้แปลงสองค่านี้เป็นคำตอบ วัดว่าก่อนฝึกโมเดลทายถูกกี่เปอร์เซ็นต์ แล้วฝึกจริง 5 epoch บนโน้ตบุ๊ก
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม รันบนเครื่องเดียวกับตอนที่ 30 ตัวเลขทุกตัวตรงกับเล่ม ยกเว้นเวลาฝึก ส่วนที่ผมวัดเพิ่มในตอนนี้คือค่า softmax กับเวลาต่อก้าว กราฟวาดจากเลขที่รันได้</p>
+
+<h2>สองค่า เป็นหนึ่งคำตอบ</h2>
+<p class="bl-where">Section 6.6 · Figure 6.14 · p.190-192</p>
+<p>
+  วิธีเดียวกับตอนเลือกคำถัดไปในบทที่ 4 คือ softmax เปลี่ยนคะแนนเป็นความน่าจะเป็น แล้ว argmax หาช่องที่สูงที่สุด ต่างกันแค่ตอนนี้มี 2 ช่อง แทน 50,257 ช่อง
+</p>
+<p>
+  softmax ของ [-3.5983, 3.9902] ได้ราว [0.0005, 0.9995] ช่อง 1 ชนะ โมเดลจึงตอบ spam ให้ "Do you have time" ซึ่งผิด เพราะคำถามทักทายแบบนี้ควรเป็น ham แต่ไม่แปลก เพราะหัวยังไม่ได้ฝึก เล่มบอกว่าตัด softmax ทิ้งได้ เพราะ softmax ไม่เปลี่ยนลำดับ ค่าที่ใหญ่สุดก่อนเข้า softmax ก็ยังใหญ่สุดหลังออกมา
+</p>
+
+<CodeBlock lang="python" title="แถวสุดท้ายเป็นป้าย ทั้งแบบผ่านและไม่ผ่าน softmax" code={labelCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ป้าย 1 ตรงกับเล่ม probas ผมพิมพ์เพิ่ม)" code={labelOut} />
+
+<ZoomableDiagram caption="แถวของ token สุดท้าย ผ่าน softmax แล้ว argmax ได้ป้ายเดียว (ลองรันจริง ปรับจากรูป 6.14)">
+  <svg viewBox="0 0 700 181" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="Do you have time เข้า LLM ได้แถวสุดท้าย -3.5983 กับ 3.9902 ผ่าน softmax ได้ 0.0005 กับ 0.9995 argmax ได้ช่อง 1 คือ spam ซึ่งผิดเพราะยังไม่ฝึก ช่อง 0 คือ ham ช่อง 1 คือ spam" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="c64-arr" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="20" y="40" font-size="14" style="fill:var(--rd-muted)">ข้อความ</text>
+    <text x="20" y="72" font-size="15" font-weight="700" style="fill:var(--rd-strong)">Do you have time</text>
+    <line x1="150" y1="66" x2="186" y2="66" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c64-arr)" />
+    <text x="196" y="40" font-size="14" style="fill:var(--rd-muted)">แถวสุดท้าย</text>
+    <rect x="196" y="48" width="70" height="34" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+    <rect x="270" y="48" width="70" height="34" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+    <text x="231" y="70" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">-3.5983</text>
+    <text x="305" y="70" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">3.9902</text>
+    <line x1="346" y1="66" x2="386" y2="66" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c64-arr)" />
+    <text x="396" y="40" font-size="14" style="fill:var(--rd-muted)">softmax</text>
+    <rect x="396" y="48" width="70" height="34" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.2" />
+    <rect x="470" y="48" width="70" height="34" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="2.5" />
+    <text x="431" y="70" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">0.0005</text>
+    <text x="505" y="70" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">0.9995</text>
+    <line x1="546" y1="66" x2="586" y2="66" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c64-arr)" />
+    <text x="596" y="40" font-size="14" style="fill:var(--rd-muted)">argmax</text>
+    <rect x="596" y="48" width="84" height="34" rx="6" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="2" />
+    <text x="638" y="70" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">1 spam</text>
+    <text x="231" y="108" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ช่อง 0 ham</text>
+    <text x="305" y="132" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ช่อง 1 spam</text>
+    <text x="638" y="108" text-anchor="middle" font-size="14" style="fill:var(--rd-bad)">ผิด ยังไม่ฝึก</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>ทายถูกกี่เปอร์เซ็นต์</h2>
+<p class="bl-where">Section 6.6 · Listing 6.8 · p.192-193</p>
+<p>
+  ตัววัดของงานแยกประเภทคือ <ReadsTerm t={TERMS.accuracy} text="accuracy" /> หรือความแม่น ทายถูกกี่ข้อความจากทั้งหมด <code>calc_accuracy_loader</code> ทำแบบเดียวกับข้างบนทีละ batch คือเอาแถวสุดท้าย argmax แล้วนับว่าตรงกับป้ายกี่ตัว ถ้าส่ง <code>num_batches</code> มันวัดแค่จำนวน batch แรกตามนั้น
+</p>
+<p>
+  วัด 10 batch แรกของแต่ละชุด (80 ข้อความ) ก่อนฝึก ได้ราว 45 ถึง 49% เล่มบอกว่าใกล้การเดามั่ว ซึ่งในข้อมูลของเราคือ 50% เพราะตอนที่ 30 เราปรับให้ ham กับ spam มีเท่ากัน ถ้าไม่ปรับ โมเดลที่ตอบ ham ล้วนก็ได้ 86.6% อยู่แล้ว (ตอนที่ 30) ตัวเลขก่อนฝึกจะบอกอะไรได้น้อยกว่านี้มาก
+</p>
+
+<CodeBlock lang="python" title="Listing 6.8 calc_accuracy_loader แล้ววัด 10 batch" code={accCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={accOut} />
+
+<h2>ฝึกด้วย loss เพราะความแม่นให้ทิศไม่ได้</h2>
+<p class="bl-where">Section 6.6 · Listing 6.9 · p.193-194</p>
+<p>
+  เป้าหมายจริงคือความแม่น แต่ความแม่นเอามาฝึกตรง ๆ ไม่ได้ เพราะไม่ <ReadsTerm t={TERMS.differentiable} text="differentiable" /> ลองนึกตามดู ขยับ weight ไปนิดเดียว ความน่าจะเป็นของแต่ละข้อความเปลี่ยนนิดหน่อย แต่แทบไม่มีข้อความไหนพลิกจาก ham เป็น spam ความแม่นจึงนิ่งอยู่ที่เดิม gradient เป็นศูนย์ บอกไม่ได้ว่าควรขยับไปทางไหน
+</p>
+<p>
+  cross entropy ไม่มีปัญหานี้ ความน่าจะเป็นของป้ายที่ถูกขยับนิดเดียว loss ก็ขยับตาม เล่มจึงใช้ cross entropy เป็นตัวแทนของความแม่น ทำ loss ให้ต่ำ ความแม่นก็จะขึ้นตาม
+</p>
+<p>
+  <code>calc_loss_batch</code> ต่างจากของตอนที่ 24 ด้วยความคิดเดียว คือเลือกเฉพาะแถวสุดท้าย <code>[:, -1, :]</code> ก่อนส่งเข้า cross entropy พอแต่ละข้อความเหลือคะแนนแถวเดียวคู่กับป้ายตัวเดียว บรรทัด cross entropy จึงไม่ต้อง flatten แบบตอนที่ 24 อีก
+</p>
+
+<CodeBlock lang="python" title="calc_loss_batch ฉบับแยกประเภท แล้ววัด loss ก่อนฝึก (5 batch)" code={lossCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={lossOut} />
+
+<p>
+  ผมสังเกตว่า loss ก่อนฝึกราว 2.3 ถึง 2.6 สูงกว่า ln 2 = 0.69 ของการเดาครึ่งต่อครึ่งมาก ผมคิดว่าเพราะหัวที่ยังสุ่มไม่ได้ลังเล มันมั่นใจเกินจริง อย่างข้างบนให้ spam 0.9995 กับ "Do you have time" ข้อความ ham ที่ถูกทายผิดอย่างมั่นใจแบบนี้มี loss ราว -ln 0.0005 = 7.6 ไม่กี่ข้อความก็ดึงค่าเฉลี่ยขึ้นได้มาก
+</p>
+
+<h2>train_classifier_simple: loop เดิม เปลี่ยนสองจุด</h2>
+<p class="bl-where">Section 6.7 · Figure 6.15 · Listing 6.10 · p.195-197</p>
+<p>
+  loop ฝึกเหมือน <code>train_model_simple</code> ของตอนที่ 25 (รูป 6.15 ของเล่มเขียนเป็นแปดขั้น โดยขั้นที่ 8 วัดความแม่นเป็นขั้นใหม่) ต่างกันสองจุด จุดแรกนับจำนวนข้อความที่โมเดลเห็นแล้ว (<code>examples_seen</code>) แทนจำนวน token จุดที่สอง จบแต่ละ epoch วัดความแม่นของชุดฝึกและชุดตรวจ แทนการให้โมเดลเขียนข้อความตัวอย่าง เพราะตอนนี้มันเขียนอะไรไม่ได้แล้ว นอกจากสองค่า ส่วน <code>evaluate_model</code> ใช้ตัวเดิมของตอนที่ 25
+</p>
+
+<CodeBlock lang="python" title="Listing 6.10 train_classifier_simple" code={trainCode} />
+
+<h2>ฝึกจริง 5 epoch</h2>
+<p class="bl-where">Section 6.7 · p.197</p>
+<p>
+  optimizer คือ AdamW ตัวเดิม learning rate 0.00005 (5e-5) และ weight decay 0.1 ฝึก 5 epoch วัด loss ทุก 50 ก้าวจาก 5 batch แรก หนึ่ง epoch มี 130 ก้าว ห้า epoch จึงมี 650 ก้าว log บรรทัดสุดท้ายอยู่ที่ก้าว 600 เพราะก้าวสุดท้ายคือก้าวที่ 649
+</p>
+<p>
+  learning rate 5e-5 เล็กกว่า 0.0004 ของตอนที่ 25 ราว 8 เท่า เล่มไม่ได้บอกเหตุผล ที่ผมรู้มาคือการ fine-tune มักใช้ก้าวเล็ก เพื่อไม่ให้ weight ที่ฝึกมาแล้วถูกขยับแรงเกินไป
+</p>
+
+<CodeBlock lang="python" title="ฝึก 5 epoch" code={runCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ทุกบรรทัดตรงกับเล่ม ยกเว้นเวลา)" code={runOut} />
+
+<p>
+  เล่มบอกว่าบน MacBook Air ชิป M3 ใช้ราว 6 นาที (log ของเล่มพิมพ์ 5.65) และบน GPU อย่าง V100 หรือ A100 ไม่ถึงครึ่งนาที
+</p>
+<p>
+  บนโน้ตบุ๊กของผม (CPU Intel Core i7-1355U ใช้ 6 thread) ใช้ 40.3 นาที ช่วงนั้นเครื่องทำงานอื่นอยู่ด้วย ผมจึงจับเวลาแยกตอนเครื่องว่างอีกรอบ ได้ก้าวละ 2.69 วินาที หรือราว 5.8 นาทีต่อ epoch ไม่รวมการวัดผล
+</p>
+<p>
+  บรรทัด Step 000000 วัดหลังขยับ weight ไปแล้วหนึ่งก้าว แบบที่ตอนที่ 25 เล่าไว้ จึงไม่ใช่ loss ก่อนฝึกของหัวข้อที่แล้ว
+  log ทุกบรรทัดตรงกับเล่มทุกหลัก ต่างจากตอนที่ 25 ที่ผลของผมแยกจากเล่มตั้งแต่บรรทัดที่สาม ผมบอกได้แค่ว่าบนเครื่องนี้กับ torch เวอร์ชันนี้ได้ตรง เครื่องอื่นอาจได้ต่างออกไป
+</p>
+
+<h2>loss ชุดฝึกกับชุดตรวจ</h2>
+<p class="bl-where">Section 6.7 · Listing 6.11 · Figure 6.16 · p.198-199</p>
+<p>
+  เล่มเขียนฟังก์ชัน <code>plot_values</code> ด้วย Matplotlib (ไลบรารีวาดกราฟของ Python) วาด loss ของชุดฝึกกับชุดตรวจคู่กัน แกนล่างเป็น epoch แกนบนเป็นจำนวนข้อความที่เห็นแล้ว ผมวาดใหม่จาก log ข้างบน แกนนอนเป็นก้าว
+</p>
+
+<ZoomableDiagram caption="loss ชุดฝึกกับชุดตรวจ วัดทุก 50 ก้าว (ลองรันจริง ตรงกับเล่ม ปรับจากรูป 6.16)">
+  <svg viewBox="-9 0 660 400" style="display:block;margin:0 auto;max-width:792px" role="img" aria-label="กราฟ loss จากก้าว 0 ถึง 600 ชุดฝึกเริ่ม 2.153 ชุดตรวจเริ่ม 2.392 ลดลงเหลือราว 0.6 ที่ก้าว 50 แล้วค่อย ๆ ลดต่อจนชุดฝึกจบที่ 0.083 ชุดตรวจจบที่ 0.074 สองเส้นอยู่ใกล้กันตลอด เส้นแบ่ง epoch ที่ก้าว 130, 260, 390, 520" font-family="Sarabun, sans-serif">
+    {[0, 0.5, 1, 1.5, 2, 2.5].map((v) => (
+      <g>
+        <line x1="70" y1={ly(v)} x2="610" y2={ly(v)} style="stroke:var(--rd-line)" stroke-width="1" />
+        <text x="60" y={ly(v) + 5} text-anchor="end" font-size="14" style="fill:var(--rd-muted)">{v}</text>
+      </g>
+    ))}
+    {[130, 260, 390, 520].map((s, i) => (
+      <g>
+        <line x1={lx(s)} y1="50" x2={lx(s)} y2="300" style="stroke:var(--rd-line-strong)" stroke-width="1" stroke-dasharray="3 5" />
+        <text x={lx(s) + 4} y="46" font-size="14" style="fill:var(--rd-muted)">epoch {i + 2}</text>
+      </g>
+    ))}
+    {[0, 100, 200, 300, 400, 500, 600].map((s) => (
+      <text x={lx(s)} y="324" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{s}</text>
+    ))}
+    <text x="340" y="350" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ก้าวที่ (130 ก้าวต่อ epoch)</text>
+    <text x="20" y="34" font-size="14" style="fill:var(--rd-muted)">loss</text>
+    <polyline points={lossLine(TRAIN_LOSS)} style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" />
+    <polyline points={lossLine(VAL_LOSS)} style="fill:none;stroke:var(--rd-note)" stroke-width="2.5" stroke-dasharray="7 4" />
+    {TRAIN_LOSS.map((v, i) => <circle cx={lx(STEPS[i])} cy={ly(v)} r="3.5" style="fill:var(--rd-accent)" />)}
+    {VAL_LOSS.map((v, i) => <circle cx={lx(STEPS[i])} cy={ly(v)} r="3.5" style="fill:var(--rd-note)" />)}
+    <text x={lx(0) + 24} y={ly(2.392) - 4} font-size="14" style="fill:var(--rd-ink)">ชุดตรวจ 2.392</text>
+    <text x={lx(0) + 24} y={ly(2.153) + 18} font-size="14" style="fill:var(--rd-accent-text)">ชุดฝึก 2.153</text>
+    <text x={lx(390) + 10} y="217" font-size="14" style="fill:var(--rd-ink)">ก้าว 600</text>
+    <text x={lx(390) + 10} y="237" font-size="14" style="fill:var(--rd-ink)">0.083 กับ 0.074</text>
+    <line x1="440" y1="120" x2="472" y2="120" style="stroke:var(--rd-accent)" stroke-width="2.5" />
+    <text x="480" y="125" font-size="14" style="fill:var(--rd-ink)">ชุดฝึก</text>
+    <line x1="440" y1="146" x2="472" y2="146" style="stroke:var(--rd-note)" stroke-width="2.5" stroke-dasharray="7 4" />
+    <text x="480" y="151" font-size="14" style="fill:var(--rd-ink)">ชุดตรวจ</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  loss ร่วงแรงใน 50 ก้าวแรก จาก 2.15 เหลือ 0.62 แล้วค่อย ๆ ลดต่อจนต่ำกว่า 0.1 ที่ต่างจากตอนที่ 25 ชัดคือเส้นชุดตรวจเกาะเส้นชุดฝึกไปตลอด ไม่มีช่องห่างแบบที่เห็นตอนนั้น เล่มอ่านภาพนี้ว่าโมเดลเรียนได้ดีและแทบไม่มีอาการ overfitting
+</p>
+<p>
+  แล้ว 5 epoch มาจากไหน เล่มบอกว่าเป็นแค่จุดเริ่ม (p.199) ตัวตัดสินคือกราฟแบบข้างบน ถ้าเส้นชุดตรวจหยุดลงหรือเริ่มขึ้นทั้งที่ชุดฝึกยังลง แปลว่าฝึกนานเกิน ให้ลด ถ้าเส้นชุดตรวจยังลงอยู่ตอนจบ ให้เพิ่ม กราฟรอบนี้สองเส้นเกาะกันและลงไปใกล้ 0 แล้ว 5 จึงพอ
+</p>
+
+<h2>ความแม่นจบที่ 97.5%</h2>
+<p class="bl-where">Section 6.7 · Figure 6.17 · p.199-200</p>
+<p>
+  วาดความแม่นด้วยฟังก์ชันเดิม ทั้งสองชุดขึ้นเร็วในช่วงแรก แล้วไปนิ่งใกล้ 100% ตั้งแต่ epoch 4 ตัวเลขพวกนี้วัดจากแค่ 5 batch (40 ข้อความ) ทุกค่าจึงเป็นทีละ 2.5% เช่นชุดตรวจ 97.5% คือถูก 39 จาก 40
+</p>
+
+<ZoomableDiagram caption="ความแม่นตอนจบแต่ละ epoch วัดจาก 5 batch (ลองรันจริง ตรงกับเล่ม ปรับจากรูป 6.17)">
+  <svg viewBox="-20 30 660 371" style="display:block;margin:0 auto;max-width:792px" role="img" aria-label="กราฟความแม่น epoch 1 ถึง 5 ชุดฝึก 70, 82.5, 90, 100, 100 เปอร์เซ็นต์ ชุดตรวจ 72.5, 85, 90, 97.5, 97.5 เปอร์เซ็นต์" font-family="Sarabun, sans-serif">
+    {[60, 70, 80, 90, 100].map((v) => (
+      <g>
+        <line x1="80" y1={ay(v)} x2="580" y2={ay(v)} style="stroke:var(--rd-line)" stroke-width="1" />
+        <text x="70" y={ay(v) + 5} text-anchor="end" font-size="14" style="fill:var(--rd-muted)">{v}%</text>
+      </g>
+    ))}
+    {[1, 2, 3, 4, 5].map((e) => (
+      <text x={ax(e)} y="326" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{e}</text>
+    ))}
+    <text x="330" y="352" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">epoch</text>
+    <polyline points={accLine(TRAIN_ACC)} style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" />
+    <polyline points={accLine(VAL_ACC)} style="fill:none;stroke:var(--rd-note)" stroke-width="2.5" stroke-dasharray="7 4" />
+    {TRAIN_ACC.map((v, i) => <circle cx={ax(i + 1)} cy={ay(v)} r="4" style="fill:var(--rd-accent)" />)}
+    {VAL_ACC.map((v, i) => <circle cx={ax(i + 1)} cy={ay(v)} r="4" style="fill:var(--rd-note)" />)}
+    {TRAIN_ACC.map((v, i) => i < 2 ? <text x={ax(i + 1) + 8} y={ay(v) + 20} font-size="14" style="fill:var(--rd-accent-text)">{v}</text> : i === 2 ? <text x={ax(i + 1) - 8} y={ay(v) - 10} text-anchor="end" font-size="14" style="fill:var(--rd-accent-text)">{v}</text> : null)}
+    {VAL_ACC.map((v, i) => i < 2 ? <text x={i === 0 ? ax(1) - 8 : ax(i + 1) + 8} y={ay(v) - 10} text-anchor={i === 0 ? 'end' : 'start'} font-size="14" style="fill:var(--rd-ink)">{v}</text> : <text x={ax(i + 1) + 8} y={ay(v) + 20} font-size="14" style="fill:var(--rd-ink)">{v}</text>)}
+    <text x={ax(5)} y={ay(100) - 12} text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">100</text>
+    <line x1="420" y1="250" x2="452" y2="250" style="stroke:var(--rd-accent)" stroke-width="2.5" />
+    <text x="460" y="255" font-size="14" style="fill:var(--rd-ink)">ชุดฝึก</text>
+    <line x1="420" y1="276" x2="452" y2="276" style="stroke:var(--rd-note)" stroke-width="2.5" stroke-dasharray="7 4" />
+    <text x="460" y="281" font-size="14" style="fill:var(--rd-ink)">ชุดตรวจ</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  40 ข้อความน้อยเกินจะเชื่อเต็มที่ เล่มจึงวัดใหม่ด้วยทุกข้อความของทั้งสามชุด โดยไม่ส่ง <code>num_batches</code>
+</p>
+
+<CodeBlock lang="python" title="วัดความแม่นทุก batch" code={finalCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={finalOut} />
+
+<p>
+  ชุดทดสอบ 95.67% คือทายถูก 287 จาก 300 ข้อความ จากเดิมราว 50% ก่อนฝึก ชุดฝึกกับชุดทดสอบห่างกันนิดเดียว เล่มอ่านว่าโมเดลแทบไม่ท่องจำชุดฝึก
+</p>
+<p>
+  แล้วทำไมชุดตรวจ (97.32%) ถึงสูงกว่าชุดทดสอบ (95.67%) เล่มให้เหตุผลแบบทั่วไป (p.200) ว่าเวลาพัฒนาโมเดล คนมักลองตั้งค่าอย่าง learning rate หรือจำนวน epoch แล้วเลือกค่าที่ชุดตรวจออกมาดี ชุดตรวจจึงมักได้เปรียบชุดทดสอบนิดหน่อย ถ้าอยากให้สองค่าใกล้กันขึ้น เล่มชวนลองเพิ่ม <code>drop_rate</code> หรือ <code>weight_decay</code>
+</p>
+<p>
+  ในบทนี้เราใช้ค่าที่เล่มตั้งมาเลย ไม่ได้ลองเลือกเอง ผมจึงมองว่าช่องห่างรอบนี้เล็กเกินจะสรุปอะไร ชุดตรวจผิด 4 จาก 149 ข้อความ ชุดทดสอบผิด 13 จาก 300 ข้อความ ชุดตรวจพลาดเพิ่มอีกแค่ 2 ถึง 3 ข้อความ สองค่าก็ใกล้กันแล้ว
+</p>
+<p>
+  ตอนหน้าเอาโมเดลนี้ไปแยกข้อความที่มันไม่เคยเห็น และดูผลของ Exercise ทั้งสามข้อที่ค้างไว้
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'แถวสุดท้ายออกมาเป็น [2.1, -0.4] ถ้าไม่ผ่าน softmax แล้ว argmax เลย จะได้ป้ายอะไร',
+      choices: ['1 (spam)', '0 (ham)', 'ต้องผ่าน softmax ก่อนถึงจะบอกได้'],
+      answer: 1,
+      why: 'ช่อง 0 มีค่าใหญ่กว่า argmax จึงได้ 0 softmax ไม่เปลี่ยนลำดับของค่า จะผ่านหรือไม่ผ่านก็ได้ช่องเดียวกัน',
+    },
+    {
+      q: 'ทำไมเล่มไม่ฝึกด้วยความแม่นตรง ๆ',
+      choices: [
+        'ความแม่นคิดช้ากว่า loss มาก',
+        'ความแม่นไม่ differentiable',
+        'ความแม่นใช้ได้แค่กับชุดทดสอบ',
+      ],
+      answer: 1,
+      why: 'ความแม่นเปลี่ยนเมื่อมีข้อความพลิกคำตอบเท่านั้น gradient จึงเป็นศูนย์เกือบทุกที่ cross entropy ขยับตามความน่าจะเป็นทีละนิด จึงใช้เป็นตัวแทนได้',
+    },
+    {
+      q: 'ความแม่นระหว่างฝึกในรอบนี้ออกมาเป็น 70, 72.5, 97.5 ทำไมเป็นทีละ 2.5% เสมอ',
+      choices: [
+        'learning rate ทำให้ค่าขยับทีละ 2.5',
+        'โค้ดปัดเศษให้ลงตัว',
+        'ชุดตรวจมีแค่ 40 ข้อความ',
+        'วัดจาก 5 batch (40 ข้อความ)',
+      ],
+      answer: 3,
+      why: 'eval_iter=5 ทำให้วัดแค่ 5 batch x 8 = 40 ข้อความ 1/40 = 2.5% ชุดตรวจจริงมี 149 ข้อความ ตอนวัดครบทุก batch จึงได้ค่าอย่าง 97.32%',
+    },
+    {
+      q: 'ในกราฟ loss ของบทนี้ เส้นชุดตรวจเกาะเส้นชุดฝึกไปตลอด บอกอะไร',
+      choices: [
+        'โมเดลเรียนได้และแทบไม่ overfit',
+        'โมเดลท่องจำชุดฝึก',
+        'ควรฝึกต่ออีก 10 epoch',
+      ],
+      answer: 0,
+      why: 'อาการ overfitting คือชุดฝึกลงต่อแต่ชุดตรวจค้างหรือขึ้น จนเกิดช่องห่างแบบตอนที่ 25 รอบนี้ไม่มีช่องห่าง และความแม่นสุดท้ายของชุดฝึกกับชุดทดสอบก็ใกล้กัน',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

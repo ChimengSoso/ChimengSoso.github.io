@@ -1,0 +1,486 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 6.1 ของ Akka in Action (2nd ed.) · บทที่ 6 ตั้งแต่หน้าเปิดบทถึงหัวข้อ 6.2 หน้า 108-114 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-02 บน Akka 2.6.20 (Scala 2.13.16) และ Pekko 1.7.1 (Scala 2.13.18 เพราะชุดเทสต์บังคับ), sbt 1.10.3, Java 22
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch06-run.md
+// ศัพท์ที่แกะไปแล้วในบทที่ 1-5 ไม่แกะซ้ำ (Adapter, Publish-subscribe, deadLetters, Scale up/out, Load balancer, Monitor ฯลฯ)
+
+const keySnippet = `import akka.actor.typed.receptionist.ServiceKey
+
+object HotelConcierge {
+  val goldenKey = ServiceKey[VIPGuest.Command]("concierge-key")   // ชนิด + ชื่อ
+  ...
+}`;
+
+const guestCode = `object VIPGuest {
+  sealed trait Command
+  final case object EnterHotel extends Command
+  final case object LeaveHotel extends Command
+
+  def apply(): Behavior[Command] = Behaviors.receive[Command] { (context, message) =>
+    message match {
+      case EnterHotel =>
+        context.system.receptionist ! Receptionist.Register(HotelConcierge.goldenKey, context.self)
+        Behaviors.same
+      case LeaveHotel =>
+        context.system.receptionist ! Receptionist.Deregister(HotelConcierge.goldenKey, context.self)
+        Behaviors.same
+    }
+  }
+}`;
+
+const conciergeCode = `object HotelConcierge {
+  val goldenKey = ServiceKey[VIPGuest.Command]("concierge-key")
+
+  sealed trait Command
+  private final case class ListingResponse(listing: Receptionist.Listing) extends Command
+
+  def apply(): Behavior[Command] = Behaviors.setup[Command] { context =>
+    val listingNotificationAdapter =
+      context.messageAdapter[Receptionist.Listing](ListingResponse)    // ห่อ Listing เป็นข้อความของเรา
+
+    context.system.receptionist ! Receptionist.Subscribe(goldenKey, listingNotificationAdapter)
+
+    Behaviors.receiveMessage {
+      case ListingResponse(goldenKey.Listing(listings)) =>   // ดึงรายชื่อของ key นี้ออกมา
+        listings.foreach { actor =>
+          context.log.info(s"\${actor.path.name} is in")
+        }
+        Behaviors.same
+    }
+  }
+}`;
+
+const specCode = `class ReceptionistUsageSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike with Matchers {
+  "An actor subscribed to a ServiceKey" should {
+    "get notified about all the actors each time an actor registers" in {
+      val guest = spawn(VIPGuest(), "Mr.Wick")
+      spawn(HotelConcierge())
+      LoggingTestKit.info("Mr.Wick is in").expect {
+        guest ! VIPGuest.EnterHotel
+      }
+      val guest2 = spawn(VIPGuest(), "Ms.Perkins")
+      LoggingTestKit.info("Ms.Perkins is in").expect {
+        LoggingTestKit.info("Mr.Wick is in").expect {
+          guest2 ! VIPGuest.EnterHotel
+        }
+      }
+    }
+  }
+}`;
+
+const specOut = `INFO HotelConcierge$ - Mr.Wick is in
+INFO HotelConcierge$ - Mr.Wick is in
+INFO HotelConcierge$ - Ms.Perkins is in
+[info] - should get notified about all the actors each time an actor registers`;
+
+const findSnippet = `context.system.receptionist ! Receptionist.Find(HotelConcierge.goldenKey, listingResponseAdapter)`;
+
+const stopSnippet = `def apply(): Behavior[Command] = Behaviors.receiveMessage[Command] {
+  case EnterHotel => ...
+  case LeaveHotel => Behaviors.stopped     // หยุดเลย ไม่ต้อง Deregister เอง
+}`;
+
+const finderCode = `object FindingConcierge {
+  sealed trait Command
+  final case object Ask extends Command
+  private final case class ListingResponse(listing: Receptionist.Listing) extends Command
+
+  def apply(): Behavior[Command] = Behaviors.setup[Command] { context =>
+    val adapter = context.messageAdapter[Receptionist.Listing](ListingResponse)
+    Behaviors.receiveMessage {
+      case Ask =>
+        context.system.receptionist ! Receptionist.Find(HotelConcierge.goldenKey, adapter)
+        Behaviors.same
+      case ListingResponse(HotelConcierge.goldenKey.Listing(ls)) =>
+        context.log.info(s"found \${ls.size}: \${ls.map(_.path.name).toList.sorted.mkString(",")}")
+        Behaviors.same
+    }
+  }
+}`;
+
+const findOut = `INFO FindingConcierge$ - found 3: a,b,c
+INFO FindingConcierge$ - found 1: b`;
+
+const TERMS = {
+  discovery: {
+    term: 'Discovery',
+    say: 'ดิสคัฟเวอรี',
+    meaning: 'การค้นหาให้เจอ ในที่นี้คือแอคเตอร์ตัวหนึ่งหา ActorRef ของแอคเตอร์ที่มันไม่เคยรู้จักมาก่อน',
+    root: '<i>dis-</i> (เอาออก) กับ <i>cover</i> (ฝาปิด) คือเปิดฝาให้เห็นของที่ซ่อนอยู่',
+  },
+  receptionist: {
+    term: 'Receptionist',
+    say: 'รีเซปชันนิสต์',
+    meaning: 'พนักงานต้อนรับ ใน Akka คือตัวกลางของระบบที่จดว่าแอคเตอร์ตัวไหนลงชื่อไว้กับ key อะไร แล้วบอกคนที่ถามหรือสมัครรับ',
+    root: 'มาจาก <i>receive</i> (รับ) จากละติน <i>recipere</i> คนที่คอยรับแขกหน้าโรงแรม',
+  },
+  extension: {
+    term: 'Extension',
+    say: 'เอ็กซ์เทนชัน',
+    meaning: 'ส่วนเสริมของ ActorSystem ที่มีได้ตัวเดียวทั้งระบบ เรียกจากที่ไหนก็ได้ตัวเดิม',
+    root: 'ละติน <i>extendere</i> แปลว่ายืดออกไป ต่อเติมความสามารถจากของเดิม',
+  },
+  concierge: {
+    term: 'Concierge',
+    say: 'คอนเซียร์จ',
+    meaning: 'พนักงานโรงแรมที่ดูแลเรื่องพิเศษของแขก จองร้าน เรียกรถ เตรียมของ',
+    root: 'คำฝรั่งเศส เดิมหมายถึงคนเฝ้าประตูตึก',
+  },
+  router: {
+    term: 'Router',
+    say: 'เราเตอร์ (อังกฤษแบบบริเตนอ่านว่า รูเตอร์)',
+    meaning: 'ตัวกลางที่รับข้อความแล้วส่งต่อให้แอคเตอร์ตัวใดตัวหนึ่ง (หรือหลายตัว) ตามกติกาที่ตั้งไว้',
+    root: 'มาจาก <i>route</i> (เส้นทาง) ซึ่งมาจากละติน <i>via rupta</i> แปลว่าทางที่ถางทะลุออกไป ชื่อเดียวกับเราเตอร์ในบ้านที่ส่งแพ็กเก็ตต่อให้แต่ละเครื่อง',
+  },
+  proxy: {
+    term: 'Proxy',
+    say: 'พร็อกซี',
+    meaning: 'ตัวแทน คนส่งข้อความคุยกับตัวแทน แล้วตัวแทนส่งต่อให้ตัวจริง',
+    root: 'ย่อมาจาก <i>procuracy</i> ในภาษาอังกฤษยุคกลาง แปลว่าการทำการแทนผู้อื่น',
+  },
+  routee: {
+    term: 'Routee',
+    say: 'เราตี',
+    meaning: 'แอคเตอร์ปลายทางที่ router เลือกส่งข้อความไปให้',
+    root: 'คำลงท้าย <i>-ee</i> คือฝ่ายที่ถูกกระทำ แบบ <i>employer</i> (นายจ้าง) กับ <i>employee</i> (ลูกจ้าง)',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  เล่มเปิดบทด้วยโจทย์นี้ manager ตัวหนึ่งสร้าง worker ไว้คอยแยกไฟล์ มาวันหนึ่งเราอยากเพิ่มตัวเก็บสถิติ ที่อยากรู้แค่ว่ามี worker กี่ตัว และแต่ละตัวทำงานไปเท่าไร
+  ตัวเก็บสถิติไม่ได้เป็นคนสร้าง worker และไม่มีใครส่ง ActorRef ของ worker มาให้ มันจะหา worker เจอได้ยังไง โดยไม่ต้องรื้อโค้ดของ manager
+</p>
+<p class="ak-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" เป็นของผม โค้ดเป็นของเล่มที่ผมแก้ให้คอมไพล์ผ่าน (บอกไว้ในกล่องท้ายตอน) ผลรันทั้งหมดรันจริง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>รู้จักแค่ตัวที่สร้างหรือมีคนบอก</h2>
+<p class="ak-where">Chapter 6 opener · p.108</p>
+<p>
+  ตลอดห้าบทที่ผ่านมา แอคเตอร์ส่งข้อความหาได้แค่ตัวที่มันถือ ActorRef อยู่ ซึ่งได้มาสามทาง สร้างเอง (spawn) ได้รับตอนถูกสร้าง หรือมีคนแนบมาในข้อความ
+  ตัวเก็บสถิติในตัวอย่างข้างบนไม่ได้มาทางไหนเลย
+</p>
+<p>
+  บทที่ 6 ชื่อ Discovery and routing ครึ่งแรกคือการ<ReadsTerm t={TERMS.discovery} text="ค้นหาแอคเตอร์ให้เจอ" /> (<i>discovery</i>) ซึ่ง Akka Typed ใช้
+  <ReadsTerm t={TERMS.receptionist} text="receptionist" /> แอคเตอร์ที่อยากให้คนอื่นหาเจอไปลงชื่อไว้กับ key หนึ่ง (ชื่อกลางที่ทั้งสองฝ่ายใช้นัดกัน) ใครสนใจ key นั้นก็ขอรายชื่อหรือสมัครรับข่าวได้
+  ครึ่งหลังคือ router ตัวกลางที่รับข้อความแล้วแจกต่อให้แอคเตอร์หลายตัว
+</p>
+<p>
+  เล่มไม่ได้เขียนตัวเก็บสถิติต่อ ตัวอย่างที่ใช้จริงคือโรงแรมในหัวข้อถัดไป ซึ่งเป็นโจทย์เดียวกัน concierge ไม่ได้สร้างแขก แต่ต้องรู้ว่าแขกคนไหนอยู่บ้าง
+</p>
+
+<h2>ลงชื่อไว้กับ ServiceKey</h2>
+<p class="ak-where">Section 6.1 · p.109-110</p>
+<p>
+  แอคเตอร์ตัวไหนก็เรียกถึง receptionist ได้ด้วย <code>context.system.receptionist</code> และได้ตัวเดียวกันเสมอ
+  เพราะ receptionist เป็น<ReadsTerm t={TERMS.extension} text="ส่วนเสริม" /> (<i>extension</i>) ของ ActorSystem คือมีตัวเดียวทั้งระบบ
+</p>
+<p>
+  เล่มยกโจทย์โรงแรม แขก VIP เข้าพักเมื่อไร อยากให้<ReadsTerm t={TERMS.concierge} text="concierge" /> รู้ จะได้เตรียมรับรอง
+  แขกแต่ละคนเป็นแอคเตอร์ VIPGuest ส่วน concierge เป็นแอคเตอร์ HotelConcierge ทั้งสองฝ่ายนัดกันที่ key ชื่อ goldenKey
+</p>
+<CodeBlock lang="scala" title="goldenKey (p.109)" code={keySnippet} />
+<p>
+  <code>ServiceKey</code> เป็น key แบบที่ receptionist ใช้ มีสองส่วน ชนิดของข้อความที่ตัวลงชื่อรับได้ (ที่นี่คือ <code>VIPGuest.Command</code>) กับชื่อ (<code>"concierge-key"</code>)
+  สองส่วนรวมกันถึงจะเป็น key หนึ่งตัว ชนิดเดียวกันแต่ชื่อต่างกันคือคนละ key
+  ส่วน goldenKey เป็นแค่ชื่อตัวแปรในโค้ดที่เก็บ key ตัวนี้ไว้ ชื่อที่ receptionist จดคือ "concierge-key"
+</p>
+<p>
+  ชนิดในวงเล็บเหลี่ยมมีไว้ให้คอมไพเลอร์ช่วยจับผิด ใครได้รายชื่อจาก key นี้ไป จะได้ ActorRef ที่รับ VIPGuest.Command เท่านั้น ส่งข้อความชนิดอื่นไปหาแขกคอมไพล์ไม่ผ่าน
+</p>
+<p>
+  พอพนักงานหน้าเคาน์เตอร์กรอกข้อมูลแขก แอปสร้างแอคเตอร์ VIPGuest แล้วส่ง EnterHotel ให้ แขกก็ส่ง <code>Register</code> ไปหา receptionist พร้อม key กับ ActorRef ของตัวเอง
+  ผมเติม LeaveHotel ไว้ด้วย ใช้ในหัวข้อถัดไป
+</p>
+<CodeBlock lang="scala" title="VIPGuest (p.110, p.112 รวมเป็นตัวเดียว)" code={guestCode} />
+
+<h2>สมัครรับรายชื่อ: Subscribe กับ adapter</h2>
+<p class="ak-where">Section 6.1 · p.110-111 · Listing 6.1</p>
+<p>
+  ฝั่ง concierge ไม่ลงชื่อ มันส่ง <code>Subscribe</code> สมัครรับข่าวของ goldenKey แบบ publish-subscribe ที่เคยเจอใน<a href="/reads/akka-in-action/chapter-1-3/">ตอนที่ 1.3</a>
+  จากนั้นทุกครั้งที่มีคนลงชื่อ receptionist ส่ง <code>Receptionist.Listing</code> มาให้ ข้างในคือรายชื่อแอคเตอร์ที่ลงไว้กับ key นั้น
+  ระวังชื่อชนกัน "Listing 6.1" บนหัวโค้ดข้างล่างคือเลขโค้ดของเล่ม ส่วน <code>Receptionist.Listing</code> คือข้อความรายชื่อ
+</p>
+<p>
+  ติดอยู่อย่างเดียว Listing เป็นข้อความของ receptionist ไม่อยู่ใน protocol ของ concierge ซึ่งรับได้แค่ <code>HotelConcierge.Command</code>
+  ทางแก้คือ adapter แบบใน<a href="/reads/akka-in-action/chapter-3-2/">ตอนที่ 3.2</a> concierge ประกาศข้อความ ListingResponse ที่ห่อ Listing ไว้ แล้วสร้าง adapter ด้วย <code>context.messageAdapter</code>
+  ตอน Subscribe ก็ส่ง adapter ไปแทนตัวเอง
+</p>
+<CodeBlock lang="scala" title="Listing 6.1 · HotelConcierge" code={conciergeCode} />
+<p>
+  บรรทัด <code>case ListingResponse(goldenKey.Listing(listings))</code> แกะสองชั้น ชั้นนอกเปิดซอง ListingResponse ของเรา ชั้นในใช้ <code>goldenKey.Listing</code> ตัวช่วยที่ key ทุกตัวมีติดมา
+  ถ้า Listing ในซองเป็นของ key นี้ ก็ได้รายชื่อออกมาในตัวแปร <code>listings</code> เป็นเซต (กลุ่มที่ไม่มีตัวซ้ำและไม่มีลำดับ) ของ <code>ActorRef[VIPGuest.Command]</code>
+  ชนิดถูกต้องพร้อมส่งข้อความหาแขกได้ทันที concierge แค่พิมพ์ชื่อของแต่ละตัวออก log
+</p>
+
+<ZoomableDiagram caption="แขกลงชื่อ concierge สมัครรับ receptionist ส่งรายชื่อทั้งหมดทุกครั้งที่มีการเปลี่ยน">
+  <svg viewBox="0 0 720 302" role="img" aria-label="ซ้ายมีแขกสองคน Mr.Wick กับ Ms.Perkins ส่ง Register ไปหา receptionist ตรงกลาง ซึ่งจดชื่อทั้งสองไว้ใต้ concierge-key ขวาคือ HotelConcierge ส่ง Subscribe ไปหา receptionist และได้ Listing ที่มีทุกชื่อกลับมาผ่าน adapter" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <defs>
+      <marker id="ak61-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    {[
+      { y: 50, name: 'Mr.Wick' },
+      { y: 150, name: 'Ms.Perkins' },
+    ].map((g) => (
+      <g>
+        <rect x="20" y={g.y} width="150" height="54" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="95" y={g.y + 22} text-anchor="middle" font-size="14" font-weight="700" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">{g.name}</text>
+        <text x="95" y={g.y + 43} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">VIPGuest</text>
+      </g>
+    ))}
+    <line x1="172" y1="78" x2="256" y2="110" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak61-arr)" />
+    <line x1="172" y1="172" x2="256" y2="142" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak61-arr)" />
+    <text x="206" y="131" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-accent-text)">Register</text>
+
+    <rect x="260" y="40" width="170" height="180" rx="12" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="345" y="66" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">receptionist</text>
+    <rect x="280" y="80" width="130" height="120" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line)" stroke-width="1" />
+    <text x="345" y="102" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-muted)">concierge-key</text>
+    <line x1="292" y1="112" x2="398" y2="112" style="stroke:var(--rd-line)" stroke-width="1" />
+    <text x="345" y="140" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">Mr.Wick</text>
+    <text x="345" y="170" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">Ms.Perkins</text>
+
+    <rect x="550" y="96" width="150" height="70" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="625" y="125" text-anchor="middle" font-size="14" font-weight="700" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">HotelConcierge</text>
+    <text x="625" y="148" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">รับผ่าน adapter</text>
+
+    <line x1="432" y1="112" x2="546" y2="112" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak61-arr)" />
+    <text x="489" y="74" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">Listing</text>
+    <text x="489" y="98" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">(ทุกชื่อ)</text>
+    <line x1="548" y1="150" x2="434" y2="150" style="stroke:var(--rd-muted)" stroke-width="2" marker-end="url(#ak61-arr)" />
+    <text x="489" y="170" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">Subscribe</text>
+
+    <text x="360" y="252" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">รายชื่อเปลี่ยนเมื่อไร concierge ได้รายชื่อทั้งหมดใหม่ ไม่ใช่แค่ชื่อที่เพิ่งลง</text>
+  </svg>
+</ZoomableDiagram>
+
+<h3>ลองรันจริง</h3>
+<p>
+  เล่มเทสต์ด้วย LoggingTestKit จาก<a href="/reads/akka-in-action/chapter-4-3/">ตอนที่ 4.3</a> แขกคนแรกเข้าโรงแรมแล้วต้องเห็น log "Mr.Wick is in"
+  แขกคนที่สองเข้ามาแล้วต้องเห็นทั้ง "Ms.Perkins is in" และ "Mr.Wick is in" อีกรอบ
+</p>
+<p>
+  ก่อนนั้นมีอีกฉบับที่ไม่เห็นใน log ตอน Subscribe ครั้งแรก receptionist ส่ง Listing มาทันทีหนึ่งฉบับ ถ้ายังไม่มีใครลงชื่อ ฉบับนั้นว่าง concierge จึงไม่พิมพ์อะไร
+</p>
+<CodeBlock lang="scala" title="Listing 6.2 · ReceptionistUsageSpec (แก้ให้คอมไพล์ผ่าน)" code={specCode} />
+<CodeBlock lang="text" title="ลองรันจริง sbt test (Akka 2.6.20 ฝั่ง Pekko 1.7.1 ได้สามบรรทัดเดียวกัน)" code={specOut} />
+<p>
+  Mr.Wick โผล่สองครั้ง ครั้งแรกตอนเขาลงชื่อ ครั้งที่สองตอน Ms.Perkins ลงชื่อ เพราะ Listing ทุกฉบับคือรายชื่อทั้งหมด ณ ตอนนั้น ไม่ใช่แค่คนที่เพิ่งมา
+  และรายชื่อเป็นเซต ลำดับของชื่อในฉบับเดียวกันจึงไม่แน่นอน
+</p>
+
+<h2>Find, Deregister และการหยุด</h2>
+<p class="ak-where">Section 6.1 · p.111-112</p>
+<p>
+  Subscribe คือ "มีอะไรเปลี่ยนบอกด้วยนะ" ไปเรื่อย ๆ ส่วน <code>Find</code> คือถามครั้งเดียว ได้ Listing กลับมาหนึ่งฉบับเป็นรายชื่อ ณ ตอนที่ถาม แล้วจบ
+  ใช้เหมือน Subscribe ทุกอย่าง ต้องมี key กับที่ส่งคำตอบกลับ ซึ่งเล่มใช้ adapter
+  ถ้าคุ้นกับ ask ในบทที่ 3 Find ก็คือข้อความขอคำตอบธรรมดาที่บอกว่าให้ตอบกลับที่ไหน จะใช้ ask แทน adapter ก็ได้ ตัวอย่างในเล่มใช้ adapter
+</p>
+<CodeBlock lang="scala" title="Find (p.111)" code={findSnippet} />
+<p>
+  แขกออกจากโรงแรมก็ถอนชื่อได้ด้วย <code>Deregister</code> ซึ่งรับ key กับ ActorRef แบบเดียวกับ Register (ดู case LeaveHotel ใน VIPGuest ข้างบน)
+  ถ้าออกแล้วแอคเตอร์ไม่มีงานอะไรอีก ให้มันหยุดไปเลยก็พอ แอคเตอร์ที่หยุดถูกถอนชื่อให้อัตโนมัติ
+</p>
+<CodeBlock lang="scala" title="หยุดแทนการถอนชื่อ (p.112)" code={stopSnippet} />
+<p>
+  ผมลองทั้งสามอย่างในเทสต์เดียว ตัวถามเป็นแอคเตอร์ที่ผมเขียนเอง ชื่อ FindingConcierge ได้ Ask เมื่อไรก็ส่ง Find พอได้ Listing กลับมาก็พิมพ์จำนวนกับชื่อ (เรียงชื่อก่อนพิมพ์)
+</p>
+<CodeBlock lang="scala" title="FindingConcierge (ผมเขียนเพิ่ม)" code={finderCode} />
+<p>
+  แขก a, b, c ลงชื่อ ตัวถามส่ง Find ได้ 3 ชื่อ จากนั้น a ได้ LeaveHotel จึงส่ง Deregister ส่วน c เป็นแขกแบบที่หยุดตัวเองเมื่อได้ LeaveHotel ถามอีกรอบเหลือ b ตัวเดียว
+  ตัวที่ Subscribe ไว้ก็ได้ Listing ใหม่ทุกครั้งที่มีคนออก ขนาด 3, 2 แล้ว 1
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 และ Pekko 1.7.1 ได้ผลเดียวกัน)" code={findOut} />
+
+<h2>router: ตัวกลางที่ส่งต่อข้อความ</h2>
+<p class="ak-where">Section 6.1 · p.112 · DEFINITION</p>
+<p>
+  เล่มนิยาม <ReadsTerm t={TERMS.router} text="router" /> ว่าเป็น<ReadsTerm t={TERMS.proxy} text="ตัวแทน" /> (<i>proxy</i>) ที่ส่งต่อข้อความให้แอคเตอร์
+  คนส่งส่งหา router ตัวเดียว router เลือกต่อว่าข้อความนี้ไปถึงใคร
+  ต่างจาก adapter ที่แปลงข้อความให้แอคเตอร์ตัวเดียว router ไม่แปลงข้อความ แต่เลือกว่าจะส่งให้ตัวไหน
+</p>
+<p>
+  สมมุติงานหนึ่งช้า เราสร้างแอคเตอร์ทำงานนั้นไว้สิบตัว ต้องมีใครสักคนแบ่งข้อความให้ทั้งสิบตัว คนนั้นคือ router
+  เล่มจึงบอกว่า router ขาดไม่ได้เมื่อจะขยายระบบ ทั้งขยายขึ้นในเครื่องเดียวและขยายออกหลายเครื่อง (scale up กับ scale out จาก<a href="/reads/akka-in-action/chapter-1-1/">ตอนที่ 1.1</a>)
+</p>
+
+<h2>สามเหตุผลที่ต้องคุมทางเดินของข้อความ</h2>
+<p class="ak-where">Section 6.2 · p.112-114 · Figures 6.1-6.3</p>
+<p>
+  เล่มใช้ระบบออกใบสั่งขับรถเร็วบนทางหลวงเป็นตัวอย่างตลอดบท กล้องถ่ายรูปรถ ตัวประมวลผลรูป (photo processor) อ่านทะเบียนกับความเร็วออกจากรูป
+  แล้วตัวตรวจข้อมูล (data checker) แจ้งตำรวจทางหลวงเมื่อมีคนขับเกินกำหนด ข้อความถูกส่งต่อสามจุดในระบบนี้ และแต่ละจุดเลือกทางด้วยเหตุผลต่างกัน
+</p>
+
+<ZoomableDiagram caption="แจกข้อความสามแบบ ตามงาน ตามสถานะ ตามเนื้อหา (ปรับจากรูป 6.1-6.3)">
+  <svg viewBox="5 0 740 262" role="img" aria-label="แบ่งเป็นสามช่อง ช่องแรกเรื่องประสิทธิภาพ กล้องส่งรูปให้ router ซึ่งแจกให้ processor สามตัว ช่องที่สองเรื่องสถานะ processor ถามตัวเองว่าว่างไหม ว่างก็ประมวลผลรูป ไม่ว่างก็ส่งรูปคืนกล้อง ช่องที่สามเรื่องเนื้อหา data checker ดูว่าขับเกินกำหนดไหม เกินก็แจ้งตำรวจทางหลวง ไม่เกินก็ลบรูป" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <defs>
+      <marker id="ak61-arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <line x1="246" y1="14" x2="246" y2="214" style="stroke:var(--rd-line)" stroke-width="1" stroke-dasharray="4 4" />
+
+    <text x="130" y="28" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">1 · ตามงาน (ประสิทธิภาพ)</text>
+    <rect x="20" y="104" width="44" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="42" y="131" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">กล้อง</text>
+    <rect x="76" y="104" width="62" height="44" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="107" y="131" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">router</text>
+    <line x1="66" y1="126" x2="74" y2="126" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak61-arr2)" />
+    {[76, 111, 146].map((y) => (
+      <g>
+        <rect x="152" y={y} width="88" height="30" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="196" y={y + 20} text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-ink)">processor</text>
+      </g>
+    ))}
+    <line x1="140" y1="116" x2="149" y2="93" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak61-arr2)" />
+    <line x1="140" y1="126" x2="149" y2="126" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak61-arr2)" />
+    <line x1="140" y1="136" x2="149" y2="159" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak61-arr2)" />
+
+    <g transform="translate(20 0)">
+      <line x1="484" y1="14" x2="484" y2="214" style="stroke:var(--rd-line)" stroke-width="1" stroke-dasharray="4 4" />
+          <text x="361" y="28" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">2 · ตามสถานะ</text>
+    <rect x="286" y="50" width="150" height="40" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="361" y="75" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">processor ว่างไหม</text>
+    <rect x="250" y="150" width="104" height="40" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="302" y="175" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">ประมวลผลรูป</text>
+    <rect x="368" y="150" width="104" height="40" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="420" y="175" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">ส่งคืนกล้อง</text>
+    <line x1="340" y1="90" x2="308" y2="146" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak61-arr2)" />
+    <line x1="382" y1="90" x2="414" y2="146" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak61-arr2)" />
+    <text x="298" y="122" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ว่าง</text>
+    <text x="440" y="122" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ไม่ว่าง</text>
+
+    <text x="602" y="28" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">3 · ตามเนื้อหา</text>
+    <rect x="527" y="50" width="150" height="40" rx="8" style="fill:var(--rd-note-soft);stroke:var(--rd-note)" stroke-width="1.5" />
+    <text x="602" y="75" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">ขับเกินกำหนดไหม</text>
+    <rect x="496" y="150" width="104" height="48" rx="8" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+    <text x="548" y="168" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">แจ้งตำรวจ</text>
+    <text x="548" y="190" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">ทางหลวง</text>
+    <rect x="614" y="150" width="96" height="48" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="662" y="179" text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">ลบรูป</text>
+    <line x1="580" y1="90" x2="554" y2="146" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak61-arr2)" />
+    <line x1="624" y1="90" x2="656" y2="146" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak61-arr2)" />
+    <text x="538" y="122" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">เกิน</text>
+    <text x="680" y="122" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">ไม่เกิน</text>
+    </g>
+  </svg>
+</ZoomableDiagram>
+
+<ol>
+  <li><strong>ตามงาน เพื่อประสิทธิภาพ</strong> อ่านรูปหนึ่งรูปใช้เวลานาน และรูปมีเยอะ แต่รถแต่ละคันไม่เกี่ยวกัน จึงแบ่งรูปให้ processor หลายตัวทำพร้อมกันได้</li>
+  <li><strong>ตามสถานะของตัว router</strong> ที่นี่ router คือ processor เอง ตอนยุ่งอยู่มันส่งรูปใหม่คืนกล้องทุกรูป ว่างเมื่อไรค่อยรับ (processor ดูสถานะของตัวเอง ไม่มีใครต้องมาบอก โค้ดอยู่ใน<a href="/reads/akka-in-action/chapter-6-3/">ตอนที่ 6.3</a>)</li>
+  <li><strong>ตามเนื้อหาของข้อความ</strong> ข้อความมีค่าบางอย่าง (ที่นี่คือความเร็ว) ค่านั้นตัดสินว่าข้อความไปทางไหน</li>
+</ol>
+<p>
+  ทั้งสามแบบมีตัวตัดสินใจว่าข้อความนี้ไปหาแอคเตอร์ตัวไหน แอคเตอร์ที่เป็นตัวเลือกปลายทางของ router เรียกว่า <ReadsTerm t={TERMS.routee} text="routee" />
+</p>
+<p>
+  เล่มแนะนำว่า ถ้าแจกเพื่อประสิทธิภาพหรือเพื่อขยายระบบ ให้ใช้ router สำเร็จรูปของ Akka เพราะถูกปรับแต่งมาแล้ว (เล่มไม่ได้บอกรายละเอียดว่าปรับอะไร)
+  ส่วนแบบตามสถานะและตามเนื้อหา เล่มใช้แอคเตอร์ธรรมดาเป็น router (หัวข้อ 6.4) router สำเร็จรูปคือเรื่องของตอนถัดไป
+</p>
+
+<h2>ฝั่ง Pekko</h2>
+<p>
+  โค้ดทั้งตอนรันบน Pekko 1.7.1 ได้โดยเปลี่ยนแค่ import จาก <code>akka.</code> เป็น <code>org.apache.pekko.</code> ส่วน receptionist, ServiceKey, Register, Subscribe, Find และ Deregister ชื่อเหมือนเดิมทุกตัว
+  log ออกมาเหมือนกันทุกบรรทัด ต่างแค่ address ของแอคเตอร์ขึ้นต้นด้วย <code>pekko://</code>
+</p>
+<CodeBlock lang="scala" title="ฝั่ง Pekko ต่างแค่ import" code={`import org.apache.pekko.actor.typed.receptionist.{Receptionist, ServiceKey}
+import org.apache.pekko.actor.typed.scaladsl.Behaviors`} />
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม</summary>
+  <ul>
+    <li>Listing 6.2 ตั้งชื่อแขกคนที่สองว่า <code>"Ms.Perkins "</code> (มีช่องว่างท้าย) และส่ง <code>Guest.EnterHotel</code> ซึ่งไม่มี object ชื่อ Guest ผมแก้เป็น <code>"Ms.Perkins"</code> กับ <code>VIPGuest.EnterHotel</code></li>
+    <li>snippet ของ Deregister ใช้ <code>HotelDesk.goldenKey</code> แต่ key อยู่ใน HotelConcierge ผมใช้ <code>HotelConcierge.goldenKey</code></li>
+    <li>เล่มผสม LogCapturing เข้ากับเทสต์ ซึ่งต้องตั้ง logback แบบในตอนที่ 4.3 ผมใช้ logback ธรรมดาพิมพ์ log ทุกบรรทัดออกมา จะได้เห็นผล</li>
+    <li>ทั้ง Akka และ Pekko เตือนตอนคอมไพล์ HotelConcierge ว่า match อาจไม่ครอบคลุม เพราะดึงรายชื่อเฉพาะของ goldenKey ไม่มีกรณีอื่น ในตัวอย่างนี้ไม่มีผลอะไร ถ้าอยากให้คำเตือนหาย เติม <code>case ListingResponse(_) =&gt; Behaviors.same</code> ไว้ท้าย (ผมไม่ได้รันแบบนี้)</li>
+    <li>โค้ดของบทนี้ในโปรเจกต์ผู้เขียนอยู่ที่ github.com/franciscolopezsancho/akka-topics โฟลเดอร์ chapter06 ผมไม่ได้ดึงมา โค้ดที่รันพิมพ์จากเล่มแล้วแก้เท่าที่ต้อง</li>
+  </ul>
+</details>
+
+<details class="expander">
+  <summary>ชื่อ router pattern มาจากไหน (ผมเติม)</summary>
+  <p>
+    เล่มเรียกหัวข้อ 6.2 ว่า integration router pattern คำว่า pattern (แพตเทิร์น แปลว่าแบบแผนที่ใช้ซ้ำได้) ในงานส่งข้อความระหว่างระบบ มีแค็ตตาล็อกที่คนอ้างถึงบ่อยคือหนังสือ <i>Enterprise Integration Patterns</i> ของ Gregor Hohpe (เกรเกอร์ โฮป) กับ Bobby Woolf (บ็อบบี วูล์ฟ) สำนักพิมพ์ Addison-Wesley ปี 2003
+    ในแค็ตตาล็อกนั้นมีแพตเทิร์นชื่อ Message Router, Content-Based Router (router ที่เลือกทางตามเนื้อหาข้อความ) และ Aggregator (ตัวรวมชิ้นส่วนกลับเป็นชิ้นเดียว เจออีกทีใน<a href="/reads/akka-in-action/chapter-6-3/">ตอนที่ 6.3</a>)
+    บทที่ 6 ใช้คำ content-based routing (หัวข้อ 6.4.1) และ aggregator เหมือนกัน แต่ไม่ได้อ้างถึงหนังสือเล่มนี้
+  </p>
+  <p class="ak-src">ที่มา: หน้าหนังสือของสำนักพิมพ์ informit.com (ISBN 978-0-321-20068-6) และรายชื่อแพตเทิร์นที่ enterpriseintegrationpatterns.com</p>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'แอคเตอร์ตัวหนึ่งไม่ได้สร้าง worker และไม่มีใครส่ง ActorRef ของ worker มาให้ มันจะหา worker เจอด้วยอะไร',
+      choices: ['receptionist ที่ worker ลงชื่อไว้', 'เดา ActorPath ของ worker แล้วส่งไปเอง', 'ส่งข้อความไปถามหาที่ deadLetters'],
+      answer: 0,
+      why: 'receptionist คือที่กลางของระบบที่จดว่าใครลงชื่อไว้กับ key ไหน ใครถือ key ก็ถามได้',
+    },
+    {
+      q: 'ServiceKey สองตัวที่ชนิดเดียวกัน แต่ชื่อต่างกัน คือ key เดียวกันไหม',
+      choices: ['ใช่ เพราะชนิดเดียวกัน', 'คอมไพล์ไม่ผ่าน', 'ไม่ใช่ ชื่อต่างก็คนละ key'],
+      answer: 2,
+      why: 'เล่มบอกว่าชื่อรวมกับชนิดทำให้ key ไม่ซ้ำ ชื่อต่างกันจึงเป็นคนละ key',
+    },
+    {
+      q: 'ในการรันจริง ทำไม "Mr.Wick is in" ถึงโผล่สองครั้ง',
+      choices: ['เพราะ Mr.Wick ลงชื่อสองครั้ง', 'เพราะ Listing ทุกฉบับคือรายชื่อทั้งหมด', 'เพราะ log ซ้ำเป็นบั๊กของ Akka รุ่นนี้'],
+      answer: 1,
+      why: 'Subscribe ได้รายชื่อทั้งหมด ณ ตอนนั้นทุกครั้งที่มีการเปลี่ยน ไม่ใช่แค่คนที่เพิ่งมา',
+    },
+    {
+      q: 'ทำไม HotelConcierge ต้องใช้ adapter ตอน Subscribe',
+      choices: ['เพราะ receptionist อยู่คนละเครื่องกับ concierge', 'เพราะ Subscribe ต้องใช้คู่กับ ask เสมอ', 'เพราะ Listing ไม่อยู่ใน protocol ของ concierge'],
+      answer: 2,
+      why: 'concierge รับได้แค่ HotelConcierge.Command adapter แปลง Listing ให้เป็นข้อความชนิดนั้น',
+    },
+    {
+      q: 'แขกที่ออกจากโรงแรมแล้วไม่มีงานอะไรอีก วิธีที่ง่ายที่สุดในการเอาชื่อออกคืออะไร',
+      choices: ['ให้แอคเตอร์หยุด ชื่อถูกถอนเอง', 'ส่ง Find พร้อมชื่อที่จะลบ', 'ลบ ServiceKey ทิ้งทั้งตัว'],
+      answer: 0,
+      why: 'ในการรัน c หยุดตัวเองโดยไม่ส่ง Deregister แล้วก็หายจากรายชื่อเหมือน a ที่ส่ง Deregister',
+    },
+    {
+      q: 'processor ที่ยุ่งอยู่ส่งรูปใหม่คืนกล้อง เป็นการแจกข้อความแบบไหน',
+      choices: ['ตามงาน (แบ่งเพื่อประสิทธิภาพ)', 'ตามสถานะของตัว router', 'ตามเนื้อหาของรูป'],
+      answer: 1,
+      why: 'ทางเดินของข้อความขึ้นกับว่าตอนนั้น processor ว่างหรือยุ่ง ไม่ได้ขึ้นกับเนื้อของรูป',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  .ak-src{
+    font-size:0.85rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>

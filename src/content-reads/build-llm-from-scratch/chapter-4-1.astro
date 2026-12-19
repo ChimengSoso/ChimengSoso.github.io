@@ -1,0 +1,352 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 18 ของ Build a Large Language Model (From Scratch) · บทที่ 4 หัวข้อเปิดบท และ Section 4.1 (p.92-99)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0) ผลรันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU
+// ผลตรงกับที่เล่มพิมพ์ ต่างแค่เลขหลักสุดท้ายหนึ่งตัว (1.6754 ในเครื่องผม 1.6755 ในเล่ม)
+// ของผมเอง: จำนวนพารามิเตอร์ของ DummyGPTModel (77,981,184) และการแยกว่ามาจาก layer ไหน
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-4.md
+
+const configCode = `GPT_CONFIG_124M = {
+    "vocab_size": 50257,      # จำนวนคำในคลังคำ (BPE ของบทที่ 2)
+    "context_length": 1024,   # รับข้อความยาวสุดกี่ token
+    "emb_dim": 768,           # แต่ละ token เป็น vector ยาวเท่าไร
+    "n_heads": 12,            # จำนวนหัวของ multi-head attention
+    "n_layers": 12,           # จำนวน transformer block ที่ซ้อนกัน
+    "drop_rate": 0.1,         # dropout 10%
+    "qkv_bias": False         # Wq, Wk, Wv ไม่มี bias
+}`;
+
+const dummyCode = `import torch
+import torch.nn as nn
+
+class DummyGPTModel(nn.Module):
+    def __init__(self, cfg):
+        super().__init__()
+        self.tok_emb = nn.Embedding(cfg["vocab_size"], cfg["emb_dim"])
+        self.pos_emb = nn.Embedding(cfg["context_length"], cfg["emb_dim"])
+        self.drop_emb = nn.Dropout(cfg["drop_rate"])
+        self.trf_blocks = nn.Sequential(
+            *[DummyTransformerBlock(cfg)          # ตัวแทน ยังไม่ทำอะไร
+              for _ in range(cfg["n_layers"])]
+        )
+        self.final_norm = DummyLayerNorm(cfg["emb_dim"])   # ตัวแทน
+        self.out_head = nn.Linear(
+            cfg["emb_dim"], cfg["vocab_size"], bias=False
+        )
+
+    def forward(self, in_idx):
+        batch_size, seq_len = in_idx.shape
+        tok_embeds = self.tok_emb(in_idx)
+        pos_embeds = self.pos_emb(
+            torch.arange(seq_len, device=in_idx.device)
+        )
+        x = tok_embeds + pos_embeds
+        x = self.drop_emb(x)
+        x = self.trf_blocks(x)
+        x = self.final_norm(x)
+        logits = self.out_head(x)
+        return logits
+
+class DummyTransformerBlock(nn.Module):
+    def __init__(self, cfg):
+        super().__init__()
+    def forward(self, x):
+        return x                  # คืนของเดิมกลับไปเฉย ๆ
+
+class DummyLayerNorm(nn.Module):
+    def __init__(self, normalized_shape, eps=1e-5):
+        super().__init__()        # รับอาร์กิวเมนต์ไว้ให้หน้าตาเหมือนตัวจริง
+    def forward(self, x):
+        return x`;
+
+const batchCode = `import tiktoken
+
+tokenizer = tiktoken.get_encoding("gpt2")
+batch = []
+txt1 = "Every effort moves you"
+txt2 = "Every day holds a"
+batch.append(torch.tensor(tokenizer.encode(txt1)))
+batch.append(torch.tensor(tokenizer.encode(txt2)))
+batch = torch.stack(batch, dim=0)
+print(batch)
+
+torch.manual_seed(123)
+model = DummyGPTModel(GPT_CONFIG_124M)
+logits = model(batch)
+print("Output shape:", logits.shape)
+print(logits)`;
+
+const batchOut = `tensor([[6109, 3626, 6100,  345],
+        [6109, 1110, 6622,  257]])
+Output shape: torch.Size([2, 4, 50257])
+tensor([[[-1.2034,  0.3201, -0.7130,  ..., -1.5548, -0.2390, -0.4667],
+         [-0.1192,  0.4539, -0.4432,  ...,  0.2392,  1.3469,  1.2430],
+         [ 0.5307,  1.6720, -0.4695,  ...,  1.1966,  0.0111,  0.5835],
+         [ 0.0139,  1.6754, -0.3388,  ...,  1.1586, -0.0435, -1.0400]],
+
+        [[-1.0908,  0.1798, -0.9484,  ..., -1.6047,  0.2439, -0.4530],
+         ... (อีกสองแถว) ...
+         [-0.2407, -0.7349, -0.5102,  ...,  2.0057, -0.3694,  0.1814]]],
+       grad_fn=<UnsafeViewBackward0>)`;
+
+// เจ็ดขั้นของบทนี้ (ปรับจากรูป 4.3) พร้อมตอนที่สอนแต่ละขั้น
+const STEPS = [
+  { n: '1', name: 'โครง GPT', ep: 'ตอนนี้' },
+  { n: '2', name: 'layer normalization', ep: 'ตอนที่ 19' },
+  { n: '3', name: 'GELU', ep: 'ตอนที่ 20' },
+  { n: '4', name: 'feed forward', ep: 'ตอนที่ 20' },
+  { n: '5', name: 'shortcut', ep: 'ตอนที่ 20' },
+  { n: '6', name: 'transformer block', ep: 'ตอนที่ 21' },
+  { n: '7', name: 'GPT ตัวจริง', ep: 'ตอนที่ 21-22' },
+];
+
+// สี่ token เข้า สี่แถวออก (ปรับจากรูป 4.4) id จริงจากการรัน
+const TOKENS = [
+  { w: 'Every', id: '6109', next: 'effort' },
+  { w: 'effort', id: '3626', next: 'moves' },
+  { w: 'moves', id: '6100', next: 'you' },
+  { w: 'you', id: '345', next: 'forward' },
+];
+
+// ศัพท์ใหม่ของตอนนี้ คำที่ตอนก่อนแกะแล้ว (parameter, transformer, GPT, embedding, logits, dropout, nn.Module,
+// nn.Linear, nn.Sequential, bias, multi-head attention, tiktoken, vocabulary ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  config: {
+    term: 'Configuration (config)',
+    say: 'คอนฟิกกูเรชัน / คอนฟิก',
+    meaning: 'ชุดค่าตั้งที่บอกขนาดและนิสัยของโมเดล แยกไว้นอกโค้ด อยากได้โมเดลขนาดอื่นก็เปลี่ยนแค่ค่าในชุดนี้',
+    root: '<i>configure</i> คือจัดวางส่วนประกอบให้เข้ารูป',
+  },
+  block: {
+    term: 'Transformer block',
+    say: 'ทรานส์ฟอร์มเมอร์ บล็อก',
+    meaning: 'ชิ้นส่วนที่ซ้อนซ้ำกันหลายชั้นตรงกลางของ GPT ทุกชั้นหน้าตาเหมือนกันแต่มี weight ของตัวเอง ข้างในมี masked multi-head attention ของบทที่ 3 กับชิ้นอื่นที่บทนี้จะสร้าง',
+    root: '<i>block</i> คือก้อนที่วางซ้อนต่อกันได้',
+  },
+  placeholder: {
+    term: 'Placeholder (dummy)',
+    say: 'เพลซโฮลเดอร์ / ดัมมี่',
+    meaning: 'ชิ้นตัวแทนที่มีหน้าตาเหมือนของจริงแต่ข้างในยังไม่ทำอะไร วางไว้ให้ทั้งระบบรันได้ก่อน แล้วค่อยเปลี่ยนเป็นของจริงทีละชิ้น',
+    root: '<i>place</i> + <i>holder</i> คือของที่จองที่ไว้ให้ <i>dummy</i> คือหุ่นตัวแทน',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  พิมพ์ "Every effort moves you" เข้าไป อยากได้คำว่า "forward" ออกมา สามบทที่ผ่านมาเราได้ทางเข้า (ตัดคำเป็น token แล้วแปลงเป็น embedding) กับชิ้นที่ทำให้คำมองกันได้ (multi-head attention)
+  บทที่ 4 ประกอบทุกอย่างเข้าด้วยกันจนได้โมเดล GPT ขนาดเท่า GPT-2 ตัวเล็กสุด ที่สร้างข้อความออกมาได้จริง แม้ยังไม่ได้ฝึก
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) ส่วนที่บอกว่าผมนับเองเป็นของผม ภาพผมวาดเอง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>GPT มองจากข้างบน</h2>
+<p class="bl-where">หัวข้อเปิดบท · Section 4.1 · p.92-94</p>
+<p>
+  เล่มแบ่งการสร้าง LLM เป็นสามขั้น คือสร้างตัวโมเดล ฝึกล่วงหน้า (pretraining) และ fine-tune ขั้นแรกมีสามข้อ คือเตรียมข้อมูล (บทที่ 2) attention (บทที่ 3) และโครงของ LLM ซึ่งก็คือบทนี้ ส่วนการฝึกเป็นบทที่ 5
+  เล่มบอกว่าโมเดลใหญ่ก็จริง แต่โครงไม่ซับซ้อนอย่างที่คิด เพราะชิ้นส่วนหลายชิ้นซ้ำกัน
+</p>
+<p>
+  ไล่จากล่างขึ้นบน ข้อความถูกตัดเป็น token แล้วแปลงเป็น embedding (บทที่ 2) จากนั้นผ่าน <ReadsTerm t={TERMS.block} text="transformer block" /> ที่ซ้อนกันหลายชั้น ในแต่ละ block มี masked multi-head attention ของบทที่ 3 อยู่ข้างใน
+  block ทั้ง 12 ก้อนหน้าตาเหมือนกัน แต่แต่ละก้อนมี weight เป็นของตัวเอง ไม่ได้ใช้ก้อนเดียววนซ้ำ ชั้นบนสุดเป็น layer ขาออกที่แปลงผลกลับเป็นคำ บทนี้จะเขียน transformer block กับส่วนที่ต่อรอบ ๆ มันให้ครบ
+</p>
+
+<ZoomableDiagram caption="GPT หนึ่งตัว: embedding ข้างล่าง transformer block ซ้อนกันตรงกลาง layer ขาออกข้างบน (ปรับจากรูป 4.2)">
+  <svg viewBox="120 0 535 424" style="display:block;margin:0 auto;max-width:642px" role="img" aria-label="ล่างสุดคือข้อความ Every effort moves you ขึ้นไปเป็นตัดคำและ embedding จากบทที่ 2 แล้วเป็น transformer block ซ้อน 12 ชั้นซึ่งมี masked multi-head attention จากบทที่ 3 อยู่ข้างใน แล้วเป็น layer ขาออก บนสุดคือคำถัดไป forward" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl41-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <text x="320" y="28" text-anchor="middle" font-size="17" font-weight="700" style="fill:var(--rd-accent-text)">"forward"</text>
+    <line x1="320" y1="62" x2="320" y2="40" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl41-arr)" />
+    <rect x="170" y="64" width="300" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="320" y="92" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">layer ขาออก (แปลงกลับเป็นคำ)</text>
+    <line x1="320" y1="148" x2="320" y2="112" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl41-arr)" />
+    <rect x="182" y="158" width="300" height="104" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line)" stroke-width="1.5" />
+    <rect x="176" y="154" width="300" height="104" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line)" stroke-width="1.5" />
+    <rect x="170" y="150" width="300" height="104" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="320" y="178" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">transformer block</text>
+    <rect x="200" y="192" width="240" height="44" rx="7" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="320" y="219" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">masked multi-head attention</text>
+    <text x="500" y="178" font-size="14" font-weight="700" style="fill:var(--rd-strong)">block ซ้อน 12 ชั้น</text>
+    <text x="500" y="214" font-size="14" style="fill:var(--rd-muted)">attention</text>
+    <text x="500" y="234" font-size="14" style="fill:var(--rd-muted)">จากบทที่ 3</text>
+    <line x1="320" y1="302" x2="320" y2="266" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl41-arr)" />
+    <rect x="170" y="304" width="300" height="44" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="320" y="332" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">ตัดคำ + embedding (บทที่ 2)</text>
+    <text x="320" y="378" text-anchor="middle" font-size="15" style="fill:var(--rd-muted)">"Every effort moves you"</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>124 ล้านพารามิเตอร์</h2>
+<p class="bl-where">Section 4.1 · p.93-94</p>
+<p>
+  สามบทแรกใช้ขนาดจิ๋วให้พอดีหน้ากระดาษ บทนี้ขยายเป็นขนาดของ GPT-2 ตัวเล็กสุด 124 ล้านพารามิเตอร์ ตามรายงาน "Language Models Are Unsupervised Multitask Learners" ของ Radford และคณะ
+  ตอนที่ 12 เราเรียกตัวนี้ว่า 117 ล้านตามบทที่ 3 เล่มบอกที่ p.93 ว่า 117 ล้านเป็นตัวเลขในรายงานฉบับแรก ซึ่งถูกแก้ทีหลัง (เล่มไม่ได้บอกว่าแก้เพราะอะไร)
+</p>
+<p>
+  parameter คือตัวเลขที่ฝึกได้ทุกตัวในโมเดล นับแบบเดียวกับที่ตอนที่ 15 นับได้ 2,213 ตัว เช่น layer หนึ่งที่มีตาราง weight ขนาด 2,048 x 2,048 มีตัวเลข 2,048 x 2,048 = 4,194,304 ตัว ก็คือ 4,194,304 พารามิเตอร์
+  ตัวเลข 124 ล้านคือผลรวมแบบนี้ของทุก layer ซึ่งตอนที่ 21 จะนับจริง และจะเจอเรื่องชวนงงว่าทำไมนับได้ไม่ตรง
+</p>
+
+<details class="expander">
+  <summary>ทำไมเล่มเลือก GPT-2 ไม่เลือก GPT-3</summary>
+  <p>
+    โครงของ GPT-3 เหมือน GPT-2 เกือบทั้งหมด ต่างที่ขยายจาก 1,500 ล้านพารามิเตอร์ (GPT-2 ตัวใหญ่สุด) เป็น 175,000 ล้าน และฝึกด้วยข้อมูลมากกว่า
+    เล่มเลือก GPT-2 เพราะ OpenAI เปิด weight ที่ฝึกแล้วให้โหลดได้ (บทที่ 6 จะโหลดมาใส่โมเดลของเรา) ส่วนของ GPT-3 ยังไม่เปิด ณ ตอนที่เขียนเล่ม
+    อีกเหตุผลคือ GPT-2 รันบนโน้ตบุ๊กได้ ส่วน GPT-3 ต้องใช้ GPU เป็นกลุ่ม เล่มยกตัวเลขของ Lambda Labs ว่าฝึก GPT-3 บน GPU V100 ตัวเดียวต้องใช้ 355 ปี (p.94)
+  </p>
+</details>
+
+<h2>dict เดียวกำหนดขนาดทั้งโมเดล</h2>
+<p class="bl-where">Section 4.1 · p.95</p>
+<p>
+  ขนาดทั้งหมดของ GPT-2 ตัวเล็กสุดเขียนไว้ใน dict (ตารางจับคู่ชื่อกับค่าของ Python) ตัวเดียว เรียกว่า <ReadsTerm t={TERMS.config} text="config" /> โค้ดทุกชิ้นในบทนี้อ่านขนาดจากตรงนี้
+</p>
+
+<CodeBlock lang="python" title="GPT_CONFIG_124M (คอมเมนต์ภาษาไทยผมเขียนเอง)" code={configCode} />
+
+<p>
+  ค่าเกือบทุกตัวเราเคยเจอแล้ว 50,257 คือคลังคำของ BPE ในตอนที่ 5 ความยาว 1,024 คือจำนวนตำแหน่งที่ positional embedding รองรับ 768 คือความยาว vector ของแต่ละ token
+  12 หัวคือ multi-head attention ของบทที่ 3 ตัวที่ยังไม่เคยเจอคือ <code>n_layers</code> จำนวน transformer block ที่ซ้อนกัน
+</p>
+<p>
+  <code>drop_rate</code> 0.1 คือ dropout ที่สุ่มปิด 10% เพื่อกัน overfitting ส่วน <code>qkv_bias</code> ปิดไว้ตามแบบของ LLM สมัยใหม่ (เล่มไม่ได้บอกเหตุผลที่ปิด) แต่บทที่ 6 จะกลับมาเปิด เพราะ GPT-2 ของ OpenAI มี bias ตรงนี้ ตอนโหลด weight ของมันจึงต้องมีที่ให้ bias ลง
+  อยากได้ GPT-2 ตัวใหญ่ขึ้นก็เปลี่ยนแค่ตัวเลขใน dict นี้ (ตอนที่ 21 ลองทำจริง)
+</p>
+
+<h2>สร้างโครงก่อน ไส้ค่อยตามมา</h2>
+<p class="bl-where">Section 4.1 · Listing 4.1 · p.95-97</p>
+<p>
+  เล่มเริ่มจากโครงที่รันได้ทั้งตัว แต่ชิ้นข้างในยังเป็น <ReadsTerm t={TERMS.placeholder} text="placeholder" /> คือ <code>DummyTransformerBlock</code> กับ <code>DummyLayerNorm</code> ที่คืนอินพุตกลับไปเฉย ๆ
+  ข้อดีคือเห็นภาพรวมก่อนว่าข้อมูลไหลผ่านอะไรบ้าง แล้วค่อยเปลี่ยนตัวแทนเป็นของจริงทีละชิ้นตามลำดับในภาพข้างล่าง
+</p>
+
+<ZoomableDiagram caption="เจ็ดขั้นของบทที่ 4 และตอนที่สอนแต่ละขั้น (ปรับจากรูป 4.3)">
+  <svg viewBox="0 0 700 292" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label={`เจ็ดขั้น ${STEPS.map((s) => `${s.n} ${s.name} ${s.ep}`).join(' ')} ขั้น 2 ถึง 5 รวมเป็นขั้น 6 แล้วซ้อนหลายชั้นเป็นขั้น 7`} font-family="Sarabun, sans-serif">
+    <rect x="20" y="14" width="660" height="50" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="350" y="45" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-accent-text)">7</tspan> GPT ตัวจริง · ซ้อนขั้น 6 หลายชั้น ({STEPS[6].ep})</text>
+    <rect x="120" y="80" width="460" height="46" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="350" y="109" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-accent-text)">6</tspan> transformer block · รวมขั้น 2-5 ({STEPS[5].ep})</text>
+    {STEPS.slice(1, 5).map((s, i) => (
+      <g>
+        <rect x={20 + i * 168} y="142" width="156" height="58" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={98 + i * 168} y="166" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-accent-text)">{s.n}</tspan> {s.name}</text>
+        <text x={98 + i * 168} y="189" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{s.ep}</text>
+      </g>
+    ))}
+    <rect x="230" y="212" width="240" height="34" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="350" y="235" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)"><tspan font-weight="700" style="fill:var(--rd-accent-text)">1</tspan> โครง GPT · {STEPS[0].ep}</text>
+  </svg>
+</ZoomableDiagram>
+
+<CodeBlock lang="python" title="Listing 4.1 DummyGPTModel" code={dummyCode} />
+
+<p>
+  อ่าน <code>forward</code> จากบนลงล่าง รับ token id เข้ามา เปิดตาราง token embedding กับ positional embedding แล้วบวกกัน (แบบตอนที่ 7) ผ่าน dropout ผ่าน block ทั้ง 12 ชั้นที่ต่อกันด้วย <code>nn.Sequential</code>
+  ผ่าน layer normalization ตัวสุดท้าย (ตอนหน้าสร้างของจริง) แล้ว <code>out_head</code> ซึ่งเป็น <code>nn.Linear</code> ไม่มี bias แปลง vector ยาว 768 เป็นคะแนน 50,257 ตัว คะแนนที่ได้คือ logits
+</p>
+<p>
+  ใน <code>__init__</code> เครื่องหมาย <code>*</code> หน้า list แตก block ทั้ง 12 ตัวใน list ออกเป็นอาร์กิวเมนต์ทีละตัวให้ <code>nn.Sequential</code> ส่วน <code>bias=False</code> ของ <code>out_head</code> เล่มไม่ได้อธิบายตรงนี้ ผมเติมว่าตอนที่ 21 จะเห็นว่า GPT-2 ใช้ตารางของ <code>out_head</code> ร่วมกับตาราง token embedding ซึ่งไม่มี bias
+</p>
+<p>
+  <code>torch.arange(seq_len, device=in_idx.device)</code> สร้างเลขตำแหน่ง 0, 1, 2, ... ไว้บนอุปกรณ์เดียวกับอินพุต ถ้าอินพุตอยู่บน GPU เลขตำแหน่งก็อยู่บน GPU ด้วย (เรื่องต้องอยู่ device เดียวกันในตอนที่ 17)
+</p>
+
+<h2>สองประโยคเข้า คะแนน 50,257 ตัวออก</h2>
+<p class="bl-where">Section 4.1 · p.97-99</p>
+<p>
+  เล่มตัดสองประโยค "Every effort moves you" กับ "Every day holds a" ด้วย tiktoken ได้ประโยคละ 4 token ซ้อนเป็น batch ขนาด [2, 4] แล้วส่งเข้าโมเดล
+</p>
+
+<CodeBlock lang="python" title="ตัดคำสองประโยค แล้วส่งเข้า DummyGPTModel" code={batchCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม ต่างแค่ 1.6754 ซึ่งเล่มพิมพ์ 1.6755 ย่อประโยคที่สอง)" code={batchOut} />
+
+<p>
+  ผลมีขนาด [2, 4, 50257] คือ 2 ประโยค ประโยคละ 4 ตำแหน่ง ตำแหน่งละคะแนน 50,257 ตัว เท่ากับจำนวนคำในคลังคำพอดี คะแนนแต่ละช่องเป็นของคำหนึ่งคำ
+  ช่องไหนคะแนนสูงแปลว่าโมเดลคิดว่าคำนั้นน่าจะมาต่อ ตอนที่ 22 จะแปลงคะแนนพวกนี้กลับเป็น token id และข้อความ
+</p>
+<p>
+  token เข้า 4 ตัว ผลออกก็ 4 แถว แถวที่ i คือการเดาคำถัดจาก token ที่ i เหมือนคู่อินพุตกับเป้าหมายที่เลื่อนกันหนึ่งคำในตอนที่ 6
+  จึงไม่มีแถวไหนเดาคำว่า "Every" เพราะไม่มีคำก่อนหน้าให้เดาจาก ส่วนแถวสุดท้ายคือการเดาคำใหม่ที่ยังไม่มีในประโยค ซึ่งเราอยากให้เป็น "forward"
+</p>
+
+<ZoomableDiagram caption="token เข้า 4 ตัว ได้คะแนน 4 แถว แต่ละแถวเดาคำถัดไป (ปรับจากรูป 4.4 ใช้ id จากการรันจริง)">
+  <svg viewBox="0 0 680 314" style="display:block;margin:0 auto;max-width:816px" role="img" aria-label={`สี่ token ${TOKENS.map((t) => `${t.w} id ${t.id}`).join(' ')} เข้า GPT ได้สี่แถว แถวละ 50,257 คะแนน แต่ละแถวเดาคำถัดไป ${TOKENS.map((t) => t.next).join(' ')}`} font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl41-arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <text x="20" y="40" font-size="14" style="fill:var(--rd-muted)">แต่ละแถวเดา</text>
+    <text x="20" y="166" font-size="14" style="fill:var(--rd-muted)">คะแนน</text>
+    <text x="20" y="186" font-size="14" style="fill:var(--rd-muted)">50,257 ตัว</text>
+    <text x="20" y="268" font-size="14" style="fill:var(--rd-muted)">token id</text>
+    {TOKENS.map((t, i) => (
+      <g>
+        <text x={190 + i * 140} y="268" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{t.w} · {t.id}</text>
+        <line x1={190 + i * 140} y1="250" x2={190 + i * 140} y2="208" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl41-arr2)" />
+        <rect x={140 + i * 140} y="150" width="100" height="50" rx="7" style={i === 3 ? 'fill:var(--rd-surface);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width={i === 3 ? 2 : 1.5} />
+        <text x={190 + i * 140} y="181" text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">แถว {i + 1}</text>
+        <line x1={190 + i * 140} y1="146" x2={190 + i * 140} y2="62" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl41-arr2)" />
+        <text x={190 + i * 140} y="40" text-anchor="middle" font-size="15" font-weight="700" style={i === 3 ? 'fill:var(--rd-accent-text)' : 'fill:var(--rd-strong)'}>{t.next}</text>
+      </g>
+    ))}
+    <rect x="132" y="88" width="532" height="36" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="398" y="112" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">GPT</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ผมนับพารามิเตอร์ของโครงนี้ดูได้ 77,981,184 ตัว ทั้งที่ block ทั้ง 12 ชั้นยังว่างเปล่า มาจากตาราง token embedding 50,257 x 768 = 38,597,376 ตัว ตาราง out_head ขนาดเท่ากันอีกหนึ่งชุด และ positional embedding 1,024 x 768 = 786,432 ตัว
+  สองตารางที่ผูกกับคลังคำจึงกินพารามิเตอร์ไปเยอะตั้งแต่ยังไม่มี block และจะกลับมาเป็นประเด็นในตอนที่ 21
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ส่ง batch ขนาด [2, 4] เข้า DummyGPTModel ได้ผลขนาดเท่าไร',
+      choices: ['[2, 768]', '[2, 4, 50257]', '[2, 4, 768]', '[4, 50257]'],
+      answer: 1,
+      why: '2 ประโยค ประโยคละ 4 ตำแหน่ง ตำแหน่งละคะแนน 50,257 ตัวตามขนาดคลังคำ out_head แปลง 768 เป็น 50,257 ก่อนคืนผล',
+    },
+    {
+      q: 'แถวสุดท้ายของผลสำหรับ "Every effort moves you" คือการเดาอะไร',
+      choices: ['คำว่า Every', 'คำว่า you', 'คำที่จะมาต่อจาก you', 'ความหมายของทั้งประโยค'],
+      answer: 2,
+      why: 'แถวที่ i เดาคำถัดจาก token ที่ i แถวสุดท้ายจึงเดาคำใหม่ต่อจาก you ซึ่งเราอยากให้เป็น forward',
+    },
+    {
+      q: 'อยากได้ GPT-2 ขนาดใหญ่ขึ้น ต้องแก้อะไร',
+      choices: ['เขียนคลาส GPTModel ใหม่', 'เปลี่ยนตัวตัดคำ', 'เปลี่ยนค่าใน config', 'เพิ่มจำนวนประโยคใน batch'],
+      answer: 2,
+      why: 'ทุก layer อ่านขนาดจาก config ตัวเดียว เปลี่ยน emb_dim, n_layers, n_heads ก็ได้โมเดลขนาดใหม่จากโค้ดเดิม',
+    },
+    {
+      q: 'DummyTransformerBlock ทำอะไรกับอินพุต',
+      choices: ['คืนอินพุตกลับไปตามเดิม', 'ทำ attention แบบง่าย', 'ปิดค่าครึ่งหนึ่งเป็น 0'],
+      answer: 0,
+      why: 'มันเป็นตัวแทนที่ยังไม่ทำอะไร มีไว้ให้โครงรันได้ก่อน แล้วตอนที่ 21 ค่อยเปลี่ยนเป็น TransformerBlock ตัวจริง',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

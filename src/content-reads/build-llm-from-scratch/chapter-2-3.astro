@@ -1,0 +1,406 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 6 ของ Build a Large Language Model (From Scratch) · บทที่ 2 Section 2.6 (p.35-41)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0) ผลรันทุกบรรทัดรันจริง:
+// Windows 11, Python 3.12, torch 2.15.0 CPU, tiktoken 0.14.0 ข้อมูล the-verdict.txt ผลตรงกับที่เล่มพิมพ์ทุกบรรทัด
+// จำนวนแถว (5,141 / 1,286 / 2,572 / 2,569 / 39) และจำนวน batch (160) เป็นการนับเพิ่มของผม
+// แผนที่ความครบของบทอยู่ที่ docs/reads/build-llm-from-scratch/coverage/chapter-2.md
+
+// token ที่ 50-54 ของเรื่องสั้น (ลองรันจริง)
+const SHIFT = [
+  { t: 'and', id: 290 },
+  { t: 'established', id: 4920 },
+  { t: 'himself', id: 2241 },
+  { t: 'in', id: 287 },
+  { t: 'a', id: 257 },
+];
+const SHIFT_X = SHIFT.map((_, i) => 170 + i * 102);
+
+// 8 token แรกของเรื่องสั้นหลัง BPE (ลองรันจริง) ␣ แทนช่องว่างที่ติดมากับ token
+const HEAD = [
+  { t: 'I', id: 40 },
+  { t: '␣H', id: 367 },
+  { t: 'AD', id: 2885 },
+  { t: '␣always', id: 1464 },
+  { t: '␣thought', id: 1807 },
+  { t: '␣Jack', id: 3619 },
+  { t: '␣G', id: 402 },
+  { t: 'is', id: 271 },
+];
+const HEAD_W = 74;
+const HEAD_X = HEAD.map((_, i) => 40 + i * (HEAD_W + 4));
+
+const shiftCode = `enc_text = tokenizer.encode(raw_text)
+print(len(enc_text))
+enc_sample = enc_text[50:]
+
+context_size = 4
+x = enc_sample[:context_size]
+y = enc_sample[1:context_size+1]
+print(f"x: {x}")
+print(f"y:      {y}")
+
+for i in range(1, context_size+1):
+    context = enc_sample[:i]
+    desired = enc_sample[i]
+    print(tokenizer.decode(context), "---->", tokenizer.decode([desired]))`;
+
+const shiftOut = `5145
+x: [290, 4920, 2241, 287]
+y:      [4920, 2241, 287, 257]
+ and ---->  established
+ and established ---->  himself
+ and established himself ---->  in
+ and established himself in ---->  a`;
+
+const datasetCode = `import torch
+from torch.utils.data import Dataset, DataLoader
+
+class GPTDatasetV1(Dataset):
+    def __init__(self, txt, tokenizer, max_length, stride):
+        self.input_ids = []
+        self.target_ids = []
+        token_ids = tokenizer.encode(txt)              # หั่นทั้งเรื่องทีเดียว
+
+        for i in range(0, len(token_ids) - max_length, stride):
+            input_chunk = token_ids[i:i + max_length]
+            target_chunk = token_ids[i + 1: i + max_length + 1]
+            self.input_ids.append(torch.tensor(input_chunk))
+            self.target_ids.append(torch.tensor(target_chunk))
+
+    def __len__(self):                                 # มีกี่แถว
+        return len(self.input_ids)
+
+    def __getitem__(self, idx):                        # ขอแถวที่ idx
+        return self.input_ids[idx], self.target_ids[idx]`;
+
+const loaderCode = `def create_dataloader_v1(txt, batch_size=4, max_length=256,
+                         stride=128, shuffle=True, drop_last=True,
+                         num_workers=0):
+    tokenizer = tiktoken.get_encoding("gpt2")
+    dataset = GPTDatasetV1(txt, tokenizer, max_length, stride)
+    dataloader = DataLoader(
+        dataset,
+        batch_size=batch_size,
+        shuffle=shuffle,
+        drop_last=drop_last,
+        num_workers=num_workers
+    )
+    return dataloader`;
+
+const firstRun = `dataloader = create_dataloader_v1(
+    raw_text, batch_size=1, max_length=4, stride=1, shuffle=False)
+data_iter = iter(dataloader)
+print(next(data_iter))
+print(next(data_iter))`;
+
+const firstOut = `[tensor([[  40,  367, 2885, 1464]]), tensor([[ 367, 2885, 1464, 1807]])]
+[tensor([[ 367, 2885, 1464, 1807]]), tensor([[2885, 1464, 1807, 3619]])]`;
+
+const exOut = `max_length=2 stride=2  ได้ 2,572 แถว
+[tensor([[ 40, 367]]), tensor([[ 367, 2885]])]
+[tensor([[2885, 1464]]), tensor([[1464, 1807]])]
+
+max_length=8 stride=2  ได้ 2,569 แถว
+[tensor([[  40,  367, 2885, 1464, 1807, 3619,  402,  271]]), tensor([[  367,  2885,  1464,  1807,  3619,   402,   271, 10899]])]
+[tensor([[ 2885,  1464,  1807,  3619,   402,   271, 10899,  2138]]), tensor([[ 1464,  1807,  3619,   402,   271, 10899,  2138,   257]])]`;
+
+const batchRun = `dataloader = create_dataloader_v1(
+    raw_text, batch_size=8, max_length=4, stride=4, shuffle=False)
+data_iter = iter(dataloader)
+inputs, targets = next(data_iter)
+print("Inputs:\\n", inputs)
+print("\\nTargets:\\n", targets)`;
+
+const batchOut = `Inputs:
+ tensor([[   40,   367,  2885,  1464],
+        [ 1807,  3619,   402,   271],
+        [10899,  2138,   257,  7026],
+        [15632,   438,  2016,   257],
+        [  922,  5891,  1576,   438],
+        [  568,   340,   373,   645],
+        [ 1049,  5975,   284,   502],
+        [  284,  3285,   326,    11]])
+
+Targets:
+ tensor([[  367,  2885,  1464,  1807],
+        [ 3619,   402,   271, 10899],
+        [ 2138,   257,  7026, 15632],
+        [  438,  2016,   257,   922],
+        [ 5891,  1576,   438,   568],
+        [  340,   373,   645,  1049],
+        [ 5975,   284,   502,   284],
+        [ 3285,   326,    11,   287]])`;
+
+// ศัพท์ของตอนนี้ เรียงตามลำดับที่โผล่ ครั้งแรกที่โผล่เท่านั้นที่เป็น <ReadsTerm>
+// คำที่ตอนก่อนแกะแล้ว (token, token ID, BPE, tiktoken, vocabulary, padding, special token ฯลฯ) เขียนเป็นข้อความธรรมดา
+const TERMS = {
+  target: {
+    term: 'Target',
+    say: 'ทาร์เก็ต',
+    meaning: 'คำตอบที่ถูกซึ่งโมเดลต้องทายให้ได้ ในบทนี้คือ token ถัดไป',
+    root: 'แปลตรงตัวว่าเป้า แบบเป้ายิงธนู',
+  },
+  contextSize: {
+    term: 'Context size',
+    say: 'คอนเท็กซ์ ไซซ์',
+    meaning: 'จำนวน token ที่โมเดลเห็นได้ในอินพุตหนึ่งครั้ง โค้ดของเล่มเรียกค่าเดียวกันนี้ว่า max_length และในตอนหน้าจะเรียกว่า context_length',
+  },
+  tensor: {
+    term: 'Tensor',
+    say: 'เทนเซอร์',
+    meaning: 'อาร์เรย์ตัวเลขหลายมิติของ PyTorch ตัวเลขเดี่ยว รายการ ตาราง หรือกองตารางซ้อนกันก็เป็น tensor ได้หมด',
+    root: 'มาจากละติน <i>tendere</i> แปลว่าดึงให้ตึง เดิมเป็นคำทางฟิสิกส์ที่ใช้บรรยายแรงดึงในวัตถุ',
+  },
+  dataLoader: {
+    term: 'Dataset / DataLoader',
+    say: 'เดตาเซ็ต / เดตาโหลดเดอร์',
+    meaning: 'คลาสสำเร็จรูปของ PyTorch Dataset บอกว่ามีข้อมูลกี่แถวและหยิบแถวที่เท่าไรยังไง DataLoader คอยหยิบแถวมาจัดเป็นกลุ่มส่งให้โมเดลทีละกลุ่ม',
+    note: 'ภาคผนวก A.6 ของเล่มอธิบายสองคลาสนี้',
+  },
+  slidingWindow: {
+    term: 'Sliding window',
+    say: 'สไลดิง วินโดว์',
+    meaning: 'หน้าต่างเลื่อน กรอบขนาดคงที่ที่เลื่อนไปตามข้อมูลทีละช่วง ทุกตำแหน่งที่มันหยุดได้ข้อมูลหนึ่งชุด',
+  },
+  stride: {
+    term: 'Stride',
+    say: 'สไตรด์',
+    meaning: 'ระยะที่หน้าต่างเลื่อนไปแต่ละครั้ง นับเป็นจำนวน token',
+    root: 'แปลตรงตัวว่าก้าวยาว ๆ หนึ่งก้าว',
+  },
+  batch: {
+    term: 'Batch',
+    say: 'แบตช์',
+    meaning: 'กลุ่มของแถวข้อมูลที่ส่งเข้าโมเดลพร้อมกันในรอบเดียว จำนวนแถวต่อกลุ่มเรียกว่า batch size',
+    root: 'เดิมคือขนมปังหนึ่งเตาที่อบพร้อมกัน',
+  },
+  hyperparameter: {
+    term: 'Hyperparameter',
+    say: 'ไฮเปอร์พารามิเตอร์',
+    meaning: 'ค่าที่คนตั้งก่อนฝึก เช่นขนาด batch โมเดลไม่ได้เรียนค่านี้เอง ต่างจาก parameter ที่ถูกปรับระหว่างฝึก',
+    root: '<i>hyper-</i> แปลว่าเหนือขึ้นไป คือค่าที่อยู่เหนือ parameter และกำหนดว่าการฝึกจะเป็นแบบไหน',
+  },
+  overfitting: {
+    term: 'Overfitting',
+    say: 'โอเวอร์ฟิตติง',
+    meaning: 'อาการที่โมเดลจำข้อมูลฝึกได้แม่นเกินไปจนเจอข้อมูลใหม่แล้วทำได้แย่',
+    root: '<i>fit</i> คือพอดี <i>over</i> คือเกิน เหมือนเสื้อที่ตัดพอดีตัวคนเดียวจนคนอื่นใส่ไม่ได้',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  ตอนที่ 3 เห็นแล้วว่าประโยคเดียวแตกเป็นโจทย์ทายคำถัดไปได้หลายข้อ ตอนนี้ลงมือจริงกับ 5,145 token ของเรื่องสั้นทั้งเรื่อง
+  เราจะเขียนโค้ดที่ตัดโจทย์พวกนี้ออกมาเอง จัดเป็นกลุ่ม แล้วส่งให้โมเดลทีละกลุ่ม
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ผลรันทุกชุดรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) การนับจำนวนแถวกับจำนวน batch ผมทำเอง ภาพทุกภาพผมวาดเอง บางภาพปรับจากรูปในเล่มและบอกเลขรูปไว้ใต้ภาพ ที่เหลือเล่าตามเล่ม</p>
+
+<h2>อินพุตกับเป้าหมาย ห่างกันหนึ่งช่อง</h2>
+<p class="bl-where">Section 2.6 · p.35-36</p>
+<p>
+  เล่มหั่นเรื่องสั้นด้วย BPE จากตอนที่แล้ว ได้ 5,145 token แล้วข้าม 50 ตัวแรกไป เล่มบอกแค่ว่าให้ได้ท่อนที่น่าสนใจขึ้นนิดหน่อยไว้สาธิต (p.35)
+  หยิบมาสี่ตัว <code> and established himself in</code> ซึ่งยังอยู่ในประโยคแรกของเรื่อง ใส่ตัวแปร <code>x</code> แล้วหยิบสี่ตัวเดิมแต่เลื่อนไปหนึ่งช่องใส่ <code>y</code>
+</p>
+
+<CodeBlock lang="python" title="x กับ y" code={shiftCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={shiftOut} />
+
+<ZoomableDiagram caption="x กับ y เลื่อนกันหนึ่งช่อง (วาดเอง)">
+  <svg viewBox="7 0 700 250" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label={`แถวบนคือ x สี่ช่อง ${SHIFT.slice(0, 4).map((s) => s.t).join(' ')} แถวล่างคือ y สี่ช่องที่เลื่อนไปทางขวาหนึ่งช่อง ${SHIFT.slice(1).map((s) => s.t).join(' ')} ลูกศรจากแต่ละช่องของ x ชี้ลงขวาไปที่ช่องของ y ที่เป็นคำถัดไป`} font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="bl23-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <text x="40" y="60" font-size="16" font-weight="700" style="fill:var(--rd-strong)">x (อินพุต)</text>
+    <text x="40" y="170" font-size="16" font-weight="700" style="fill:var(--rd-strong)">y (เป้าหมาย)</text>
+    {SHIFT.slice(0, 4).map((s, i) => (
+      <g>
+        <rect x={SHIFT_X[i]} y="26" width="96" height="52" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={SHIFT_X[i] + 48} y="50" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{s.t}</text>
+        <text x={SHIFT_X[i] + 48} y="70" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{s.id}</text>
+        <line x1={SHIFT_X[i] + 60} y1="80" x2={SHIFT_X[i + 1] + 36} y2="132" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#bl23-arr)" />
+      </g>
+    ))}
+    {SHIFT.slice(1).map((s, i) => (
+      <g>
+        <rect x={SHIFT_X[i + 1]} y="136" width="96" height="52" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-accent)" stroke-width="2" />
+        <text x={SHIFT_X[i + 1] + 48} y="160" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-accent-text)">{s.t}</text>
+        <text x={SHIFT_X[i + 1] + 48} y="180" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{s.id}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  <code>y</code> คือ <ReadsTerm t={TERMS.target} text="target" /> หรือเป้าหมายของ <code>x</code> ทีละตำแหน่ง ช่องแรกของ <code>x</code> คือ and ต้องทายให้ได้ established
+  สองช่องแรก and established ต้องทายให้ได้ himself ไล่ไปจนครบสี่ช่อง token สี่ตัวจึงให้โจทย์สี่ข้อในคราวเดียว
+  ตอนทายข้อไหน โมเดลจะเห็นแค่ token ที่อยู่ก่อนเป้าหมายของข้อนั้น ส่วนที่อยู่หลังจากนั้นถูกปิดไว้ วิธีปิดเป็นเรื่องของบทที่ 3
+</p>
+<p>
+  เลข 4 ในโค้ดคือ <ReadsTerm t={TERMS.contextSize} text="context size" /> จำนวน token ที่โมเดลเห็นในหนึ่งครั้ง
+  สังเกตว่าข้อความที่ถอดออกมามีช่องว่างนำหน้าทุกคำ นี่คือช่องว่างที่ BPE เก็บติดไว้กับ token แบบที่เห็นในตอนที่แล้ว
+</p>
+
+<h2>หน้าต่างเลื่อน</h2>
+<p class="bl-where">Section 2.6 · p.36-39 · Listing 2.5-2.6</p>
+<p>
+  ทำแบบนี้ด้วยมือได้ทีละชุด แต่ตอนฝึกเราต้องการโจทย์จากทั้งเรื่อง ในรูปที่ PyTorch ป้อนเข้าโมเดลได้ คือ <ReadsTerm t={TERMS.tensor} text="tensor" />
+  เล่มใช้คลาสสำเร็จรูปสองตัวของ PyTorch คือ <ReadsTerm t={TERMS.dataLoader} text="Dataset กับ DataLoader" /> เขียนคลาส <code>GPTDatasetV1</code> ต่อจาก Dataset ดังนี้
+</p>
+
+<CodeBlock lang="python" title="Listing 2.5 Dataset ของอินพุตกับเป้าหมาย" code={datasetCode} />
+
+<p>
+  หัวใจอยู่ที่ลูป <code>for</code> มันวางกรอบยาว <code>max_length</code> ตัวลงบน token ทั้งเรื่อง ตัดอินพุตออกมาหนึ่งแถว ตัดเป้าหมายที่เลื่อนไปหนึ่งช่องออกมาอีกแถว
+  แล้วเลื่อนกรอบไปข้างหน้า <code>stride</code> ช่อง ทำซ้ำจนสุดเรื่อง วิธีนี้เรียกว่า <ReadsTerm t={TERMS.slidingWindow} text="sliding window" /> และระยะที่เลื่อนแต่ละครั้งคือ <ReadsTerm t={TERMS.stride} text="stride" />
+</p>
+<p>
+  ลูปหยุดที่ <code>len(token_ids) - max_length</code> ลองนึกว่าถ้าปล่อยให้กรอบยาว 4 เริ่มที่ 4 ช่องสุดท้ายของเรื่อง x ได้ครบ 4 ตัว แต่ y ต้องใช้ token ตัวถัดจากนั้นซึ่งไม่มีแล้ว
+  ลูปจึงหยุดก่อน ให้ทุกแถวมีเป้าหมายครบ ผมนับดูกับเรื่องสั้นนี้ กรอบยาว 4 เลื่อนทีละ 1 ได้ 5,145 ลบ 4 เท่ากับ 5,141 แถว
+</p>
+<p>
+  ต่อมาคือฟังก์ชันที่ห่อ Dataset ไว้ใน DataLoader ค่าที่ตั้งได้มีสี่ตัว
+</p>
+<ul>
+  <li><code>batch_size</code>: กี่แถวต่อกลุ่ม (อธิบายที่หัวข้อ batch ข้างล่าง)</li>
+  <li><code>shuffle</code>: สลับลำดับแถวหรือไม่ ตอนฝึกจริงมักสลับ โมเดลจะได้ไม่เห็นข้อมูลเรียงลำดับเดิมทุกรอบ</li>
+  <li><code>drop_last=True</code>: ทิ้งกลุ่มสุดท้ายถ้ามีแถวไม่ครบ เล่มบอกว่ากลุ่มที่สั้นกว่าเพื่อนทำให้ค่า loss (ตัวเลขที่บอกว่าโมเดลทายผิดมากแค่ไหน) กระโดดตอนฝึก</li>
+  <li><code>num_workers</code>: จำนวนโปรเซส (โปรแกรมย่อยที่ทำงานคู่กันได้) ของ CPU ที่ช่วยเตรียมข้อมูล</li>
+</ul>
+
+<CodeBlock lang="python" title="Listing 2.6 DataLoader" code={loaderCode} />
+
+<p>
+  ลองหยิบทีละแถว (batch_size 1) กรอบยาว 4 เลื่อนทีละ 1 ไม่สลับลำดับ <code>iter</code> กับ <code>next</code> ในโค้ดคือขอกลุ่มถัดไปจาก DataLoader ทีละกลุ่ม
+</p>
+
+<CodeBlock lang="python" title="หยิบสองแถวแรก" code={firstRun} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={firstOut} />
+
+<p>
+  แต่ละแถวมีสอง tensor คืออินพุตกับเป้าหมาย แถวที่สองเหมือนแถวแรกที่เลื่อนไปหนึ่งช่อง 367 ซึ่งเป็นตัวที่สองของแถวแรก กลายเป็นตัวแรกของแถวที่สอง
+  สี่เลขแรก 40, 367, 2885, 1464 คือ <code>I</code>, <code> H</code>, <code>AD</code>, <code> always</code> ซึ่งก็คือ "I HAD always" ต้นเรื่องนั่นเอง
+  ขนาด 4 เลือกมาให้ดูง่าย ของจริงมักใช้อย่างน้อย 256 ซึ่งเป็นค่าตั้งต้นในฟังก์ชันนี้ด้วย
+  ถ้าใช้ค่าตั้งต้นทั้งชุด กรอบ 256 เลื่อนทีละ 128 เรื่องสั้นนี้ให้แค่ 39 แถว
+</p>
+
+<ZoomableDiagram caption="stride 1 เทียบ stride 4 (ปรับจากรูป 2.14)">
+  <svg viewBox="0 0 700 330" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label={`สองชุด ชุดบนคือ stride 1 กรอบแรกครอบ token ที่ 1 ถึง 4 กรอบที่สองครอบ token ที่ 2 ถึง 5 ชุดล่างคือ stride 4 กรอบแรกครอบ token ที่ 1 ถึง 4 กรอบที่สองครอบ token ที่ 5 ถึง 8 token แปดตัวคือ ${HEAD.map((h) => h.t.replace('␣', ' ')).join(' ')}`} font-family="Sarabun, sans-serif">
+    {[0, 1].map((g) => (
+      <g>
+        <text x="40" y={24 + g * 150} font-size="16" font-weight="700" style="fill:var(--rd-strong)">{g === 0 ? 'stride 1: เลื่อนทีละ 1 ช่อง' : 'stride 4: เลื่อนทีละ 4 ช่อง'}</text>
+        {HEAD.map((h, i) => (
+          <g>
+            <rect x={HEAD_X[i]} y={44 + g * 150} width={HEAD_W} height="40" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+            <text x={HEAD_X[i] + HEAD_W / 2} y={69 + g * 150} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{h.t}</text>
+          </g>
+        ))}
+        <rect x={HEAD_X[0] - 3} y={40 + g * 150} width={HEAD_W * 4 + 12 + 6} height="48" rx="8" style="fill:none;stroke:var(--rd-accent)" stroke-width="3" />
+        <text x={HEAD_X[0]} y={110 + g * 150} font-size="14" style="fill:var(--rd-accent-text)">แถวที่ 1</text>
+        <rect x={HEAD_X[g === 0 ? 1 : 4] - 6} y={34 + g * 150} width={HEAD_W * 4 + 12 + 12} height="60" rx="8" style="fill:none;stroke:var(--rd-note)" stroke-width="3" stroke-dasharray="7 4" />
+        <text x={HEAD_X[g === 0 ? 1 : 4] + HEAD_W * 4 + 12} y={110 + g * 150} text-anchor="end" font-size="14" style="fill:var(--rd-ink)">แถวที่ 2 (เส้นประ)</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ในภาพ ␣ คือช่องว่างที่ติดมากับ token ถ้า stride เท่ากับ 1 แถวติดกันใช้ token ซ้ำกันสามในสี่ตัว ถ้า stride เท่ากับความยาวกรอบ แถวถัดไปเริ่มต่อจากที่แถวก่อนจบพอดี
+</p>
+<p>
+  Exercise 2.2 ให้ลองค่าอื่น ผมรันสองชุดที่เล่มแนะนำ กรอบ 2 เลื่อนทีละ 2 แถวไม่ซ้อนกันเลย ส่วนกรอบ 8 เลื่อนทีละ 2 แถวติดกันซ้อนกันหกตัว
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง: Exercise 2.2 (สองแถวแรกของแต่ละชุด)" code={exOut} />
+
+<h2>ทีละหลายแถว: batch</h2>
+<p class="bl-where">Section 2.6 · p.39-41</p>
+<p>
+  ส่งทีละแถวไว้ดูให้เข้าใจ ตอนฝึกจริงเราส่งหลายแถวพร้อมกันเป็น <ReadsTerm t={TERMS.batch} text="batch" />
+  ตอนฝึก (บทที่ 5) โมเดลจะดูผลทายของทั้ง batch แล้วปรับ weight หนึ่งครั้ง ขนาด batch จึงเป็นเรื่องได้อย่างเสียอย่าง
+  batch เล็กใช้หน่วยความจำน้อย แต่เห็นตัวอย่างน้อยต่อครั้ง ทิศที่ปรับจึงแกว่งไปมามากกว่า (เล่มเรียกว่า noisy)
+  ค่าที่เราตั้งเองก่อนฝึก ไม่ได้มาจากการฝึก เช่นขนาด batch เรียกว่า <ReadsTerm t={TERMS.hyperparameter} text="hyperparameter" />
+</p>
+<p>
+  ลอง batch ละ 8 แถว กรอบยาว 4 และเลื่อนทีละ 4 เท่ากับความยาวกรอบ
+</p>
+
+<CodeBlock lang="python" title="batch ละ 8 แถว" code={batchRun} />
+<CodeBlock lang="text" title="ลองรันจริง (ตรงกับเล่ม)" code={batchOut} />
+
+<p>
+  ได้ tensor ขนาด 8 x 4 สองก้อน แต่ละแถวของ Targets คือแถวเดียวกันของ Inputs ที่เลื่อนไปหนึ่งช่อง
+  ดูแถวแรก เป้าหมายตัวสุดท้ายคือ 1807 ซึ่งเป็นอินพุตตัวแรกของแถวที่สองพอดี แปลว่าไม่มี token ไหนถูกข้าม
+</p>
+<p>
+  เล่มเลือก stride เท่ากับความยาวกรอบด้วยเหตุผลสองข้อ ข้อแรกใช้ข้อมูลครบทุกคำ ข้อสองแถวไม่ซ้อนกัน เพราะยิ่งซ้อนมาก โมเดลยิ่งเห็นท่อนเดิมซ้ำ ซึ่งเสี่ยง <ReadsTerm t={TERMS.overfitting} text="overfitting" /> มากขึ้น คือจำท่อนที่เห็นบ่อยได้แม่น แต่เจอท่อนใหม่แล้วทายไม่เก่ง
+  ผมนับต่อ ตั้งค่าแบบนี้เรื่องสั้นให้ 1,286 แถว แบ่งเป็น batch ละ 8 ได้ 160 batch เต็ม ส่วนหกแถวที่เหลือไม่ครบ batch ถูก <code>drop_last</code> ทิ้งไป
+</p>
+<p>
+  ถึงตรงนี้ข้อมูลฝึกพร้อมแล้ว แต่ยังเป็นเลข ID อยู่ ตอนหน้าจะเปลี่ยนแต่ละเลขเป็น vector และใส่ข้อมูลว่า token แต่ละตัวอยู่ตำแหน่งไหน
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ถ้า x = [290, 4920, 2241, 287] แล้ว y ที่ถูกต้องคืออะไร',
+      choices: [
+        '[290, 4920, 2241, 287] เหมือน x ทุกตัว',
+        '[4920, 2241, 287, 257] คือ x ที่เลื่อนไปหนึ่งช่อง',
+        '[257] คือ token ถัดไปตัวเดียว เพราะโจทย์หนึ่งชุดมีคำตอบได้คำเดียว',
+      ],
+      answer: 1,
+      why: 'เป้าหมายคือ token ชุดเดิมที่เลื่อนไปหนึ่งช่อง แต่ละตำแหน่งของ y คือคำถัดไปของ x ตำแหน่งเดียวกัน token สี่ตัวจึงให้โจทย์สี่ข้อ',
+    },
+    {
+      q: 'GPTDatasetV1 กับเรื่องสั้น 5,145 token ใช้กรอบยาว 4 เลื่อนทีละ 1 ได้กี่แถว',
+      choices: ['1,286 แถว', '5,145 แถว', '5,141 แถว', '160 แถว'],
+      answer: 2,
+      why: 'ลูปวิ่งจาก 0 ถึง 5,145 ลบ 4 เพื่อให้แถวสุดท้ายยังมีเป้าหมายครบ ได้ 5,141 แถว ส่วน 1,286 คือจำนวนแถวตอนเลื่อนทีละ 4 และ 160 คือจำนวน batch',
+    },
+    {
+      q: 'ตั้ง stride เท่ากับความยาวกรอบ (เช่น 4 กับ 4) ได้อะไร',
+      choices: [
+        'แถวไม่ซ้อนกันและไม่มี token ถูกข้าม',
+        'แถวซ้อนกันสามในสี่ตัว',
+        'ข้าม token ไปครึ่งหนึ่งของเรื่อง',
+      ],
+      answer: 0,
+      why: 'แถวถัดไปเริ่มตรงที่แถวก่อนจบพอดี ใช้ข้อมูลครบ และลดการเห็นท่อนเดิมซ้ำซึ่งเสี่ยง overfitting',
+    },
+    {
+      q: 'drop_last=True ทำอะไร',
+      choices: [
+        'ทิ้ง token ตัวสุดท้ายของทุกแถว',
+        'ทิ้งแถวสุดท้ายของเรื่องสั้นเสมอ',
+        'ทิ้ง <|endoftext|> ออกจากข้อมูล',
+        'ทิ้ง batch สุดท้ายถ้ามีแถวไม่ครบ',
+      ],
+      answer: 3,
+      why: 'batch ที่สั้นกว่าเพื่อนทำให้ค่า loss ตอนฝึกกระโดดได้ ในการรันของผม 1,286 แถวแบ่ง batch ละ 8 ได้ 160 batch เต็ม อีกหกแถวถูกทิ้ง',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

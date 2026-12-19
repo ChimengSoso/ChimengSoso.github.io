@@ -1,0 +1,333 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 40 ของ Build a Large Language Model (From Scratch) · บทที่ 7 Section 7.4-7.5 (p.223-229)
+// เล่าใหม่ด้วยคำของเรา เลขหน้าเป็นเลขที่พิมพ์ในเล่ม ภาพวาดเองทั้งหมด บางภาพปรับจากรูปในเล่ม (บอกเลขรูปใต้ภาพ)
+// โค้ดมาจากเล่ม (repo ของผู้เขียน rasbt/LLMs-from-scratch เป็น Apache 2.0)
+// รันจริง: Windows 11, Python 3.12, torch 2.15.0 CPU (SCRATCH/bllm7/run-notes/run.md) data loader ได้ขนาด batch ตรงกับเล่ม
+// ไม่ได้รัน Listing 7.7 (ต้องดาวน์โหลด GPT-2 355M 1.42 GB) คำตอบของ 355M ก่อน fine-tune ยกจากเล่ม p.229
+// รันจริงรอบเสริม 2026-12-18: ให้ตัว 124M ที่ยังไม่ fine-tune ตอบคู่แรกของชุดตรวจ (greedy 35 token) ผลอยู่ใน SCRATCH/bllm7/run-notes/evening_untouched_output.txt
+
+const deviceCode = `device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+# if torch.backends.mps.is_available():   # เปิดสองบรรทัดนี้ ถ้าใช้ Mac ชิป Apple Silicon
+#     device = torch.device("mps")
+print("Device:", device)
+
+from functools import partial
+customized_collate_fn = partial(
+    custom_collate_fn,
+    device=device,               # กรอกค่าไว้ก่อน DataLoader จะส่งมาแค่ batch
+    allowed_max_length=1024      # ยาวสุดที่ GPT-2 รับได้
+)`;
+
+const loaderCode = `from torch.utils.data import DataLoader
+
+num_workers = 0      # โหลดข้อมูลใน process หลัก แบบตอนที่ 31
+batch_size = 8
+torch.manual_seed(123)
+
+train_dataset = InstructionDataset(train_data, tokenizer)
+train_loader = DataLoader(
+    train_dataset, batch_size=batch_size,
+    collate_fn=customized_collate_fn,
+    shuffle=True,              # สลับลำดับทุก epoch
+    drop_last=True,            # batch สุดท้ายที่ไม่ครบ 8 ทิ้งไป
+    num_workers=num_workers
+)
+# val_loader กับ test_loader สร้างแบบเดียวกัน แต่ shuffle=False และ drop_last=False
+
+print("Train loader:")
+for inputs, targets in train_loader:
+    print(inputs.shape, targets.shape)`;
+
+const loaderOut = `Device: cpu
+Train loader:
+torch.Size([8, 61]) torch.Size([8, 61])
+torch.Size([8, 76]) torch.Size([8, 76])
+torch.Size([8, 73]) torch.Size([8, 73])
+torch.Size([8, 68]) torch.Size([8, 68])
+torch.Size([8, 65]) torch.Size([8, 65])
+...
+torch.Size([8, 74]) torch.Size([8, 74])
+torch.Size([8, 69]) torch.Size([8, 69])
+
+# ผมนับเพิ่ม
+Train batches: 116 | val: 7 | test: 14
+min/max train seq len in batches: 57 91
+val shapes: [(8, 74), (8, 76), (8, 74), (8, 68), (8, 61), (8, 62), (7, 59)]`;
+
+const loadCode = `from gpt_download import download_and_load_gpt2
+from chapter04 import GPTModel
+from chapter05 import load_weights_into_gpt
+
+BASE_CONFIG = {
+    "vocab_size": 50257,      # คลังคำ
+    "context_length": 1024,   # ยาวสุดที่รับได้
+    "drop_rate": 0.0,         # ไม่ใช้ dropout
+    "qkv_bias": True          # GPT-2 มี bias ใน query key value
+}
+model_configs = {
+    "gpt2-small (124M)":  {"emb_dim": 768,  "n_layers": 12, "n_heads": 12},
+    "gpt2-medium (355M)": {"emb_dim": 1024, "n_layers": 24, "n_heads": 16},
+    "gpt2-large (774M)":  {"emb_dim": 1280, "n_layers": 36, "n_heads": 20},
+    "gpt2-xl (1558M)":    {"emb_dim": 1600, "n_layers": 48, "n_heads": 25},
+}
+CHOOSE_MODEL = "gpt2-medium (355M)"
+BASE_CONFIG.update(model_configs[CHOOSE_MODEL])
+
+model_size = CHOOSE_MODEL.split(" ")[-1].lstrip("(").rstrip(")")   # ได้ "355M"
+settings, params = download_and_load_gpt2(model_size=model_size, models_dir="gpt2")
+
+model = GPTModel(BASE_CONFIG)
+load_weights_into_gpt(model, params)
+model.eval();`;
+
+const tryCode = `from chapter05 import generate, text_to_token_ids, token_ids_to_text
+
+torch.manual_seed(123)
+input_text = format_input(val_data[0])      # คู่แรกของชุดตรวจ
+print(input_text)
+
+token_ids = generate(
+    model=model,
+    idx=text_to_token_ids(input_text, tokenizer),
+    max_new_tokens=35,
+    context_size=BASE_CONFIG["context_length"],
+    eos_id=50256,                           # เจอ 50256 เมื่อไรก็หยุด
+)
+generated_text = token_ids_to_text(token_ids, tokenizer)
+response_text = generated_text[len(input_text):].strip()   # ตัดส่วนที่เป็นคำสั่งออก
+print(response_text)`;
+
+const promptOut = `Below is an instruction that describes a task. Write a response that appropriately completes the request.
+
+### Instruction:
+Convert the active sentence to passive: 'The chef cooks the meal every day.'`;
+
+const ourUntouchedOut = `### Instruction:
+
+Convert the active sentence to passive: 'The chef cooks the meal every day.'
+
+### Instruction:
+
+Convert the active`;
+
+const bookOut = `### Response:
+
+The chef cooks the meal every day.
+
+### Instruction:
+
+Convert the active sentence to passive: 'The chef cooks the`;
+
+// สี่ขนาดของ GPT-2 จาก model_configs ใน Listing 7.7
+const SIZES = [
+  { name: 'gpt2-small', p: 124, emb: 768, lay: 12, head: 12, note: 'บทที่ 5-6' },
+  { name: 'gpt2-medium', p: 355, emb: 1024, lay: 24, head: 16, note: 'บทนี้' },
+  { name: 'gpt2-large', p: 774, emb: 1280, lay: 36, head: 20, note: '' },
+  { name: 'gpt2-xl', p: 1558, emb: 1600, lay: 48, head: 25, note: '' },
+];
+const PW = 300 / 1558;
+
+const TERMS = {
+  partial: {
+    term: 'functools.partial',
+    say: 'ฟังก์ทูลส์ ดอต พาร์เชียล',
+    meaning: 'ฟังก์ชันใน Python ที่สร้างฟังก์ชันใหม่จากฟังก์ชันเดิม โดยกรอกพารามิเตอร์บางตัวไว้ล่วงหน้า คนเรียกทีหลังส่งแค่ตัวที่เหลือ',
+    root: '<i>partial</i> แปลว่าบางส่วน คือส่งพารามิเตอร์ให้บางส่วนก่อน',
+  },
+  mps: {
+    term: 'mps (Apple Silicon)',
+    say: 'เอ็มพีเอส',
+    meaning: 'ชื่อ device ใน PyTorch สำหรับใช้ GPU ที่อยู่ในชิป M1, M2, M3 ของ Mac เล่มเตือนว่าตอนเขียนยังเป็นของทดลอง ตัวเลขอาจต่างจากเล่มเล็กน้อย',
+    root: 'ย่อมาจาก <i>Metal Performance Shaders</i> ชุดเครื่องมือคำนวณบน GPU ของ Apple',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  batch แรกที่ data loader ของบทนี้หยิบมามีขนาด 8 x 61 batch ที่สอง 8 x 76 batch ที่สาม 8 x 73 ทุก batch มี 8 คู่เท่ากัน แต่กว้างไม่เท่ากัน ผมรันได้ลำดับเดียวกับที่เล่มพิมพ์ไว้ทุกตัว นี่คือผลของ collate function ที่เขียนในสองตอนก่อน เมื่อมันได้ทำงานจริงกับ 935 คู่
+</p>
+<p class="bl-tone">โค้ดเป็นของเล่ม ส่วน data loader ผมรันจริงบนเครื่องผม (Python 3.12, torch 2.15.0 CPU) ส่วนโหลดและลองโมเดล 355M ผมไม่ได้รัน เพราะต้องดาวน์โหลด 1.42 GB ผลส่วนนั้นยกจากเล่ม แต่ผมลองให้ตัว 124M ที่มีในเครื่องตอบดูหนึ่งข้อ ตัวเลขที่ผมนับเพิ่มจะมีคำว่า "ผม" นำหน้า ภาพผมวาดเอง</p>
+
+<h2>ย้ายข้อมูลไป device ตั้งแต่ใน collate function</h2>
+<p class="bl-where">Section 7.4 · Figure 7.14 · p.223-224</p>
+<p>
+  บรรทัดสุดท้ายของ <code>custom_collate_fn</code> ย้าย tensor ไปที่ device เลย (<code>.to(device)</code>) ส่วนบทที่ 5 และ 6 ย้ายข้อมูลในวงวนการฝึก เล่มบอกข้อดีว่าถ้าย้ายตั้งแต่ตอนจัด batch งานย้ายจะเกิดเบื้องหลัง นอกวงวนการฝึก ไม่ไปขวางให้ GPU ต้องรอ (p.224 เล่มไม่ได้ลงรายละเอียดว่าทำงานเบื้องหลังได้อย่างไร)
+</p>
+<p>
+  device เป็นได้สามแบบ <code>"cpu"</code> <code>"cuda"</code> สำหรับ GPU ของ NVIDIA และ <ReadsTerm t={TERMS.mps} text={'"mps"'} /> สำหรับ Mac ชิป Apple Silicon เครื่องผมไม่มี GPU จึงได้ cpu ส่วน notebook ใน repo ของผู้เขียนรันบน mps ตอนหน้าจะเห็นเลขของ notebook ที่ต่างจากเล่มเล็กน้อยด้วยเหตุนี้
+</p>
+
+<h2>partial: กรอกค่าไว้ก่อน</h2>
+<p class="bl-where">Section 7.4 · p.224</p>
+<p>
+  DataLoader เรียก collate function โดยส่งมาแค่ batch ตัวเดียว แต่ <code>custom_collate_fn</code> อยากรู้ device กับความยาวสูงสุดด้วย เล่มใช้ <ReadsTerm t={TERMS.partial} text="partial" /> สร้างฟังก์ชันใหม่ที่กรอก <code>device</code> กับ <code>allowed_max_length=1024</code> ไว้แล้ว 1,024 คือความยาวสูงสุดที่ GPT-2 รับได้ ซึ่งตอนที่ 39 เห็นแล้วว่ากับข้อมูลชุดนี้ไม่เคยได้ตัดจริง
+</p>
+
+<CodeBlock lang="python" title="เลือก device แล้วกรอกค่าด้วย partial" code={deviceCode} />
+
+<h2>data loader สามตัว</h2>
+<p class="bl-where">Section 7.4 · Listing 7.6 · p.225-226</p>
+<p>
+  ที่เหลือเหมือนบทที่ 6 ทุกอย่าง ต่างแค่ส่ง <code>collate_fn=customized_collate_fn</code> เข้าไป loader ชุดฝึกสลับลำดับทุก epoch และทิ้ง batch สุดท้ายที่ไม่ครบ 8 ส่วน loader ชุดตรวจกับชุดทดสอบไม่สลับและไม่ทิ้งอะไร
+</p>
+
+<CodeBlock lang="python" title="Listing 7.6 data loader" code={loaderCode} />
+<CodeBlock lang="text" title="ลองรันจริง (ขนาด batch ตรงกับเล่ม p.225-226)" code={loaderOut} />
+
+<p>
+  ผมนับเพิ่ม ชุดฝึกได้ 116 batch คือ 935 หาร 8 ได้ 116 เศษ 7 และเศษ 7 คู่ถูกทิ้ง ชุดตรวจ 55 คู่ได้ 7 batch โดย batch สุดท้ายมี 7 คู่ ชุดทดสอบ 110 คู่ได้ 14 batch ความกว้างของ batch ชุดฝึกอยู่ระหว่าง 57 ถึง 91
+</p>
+<p>
+  ลำดับที่สุ่มได้ตรงกับเล่มเพราะ seed 123 ตัวเดียวกัน แต่ PyTorch คนละรุ่นอาจสุ่มได้ไม่ตรงกัน ถ้าเครื่องคุณได้ 8 x 61 ไม่ตรงก็ไม่ได้แปลว่าโค้ดผิด
+</p>
+
+<h2>GPT-2 ตัวกลาง 355M</h2>
+<p class="bl-where">Section 7.5 · Figure 7.15 · Listing 7.7 · p.226-228</p>
+<p>
+  ถึงขั้นโหลดโมเดล บทที่ 5 และ 6 ใช้ GPT-2 ตัวเล็กสุด 124 ล้าน parameter บทนี้เล่มเปลี่ยนไปใช้ตัวกลางที่ชื่อรุ่น 355M ชื่อนี้นับแบบใช้ weight ชุดเดียวกับ token embedding เหมือนเรื่อง 124M กับ 163M ในตอนที่ 21 ซึ่งตารางของตอนนั้นนับตัวกลางได้ 354.7 ล้านแบบใช้ร่วม และ 406.2 ล้านแบบที่ GPTModel ของเล่มเก็บจริง เหตุผลของเล่มคือตัว 124M เล็กเกินกว่าจะเรียนรู้รูปแบบที่ซับซ้อนของการทำตามคำสั่งให้ได้ผลน่าพอใจ ไฟล์ weight ตัวกลางใหญ่ราว 1.42 GB ราวสามเท่าของตัวเล็ก
+</p>
+<p>
+  โค้ดโหลดเหมือน Section 5.5 และ 6.4 ของเล่ม (ตอนที่ 27 และ 32) เปลี่ยนแค่ <code>CHOOSE_MODEL</code> เป็น <code>"gpt2-medium (355M)"</code> ตาราง <code>model_configs</code> มีสี่ขนาด ต่างกันที่ความกว้างของ embedding (<code>emb_dim</code>) จำนวน transformer block (<code>n_layers</code>) และจำนวนหัวของ attention (<code>n_heads</code>)
+</p>
+
+<CodeBlock lang="python" title="Listing 7.7 โหลด GPT-2 355M (ผมไม่ได้รัน)" code={loadCode} />
+
+<ZoomableDiagram caption="สี่ขนาดของ GPT-2 ใน model_configs บทนี้ใช้ตัวที่สอง (วาดเอง)">
+  <svg viewBox="0 0 720 300" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label={SIZES.map((s) => `${s.name} ${s.p} ล้าน emb_dim ${s.emb} n_layers ${s.lay} n_heads ${s.head}`).join(' · ')} font-family="Sarabun, sans-serif">
+    <text x="20" y="28" font-size="14" font-weight="700" style="fill:var(--rd-muted)">ขนาด</text>
+    <text x="150" y="28" font-size="14" font-weight="700" style="fill:var(--rd-muted)">parameter (ล้าน)</text>
+    <text x="520" y="28" font-size="14" font-weight="700" style="fill:var(--rd-muted)">emb_dim · layers · heads</text>
+    {SIZES.map((s, i) => (
+      <g>
+        <text x="20" y={68 + i * 52} font-size="15" font-weight={i === 1 ? 700 : 400} style={i === 1 ? 'fill:var(--rd-accent-text)' : 'fill:var(--rd-ink)'}>{s.name}</text>
+        <rect x="150" y={50 + i * 52} width={s.p * PW} height="26" rx="4" style={i === 1 ? 'fill:var(--rd-accent);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width="1.3" />
+        <text x={156 + s.p * PW} y={68 + i * 52} font-size="14" style="fill:var(--rd-ink)">{s.p.toLocaleString('en-US')}</text>
+        <text x="520" y={68 + i * 52} font-size="14" style="fill:var(--rd-ink)">{s.emb} · {s.lay} · {s.head}</text>
+        {s.note && <text x="700" y={68 + i * 52} text-anchor="end" font-size="14" style="fill:var(--rd-muted)">{s.note}</text>}
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เครื่องผมมีแค่ weight ของตัว 124M ที่แปลงไว้ตั้งแต่บทที่ 5 ผมไม่ได้โหลดตัว 355M มาเพิ่ม ทุกตัวเลขของตัว 355M ในบทนี้จึงมาจากเล่ม หรือจาก notebook ใน repo ของผู้เขียน
+</p>
+
+<h2>ลองก่อน fine-tune</h2>
+<p class="bl-where">Section 7.5 · p.228-229</p>
+<p>
+  ก่อนฝึก เล่มวัดพื้นไว้ก่อน ให้โมเดลตอบคู่แรกของชุดตรวจ ซึ่งสั่งให้เปลี่ยนประโยคเป็น passive voice ข้อความที่ส่งเข้าไปคือผลของ <code>format_input</code> ที่จบตรงคำสั่ง ไม่มีป้าย <code>### Response:</code>
+</p>
+
+<CodeBlock lang="text" title="ข้อความที่ส่งเข้าโมเดล (ลองรันจริง ตรงกับเล่ม p.228)" code={promptOut} />
+
+<p>
+  <code>generate</code> ของตอนที่ 26 คืนข้อความทั้งก้อน คือคำสั่งที่ส่งเข้าไปต่อด้วยสิ่งที่โมเดลเขียน ตอน pretrain แบบนี้สะดวก เพราะอยากอ่านต่อกันเป็นเรื่องเดียว แต่ตอนวัดผลเราอยากได้แค่คำตอบ เล่มจึงตัดตัวอักษร <code>len(input_text)</code> ตัวแรกทิ้ง แล้ว <code>.strip()</code> ช่องว่างหัวท้าย
+</p>
+
+<CodeBlock lang="python" title="ให้โมเดลตอบ แล้วตัดส่วนคำสั่งออก" code={tryCode} />
+
+<ZoomableDiagram caption="generate คืนคำสั่งกับคำตอบติดกัน ตัดที่ len(input_text) จะเหลือแค่คำตอบ (วาดเอง)">
+  <svg viewBox="0 0 720 218" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="แถบยาวหนึ่งแถบคือ generated_text ส่วนซ้ายคือ input_text คำสั่งที่ส่งเข้าไป ส่วนขวาคือสิ่งที่โมเดลเขียนต่อ เส้นแบ่งอยู่ที่ len(input_text) ส่วนขวาคือ response_text" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="c74-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <text x="40" y="30" font-size="15" font-weight="700" style="fill:var(--rd-strong)">generated_text</text>
+    <rect x="40" y="44" width="400" height="48" rx="6" style="fill:var(--rd-surface);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <text x="240" y="74" text-anchor="middle" font-size="15" style="fill:var(--rd-muted)">input_text (คำสั่งที่ส่งเข้าไป)</text>
+    <rect x="440" y="44" width="240" height="48" rx="6" style="fill:var(--rd-accent);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="560" y="74" text-anchor="middle" font-size="15" style="fill:var(--rd-accent-ink)">ที่โมเดลเขียนต่อ</text>
+    <line x1="440" y1="34" x2="440" y2="104" style="stroke:var(--rd-bad)" stroke-width="2.5" stroke-dasharray="6 4" />
+    <text x="440" y="124" text-anchor="middle" font-size="14" style="fill:var(--rd-bad)">ตัดที่ len(input_text)</text>
+    <line x1="560" y1="96" x2="560" y2="140" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#c74-arr)" />
+    <text x="560" y="162" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">response_text</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ตัว 355M ของเล่มตอบออกมาแบบเดียวกับที่เห็นตอนเปิดตอนที่ 37
+</p>
+
+<CodeBlock lang="text" title="คำตอบของ GPT-2 355M ก่อน fine-tune (จากเล่ม p.229)" code={bookOut} />
+
+<p>
+  ที่ควรสังเกตเพิ่มคือมันจบกลางประโยค ดูจากตรงนี้มันน่าจะเขียนจนครบ 35 token ที่ให้ไว้ โดยไม่เขียน 50256 ออกมาหยุดเอง เพราะยังไม่เคยมีใครสอนว่าตอบเสร็จแล้วต้องหยุด
+</p>
+
+<p>
+  ผมลองคำสั่งเดียวกันกับตัว 124M ที่มีในเครื่อง (เล่มใช้ 355M ผลจึงเทียบกันตรง ๆ ไม่ได้)
+</p>
+
+<CodeBlock lang="text" title="ลองรันจริง ตัว 124M ก่อน fine-tune (Python 3.12, torch 2.15.0 CPU)" code={ourUntouchedOut} />
+
+<p>
+  ตัวเล็กไม่ตอบเลยสักคำ มันเขียนหัว ### Instruction: แล้วลอกคำสั่งเดิมซ้ำ จนถูกตัดกลางประโยคเหมือนตัว 355M
+</p>
+
+<p>
+  ตอนหน้าเอาโมเดลตัวนี้กับ data loader ที่ได้ไปฝึกจริง แล้วดูว่า loss กับคำตอบเปลี่ยนไปแค่ไหน
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ชุดฝึก 935 คู่ batch ละ 8 และ drop_last=True ได้กี่ batch',
+      choices: ['116', '117', '118'],
+      answer: 0,
+      why: '935 หาร 8 ได้ 116 เศษ 7 drop_last=True ทิ้ง batch สุดท้ายที่มีแค่ 7 คู่ จึงเหลือ 116 batch ส่วนชุดตรวจไม่ทิ้ง ได้ batch สุดท้ายขนาด 7',
+    },
+    {
+      q: 'เล่มใช้ partial กับ custom_collate_fn เพื่ออะไร',
+      choices: [
+        'ทำให้ฟังก์ชันรันเร็วขึ้น',
+        'กรอก device กับ allowed_max_length ไว้ก่อน เพราะ DataLoader ส่งมาแค่ batch',
+        'แบ่ง batch ให้เล็กลงครึ่งหนึ่ง',
+      ],
+      answer: 1,
+      why: 'partial สร้างฟังก์ชันใหม่ที่กรอกพารามิเตอร์บางตัวไว้แล้ว DataLoader เรียกด้วย batch ตัวเดียวก็ได้ค่าที่เหลือครบ',
+    },
+    {
+      q: 'ทำไมบทนี้เปลี่ยนจาก GPT-2 124M เป็น 355M',
+      choices: [
+        'เพราะตัว 124M ไม่มี token 50256',
+        'เพราะตัว 355M ดาวน์โหลดเร็วกว่า',
+        'เล่มบอกว่าตัว 124M เล็กเกินกว่าจะเรียนการทำตามคำสั่งให้ได้ผลน่าพอใจ',
+      ],
+      answer: 2,
+      why: 'เล่มให้เหตุผลเรื่องความจุของโมเดล ตัวเล็กเก็บรูปแบบที่ซับซ้อนของการทำตามคำสั่งไม่พอ ส่วนไฟล์ 355M ใหญ่กว่าราวสามเท่า ดาวน์โหลดนานกว่า',
+    },
+    {
+      q: 'generated_text[len(input_text):] ทำอะไร',
+      choices: [
+        'ตัดตัวอักษรช่วงที่เป็นคำสั่งที่ส่งเข้าไปออก เหลือแค่ส่วนที่โมเดลเขียน',
+        'นับว่าโมเดลเขียนกี่ token',
+        'ตัด token 50256 ออก',
+      ],
+      answer: 0,
+      why: 'generate คืนคำสั่งต่อด้วยคำตอบเป็นข้อความเดียว การหั่นตั้งแต่ตัวอักษรที่ len(input_text) จึงเหลือแค่ส่วนที่โมเดลเขียนต่อ',
+    },
+  ]}
+/>
+
+<style>
+  .bl-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .bl-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

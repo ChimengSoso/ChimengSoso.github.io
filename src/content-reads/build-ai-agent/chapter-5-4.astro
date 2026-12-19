@@ -1,0 +1,398 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 20 ของ Build an AI Agent (From Scratch) · บทที่ 5 "Building knowledge bases with RAG"
+// หัวข้อ 5.4 หน้า 131-140 ของเล่ม (เลขหน้าที่พิมพ์ในเล่ม)
+// โค้ดที่ติดเลข listing เป็นของเล่ม tool อ่านไฟล์ใน repo (scratch_agents/tools/file_tools.py) ตรงกับ listing 5.15-5.19
+// รันจริงบน Windows 11, Python 3.13, Ollama กับ llama3.2:3b เมื่อ 10 ธ.ค. 2026
+//   shop.zip (notes.txt, sales.csv, report.md, data/x.json) เป็นไฟล์ของผม คำถามยอดรวมคอลัมน์ amount ก็ของผม
+//   agent ของผมตั้ง max_steps=10 (เล่มใช้ 20) ไม่ได้ใส่ read_media_file (ต้องใช้ OpenAI)
+// GAIA (listing 5.12-5.14, 5.22-5.23) ไม่ได้รัน ชุดข้อมูลต้องขอสิทธิ์และเล่มใช้ GPT-5 เรื่องโจทย์ Job Listing.pdf เป็นของเล่ม p.140
+// ภาพทางเดินของ tool บน shop.zip กับภาพผลแปดครั้งวาดเองจากผลรัน
+
+const TERMS = {
+  zip: {
+    term: 'Zip',
+    say: 'ซิป',
+    meaning: 'ไฟล์ที่บีบหลายไฟล์และโฟลเดอร์รวมเป็นก้อนเดียว ต้องแตก (extract หรือ unzip) ก่อนถึงจะเปิดไฟล์ข้างในได้',
+    root: 'ตั้งชื่อตามซิปของเสื้อผ้า รูดปิดให้ของเข้าไปรวมกันอยู่ข้างในอย่างเร็ว',
+  },
+  snapshot: {
+    term: 'snapshot_download',
+    say: 'สแนปช็อต ดาวน์โหลด',
+    meaning: 'ฟังก์ชันของไลบรารี huggingface_hub ที่ดาวน์โหลดไฟล์ทั้งชุดของ repo บน Hugging Face ลงเครื่อง เลือกเอาเฉพาะโฟลเดอร์ที่ต้องการได้',
+    root: '<i>snapshot</i> คือภาพถ่ายของทุกอย่าง ณ เวลาหนึ่ง',
+  },
+  workspace: {
+    term: 'Workspace',
+    say: 'เวิร์กสเปซ',
+    meaning: 'โฟลเดอร์ทำงานที่ agent แตกไฟล์ แก้ไฟล์ หรือสร้างไฟล์ได้ แยกจากต้นฉบับที่เก็บไว้',
+  },
+  pandas: {
+    term: 'pandas',
+    say: 'แพนดัส',
+    meaning: 'ไลบรารี Python สำหรับอ่านและจัดการข้อมูลแบบตาราง อ่าน CSV และ Excel ได้ในบรรทัดเดียว',
+    root: 'มาจาก <i>panel data</i> ศัพท์สถิติของข้อมูลที่เก็บหลายช่วงเวลา ไม่ได้มาจากหมีแพนด้า แม้โลโก้จะชวนให้คิดแบบนั้น',
+  },
+  markdown: {
+    term: 'Markdown',
+    say: 'มาร์กดาวน์',
+    meaning: 'วิธีเขียนข้อความธรรมดาให้มีหัวข้อ ตัวหนา และตาราง ตารางใช้เส้น | คั่นช่อง LLM อ่านรูปแบบนี้ได้ดีเพราะเจอบ่อยในข้อมูลฝึก',
+  },
+  base64: {
+    term: 'Base64',
+    say: 'เบส ซิกซ์ตี้โฟร์',
+    meaning: 'วิธีแปลงไฟล์อะไรก็ได้ เช่นรูปหรือเสียง ให้เป็นข้อความที่มีแต่ตัวอักษรธรรมดา 64 แบบ จึงแนบไปกับข้อความ JSON ได้',
+  },
+  path: {
+    term: 'Path',
+    say: 'พาธ',
+    meaning: 'ที่อยู่ของไฟล์ในเครื่อง เขียนเต็มตั้งแต่รากของไดรฟ์ (absolute path) หรือเขียนสั้นโดยนับจากโฟลเดอร์ที่โปรแกรมทำงานอยู่ (relative path) ก็ได้',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const listing515 = `def unzip_file(zip_path: str, extract_to: str = None) -> str:
+    """Extract a zip file to the specified directory."""
+    zip_path = Path(zip_path)
+    if not zip_path.exists():
+        return f"File not found: {zip_path}"
+    if extract_to is None:                       # ไม่บอกที่แตก ก็สร้างโฟลเดอร์ชื่อเดียวกับ zip
+        extract_to = zip_path.parent / zip_path.stem
+    else:
+        extract_to = Path(extract_to)
+    extract_to.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path, 'r') as zip_ref:
+        file_list = zip_ref.namelist()
+        zip_ref.extractall(extract_to)
+    result = f"Extracted {len(file_list)} files to {extract_to}/\\n\\nContents:\\n"
+    for f in file_list[:20]:                     # บอกแค่ 20 ชื่อแรก
+        result += f"  - {f}\\n"
+    if len(file_list) > 20:
+        result += f"  ... and {len(file_list) - 20} more files\\n"
+    return result`;
+
+const ourTools = `>>> unzip_file("workspace/shop.zip")
+Extracted 4 files to workspace/shop/
+
+Contents:
+  - notes.txt
+  - report.md
+  - sales.csv
+  - data/x.json
+
+>>> list_files("workspace/shop")
+Directory: workspace/shop
+  data/
+  notes.txt
+  report.md
+  sales.csv
+
+>>> read_file("workspace/shop/notes.txt", start_line=2, end_line=3)
+   2 | Monday: 3 customers
+   3 | Tuesday: 5 customers
+
+>>> read_file("workspace/shop/sales.csv")
+| item   |   amount |
+|:-------|---------:|
+| tea    |      120 |
+| coffee |       95 |
+| cake   |      310 |
+
+>>> read_file("workspace/nope.txt")
+File not found: workspace/nope.txt
+>>> list_files("workspace/shop.zip")
+Not a directory: workspace/shop.zip
+
+>>> unzip_file(zip อีกไฟล์ของผมที่มี 25 ไฟล์)     (เก็บไว้แค่บรรทัดท้าย)
+  ... and 5 more files`;
+
+const listing521 = `tools = [search_web, unzip_file, list_files, read_file, read_media_file]
+
+agent = Agent(
+    model=LlmClient(model="gpt-5"),
+    tools=tools,
+    instructions="You are a helpful assistant that can search the web and "
+                 "explore files to answer questions.",
+    max_steps=20,            # สำรวจไฟล์ต้องใช้หลายขั้น
+)
+
+prompt = f"""{problem['Question']}
+
+The attached file is located at: {file_path}
+"""                          # listing 5.22 บอกที่อยู่ไฟล์ไว้ในคำถาม
+response = await agent.run(prompt)`;
+
+const failTrace = `คำถาม: What is the total of the amount column in the csv file inside the attached zip?
+        The attached file is located at: shop.zip
+
+ครั้งที่ 1 (15.1 วินาที)
+  [1] tool call read_file {"file_path": "shop.zip"}             <- อ่าน zip ตรง ๆ
+  [2] ผล error: 'utf-8' codec can't decode byte 0xda ...
+  [3] ตอบว่า "It looks like the zip file is corrupted."
+
+ครั้งที่ 2 (40.4 วินาที)  เรียกสาม tool ในขั้นเดียว
+  [1] list_files {"path": "shop.zip"}                          -> Not a directory
+      unzip_file {"zip_path": "shop.zip", "extract_to": "."}   -> แตกได้ 4 ไฟล์
+      read_file  {"file_path": "shop.zip/amount.csv"}          -> File not found
+  [3] ตอบเป็นตัวอย่างโค้ด pandas ให้ผู้ใช้ไปรันเอง`;
+
+const guided = `คำถาม: Step 1: unzip shop.zip. Step 2: list the files in the folder shop.
+        Step 3: read shop/sales.csv with read_file. Then tell me the total of the amount column.
+
+ครั้งที่ 1 (29.6 วินาที) · ครั้งที่ 2 (17.6 วินาที)  ได้เหมือนกัน
+  [1] unzip_file {"zip_path": "shop.zip", "extract_to": "shop"}
+      list_files {"path": "shop"}
+      read_file  {"file_path": "shop/sales.csv", ...}
+  [2] ผล: Extracted 4 files ... · data/ notes.txt report.md sales.csv · ตาราง item/amount
+  [3] "The total amount ... is 120 + 95 + 310 = 525."            ถูก`;
+
+const RUNS = [
+  { g: '(1) ที่อยู่ไฟล์ยาวเต็ม', n: 2, what: 'เขียน tool call เป็นข้อความ ไม่ได้เรียกจริง' },
+  { g: '(2) ที่อยู่สั้น · 4 tool', n: 2, what: 'อ่าน zip ตรง ๆ · เดาชื่อไฟล์ผิด' },
+  { g: '(3) ที่อยู่สั้น · 3 tool', n: 2, what: 'แตกไปที่ / · เดา shop.zip!/amount.csv' },
+];
+---
+<p>
+  สมมุติเพื่อนส่ง zip มาหนึ่งไฟล์ บอกว่ายอดขายอยู่ในนั้น ช่วยรวมให้หน่อย เราจะไม่เดาชื่อไฟล์แล้วเปิดเลย เราแตก zip ดูว่ามีอะไร เห็นไฟล์ชื่อ <code>sales.csv</code> ก็เปิดอันนั้น แล้วค่อยบวกเลข
+</p>
+<p>
+  <a href="/reads/build-ai-agent/chapter-5-1/">ตอนที่ 17</a> เล่มเรียกวิธีนี้ว่าการค้นตามโครงสร้าง ตอนนี้เราจะสร้าง tool สี่ตัวที่ให้ agent ทำแบบเดียวกันได้ แล้วลองให้โมเดลเล็กในเครื่องใช้มันกับ zip จริง
+</p>
+<p class="ag-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" และโจทย์ท้ายตอน ผมแต่งเองให้เห็นภาพ โค้ดที่ติดเลข listing และเรื่องโจทย์ GAIA เป็นของเล่ม ส่วนกล่องที่เขียนว่า "ลองรันจริง" ผมรันในเครื่องตัวเองกับ zip ของผมและโมเดลเล็ก llama3.2:3b</p>
+
+<h2>เตรียมโจทย์ GAIA ที่มีไฟล์แนบ</h2>
+<p class="ag-where">Section 5.4-5.4.1 · p.131-133 · ตาราง 5.2 · listing 5.12-5.14</p>
+<p>
+  โจทย์ GAIA บางข้อแนบไฟล์มาด้วย ทั้ง <ReadsTerm t={TERMS.zip} text="zip" /> PDF ตาราง Excel รูป และเสียง agent ต้องเปิดไฟล์พวกนี้ให้ได้ก่อนถึงจะตอบได้ เล่มวางแผนสร้าง tool สี่ตัว (ตาราง 5.2)
+</p>
+<ul>
+  <li><code>unzip_file</code> แตก zip</li>
+  <li><code>list_files</code> ดูว่าในโฟลเดอร์มีอะไร</li>
+  <li><code>read_file</code> อ่านไฟล์ข้อความ CSV และ Excel</li>
+  <li><code>read_media_file</code> ให้ LLM ดูรูป ฟังเสียง และอ่าน PDF</li>
+</ul>
+<p>
+  ใน<a href="/reads/build-ai-agent/chapter-2-4/">ตอนที่ 7</a> เราโหลด GAIA ด้วย <code>load_dataset()</code> ซึ่งได้แค่ตัวโจทย์กับคำตอบ ไม่ได้ไฟล์แนบ เล่มจึงใช้ <ReadsTerm t={TERMS.snapshot} text="snapshot_download()" /> ดึงไฟล์แนบของชุด validation (ชุดโจทย์ที่เปิดเผยคำตอบไว้ให้เทียบผล) ลงโฟลเดอร์ <code>gaia_cache</code> ที่รากของโปรเจกต์ บทหลัง ๆ จะได้ใช้ซ้ำ
+</p>
+<p>
+  ปัญหาต่อมาคือ agent จะแตกไฟล์หรือแก้ไฟล์ระหว่างทำโจทย์ ทำเสร็จหนึ่งข้อ ไฟล์ก็ไม่เหมือนเดิมแล้ว เล่มจึงเขียน <code>reset_workspace()</code> ลบโฟลเดอร์ <ReadsTerm t={TERMS.workspace} text="workspace" /> ทิ้ง แล้วก๊อปปี้ไฟล์จาก cache มาใหม่ เรียกก่อนทุกโจทย์ ทุกข้อจะเริ่มจากสภาพเดียวกัน
+  จากนั้นกรองหาโจทย์ที่มีช่อง <code>file_name</code> และเลือกเฉพาะที่ลงท้ายด้วย <code>.zip</code> เพราะหัวข้อนี้ตั้งใจลองโจทย์ที่ต้องสำรวจหลายไฟล์ เอาชื่อไฟล์ต่อกับที่อยู่ของ workspace ก็ได้ที่อยู่ของไฟล์แนบ
+</p>
+<p>
+  ส่วนนี้ผมไม่ได้รัน ชุดข้อมูล GAIA ต้องขอสิทธิ์ก่อน (gated dataset ที่เจอในตอนที่ 7) ผมจึงทำ zip เล็ก ๆ ของผมเองชื่อ <code>shop.zip</code> มีไฟล์สี่ตัว บันทึกลูกค้า ยอดขายเป็น CSV รายงาน และ JSON ในโฟลเดอร์ย่อย ไว้ลอง tool แทน
+</p>
+
+<h2>สาม tool ที่อ่านไฟล์เอง</h2>
+<p class="ag-where">Section 5.4.2 · p.133-136 · listing 5.15-5.19</p>
+<p>
+  <code>unzip_file</code> ใช้ <code>zipfile</code> ที่มากับ Python ถ้าไม่บอกว่าจะแตกไปไหน มันสร้างโฟลเดอร์ชื่อเดียวกับ zip ให้ แล้วคืนรายชื่อไฟล์ที่แตกออกมา เพื่อให้ agent วางแผนขั้นต่อไปได้ทันที (ถ้ามีเกิน 20 ไฟล์ บอกแค่ 20 ชื่อแรก)
+</p>
+<CodeBlock lang="python" title="unzip_file (listing 5.15)" code={listing515} />
+<p>
+  <code>list_files</code> บอกว่าในโฟลเดอร์มีอะไร ชื่อที่ลงท้ายด้วย <code>/</code> คือโฟลเดอร์ เรียงโฟลเดอร์ไว้ก่อนไฟล์ ข้ามไฟล์ที่ชื่อขึ้นต้นด้วยจุด (ไฟล์ซ่อน)
+</p>
+<details class="expander">
+  <summary>ขนาดไฟล์ที่เล่มพูดถึง</summary>
+  <p>เล่มบอกว่า list_files จะมีขนาดไฟล์กำกับด้วย แต่ listing 5.16 ที่พิมพ์ไว้ไม่มีบรรทัดที่ใส่ขนาด ผลรันของผมจึงไม่มีขนาดเหมือนกัน</p>
+</details>
+<p>
+  <code>read_file</code> ดูนามสกุลก่อนแล้วส่งต่อให้ตัวอ่านที่เหมาะ ไฟล์ข้อความคืนมาพร้อมเลขบรรทัด และเลือกอ่านเฉพาะช่วงบรรทัดได้ด้วย <code>start_line</code> กับ <code>end_line</code> ไฟล์ยาว ๆ จึงไม่ต้องอ่านทั้งไฟล์
+  ส่วน CSV กับ Excel อ่านด้วย <ReadsTerm t={TERMS.pandas} text="pandas" /> แล้วแปลงเป็นตาราง <ReadsTerm t={TERMS.markdown} text="Markdown" /> ซึ่งเล่มบอกว่า LLM เข้าใจโครงตารางแบบนี้ได้ง่าย
+</p>
+<p>
+  ผมเรียกสามตัวนี้ตรง ๆ กับ <code>shop.zip</code> ก่อน ยังไม่ผ่าน agent
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · tool ของเล่มเรียกตรง ๆ กับ shop.zip ของผม (ย่อที่อยู่ไฟล์)" code={ourTools} />
+<p>
+  ทุกตัวทำตามที่เล่มเล่า เลขบรรทัดเริ่มที่ 2 ตามที่ขอ CSV กลายเป็นตารางที่มีเส้น | คั่นช่อง ถ้าไฟล์ไม่มีหรือที่อยู่ผิด tool คืนข้อความบอกว่าผิดตรงไหน agent จะได้อ่านแล้วลองทางอื่น
+  แต่ถ้าสั่ง <code>read_file</code> อ่านไฟล์ที่ไม่ใช่ข้อความ (เช่นตัว zip เอง) มันจะโยน error ออกมา แล้ว <code>act()</code> ของ agent จับไว้ให้เป็นผลแบบ error แทน (เราจะเห็นในการรันข้างล่าง) ส่วน zip 25 ไฟล์ได้ 20 ชื่อตามด้วย "... and 5 more files"
+</p>
+
+<ZoomableDiagram caption="ทางเดินของสาม tool บน shop.zip ชื่อไฟล์ในขั้นที่ 2 บอกว่าควรเปิดไฟล์ไหน (วาดเอง จากผลรัน)">
+  <svg viewBox="0 0 720 327" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="สามขั้นเรียงซ้ายไปขวา ขั้นที่ 1 unzip_file shop.zip ได้ 4 ไฟล์ ขั้นที่ 2 list_files shop ได้ data/ notes.txt report.md sales.csv โดย sales.csv ถูกวงไว้ ขั้นที่ 3 read_file sales.csv ได้ตาราง tea 120 coffee 95 cake 310" font-family="Sarabun, sans-serif">
+    <defs>
+      <marker id="ag54w-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" />
+      </marker>
+    </defs>
+    <rect x="20" y="30" width="200" height="56" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="120" y="54" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">ขั้นที่ 1</text>
+    <text x="120" y="76" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">unzip_file</text>
+    <rect x="260" y="30" width="200" height="56" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="360" y="54" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">ขั้นที่ 2</text>
+    <text x="360" y="76" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">list_files</text>
+    <rect x="500" y="30" width="200" height="56" rx="10" style="fill:var(--rd-surface-2);stroke:var(--rd-accent)" stroke-width="1.5" />
+    <text x="600" y="54" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-accent-text)">ขั้นที่ 3</text>
+    <text x="600" y="76" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--rd-strong)">read_file</text>
+    <line x1="222" y1="58" x2="256" y2="58" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag54w-arr)" />
+    <line x1="462" y1="58" x2="496" y2="58" style="stroke:var(--rd-line-strong)" stroke-width="2" marker-end="url(#ag54w-arr)" />
+    <rect x="20" y="104" width="200" height="140" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line)" stroke-width="1" />
+    <text x="36" y="132" font-size="14" style="fill:var(--rd-muted)">shop.zip</text>
+    <text x="36" y="160" font-size="14" style="fill:var(--rd-ink)">Extracted 4 files</text>
+    <text x="36" y="188" font-size="14" style="fill:var(--rd-ink)">ได้รายชื่อกลับมาด้วย</text>
+    <rect x="260" y="104" width="200" height="140" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line)" stroke-width="1" />
+    <text x="276" y="132" font-size="14" style="fill:var(--rd-ink)">data/</text>
+    <text x="276" y="156" font-size="14" style="fill:var(--rd-ink)">notes.txt</text>
+    <text x="276" y="180" font-size="14" style="fill:var(--rd-ink)">report.md</text>
+    <rect x="270" y="190" width="100" height="26" rx="5" style="fill:none;stroke:var(--rd-accent)" stroke-width="2" />
+    <text x="276" y="208" font-size="14" font-weight="700" style="fill:var(--rd-strong)">sales.csv</text>
+    <text x="380" y="208" font-size="14" style="fill:var(--rd-accent-text)">ชื่อบอกใบ้</text>
+    <rect x="500" y="104" width="200" height="140" rx="8" style="fill:var(--rd-surface);stroke:var(--rd-line)" stroke-width="1" />
+    <text x="516" y="132" font-size="14" style="fill:var(--rd-muted)">| item | amount |</text>
+    <text x="516" y="158" font-size="14" style="fill:var(--rd-ink)">| tea | 120 |</text>
+    <text x="516" y="182" font-size="14" style="fill:var(--rd-ink)">| coffee | 95 |</text>
+    <text x="516" y="206" font-size="14" style="fill:var(--rd-ink)">| cake | 310 |</text>
+    <text x="360" y="276" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">ไม่ต้องอ่านทุกไฟล์ ดูชื่อแล้วเปิดแค่ไฟล์เดียว</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>read_media_file: รูป เสียง และ PDF</h2>
+<p class="ag-where">Section 5.4.2 · p.136-138 · listing 5.20</p>
+<p>
+  ไฟล์รูป เสียง และ PDF ดึงเป็นข้อความตรง ๆ ไม่ได้ ต้องให้ LLM ดูหรือฟังเอง เล่มแยกเป็น tool อีกตัวเพราะงานแบบนี้ต้องมีคำถามติดไปด้วยเสมอ ว่าจะให้มองหาอะไรในรูปหรือในเสียง
+</p>
+<p>
+  รูปถูกแปลงเป็น <ReadsTerm t={TERMS.base64} text="Base64" /> แล้วส่งให้ GPT-4o พร้อมคำถาม เสียงส่งให้ <code>gpt-4o-audio-preview</code> ที่รับเสียงได้ตรง ๆ ส่วน PDF เล่มอธิบายละเอียดที่สุด ดึงข้อความทั้งเล่มด้วยไลบรารี pymupdf (ไลบรารีอ่าน PDF ของ Python) แล้วแปลงห้าหน้าแรกเป็นรูปส่งไปด้วย เพราะข้อความอย่างเดียวอ่านตาราง แผนภาพ หรือเอกสารที่สแกนมาไม่ได้
+</p>
+<p>
+  เล่มบอกตรง ๆ ว่าเพดานห้าหน้ากับข้อความ 3,000 ตัวอักษรเป็นแค่ตัวเลขกันค่าใช้จ่ายบานปลาย ไม่ได้มีหลักการอะไร รูปแต่ละหน้ากินหลายร้อย token ถ้าเอกสารยาวกว่านี้ ควรเปลี่ยนไปใช้การหั่นและค้นจากหัวข้อ 5.3 แทน เหมือนทำ RAG เล็ก ๆ ในเอกสารเดียว
+</p>
+<p>
+  tool นี้ผมไม่ได้รัน เพราะต้องส่งไฟล์ไปให้ OpenAI ดู และไม่ได้ใส่ให้ agent ของผมข้างล่าง ถ้าเป็นไฟล์ลับของบริษัท ข้อนี้ต้องคิดก่อนใช้ เพราะเนื้อไฟล์ทั้งหมดออกไปนอกเครื่อง (ข้อนี้ผมเติม)
+</p>
+
+<h2>ต่อเข้า agent แล้วถามจาก zip</h2>
+<p class="ag-where">Section 5.4.3-5.4.4 · p.138-140 · listing 5.21-5.23</p>
+<p>
+  ห่อทุกฟังก์ชันด้วย <code>@tool</code> จาก<a href="/reads/build-ai-agent/chapter-4-2/">ตอนที่ 13</a> แล้วใส่ให้ agent ของบทที่ 4 พร้อม <code>search_web</code> ตัวเดิม การสำรวจไฟล์ต้องเดินหลายขั้น เล่มจึงขยาย <code>max_steps</code> เป็น 20 แล้วบอกที่อยู่ของไฟล์แนบไว้ท้ายคำถาม
+</p>
+<CodeBlock lang="python" title="agent ที่สำรวจไฟล์ได้ (listing 5.21-5.23 ย่อ)" code={listing521} />
+<p>
+  เล่มเล่าโจทย์ zip ข้อหนึ่งของ GAIA ที่ให้ agent (GPT-5 ใน listing 5.21) ลอง มันแตก zip แล้วเรียก <code>list_files</code> เจอสองไฟล์ <code>Job Listing.pdf</code> กับ <code>Applicants.xlsx</code> ชื่อไฟล์บอกเลยว่าไฟล์หนึ่งคือประกาศรับสมัครงาน อีกไฟล์คือรายชื่อผู้สมัคร
+  มันใช้ <code>read_media_file</code> อ่านคุณสมบัติที่ต้องการจาก PDF ใช้ <code>read_file</code> อ่านตารางผู้สมัคร แล้วเทียบทีละคนจนได้คำตอบ เล่มเล่าแค่ทางเดิน ไม่ได้พิมพ์คำตอบไว้
+</p>
+<p>
+  เล่มชี้ว่าทั้งหมดนี้ไม่ต้องใช้สูตรค้นซับซ้อนเลย ชื่อไฟล์กับนามสกุลเป็นเบาะแสให้ agent เดินเอง
+</p>
+
+<h2>ลองรันจริง: โมเดล 3B กับ shop.zip</h2>
+<p class="ag-where">ของผม เทียบกับ p.139-140</p>
+<p>
+  ผมถาม agent ด้วยคำถามแบบ GAIA ว่ายอดรวมคอลัมน์ amount ในไฟล์ CSV ที่อยู่ใน zip แนบเป็นเท่าไร บอกที่อยู่ไฟล์ไว้ท้ายคำถามแบบ listing 5.22 คำตอบที่ถูกคือ 120 + 95 + 310 = 525 ผมลองสี่แบบ แบบละสองครั้ง รวมแปดครั้ง
+</p>
+<ol>
+  <li>คำถามกว้าง ใส่ที่อยู่ไฟล์เต็มยาวตั้งแต่ไดรฟ์ C ให้ tool สี่ตัว (<code>search_web</code> กับ tool ไฟล์สามตัว)</li>
+  <li>คำถามกว้าง เปลี่ยนเป็น <ReadsTerm t={TERMS.path} text="path" /> สั้น ๆ <code>shop.zip</code> ยังให้ tool สี่ตัว</li>
+  <li>คำถามกว้าง path สั้น ตัด <code>search_web</code> ออก เหลือ tool ไฟล์สามตัว</li>
+  <li>คำถามที่บอกทีละขั้น</li>
+</ol>
+<p>
+  แบบที่ 1 ทั้งสองครั้งโมเดลไม่ได้เรียก tool จริงเลย มันพิมพ์ข้อความหน้าตาเหมือน tool call ออกมาแทน (อาการเดียวกับใน<a href="/reads/build-ai-agent/chapter-4-5/">ตอนที่ 16</a>) agent เห็นว่าไม่มี tool call จึงถือว่าจบ แล้วคืนข้อความนั้นเป็นคำตอบ
+</p>
+<p>
+  แบบที่ 2 คราวนี้เรียก tool จริง แต่เลือกลำดับไม่ถูก
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · llama3.2:3b · แบบที่ 2 ทั้งสองครั้ง (ตัดให้สั้น)" code={failTrace} />
+<p>
+  ครั้งแรกอ่าน zip เหมือนเป็นไฟล์ข้อความ ได้ error เรื่องถอดตัวอักษรไม่ได้ แล้วสรุปว่าไฟล์เสีย ครั้งที่สองเรียกสาม tool พร้อมกันในขั้นเดียว แตก zip สำเร็จแล้วก็จริง แต่ขอ <code>read_file</code> ไปพร้อมกันก่อนจะเห็นรายชื่อไฟล์ จึงเดาชื่อ <code>amount.csv</code> ผิด
+</p>
+<p>
+  แบบที่ 3 ก็พลาดเหมือนกัน ครั้งหนึ่งเดาที่อยู่ <code>shop.zip!/amount.csv</code> อีกครั้งสั่งแตก zip ไปที่ <code>/</code> ซึ่งก็คือรากของไดรฟ์ (โฟลเดอร์บนสุดของไดรฟ์ ที่ทุกโฟลเดอร์อยู่ข้างใต้)
+</p>
+<p>
+  ครั้งที่แตกไปที่ <code>/</code> ระบบปฏิบัติการปฏิเสธเพราะผู้ใช้ที่รันโปรแกรมไม่มีสิทธิ์เขียนไฟล์ตรงนั้น (Permission denied) ตัว <code>unzip_file</code> เองไม่ได้ห้ามอะไรเลย ถ้าโปรแกรมรันด้วยสิทธิ์สูงกว่านี้ ไฟล์ก็จะถูกแตกลงไปจริง
+  ในงานจริงควรล็อก tool ไฟล์ให้ทำงานได้แค่ในโฟลเดอร์ workspace เท่านั้น (ข้อนี้ผมเติม เล่มไม่ได้พูดถึง)
+</p>
+<p>
+  แบบที่ 4 ผมเปลี่ยนคำถามเป็นคำสั่งทีละขั้น แตก zip ดูรายชื่อในโฟลเดอร์ shop อ่าน <code>shop/sales.csv</code> แล้วบวก และบอกใน instructions ให้เรียกทีละ tool
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · คำถามแบบบอกทีละขั้น สองครั้ง (ตัดให้สั้น)" code={guided} />
+
+<ZoomableDiagram caption="คำถามกว้างพลาดหกในหก บอกทีละขั้นถูกสองในสอง (วาดเอง จากผลรัน)">
+  <svg viewBox="0 0 720 330" style="display:block;margin:0 auto;max-width:864px" role="img" aria-label="สี่แถว ที่อยู่ไฟล์ยาวเต็ม พลาดสองครั้ง เขียน tool call เป็นข้อความ ไม่ได้เรียกจริง ที่อยู่สั้น สี่ tool พลาดสองครั้ง อ่าน zip ตรง ๆ และเดาชื่อไฟล์ผิด ที่อยู่สั้น สาม tool พลาดสองครั้ง แตกไปที่ราก และเดาที่อยู่ผิด บอกทีละขั้น ถูกสองครั้ง ได้ 525" font-family="Sarabun, sans-serif">
+    {RUNS.map((r, i) => (
+      <g>
+        <text x="20" y={58 + i * 66} font-size="15" font-weight="700" style="fill:var(--rd-strong)">{r.g}</text>
+        {[0, 1].map((k) => (
+          <g>
+            <circle cx={232 + k * 34} cy={53 + i * 66} r="13" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="1.5" />
+            <text x={232 + k * 34} y={58 + i * 66} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">✗</text>
+          </g>
+        ))}
+        <text x="300" y={58 + i * 66} font-size="14" style="fill:var(--rd-ink)">{r.what}</text>
+      </g>
+    ))}
+    <line x1="20" y1="222" x2="700" y2="222" style="stroke:var(--rd-line)" stroke-width="1" stroke-dasharray="4 4" />
+    <text x="20" y="262" font-size="15" font-weight="700" style="fill:var(--rd-strong)">(4) บอกทีละขั้น</text>
+    {[0, 1].map((k) => (
+      <g>
+        <circle cx={232 + k * 34} cy="257" r="13" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+        <text x={232 + k * 34} y="262" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">✓</text>
+      </g>
+    ))}
+    <text x="300" y="262" font-size="14" style="fill:var(--rd-ink)">unzip → list → read · ได้ 525 ถูก</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ทั้งสองครั้งเรียก tool ครบสามตัวในขั้นเดียว (ถึง instructions จะบอกให้เรียกทีละตัว) ได้ตาราง แล้วตอบ 525 ถูก
+  สิ่งที่เห็นจากแปดครั้งนี้คือ tool ทำงานได้ถูกทุกตัว ส่วนที่โมเดล 3B ทำไม่ได้คือคิดลำดับการสำรวจเองจากคำถามกว้าง ๆ ซึ่งเป็นขั้น "คิด" ของ ReAct ที่เราเจอใน<a href="/reads/build-ai-agent/chapter-4-1/">ตอนที่ 12</a> (ขั้นที่โมเดลคิดว่าจะเรียกอะไรต่อ)
+</p>
+<p>
+  ผลนี้เป็นของ llama3.2:3b ตัวเดียว ในเล่มเป็น GPT-5 ที่เดินสำรวจโจทย์ zip ของ GAIA ได้ตามที่เล่าไว้ข้างบน
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'เรียก read_file("report.txt") แล้วไม่มีไฟล์นี้ tool ของเล่มทำอะไร',
+      choices: [
+        'คืนข้อความ "File not found: report.txt"',
+        'โยน exception ทำให้ agent หยุดทำงาน',
+        'สร้างไฟล์ว่างชื่อ report.txt ขึ้นมาให้',
+      ],
+      answer: 0,
+      why: 'tool ไฟล์ของเล่มตรวจก่อนว่าไฟล์มีไหม ถ้าไม่มีก็คืนข้อความบอก ในการรันของผมได้ "File not found: ..." agent เห็นข้อความนี้ในขั้นถัดไปแล้วลองทางอื่นได้ ไม่ได้สร้างไฟล์ให้',
+    },
+    {
+      q: 'ทำไมเล่มเรียก reset_workspace() ก่อนทุกโจทย์ GAIA',
+      choices: [
+        'เพื่อดาวน์โหลดชุดข้อมูลใหม่ทุกครั้ง',
+        'เพื่อให้ทุกโจทย์เริ่มจากไฟล์สภาพเดิม',
+        'เพื่อลบคำตอบของโจทย์ก่อนหน้าออกจาก context',
+      ],
+      answer: 1,
+      why: 'agent แตก zip หรือแก้ไฟล์ระหว่างทำโจทย์ reset_workspace ลบ workspace แล้วก๊อปปี้จาก gaia_cache มาใหม่ ไม่ได้ดาวน์โหลดใหม่ (cache อยู่ในเครื่องแล้ว) และไม่เกี่ยวกับ context ของ LLM',
+    },
+    {
+      q: 'จากการรัน shop.zip ข้อไหนสรุปได้ถูก',
+      choices: [
+        'tool อ่านไฟล์ของเล่มมีบั๊ก ต้องแก้ก่อนใช้กับ zip',
+        'การค้นตามโครงสร้างใช้กับไฟล์ zip ไม่ได้เลย',
+        'tool ทำงานถูก แต่โมเดล 3B คิดลำดับการสำรวจเองไม่ได้',
+      ],
+      answer: 2,
+      why: 'ตอนเรียก tool ตรง ๆ ทุกตัวได้ผลถูก และตอนบอกทีละขั้น agent ก็ตอบ 525 ถูกทั้งสองครั้ง ที่พลาดคือการเลือกว่าจะเรียกอะไรก่อนหลังจากคำถามกว้าง ซึ่งเป็นงานของโมเดล และผลนี้ใช้กับโมเดลเล็กตัวนี้เท่านั้น',
+    },
+  ]}
+/>
+
+<style>
+  .ag-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ag-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+</style>

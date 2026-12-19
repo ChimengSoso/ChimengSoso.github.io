@@ -1,0 +1,477 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 6.3 ของ Akka in Action (2nd ed.) · บทที่ 6 หัวข้อ 6.3.4 ถึง Summary หน้า 120-125 ของเล่ม
+// เลขหน้าเป็นเลขที่พิมพ์ในเล่ม (เลขหน้า PDF ลบ 24) เล่าใหม่ด้วยคำของเรา ภาพวาดเองทั้งหมด
+// รันจริงเมื่อ 2026-12-02 บน Akka 2.6.20 (Scala 2.13.16) และ Pekko 1.7.1 (Scala 2.13.18), sbt 1.10.3, Java 22
+//   บันทึกการรันอยู่ใน .reads-src/akka-in-action/ch06-run.md
+// วงแหวนในภาพที่สองเป็นตัวอย่างสมมุติ ตัวเลขไม่ได้มาจาก Akka (เล่มบอกว่าขั้นข้างในเป็นเรื่องภายในของ Akka)
+
+const aggregatorCode = `object Aggregator {
+  sealed trait Command {
+    def id: String                         // id ของข้อความต้นทาง ใช้จับคู่สองครึ่ง
+  }
+  final case class Obfuscated(id: String, content: String) extends Command
+  final case class Enriched(id: String, metadata: String) extends Command
+
+  val serviceKey = ServiceKey[Aggregator.Command]("agg-key")   // ให้ group router หา aggregator เจอ
+
+  def mapping(command: Command) = command.id                   // ข้อความ -> message key
+  ...
+}`;
+
+const enricherCode = `object DataEnricher {
+  sealed trait Command
+  final case class Message(id: String, content: String) extends Command
+
+  def apply(): Behavior[Command] = Behaviors.setup[Command] { context =>
+    val router = context.spawnAnonymous {
+      Routers
+        .group(Aggregator.serviceKey)
+        .withConsistentHashingRouting(10, Aggregator.mapping)   // factor 10, ฟังก์ชันหา key
+    }
+    Behaviors.receiveMessage[Command] {
+      case Message(id, content) =>
+        router ! Aggregator.Enriched(id, content + ":metadata")
+        Behaviors.same
+    }
+  }
+}`;
+
+const aggregatorOurs = `// ผมเติม: เล่มไม่ได้พิมพ์ส่วนนี้ (บอกว่าอยู่ใน RoutingExamplesSpec.scala ของโปรเจกต์ผู้เขียน)
+def apply(): Behavior[Command] = Behaviors.setup { ctx =>
+  ctx.system.receptionist ! Receptionist.Register(serviceKey, ctx.self)     // ลงชื่อให้ router หาเจอ
+  def run(pending: Map[String, Command]): Behavior[Command] = Behaviors.receiveMessage { c =>
+    pending.get(c.id) match {
+      case Some(other) =>                                                   // ครึ่งที่สองมาถึง รวมได้
+        ctx.log.info(s"\${ctx.self.path.name} merged \${c.id}: $other + $c")
+        run(pending - c.id)
+      case None => run(pending + (c.id -> c))                               // ครึ่งแรก เก็บไว้รอ
+    }
+  }
+  run(Map.empty)
+}`;
+
+const hashSpec = `(1 to 3).foreach(i => spawn(Aggregator(), s"agg$i"))   // aggregator สามตัว ลงชื่อเองตอนเกิด
+Thread.sleep(500)
+val enr = spawn(DataEnricher())
+val obf = spawn(DataObfuscator())     // เหมือน DataEnricher แต่ส่ง Obfuscated(id, content.reverse)
+Thread.sleep(500)
+val ids = (1 to 6).map(i => s"M$i")
+LoggingTestKit.empty.withMessageRegex("agg\\\\d merged M\\\\d.*").withOccurrences(6).expect {
+  ids.foreach { id => enr ! DataEnricher.Message(id, "x"); obf ! DataObfuscator.Message(id, "abc") }
+}`;
+
+const hashOut =`INFO Aggregator$ - agg2 merged M1: Enriched(M1,x:metadata) + Obfuscated(M1,cba)
+INFO Aggregator$ - agg3 merged M4: Enriched(M4,x:metadata) + Obfuscated(M4,cba)
+INFO Aggregator$ - agg1 merged M2: Enriched(M2,x:metadata) + Obfuscated(M2,cba)
+INFO Aggregator$ - agg1 merged M3: Enriched(M3,x:metadata) + Obfuscated(M3,cba)
+INFO Aggregator$ - agg3 merged M6: Enriched(M6,x:metadata) + Obfuscated(M6,cba)
+INFO Aggregator$ - agg1 merged M5: Enriched(M5,x:metadata) + Obfuscated(M5,cba)`;
+
+const sketchCode = `object PhotoProcessorSketch {
+  val key = ServiceKey[String]("photo-procesor-sketch-key")     // สะกดตามเล่ม
+
+  sealed trait Command
+  final case class File(location: String, camera: ActorRef[Camera.Photo]) extends Command
+  final case object Done extends Command
+
+  def apply(): Behavior[Command] = ready()
+
+  private def ready(): Behavior[Command] = Behaviors.setup { ctx =>
+    Behaviors.receiveMessage {
+      case File(loc, _) =>
+        ctx.log.info(s"processing $loc")
+        ctx.scheduleOnce(500.millis, ctx.self, Done)   // ผมเติม: แทนงานจริง ครึ่งวินาทีแล้วส่ง Done หาตัวเอง
+        busy()
+      case Done => Behaviors.same                     // ผมเติม (เล่มรับแค่ File)
+    }
+  }
+
+  private def busy(): Behavior[Command] = Behaviors.setup { ctx =>
+    Behaviors.receiveMessage {
+      case File(location, camera) =>
+        ctx.log.info(s"busy, sending back $location")
+        camera ! Camera.Photo(location)                // ทำไม่ได้ ส่งรูปคืนกล้อง
+        Behaviors.same
+      case Done =>
+        ctx.log.info("done, ready again")
+        ready()
+    }
+  }
+}`;
+
+const sketchOut = `INFO PhotoProcessorSketch$ - processing p1
+INFO PhotoProcessorSketch$ - busy, sending back p2
+INFO PhotoProcessorSketch$ - done, ready again
+INFO PhotoProcessorSketch$ - processing p3`;
+
+const TERMS = {
+  obfuscate: {
+    term: 'Obfuscate',
+    say: 'ออบฟัสเคต',
+    meaning: 'ทำให้อ่านไม่ออก ในที่นี้คือปิดบังข้อมูลอ่อนไหว เช่นเลขบัตรหรือชื่อคน',
+    root: 'ละติน <i>obfuscare</i> แปลว่าทำให้มืด',
+  },
+  enrich: {
+    term: 'Enrich',
+    say: 'เอ็นริช',
+    meaning: 'เติมข้อมูลให้ครบขึ้น เช่นเอาเลขทะเบียนไปถามบริการข้างนอกว่าเป็นรถรุ่นไหน',
+    root: '<i>en-</i> (ทำให้) กับ <i>rich</i> (รวย) ทำให้ข้อมูลรวยขึ้น',
+  },
+  aggregator: {
+    term: 'Aggregator',
+    say: 'แอกกริเกเตอร์',
+    meaning: 'ตัวรวม รับชิ้นส่วนหลายชิ้นของงานเดียวกันมาประกอบเป็นชิ้นเดียว',
+    root: 'ละติน <i>aggregare</i> แปลว่าต้อนเข้าฝูง (<i>grex</i> คือฝูงสัตว์)',
+  },
+  hash: {
+    term: 'Hash',
+    say: 'แฮช',
+    meaning: 'ตัวเลขที่คำนวณจากข้อมูลด้วยสูตรตายตัว ข้อมูลเดิมได้เลขเดิมทุกครั้ง ข้อมูลต่างกันมักได้เลขต่างกัน',
+    root: 'เดิมแปลว่าสับเป็นชิ้นเล็ก ๆ แบบ <i>hash brown</i> มันฝรั่งสับ สูตรแฮชก็สับข้อมูลจนเหลือเป็นเลขตัวเดียว',
+  },
+  consistent: {
+    term: 'Consistent hashing',
+    say: 'คอนซิสเทนต์ แฮชชิง',
+    meaning: 'วิธีจับคู่ key กับเครื่องปลายทางด้วยแฮช ที่ key เดิมไปที่เดิมเสมอ และเมื่อเพิ่มหรือลดเครื่อง มีแค่ key ส่วนน้อยที่ต้องย้าย',
+    root: '<i>consistent</i> แปลว่าคงเส้นคงวา',
+  },
+  partition: {
+    term: 'Partition',
+    say: 'พาร์ทิชัน',
+    meaning: 'แบ่งข้อมูลก้อนใหญ่เป็นส่วน ๆ ให้แต่ละเครื่องดูแลส่วนของตัวเอง',
+    root: 'ละติน <i>partitio</i> แปลว่าการแบ่ง คำเดียวกับฉากกั้นห้อง',
+  },
+  virtualNode: {
+    term: 'Virtual node',
+    say: 'เวอร์ชวล โหนด',
+    meaning: 'จุดสมมุติบนวงแหวนของ consistent hashing routee หนึ่งตัวถือหลายจุด แต่ละจุดชี้กลับไปที่ routee ตัวนั้น',
+    root: '<i>virtual</i> แปลว่าไม่ใช่ของจริงแต่ทำหน้าที่แทนได้ <i>node</i> มาจากละติน <i>nodus</i> แปลว่าปม จุดเชื่อมในเครือข่าย',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+<p>
+  router ในตอนที่แล้วแจกงานได้ดีตราบที่ข้อความแต่ละข้อไม่เกี่ยวกัน แต่ถ้างานหนึ่งถูกผ่าเป็นสองครึ่ง แล้วสองครึ่งต้องกลับมารวมกันที่เดียว round-robin กับ random ช่วยไม่ได้
+  ตอนนี้ดู consistent hashing ที่ส่งของชิ้นเดียวกันไปที่เดิมเสมอ แล้วปิดบทด้วย router ที่เขียนเป็นแอคเตอร์ธรรมดา
+</p>
+<p class="ak-tone">ช่วงที่ขึ้นต้นว่า "สมมุติ" เป็นของผม รวมถึงวงแหวนในภาพที่สอง เนื้อใน Aggregator กับงานของ PhotoProcessorSketch ผมเติม (ทำเครื่องหมายไว้ในโค้ด) ผลรันทั้งหมดรันจริง ที่เหลือเล่าตามเล่ม</p>
+
+<h2>สองครึ่งที่ต้องกลับมาเจอกัน</h2>
+<p class="ak-where">Section 6.3.4 · p.120 · Figure 6.6</p>
+<p>
+  เล่มยกโจทย์ที่เจอบ่อย manager ได้ข้อความมาหนึ่งข้อ แล้วส่งให้ worker สองแบบทำพร้อมกัน แบบแรก<ReadsTerm t={TERMS.obfuscate} text="ปิดบังข้อมูลอ่อนไหว" /> (<i>obfuscate</i>) เช่นเลขบัตรหรือชื่อคน อีกแบบ<ReadsTerm t={TERMS.enrich} text="เติมข้อมูล" /> (<i>enrich</i>) จากบริการภายนอก
+  สองงานนี้ไม่ต้องรอกัน แยกให้สองแอคเตอร์ทำพร้อมกันจึงเสร็จเร็วกว่าทำทีละงาน ทำเสร็จแล้วทั้งสองต้องส่งผลไปให้<ReadsTerm t={TERMS.aggregator} text="ตัวรวม" /> (<i>aggregator</i>) ประกอบกลับเป็นชิ้นเดียว
+</p>
+<p>
+  ถ้ามี aggregator หลายตัวอยู่หลัง router แบบ round-robin หรือ random ครึ่งที่ปิดบังแล้วของข้อความ M1 อาจไปตัว X ส่วนครึ่งที่เติมแล้วไปตัว Z
+  X ก็รอครึ่งที่ไม่มีวันมา Z ก็เหมือนกัน หรือแย่กว่านั้น aggregator ตัวหนึ่งเอาครึ่งของ M1 ไปรวมกับครึ่งของ M2 ผิดคู่ และไม่มีใครรู้
+</p>
+
+<ZoomableDiagram caption="แจกแบบเดิม สองครึ่งของ M1 แยกกันไป consistent hashing ส่งทั้งสองไปตัวเดียวกัน (ปรับจากรูป 6.6)">
+  <svg viewBox="0 0 720 306" role="img" aria-label="ซ้ายคือแจกแบบ round-robin หรือ random DataEnricher ส่งครึ่งของ M1 ไปที่ aggregator X ส่วน DataObfuscator ส่งอีกครึ่งไปที่ Z สองครึ่งไม่ได้เจอกัน ขวาคือ consistent hashing ทั้งสองส่งครึ่งของ M1 ไปที่ Y ตัวเดียวกัน" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:864px">
+    <defs>
+      <marker id="ak63-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-accent)" />
+      </marker>
+    </defs>
+    <line x1="360" y1="14" x2="360" y2="260" style="stroke:var(--rd-line)" stroke-width="1" stroke-dasharray="4 4" />
+    {[0, 360].map((dx, side) => (
+      <g>
+        <text x={180 + dx} y="26" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">{side === 0 ? 'round-robin หรือ random' : 'consistent hashing'}</text>
+        <rect x={30 + dx} y="60" width="130" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={95 + dx} y="85" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">DataEnricher</text>
+        <rect x={30 + dx} y="160" width="130" height="40" rx="8" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x={95 + dx} y="185" text-anchor="middle" font-size="14" font-family="'JetBrains Mono', 'Fira Code', monospace" style="fill:var(--rd-strong)">DataObfuscator</text>
+        {['X', 'Y', 'Z'].map((n, i) => (
+          <g>
+            <rect x={230 + dx} y={40 + i * 70} width="100" height="40" rx="8" style={(side === 1 && i === 1) ? 'fill:var(--rd-good-soft);stroke:var(--rd-good)' : 'fill:var(--rd-surface-2);stroke:var(--rd-line-strong)'} stroke-width="1.5" />
+            <text x={280 + dx} y={65 + i * 70} text-anchor="middle" font-size="14" style="fill:var(--rd-strong)">{`aggregator ${n}`}</text>
+          </g>
+        ))}
+      </g>
+    ))}
+    <line x1="162" y1="80" x2="226" y2="62" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak63-arr)" />
+    <line x1="162" y1="180" x2="226" y2="198" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak63-arr)" />
+    <text x="194" y="58" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">M1</text>
+    <text x="194" y="210" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">M1</text>
+    <text x="180" y="252" text-anchor="middle" font-size="14" style="fill:var(--rd-bad)">สองครึ่งของ M1 แยกกัน รวมไม่ได้</text>
+
+    <line x1="522" y1="80" x2="586" y2="122" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak63-arr)" />
+    <line x1="522" y1="180" x2="586" y2="138" style="stroke:var(--rd-accent)" stroke-width="2" marker-end="url(#ak63-arr)" />
+    <text x="536" y="72" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">M1</text>
+    <text x="546" y="194" text-anchor="middle" font-size="14" style="fill:var(--rd-accent-text)">M1</text>
+    <text x="540" y="252" text-anchor="middle" font-size="14" style="fill:var(--rd-good)">key M1 เดียวกัน ไปตัวเดียวกัน</text>
+  </svg>
+</ZoomableDiagram>
+
+<h2>consistent hashing: key เดิม ไปที่เดิม</h2>
+<p class="ak-where">Section 6.3.4 · p.120-121 · Figure 6.7</p>
+<p>
+  ทางแก้คือกติกา<ReadsTerm t={TERMS.consistent} text="consistent hashing" /> ซึ่งแก้ปัญหาที่กว้างกว่านี้ และใช้กันทั่วไปในการ<ReadsTerm t={TERMS.partition} text="แบ่งข้อมูล" /> (<i>partition</i>) ให้หลายเครื่อง
+  เช่นในฐานข้อมูลที่เก็บข้อมูลกระจายไว้หลายเครื่องอย่าง Cassandra และ DynamoDB (เล่มยกมาอีกสองชื่อ Couchbase กับ GlusterFS)
+</p>
+<p>
+  เล่มเล่าว่ามันเริ่มจากโจทย์เกลี่ยภาระให้เซิร์ฟเวอร์แคช (เครื่องที่เก็บสำเนาหน้าเว็บไว้ จะได้ไม่ต้องไปขอจากต้นทางทุกครั้ง) บนอินเทอร์เน็ต ที่เครื่องล่มไปบ้าง เพิ่มเข้ามาบ้าง และแต่ละเครื่องรับงานได้ไม่เท่ากัน
+</p>
+<p>
+  ถ้าทั้ง DataEnricher และ DataObfuscator ต่างมี router แบบนี้ของตัวเอง ข้อความที่มาจากต้นทางเดียวกันจะไปถึง aggregator ตัวเดียวกัน router รู้ได้ยังไงว่าสองข้อความเป็นของคู่กัน เล่มแบ่งเป็นสี่ขั้น
+</p>
+<ol>
+  <li><strong>ข้อความ เป็น message key</strong> แปลงข้อความเป็น String ที่ข้อความคู่กันได้ค่าเดียวกัน เช่น id ของข้อความต้นทาง เราต้องเขียนฟังก์ชันนี้เอง เพราะ Akka ไม่รู้ว่าข้อความของเราคู่กันด้วยอะไร</li>
+  <li><strong>message key เป็นเลข<ReadsTerm t={TERMS.hash} text="แฮช" /> (<i>hash</i>)</strong> key เดิมได้เลขเดิมทุกครั้ง</li>
+  <li><strong>เลขแฮช เป็น <ReadsTerm t={TERMS.virtualNode} text="virtual node" /></strong> เลขนั้นชี้ไปที่จุดหนึ่ง (ตำแหน่งบนวง ดูภาพในหัวข้อถัดไป)</li>
+  <li><strong>virtual node เป็น routee</strong> แต่ละจุดมีเจ้าของเป็น routee หนึ่งตัว</li>
+</ol>
+<p>
+  เล่มบอกว่าขั้นพวกนี้เป็นเรื่องภายในของ Akka ผู้ใช้ไม่เห็น ที่เราต้องทำมีแค่ขั้นที่ 1 กับเลือกจำนวน virtual node
+</p>
+
+<h3>ทำไมต้องมี virtual node</h3>
+<p>
+  คำถามที่เล่มถามเองคือ ทำไมไม่จับเลขแฮชไปหา routee ตรง ๆ ลองดูตัวอย่างสมมุติของผมก่อน ตัวเลขไม่ได้มาจาก Akka
+</p>
+<p>
+  สมมุติเลขแฮชมีแค่ 0 ถึง 99 เรียงรอบวงกลมแบบหน้าปัดนาฬิกา aggregator สามตัว A, B, C ถือจุดคนละสองจุด จะส่ง key ไหน ก็หาตำแหน่งของ key บนวง แล้วเดินตามเข็มนาฬิกาไปจนเจอจุดแรก เจ้าของจุดนั้นได้ข้อความ
+  ในภาพ วงกลมคือจุดของ routee เช่น A·10 คือจุดของ A ที่ตำแหน่ง 10 ส่วนสี่เหลี่ยมสีเข้มคือตำแหน่งของ key เช่น M3·2 คือ key M3 ได้เลขแฮช 2
+</p>
+
+<ZoomableDiagram caption="ตัวอย่างสมมุติ key เดินตามเข็มนาฬิกาไปหาจุดแรก ถอด B ออก มีแค่ key ของ B ที่ย้าย">
+  <svg viewBox="39 0 590 368" role="img" aria-label="วงกลมเลข 0 ถึง 99 มีจุดของ A ที่ 10 และ 55 จุดของ B ที่ 30 และ 80 จุดของ C ที่ 45 และ 95 key M3 อยู่ที่ 2 เดินตามเข็มไปเจอ A ที่ 10 key M1 อยู่ที่ 37 เจอ C ที่ 45 key M2 อยู่ที่ 60 เจอ B ที่ 80 ถ้า B ออกไป M2 เดินต่อไปเจอ C ที่ 95 ส่วน M1 กับ M3 อยู่ที่เดิม" font-family="Sarabun, sans-serif" style="display:block;margin:0 auto;max-width:708px">
+    <circle cx="230" cy="180" r="110" style="fill:none;stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="230" y="185" text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">เลขแฮช 0 ถึง 99</text>
+    {[
+      { x: 294.7, y: 91.0, lx: 316, ly: 66, t: 'A·10', c: 'var(--rd-accent)' },
+      { x: 334.6, y: 214.0, lx: 368, ly: 228, t: 'B·30', c: 'var(--rd-note)' },
+      { x: 264.0, y: 284.6, lx: 276, ly: 317, t: 'C·45', c: 'var(--rd-good)' },
+      { x: 196.0, y: 284.6, lx: 184, ly: 317, t: 'A·55', c: 'var(--rd-accent)' },
+      { x: 125.4, y: 146.0, lx: 94, ly: 140, t: 'B·80', c: 'var(--rd-note)' },
+      { x: 196.0, y: 75.4, lx: 184, ly: 50, t: 'C·95', c: 'var(--rd-good)' },
+    ].map((p) => (
+      <g>
+        <circle cx={p.x} cy={p.y} r="8" style={`fill:${p.c};stroke:var(--rd-surface)`} stroke-width="2" />
+        <text x={p.lx} y={p.ly} text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--rd-strong)">{p.t}</text>
+      </g>
+    ))}
+    {[
+      { x: 243.8, y: 70.9, lx: 240, ly: 106, t: 'M3·2' },
+      { x: 310.2, y: 255.3, lx: 286, ly: 240, t: 'M1·37' },
+      { x: 165.3, y: 269.0, lx: 183, ly: 250, t: 'M2·60' },
+    ].map((k) => (
+      <g>
+        <rect x={k.x - 5} y={k.y - 5} width="10" height="10" style="fill:var(--rd-strong)" />
+        <text x={k.lx} y={k.ly} text-anchor="middle" font-size="14" style="fill:var(--rd-ink)">{k.t}</text>
+      </g>
+    ))}
+
+    <text x="410" y="62" font-size="14" font-weight="700" style="fill:var(--rd-strong)">เดินตามเข็มนาฬิกา</text>
+    <text x="410" y="90" font-size="14" style="fill:var(--rd-ink)">M3 (2) เจอ A·10 ก่อน ไป A</text>
+    <text x="410" y="114" font-size="14" style="fill:var(--rd-ink)">M1 (37) เจอ C·45 ก่อน ไป C</text>
+    <text x="410" y="138" font-size="14" style="fill:var(--rd-ink)">M2 (60) เจอ B·80 ก่อน ไป B</text>
+    <text x="410" y="186" font-size="14" font-weight="700" style="fill:var(--rd-strong)">ถ้า B ออกไป</text>
+    <text x="410" y="214" font-size="14" style="fill:var(--rd-ink)">จุด B·30 กับ B·80 หายไป</text>
+    <text x="410" y="238" font-size="14" style="fill:var(--rd-ink)">M2 เดินต่อไปเจอ C·95 ย้ายไป C</text>
+    <text x="410" y="262" font-size="14" style="fill:var(--rd-ink)">M1 กับ M3 อยู่ที่เดิม</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  เล่มให้เหตุผลของ virtual node ไว้สองข้อ ให้เพิ่มหรือถอด routee ได้ และให้ข้อความกระจายไปทุก routee ได้เท่า ๆ กันมากขึ้น ภาพนี้อธิบายได้ทั้งสองข้อ
+</p>
+<p>
+  เรื่องเพิ่มและถอด พอถอด B ออกไป มีแค่ key ที่เคยเป็นของ B ที่ต้องย้าย key ของ A กับ C อยู่ที่เดิม
+  เทียบกับวิธีตรง ๆ อย่างเอาเลขแฮชหารเอาเศษด้วยจำนวน routee สมมุติ key หกตัวได้เลขแฮช 0 ถึง 5 หารสามได้เศษ 0, 1, 2, 0, 1, 2 พอเหลือสองตัว หารสองได้ 0, 1, 0, 1, 0, 1
+  มีแค่เลข 0 กับ 1 ที่ได้เศษเดิม อีกสี่ในหก key ต้องย้ายตัวรับ ทั้งที่ routee หายไปแค่ตัวเดียว
+</p>
+<p>
+  เรื่องกระจายเท่า ๆ กัน ถ้าแต่ละตัวมีจุดเดียว ระยะระหว่างจุดบนวงอาจห่างไม่เท่ากันมาก ตัวที่ได้ช่วงยาวรับงานเยอะกว่า พอแต่ละตัวมีหลายจุดกระจายรอบวง ช่วงยาวช่วงสั้นเฉลี่ยกัน งานต่อตัวจึงใกล้กันขึ้น
+</p>
+<p>
+  จำนวนจุดต่อ routee ตั้งด้วยตัวเลขแรกของ <code>withConsistentHashingRouting</code> ที่จะเห็นในโค้ดข้างล่าง เล่มเรียกตัวเลขนี้ว่า factor (คนละตัวกับ randomFactor ในบทที่ 5) เล่มใช้ 10 คือ routee หนึ่งตัวถือสิบจุด
+</p>
+<p>
+  เล่มบอกด้วยว่า consistent hashing มักใช้คู่กับ group router มากกว่า pool เพราะโจทย์ต้นทางของมันคือเครื่องที่เข้าออกได้ routee ของ group ลงชื่อและถอนชื่อได้ตลอด ส่วน pool ไม่ได้ออกแบบมาให้จำนวน routee เปลี่ยนแบบนั้น
+</p>
+
+<h2>ประกอบเป็นโค้ด</h2>
+<p class="ak-where">Section 6.3.4 · p.122-123</p>
+<p>
+  นอกจาก ServiceKey ที่ group router ใช้หา aggregator ยังต้องมีฟังก์ชันจากข้อความเป็น message key (ขั้นที่ 1) ข้อความของ aggregator ทุกแบบจึงมี <code>id</code> และ <code>mapping</code> ก็แค่หยิบ id ออกมา
+</p>
+<CodeBlock lang="scala" title="protocol ของ Aggregator (p.122)" code={aggregatorCode} />
+<p>
+  DataEnricher สร้าง group router ที่ใช้ key กับ mapping นี้ DataObfuscator ทำแบบเดียวกันทุกอย่าง ต่างแค่ส่ง <code>Obfuscated</code> แทน <code>Enriched</code> สองข้อความที่ id เดียวกันจึงได้แฮชเดียวกันและไปถึง routee ตัวเดียวกัน
+</p>
+<CodeBlock lang="scala" title="DataEnricher (p.122-123 รวมสอง snippet)" code={enricherCode} />
+<p>
+  router ตัวนี้ถูกสร้างด้วย spawnAnonymous ซึ่งเจอแล้วใน<a href="/reads/akka-in-action/chapter-5-5/">ตอนที่ 5.5</a> เล่มย้ำว่าตั้งชื่อไว้ดีกว่าเพราะดีบักง่าย ที่นี่ใช้แบบไม่มีชื่อเพื่อให้ตัวอย่างสั้น และบอกว่าเทสต์ในซอร์สโค้ดของ Akka เองก็ทำแบบนี้บ่อย
+</p>
+<p>
+  ส่วนที่ aggregator รวมสองครึ่งเข้าด้วยกัน เล่มไม่ได้พิมพ์ไว้เพราะไม่เกี่ยวกับ router ผมเขียนแบบสั้นที่สุด ครึ่งแรกมาถึงก็เก็บไว้ตาม id ครึ่งที่สองมาถึงก็รวมแล้วพิมพ์ log
+  และ aggregator ต้องลงชื่อกับ receptionist เอง ซึ่งเล่มแค่บอกเป็นนัย
+</p>
+<CodeBlock lang="scala" title="เนื้อในของ Aggregator (ผมเติม)" code={aggregatorOurs} />
+<p>
+  อ่านโค้ดทีละส่วน <code>pending</code> เป็น Map (ตารางจับคู่ id กับข้อความครึ่งแรกที่ยังรอคู่) <code>run(pending)</code> คืน behavior ที่จำ pending ไว้ แบบเดียวกับ <code>activated(total)</code> ของกระเป๋าเงินใน<a href="/reads/akka-in-action/chapter-2-3/">ตอนที่ 2.3</a> ที่ส่งสถานะผ่านพารามิเตอร์
+  <code>pending.get(c.id)</code> ถามว่ามีครึ่งแรกของ id นี้รออยู่ไหม ถ้ามีได้ <code>Some(ของที่เก็บไว้)</code> ถ้าไม่มีได้ <code>None</code> สองกรณีนี้คือสอง case ในโค้ด
+  <code>pending - c.id</code> คือ Map ใหม่ที่เอา id นั้นออก ส่วน <code>pending + (c.id -&gt; c)</code> คือ Map ใหม่ที่เพิ่ม id นั้นเข้าไป
+</p>
+
+<h3>ลองรันจริง</h3>
+<p>
+  เทสต์ของผมเล่นเป็น manager สร้าง aggregator สามตัวชื่อ agg1 ถึง agg3 แล้วส่งข้อความ M1 ถึง M6 ให้ทั้ง DataEnricher และ DataObfuscator ข้อความละครั้ง ถ้ากติกาทำงาน ต้องได้ log การรวมหกบรรทัด บรรทัดละหนึ่ง id และแต่ละบรรทัดมีทั้งสองครึ่ง
+  DataEnricher ได้เนื้อ "x" แล้วต่อท้ายด้วย ":metadata" ส่วน DataObfuscator ของผมได้เนื้อ "abc" แล้วกลับหลังเป็น "cba" แทนการปิดบังจริง
+</p>
+<CodeBlock lang="scala" title="เทสต์ consistent hashing (ผมเขียนเพิ่ม)" code={hashSpec} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20)" code={hashOut} />
+<p>
+  ครบหกคู่ ทุก id ถูกรวมโดย aggregator ตัวเดียว ฝั่ง Pekko 1.7.1 ก็ครบหกคู่ แต่แบ่งต่างกัน รันบน Akka สองรอบได้ agg1 สามตัว (M2, M3, M5) agg3 สองตัว agg2 ตัวเดียว ส่วน Pekko ได้ M2 ที่ agg1, M1 กับ M3 ที่ agg2, M4 ถึง M6 ที่ agg3
+</p>
+<p>
+  สองเรื่องที่ได้จากตรงนี้ หนึ่ง id ไหนจะไปตัวไหนเป็นเรื่องที่ไม่ควรเดา รับรองได้แค่ว่าสองครึ่งของ id เดียวกันไปตัวเดียวกัน
+  สอง หกข้อความกระจายไม่เท่ากัน (สาม สอง หนึ่ง) ซึ่งเป็นเรื่องปกติของตัวอย่างเล็ก ๆ ความเท่ากันที่ virtual node ช่วยจะเห็นเมื่อข้อความมีจำนวนมาก
+</p>
+<p>
+  อีกข้อจากการรัน เทสต์ต้องรอให้ aggregator ทั้งสามลงชื่อเสร็จ และรอให้ router ทั้งสองได้รายชื่อก่อนค่อยส่ง (ผมใส่ Thread.sleep ไว้ครึ่งวินาทีแบบตอนที่ 6.2)
+  ผมคิดต่อเองโดยไม่ได้ลองรัน ว่าถ้า router สองตัวเห็นรายชื่อ aggregator ไม่ตรงกัน วงของมันก็ไม่ตรงกัน สองครึ่งของ id เดียวกันก็อาจแยกกันได้
+</p>
+
+<h2>router ที่เป็นแอคเตอร์ธรรมดา</h2>
+<p class="ak-where">Section 6.4 · p.123</p>
+<p>
+  ถ้าการตัดสินใจขึ้นกับเนื้อข้อความหรือสถานะของตัว router เอง ไม่ต้องใช้ pool หรือ group เขียนเป็นแอคเตอร์ธรรมดาด้วย Behaviors API ง่ายกว่า เล่มบอกว่าเราเคยทำทั้งสองแบบมาแล้วในบทที่ 2 และ 3
+</p>
+
+<h3>ตามเนื้อหา</h3>
+<p class="ak-where">Section 6.4.1 · p.123 · Figure 6.8</p>
+<p>
+  เล่มบอกว่านี่คือการแจกที่เจอบ่อยที่สุดในระบบ data checker ในตอนที่ 6.1 ดูความเร็วในข้อความ สมมุติรถวิ่ง 95 กม./ชม. บนทางที่จำกัด 80 ข้อความนี้ถูกส่งต่อไปแจ้งตำรวจทางหลวง
+  ถ้าวิ่ง 70 ก็ไม่ต้องใช้รูปแล้ว ลบทิ้ง จะดูจากค่าในข้อความหรือจากชนิดของข้อความก็ได้
+  เล่มไม่ได้ให้โค้ดในหัวข้อนี้ บอกแค่ว่าเราเห็นแล้ว คือ pattern matching บนข้อความที่ใช้มาตั้งแต่บทที่ 2
+</p>
+
+<h3>ตามสถานะ</h3>
+<p class="ak-where">Section 6.4.2 · p.123-124 · Figure 6.9</p>
+<p>
+  อีกแบบคือเปลี่ยนวิธีแจกตามสถานะของตัว router เอง ใช้ความสามารถเป็น state machine ของ behavior (แอคเตอร์ที่สลับพฤติกรรมตามสถานะ) แบบกระเป๋าเงินเปิดปิดได้ใน<a href="/reads/akka-in-action/chapter-2-3/">ตอนที่ 2.3</a>
+  ตรงนี้ router กับตัวที่ทำงานคือแอคเตอร์ตัวเดียวกัน processor เลือกเองว่ารูปที่เข้ามาจะทำเองหรือส่งคืนกล้อง ไม่มีตัวกลางแยกแบบ pool หรือ group
+</p>
+<p>
+  PhotoProcessorSketch เป็นร่างแยกของเล่ม คนละตัวกับ PhotoProcessor ในตอนที่ 6.2 ที่รับ String ตัวนี้รับ File ซึ่งมีที่อยู่รูปกับ ActorRef ของกล้องไว้ส่งรูปคืน
+  มันมีสองพฤติกรรม ready รับรูปแล้วเริ่มทำงาน busy ส่งรูปที่เข้ามาคืนกล้องทุกรูป ทำเสร็จเมื่อไรมันส่ง Done หาตัวเอง แล้วกลับไป ready
+</p>
+<p>
+  เล่มละส่วนที่ทำงานจริงไว้ ผมใส่ scheduleOnce ครึ่งวินาทีแทนงานอ่านรูป แล้วส่ง p1 กับ p2 ติดกัน รอ แล้วส่ง p3
+</p>
+<CodeBlock lang="scala" title="PhotoProcessorSketch (p.124 เติมงานจำลอง)" code={sketchCode} />
+<CodeBlock lang="text" title="ลองรันจริง (Akka 2.6.20 และ Pekko 1.7.1 ได้สี่บรรทัดเดียวกัน)" code={sketchOut} />
+<p>
+  p1 ถูกรับ p2 มาตอนยังยุ่ง จึงถูกส่งคืนกล้อง (probe ที่เล่นเป็นกล้องได้ <code>Photo(p2)</code>) ครึ่งวินาทีต่อมาได้ Done กลับไป ready แล้ว p3 ถูกรับ
+  เล่มสรุปว่าแอคเตอร์ธรรมดาตัวนี้เป็น router ได้ด้วยการเลือกพฤติกรรมถัดไป ซึ่งเป็นความสามารถพื้นฐานที่สุดของแอคเตอร์
+</p>
+<p>
+  เล่มปิดบทว่า ถ้าอยากให้ระบบรอดแม้ทั้งตู้เซิร์ฟเวอร์ไฟไหม้ ต้องกระจาย ActorSystem ไปหลายเครื่อง (คลัสเตอร์) และก่อนถึงตรงนั้น บทที่ 7 ว่าด้วยการตั้งค่า
+</p>
+
+<details class="expander">
+  <summary>ผมแก้อะไรจากเล่ม และสิ่งที่ไม่ได้รัน</summary>
+  <ul>
+    <li>p.121 เรียกกติกานี้ว่า constant hashing สองที่ ชื่อที่ถูกคือ consistent hashing ตามชื่อเมธอด</li>
+    <li>p.124 สะกดชื่อ key ว่า <code>"photo-procesor-sketch-key"</code> ผมคงไว้ตามเล่ม ไม่มีผลอะไรเพราะชื่อแค่ต้องตรงกันทุกที่ที่ใช้</li>
+    <li>key ตัวเดียวกันประกาศเป็น <code>ServiceKey[String]</code> แต่แอคเตอร์รับ <code>Command</code> ถ้าเอาไปลงชื่อจริงจะคอมไพล์ไม่ผ่าน ร่างนี้ไม่ได้ใช้ key เลย ผมจึงคงไว้ตามเล่ม</li>
+    <li>ผมห่อ ready กับ busy ด้วย <code>Behaviors.setup</code> เพื่อเอา ctx มาใช้ log กับ scheduleOnce เล่มใช้ <code>Behaviors.receiveMessage</code> ตรง ๆ</li>
+    <li>ภาพ 6.7 เป็นขั้นภายในของ Akka ผมไม่ได้เปิดดูวงแหวนจริงของ Akka วงแหวนในภาพข้างบนเป็นตัวอย่างสมมุติที่อธิบายหลักการเท่านั้น</li>
+    <li>router ที่ส่งข้อความข้ามเครื่อง (scale out) ต้องมีคลัสเตอร์ ซึ่งเล่มเริ่มในบทที่ 8 ถัดจากบทตั้งค่า ผมไม่ได้รันในบทนี้</li>
+  </ul>
+</details>
+
+<details class="expander">
+  <summary>consistent hashing เกิดที่ไหน (ผมเติม)</summary>
+  <p>
+    ชื่อนี้มาจากบทความวิจัยปี 1997 ชื่อ <i>Consistent Hashing and Random Trees: Distributed Caching Protocols for Relieving Hot Spots on the World Wide Web</i> ของ David Karger (เดวิด คาร์เกอร์) กับผู้เขียนร่วมอีกห้าคน ตีพิมพ์ในงานประชุม STOC 1997
+    ชื่อบทความบอกโจทย์ตรง ๆ คือใช้เซิร์ฟเวอร์แคชหลายเครื่องช่วยกัน ไม่ให้เว็บที่คนแห่เข้าพร้อมกัน (<i>hot spot</i>) ทำให้เครื่องไหนรับงานล้น ตรงกับที่เล่มเล่าว่ามันเริ่มจากเซิร์ฟเวอร์แคช
+  </p>
+  <p>
+    ผู้เขียนร่วมสองคนในนั้น Tom Leighton (ทอม เลห์ตัน) กับ Danny Lewin (แดนนี ลูวิน) จดทะเบียนตั้งบริษัท Akamai (อะคาไม) เมื่อ 20 สิงหาคม 1998 บริษัทที่กระจายเนื้อหาเว็บไปไว้บนเซิร์ฟเวอร์จำนวนมาก
+  </p>
+  <p class="ak-src">ที่มา: บันทึกของบทความใน ACM (DOI 10.1145/258533.258660, STOC '97 p.654-663 รายชื่อผู้เขียนหกคนรวม Tom Leighton กับ Daniel Lewin) และหน้าประวัติบริษัทที่ akamai.com/company/company-history</p>
+</details>
+
+<details class="expander">
+  <summary>บทสรุปของเล่ม</summary>
+  <p>ท้ายบทที่ 6 เล่มสรุปไว้สี่ข้อ เล่าสั้น ๆ ได้แบบนี้ (p.125)</p>
+  <ul>
+    <li>หาแอคเตอร์ที่ไม่ได้สร้างเองและไม่มีใครส่งมาให้ ใช้ receptionist</li>
+    <li>pool สร้าง routee เอง group หา routee ผ่าน receptionist</li>
+    <li>เลือกตัวรับได้สี่แบบ random, round-robin, consistent hashing และ broadcast</li>
+    <li>แอคเตอร์ธรรมดาเป็น router ได้ ทั้งแบบดูเนื้อข้อความและแบบสลับพฤติกรรมตามสถานะ</li>
+  </ul>
+</details>
+
+<Quiz
+  questions={[
+    {
+      q: 'ทำไม round-robin ถึงใช้ไม่ได้กับงานที่ถูกผ่าเป็นสองครึ่งแล้วต้องรวมที่ aggregator',
+      choices: ['เพราะสองครึ่งของข้อความเดียวกันอาจไปคนละตัว', 'เพราะ round-robin ช้ากว่ากติกาอื่น', 'เพราะ round-robin ใช้กับ group router ไม่ได้'],
+      answer: 0,
+      why: 'round-robin กับ random ไม่ดูเนื้อข้อความ ไม่มีอะไรรับประกันว่าสองครึ่งจะไปเจอกัน',
+    },
+    {
+      q: 'ใน withConsistentHashingRouting(10, Aggregator.mapping) ส่วน mapping ทำหน้าที่อะไร',
+      choices: ['แปลงข้อความเป็น message key (ที่นี่คือ id)', 'กำหนดว่าจะมี aggregator กี่ตัวในระบบ', 'ตั้งเวลารอครึ่งที่สองก่อนหมดเวลา'],
+      answer: 0,
+      why: 'Akka ไม่รู้ว่าข้อความของเราคู่กันด้วยอะไร เราจึงต้องให้ฟังก์ชันนี้ ส่วนเลข 10 คือจำนวน virtual node ต่อ routee',
+    },
+    {
+      q: 'จากวงแหวนสมมุติ ถ้าถอด aggregator B ออก key ไหนต้องย้าย',
+      choices: ['ทุก key ต้องย้าย', 'เฉพาะ key ที่เคยไป B (M2)', 'ไม่มี key ไหนย้ายเลย'],
+      answer: 1,
+      why: 'จุดของ B หายไป key ที่เคยเจอจุดของ B ก็เดินต่อไปเจอจุดถัดไป ส่วน key ของ A กับ C ยังเจอจุดเดิม',
+    },
+    {
+      q: 'ในการรันจริง M1 ไปที่ agg2 บน Akka เราสรุปอะไรได้',
+      choices: ['สองครึ่งไปตัวเดียวกัน แต่ตัวไหนไม่ควรเดา', 'M1 จะไป agg2 เสมอไม่ว่ารันที่ไหน', 'agg2 เป็นตัวที่รับงานได้มากที่สุด'],
+      answer: 0,
+      why: 'ฝั่ง Pekko แบ่ง id ไม่เหมือนฝั่ง Akka สิ่งที่รับประกันคือ key เดียวกันไปตัวเดียวกันภายในระบบเดียวกัน',
+    },
+    {
+      q: 'PhotoProcessorSketch ส่งรูปคืนกล้องตอนไหน',
+      choices: ['ทุกครั้งที่ได้รูปใหม่จากกล้อง', 'ตอนอยู่ใน busy ยังทำรูปก่อนหน้าไม่เสร็จ', 'ตอนได้ Done ที่ส่งหาตัวเอง'],
+      answer: 1,
+      why: 'ready รับรูปแล้วเปลี่ยนเป็น busy ระหว่าง busy รูปที่เข้ามาถูกส่งคืน พอได้ Done ก็กลับเป็น ready',
+    },
+  ]}
+/>
+
+<style>
+  .ak-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ak-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  .ak-src{
+    font-size:0.85rem;
+    color:var(--rd-muted);
+  }
+  details.expander{
+    background:var(--rd-surface-2);
+    border-color:var(--rd-line);
+  }
+  h3{
+    margin:1.9rem 0 0.5rem;
+    font-size:1rem;
+    line-height:1.5;
+    color:var(--rd-strong);
+  }
+</style>
