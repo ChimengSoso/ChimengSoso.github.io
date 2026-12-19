@@ -3048,6 +3048,29 @@ written(managersPath, 'chapter-8-2/', { draft: true, dateISO: '2026-12-19', read
 written(managersPath, 'chapter-8-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
 written(managersPath, 'chapter-8-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
 written(managersPath, 'chapter-8-5/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+// บทที่ 9 (Bootstrapping Culture) แตกสี่ตอน เล่าจากมุมพี่ต่อกับมายด์ ตามคำถามของเราเอง: โครงสร้างที่ซ่อนกับเพิ่มโครงสร้างตรงไหน, ค่านิยมที่ใช้จริงกับนโยบายที่ยืมมา, career ladder กับทีมข้ามสายงาน, กระบวนการตามความเสี่ยง (รีวิวโค้ด learning review architecture review)
+splitChapter(managersPath, 9, [
+  [
+    'ไม่มีกฎ ก็ยังมีกฎ',
+    'ทีมที่บอกว่าไม่มีกฎไม่มีจริงไหม ใส่โครงสร้างเร็วไปหรือช้าไปอันไหนพบบ่อยกว่า รู้ได้ยังไงว่าต้องเพิ่มตรงไหน และกฎเก่าที่เคยปลอดภัยวันนี้ยังปลอดภัยไหม',
+  ],
+  [
+    'ค่านิยมที่ใช้จริง และนโยบายที่ยืมมา',
+    'วัฒนธรรมคืออะไรถ้าไม่มีใครเขียน คนแบบเรากับค่านิยมต่างกันยังไง เขียนค่านิยมแล้วใช้ยังไงไม่ให้เป็นโปสเตอร์ และนโยบายที่ยืมจากบริษัทอื่นทำไมพัง',
+  ],
+  [
+    'Career ladder และทีมที่มีคนหลายสาย',
+    'ladder ใครเขียนและเขียนยังไงไม่ให้ตกหล่นใคร ควรมีกี่ขั้น ไม่อยากเป็นหัวหน้าจะโตต่อได้ไหม และทีมข้ามสายงานเปลี่ยนอะไรบ้าง',
+  ],
+  [
+    'กระบวนการที่พอดีกับความเสี่ยง',
+    'กระบวนการแค่ไหนถึงพอดี รีวิวโค้ดมีไว้ทำอะไร หลังระบบล่มคุยยังไงไม่ให้เป็นการหาคนผิด และใครตัดสินเรื่องเปลี่ยนเครื่องมือใหญ่',
+  ],
+]);
+written(managersPath, 'chapter-9-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-9-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-9-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-9-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
   ...akkaInAction,
