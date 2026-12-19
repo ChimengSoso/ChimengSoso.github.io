@@ -437,9 +437,9 @@ splitChapter(grokkingBitcoin, 1, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz) หาร 1050
-written(grokkingBitcoin, 'chapter-1-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-1-1-1.mp4', youtubeId: 'vRUcluOuBDs', unchecked: true }] });
-written(grokkingBitcoin, 'chapter-1-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-1-2-1.mp4', youtubeId: 'HiC-SehVgJM', unchecked: true }] });
-written(grokkingBitcoin, 'chapter-1-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 10, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-1-3-1.mp4', youtubeId: 'ZrEregDufXw', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-1-1/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-1-1-1.mp4', youtubeId: 'vRUcluOuBDs', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-1-2/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-1-2-1.mp4', youtubeId: 'HiC-SehVgJM', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-1-3/', { dateISO: '2026-12-03', readingMinutes: 10, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-1-3-1.mp4', youtubeId: 'ZrEregDufXw', unchecked: true }] });
 // บทที่ 2 (Section 2.1-2.6) แตกสี่ตอน: 2.1-2.2.2 ตารางคุกกี้กับ hash, 2.2.3-2.2.7 คุณสมบัติของ hash, 2.3-2.3.4 ลายเซ็นกับคู่กุญแจ, 2.3.5-2.6 เซ็น ตรวจ และเก็บกุญแจ
 splitChapter(grokkingBitcoin, 2, [
   [
@@ -459,10 +459,10 @@ splitChapter(grokkingBitcoin, 2, [
     'ลายเซ็นคือ hash ที่เข้ารหัสด้วย private key Lisa ตรวจยังไง Mallory ขโมยเงิน John ไปได้ยังไง และเลือกวิธีเก็บกุญแจระหว่างปลอดภัยกับสะดวก',
   ],
 ]);
-written(grokkingBitcoin, 'chapter-2-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-2-1-1.mp4', youtubeId: '3NgkF0V05ws', unchecked: true }] });
-written(grokkingBitcoin, 'chapter-2-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-2-2-1.mp4', youtubeId: 'waP7rcpS33M', unchecked: true }] });
-written(grokkingBitcoin, 'chapter-2-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-2-3-1.mp4', youtubeId: '97XVVcgOHtU', unchecked: true }] });
-written(grokkingBitcoin, 'chapter-2-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-2-4-1.mp4', youtubeId: 'biDPm5Ci-4Q', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-2-1/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-2-1-1.mp4', youtubeId: '3NgkF0V05ws', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-2-2/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-2-2-1.mp4', youtubeId: 'waP7rcpS33M', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-2-3/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-2-3-1.mp4', youtubeId: '97XVVcgOHtU', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-2-4/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-2-4-1.mp4', youtubeId: 'biDPm5Ci-4Q', unchecked: true }] });
 // บทที่ 3 (Section 3.1-3.8) แตกสี่ตอน: 3.1-3.2.1 เปลี่ยนชื่อเป็น public key, 3.3-3.3.2 PKH, 3.4-3.4.2 พิมพ์ผิดกับ base58check, ถอดรหัสถึง 3.8 checksum ความเป็นส่วนตัวและสรุป
 splitChapter(grokkingBitcoin, 3, [
   [
@@ -482,10 +482,10 @@ splitChapter(grokkingBitcoin, 3, [
     'แปลงแอดเดรสกลับแล้วเทียบ checksum พลาดได้แค่ 1 ใน 4,300 ล้าน Acme ยังสืบเจอ John จากยอด 10 CT ทางแก้คือแอดเดรสใหม่ทุกการรับเงิน และ release 3.0',
   ],
 ]);
-written(grokkingBitcoin, 'chapter-3-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-3-1-1.mp4', youtubeId: 'Lp_7XFZUw_8', unchecked: true }] });
-written(grokkingBitcoin, 'chapter-3-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-3-2-1.mp4', youtubeId: 'wPFxnVS_wb8', unchecked: true }] });
-written(grokkingBitcoin, 'chapter-3-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-3-3-1.mp4', youtubeId: 'knhqkXBU1DU', unchecked: true }] });
-written(grokkingBitcoin, 'chapter-3-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-3-1/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-3-1-1.mp4', youtubeId: 'Lp_7XFZUw_8', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-3-2/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-3-2-1.mp4', youtubeId: 'wPFxnVS_wb8', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-3-3/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-3-3-1.mp4', youtubeId: 'knhqkXBU1DU', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-3-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 // บทที่ 4 (Section 4.1-4.11) แตกหกตอน: 4.1 แอปวอลเล็ต, 4.2 สำรองด้วยรหัสผ่าน, 4.3-4.4 HD wallet กับ xprv, 4.5 mnemonic sentence, 4.6-4.7 xpub กับ hardened, 4.8-4.11 คณิตของ public key และสรุป
 splitChapter(grokkingBitcoin, 4, [
   [
@@ -513,12 +513,12 @@ splitChapter(grokkingBitcoin, 4, [
     'public key คือจุดบนเส้นโค้ง y² = x³ + 7 บวกจุด คูณสอง ทำไมย้อนกลับไม่ได้ ทำไม xpub ใช้ได้ ทำไม public key ยาว 33 ไบต์ และ release 4.0',
   ],
 ]);
-written(grokkingBitcoin, 'chapter-4-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-4-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-4-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-4-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-4-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-4-6/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-4-1/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-4-2/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-4-3/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-4-4/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-4-5/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-4-6/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 // บทที่ 5 (Section 5.1-5.11) แตกห้าตอน: 5.1-5.2.1 สร้างธุรกรรม, 5.2.2-5.2.4 ยืนยันกับตรวจ, 5.3-5.4 Script, 5.5 multisig กับ p2sh, 5.6-5.11 coinbase สิ่งที่ยังต้องไว้ใจ Lisa และสรุป
 splitChapter(grokkingBitcoin, 5, [
   [
@@ -542,11 +542,11 @@ splitChapter(grokkingBitcoin, 5, [
     'version, sequence number, lock time เงินใหม่เกิดจาก coinbase เท่านั้น transaction graph ย้ายจากรุ่น 4.0 ยังไง Lisa ยังกั๊กและลบธุรกรรมได้ และ release 5.0',
   ],
 ]);
-written(grokkingBitcoin, 'chapter-5-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-5-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-5-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-5-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(grokkingBitcoin, 'chapter-5-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(grokkingBitcoin, 'chapter-5-1/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-5-2/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-5-3/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-5-4/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(grokkingBitcoin, 'chapter-5-5/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
 // บทที่ 6 (Section 6.1-6.9) แตกเจ็ดตอน: 6.1-6.2 บล็อกกับหัวบล็อก, 6.2.1 Lisa สร้างบล็อก, 6.2.2-6.2.3 ลบแล้วโดนจับ, 6.3-6.3.1 วอลเล็ตแบบเบากับ bloom filter, ช่วงยากของ 6.3.1 กับ 6.4, 6.5 merkle tree, 6.6-6.9 ความปลอดภัยและสรุป
 splitChapter(grokkingBitcoin, 6, [
   [
@@ -578,13 +578,13 @@ splitChapter(grokkingBitcoin, 6, [
     'สิ่งที่วอลเล็ตแบบเบาตรวจเองไม่ได้ ร้านกับ Lisa ร่วมกันหลอก John ต่อ full node หลายตัวหรือรันเอง Lisa ยังเซ็นเซอร์ได้ และ release 6.0',
   ],
 ]);
-written(grokkingBitcoin, 'chapter-6-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
-written(grokkingBitcoin, 'chapter-6-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
-written(grokkingBitcoin, 'chapter-6-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
-written(grokkingBitcoin, 'chapter-6-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-6-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-6-6/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-6-7/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-6-1/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-6-2/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-6-3/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-6-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-6-5/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-6-6/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-6-7/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
 
 // บทที่ 7 (Section 7.1-7.10) แตกหกตอน: 7.1 โคลน Lisa กับเลขนำโชค, 7.2-7.3.1 proof of work กับ nonce, 7.3.2-7.4 ข้อดี chain ที่แข็งแรงที่สุด และ hashrate, 7.5 ปรับความยาก, 7.6 double spend, 7.7-7.10 ค่าธรรมเนียมและสรุป
 splitChapter(grokkingBitcoin, 7, [
@@ -613,12 +613,12 @@ splitChapter(grokkingBitcoin, 7, [
     'บล็อกใหญ่แพ้การแข่ง John จ่ายค่าธรรมเนียมให้นักขุด คิดเป็นต่อไบต์ ขนาดบล็อกจำกัดจนเกิดตลาดค่าธรรมเนียม เมื่อ subsidy เหลือศูนย์ และ release 7.0',
   ],
 ]);
-written(grokkingBitcoin, 'chapter-7-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(grokkingBitcoin, 'chapter-7-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-7-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-7-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-7-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(grokkingBitcoin, 'chapter-7-6/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(grokkingBitcoin, 'chapter-7-1/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(grokkingBitcoin, 'chapter-7-2/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-7-3/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-7-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-7-5/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(grokkingBitcoin, 'chapter-7-6/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
 // บทที่ 8 (Section 8.1-8.11) แตกห้าตอน: 8.1-8.3 เลิกโฟลเดอร์กลาง, 8.4-8.4.3 ส่งธุรกรรม, 8.4.4-8.5.1 ส่งบล็อกและบอกวอลเล็ต, 8.6-8.7.2 node ใหม่เริ่มและหาเพื่อน, 8.7.3-8.11 sync รัน node เองและสรุป
 splitChapter(grokkingBitcoin, 8, [
   [
@@ -642,11 +642,11 @@ splitChapter(grokkingBitcoin, 8, [
     'โหลด header ก่อนแล้วโหลดบล็อกจากหลาย peer พร้อมกัน ข้ามการตรวจลายเซ็นบล็อกเก่า ขั้นตอนติดตั้ง Bitcoin Core ตามเล่ม และ release สุดท้ายของเหรียญคุกกี้',
   ],
 ]);
-written(grokkingBitcoin, 'chapter-8-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-8-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-8-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-8-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(grokkingBitcoin, 'chapter-8-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(grokkingBitcoin, 'chapter-8-1/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-8-2/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-8-3/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-8-4/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(grokkingBitcoin, 'chapter-8-5/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
 
 splitChapter(grokkingBitcoin, 9, [
   [
@@ -670,11 +670,11 @@ splitChapter(grokkingBitcoin, 9, [
     'first-seen policy ทำไมการส่งธุรกรรมแทนถึงไม่ผ่าน opt-in RBF กับ child pays for parent ช่วยยังไง ลายเซ็นเลือกครอบส่วนไหนของธุรกรรมได้ และทวนทั้งบท',
   ],
 ]);
-written(grokkingBitcoin, 'chapter-9-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-9-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-9-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-9-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-9-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(grokkingBitcoin, 'chapter-9-1/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-9-2/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-9-3/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-9-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-9-5/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
 
 splitChapter(grokkingBitcoin, 10, [
   [
@@ -706,13 +706,13 @@ splitChapter(grokkingBitcoin, 10, [
     'ทำไมบล็อกจำกัดที่ 1,000,000 ไบต์และ 20,000 signature operation segwit ขยายทั้งสองอย่างโดยไม่ต้อง hard fork ด้วยการนับ witness แบบลดราคา แล้วทวนทั้งบท',
   ],
 ]);
-written(grokkingBitcoin, 'chapter-10-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
-written(grokkingBitcoin, 'chapter-10-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
-written(grokkingBitcoin, 'chapter-10-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
-written(grokkingBitcoin, 'chapter-10-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-10-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
-written(grokkingBitcoin, 'chapter-10-6/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-10-7/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-10-1/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-10-2/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-10-3/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-10-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-10-5/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-10-6/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-10-7/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
 
 // บทที่ 11 (Section 11.1-11.6) แตกห้าตอน: 11.1-11.1.1 fork คืออะไร, 11.1.2-11.1.4 hard fork กับ soft fork, 11.2-11.3.2 replay และการอัปเกรดยุคแรก, 11.3.3-11.3.5 BIP9 กับ segwit, 11.3.6-11.6 user-activated soft fork และปิดเล่ม
 splitChapter(grokkingBitcoin, 11, [
@@ -737,11 +737,11 @@ splitChapter(grokkingBitcoin, 11, [
     'ผู้ใช้ 99% ไม่รับบล็อกใหญ่ นักขุดที่ดื้อได้รางวัลที่ไม่มีใครรับ จนต้องย้ายมาฝั่งผู้ใช้ ทวนทั้งบท และปิดเล่มว่าตารางคุกกี้ของ Lisa กลายเป็นอะไร',
   ],
 ]);
-written(grokkingBitcoin, 'chapter-11-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-11-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
-written(grokkingBitcoin, 'chapter-11-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-11-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-11-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-11-1/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-11-2/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
+written(grokkingBitcoin, 'chapter-11-3/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-11-4/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-11-5/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 
 const bootstrappingMicroservices = chapterEpisodes('bootstrapping-microservices', BOOTSTRAPPING_MICROSERVICES_CHAPTERS);
 // บทที่ 1 ยาวราว 17 นาที จึงแตกเป็นสองตอนที่หัวข้อ 1.9 (ไฟล์ chapter-1-1.astro, chapter-1-2.astro)
@@ -756,14 +756,12 @@ splitChapter(bootstrappingMicroservices, 1, [
   ],
 ]);
 // ทั้งสองตอนยังเป็นร่าง: อ่านได้ในเครื่อง CI จึงตัดทิ้ง (1.1 มีวิดีโอในเครื่องแล้ว ยังไม่ขึ้น YouTube)
-written(bootstrappingMicroservices, 'chapter-1-1/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-1-1/', {
   dateISO: '2026-11-28',
   readingMinutes: 10,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-1-1.mp4' }],
 });
-written(bootstrappingMicroservices, 'chapter-1-2/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-1-2/', {
   dateISO: '2026-11-28',
   readingMinutes: 7,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-1-2.mp4' }],
@@ -785,20 +783,17 @@ splitChapter(bootstrappingMicroservices, 2, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ
-written(bootstrappingMicroservices, 'chapter-2-1/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-2-1/', {
   dateISO: '2026-11-30',
   readingMinutes: 11,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-2-1-1.mp4' }],
 });
-written(bootstrappingMicroservices, 'chapter-2-2/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-2-2/', {
   dateISO: '2026-11-30',
   readingMinutes: 10,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-2-2-1.mp4' }],
 });
-written(bootstrappingMicroservices, 'chapter-2-3/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-2-3/', {
   dateISO: '2026-12-01',
   readingMinutes: 8,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-2-3-1.mp4' }],
@@ -824,26 +819,22 @@ splitChapter(bootstrappingMicroservices, 3, [
   ],
 ]);
 // ร่าง 3.1 มีวิดีโอแล้ว ตอนที่เหลือยังไม่มี
-written(bootstrappingMicroservices, 'chapter-3-1/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-3-1/', {
   dateISO: '2026-12-02',
   readingMinutes: 10,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-3-1.mp4', youtubeId: '0iaorjFpjgs' }],
 });
-written(bootstrappingMicroservices, 'chapter-3-2/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-3-2/', {
   dateISO: '2026-12-02',
   readingMinutes: 8,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-3-2.mp4', unchecked: true }],
 });
-written(bootstrappingMicroservices, 'chapter-3-3/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-3-3/', {
   dateISO: '2026-12-02',
   readingMinutes: 7,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-3-3.mp4', unchecked: true }],
 });
-written(bootstrappingMicroservices, 'chapter-3-4/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-3-4/', {
   dateISO: '2026-12-02',
   readingMinutes: 9,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-3-4.mp4', unchecked: true }],
@@ -869,26 +860,22 @@ splitChapter(bootstrappingMicroservices, 4, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ (4.2-4.3 รันส่วนเก็บไฟล์กับ Azurite แทน Azure Storage แล้ว 2026-12-03)
-written(bootstrappingMicroservices, 'chapter-4-1/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-4-1/', {
   dateISO: '2026-12-02',
   readingMinutes: 10,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-4-1.mp4', youtubeId: 'BMk7fsRQ6xk', unchecked: true }],
 });
-written(bootstrappingMicroservices, 'chapter-4-2/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-4-2/', {
   dateISO: '2026-12-02',
   readingMinutes: 11,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-4-2.mp4', youtubeId: 'ShbsKl__db4', unchecked: true }],
 });
-written(bootstrappingMicroservices, 'chapter-4-3/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-4-3/', {
   dateISO: '2026-12-02',
   readingMinutes: 9,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-4-3.mp4', youtubeId: 'GhjhRPydHvM', unchecked: true }],
 });
-written(bootstrappingMicroservices, 'chapter-4-4/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-4-4/', {
   dateISO: '2026-12-02',
   readingMinutes: 5,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-4-4.mp4', youtubeId: 'jRmF_SFu-J4', unchecked: true }],
@@ -918,32 +905,27 @@ splitChapter(bootstrappingMicroservices, 5, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ (รันด้วย video-storage ตัวแทน เพราะไม่มีอิมเมจ Azurite ดู ch05-run.md)
-written(bootstrappingMicroservices, 'chapter-5-1/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-5-1/', {
   dateISO: '2026-12-02',
   readingMinutes: 10,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-5-1.mp4', unchecked: true }],
 });
-written(bootstrappingMicroservices, 'chapter-5-2/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-5-2/', {
   dateISO: '2026-12-02',
   readingMinutes: 8,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-5-2.mp4', unchecked: true }],
 });
-written(bootstrappingMicroservices, 'chapter-5-3/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-5-3/', {
   dateISO: '2026-12-02',
   readingMinutes: 7,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-5-3.mp4', unchecked: true }],
 });
-written(bootstrappingMicroservices, 'chapter-5-4/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-5-4/', {
   dateISO: '2026-12-02',
   readingMinutes: 8,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-5-4.mp4', unchecked: true }],
 });
-written(bootstrappingMicroservices, 'chapter-5-5/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-5-5/', {
   dateISO: '2026-12-02',
   readingMinutes: 5,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-5-5.mp4', youtubeId: 'HfqjccR5tGw', unchecked: true }],
@@ -973,11 +955,11 @@ splitChapter(bootstrappingMicroservices, 6, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ ยังไม่ได้รัน Kubernetes และอาชัวร์ เล่าตามเล่ม เช็กกับเอกสารทางการ (ดู ch06-web-check.md)
-written(bootstrappingMicroservices, 'chapter-6-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-6-1.mp4', youtubeId: 'jEDcwytywvA', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-6-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-6-2.mp4', youtubeId: '-KdkLXr3AuU', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-6-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-6-3.mp4', youtubeId: 'aIYC10H_A9I', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-6-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-6-4.mp4', youtubeId: 'BfNjCAb4xJ0', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-6-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-6-5.mp4', youtubeId: 'sPtx8L-IFEU', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-6-1/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-6-1.mp4', youtubeId: 'jEDcwytywvA', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-6-2/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-6-2.mp4', youtubeId: '-KdkLXr3AuU', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-6-3/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-6-3.mp4', youtubeId: 'aIYC10H_A9I', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-6-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-6-4.mp4', youtubeId: 'BfNjCAb4xJ0', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-6-5/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-6-5.mp4', youtubeId: 'sPtx8L-IFEU', unchecked: true }] });
 
 // บทที่ 7 แตกห้าตอน: 7.1 p.203-209 (โค้ดแทนการคลิก, เลือกรุ่น Kubernetes, HCL กับ provider, ลง Terraform), 7.2 p.210-215 (resource group, ล็อกรุ่น provider, init, apply), 7.3 p.215-219 (state, destroy), 7.4 p.220-225 (registry, output, ค่า sensitive, ตัวแปร), 7.5 p.225-231 (คลัสเตอร์, AcrPull, ลอง deploy, ทบทวน)
 splitChapter(bootstrappingMicroservices, 7, [
@@ -1003,11 +985,11 @@ splitChapter(bootstrappingMicroservices, 7, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ ยังไม่ได้รัน Terraform และอาชัวร์ เล่าตามเล่ม เช็กกับเอกสารทางการ (ดู ch07-web-check.md)
-written(bootstrappingMicroservices, 'chapter-7-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-7-1.mp4', youtubeId: 'c11K6v-8NWc', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-7-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-7-2.mp4', youtubeId: 'gavoZnP75QE', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-7-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-7-3.mp4', youtubeId: '414UezciuXM', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-7-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-7-4.mp4', youtubeId: 'LlvJY03a9Ic', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-7-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-7-5.mp4', youtubeId: 'bYuOg_C4W0Q', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-7-1/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-7-1.mp4', youtubeId: 'c11K6v-8NWc', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-7-2/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-7-2.mp4', youtubeId: 'gavoZnP75QE', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-7-3/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-7-3.mp4', youtubeId: '414UezciuXM', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-7-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-7-4.mp4', youtubeId: 'LlvJY03a9Ic', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-7-5/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-7-5.mp4', youtubeId: 'bYuOg_C4W0Q', unchecked: true }] });
 
 // บทที่ 8 แตกสี่ตอน: 8.1 p.232-239 (repo สามตัว, fork, CI, CD, delivery กับ deployment, ทำไมต้องอัตโนมัติ), 8.2 p.239-247 (GitHub Actions, workflow/job/step/runner, example-1), 8.3 p.247-255 (CI ของ example-2, envsubst, สคริปต์ build/push/deploy), 8.4 p.255-265 (workflow ที่ deploy, kubeconfig, secrets, github.sha, เมื่อล้ม, ทบทวน)
 splitChapter(bootstrappingMicroservices, 8, [
@@ -1029,10 +1011,10 @@ splitChapter(bootstrappingMicroservices, 8, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ ยังไม่ได้รัน GitHub Actions อาชัวร์ และ Kubernetes เล่าตามเล่ม เช็กกับเอกสารทางการ (ดู ch08-web-check.md)
-written(bootstrappingMicroservices, 'chapter-8-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-8-1.mp4', youtubeId: 'fABBQyvQ5OI', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-8-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-8-2.mp4', youtubeId: 'akqrsrSe2us', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-8-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-8-3.mp4', youtubeId: '7GLa0FTPUXY', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-8-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-8-4.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-8-1/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-8-1.mp4', youtubeId: 'fABBQyvQ5OI', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-8-2/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-8-2.mp4', youtubeId: 'akqrsrSe2us', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-8-3/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-8-3.mp4', youtubeId: '7GLa0FTPUXY', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-8-4/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-8-4.mp4', unchecked: true }] });
 
 // บทที่ 9 แตกหกตอน (เขียนล่วงหน้าก่อนบทที่ 6-8): 9.1 p.266-270 (ทำไม สามระดับ พีระมิด), 9.2 p.270-280 (Jest), 9.3 p.280-286 (unit test), 9.4 p.286-292 (integration test), 9.5 p.292-297 (end-to-end: Playwright กับ fixture API), 9.6 p.297-305 (เขียนและรัน end-to-end, pipeline, ทบทวน)
 splitChapter(bootstrappingMicroservices, 9, [
@@ -1062,38 +1044,32 @@ splitChapter(bootstrappingMicroservices, 9, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ (โค้ดพิมพ์ตาม listing ส่วนที่เล่มไม่พิมพ์เขียนเอง ดู ch09-run.md)
-written(bootstrappingMicroservices, 'chapter-9-1/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-9-1/', {
   dateISO: '2026-12-03',
   readingMinutes: 7,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-9-1.mp4', youtubeId: '8Ie3DoxaiOA', unchecked: true }],
 });
-written(bootstrappingMicroservices, 'chapter-9-2/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-9-2/', {
   dateISO: '2026-12-03',
   readingMinutes: 8,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-9-2.mp4', youtubeId: 'eKomwL9d-2g', unchecked: true }],
 });
-written(bootstrappingMicroservices, 'chapter-9-3/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-9-3/', {
   dateISO: '2026-12-03',
   readingMinutes: 6,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-9-3.mp4', youtubeId: 'qjH0dRhHU3c', unchecked: true }],
 });
-written(bootstrappingMicroservices, 'chapter-9-4/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-9-4/', {
   dateISO: '2026-12-03',
   readingMinutes: 6,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-9-4.mp4', youtubeId: 'GuZ3fGnsi60', unchecked: true }],
 });
-written(bootstrappingMicroservices, 'chapter-9-5/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-9-5/', {
   dateISO: '2026-12-03',
   readingMinutes: 6,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-9-5.mp4', youtubeId: 'lWqEaEhL6H0', unchecked: true }],
 });
-written(bootstrappingMicroservices, 'chapter-9-6/', {
-  draft: true,
+written(bootstrappingMicroservices, 'chapter-9-6/', {
   dateISO: '2026-12-03',
   readingMinutes: 7,
   videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-9-6.mp4', unchecked: true }],
@@ -1123,11 +1099,11 @@ splitChapter(bootstrappingMicroservices, 10, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ ยังไม่ได้รันโค้ดของบทนี้ (Compose, Jest, Playwright, Kubernetes, อาชัวร์, GitHub Actions) เล่าตามเล่ม เช็กกับเอกสารทางการ (ดู ch10-web-check.md)
-written(bootstrappingMicroservices, 'chapter-10-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-10-1.mp4', youtubeId: 'rbsjEK0J2W4', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-10-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-10-2.mp4', youtubeId: 'gAX8B0PXlws', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-10-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-10-3.mp4', youtubeId: '8yGYSEi7a70', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-10-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-10-4.mp4', youtubeId: 'Be4-P921kFI', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-10-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-10-5.mp4', youtubeId: 'trrNFlc2ueU', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-10-1/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-10-1.mp4', youtubeId: 'rbsjEK0J2W4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-10-2/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-10-2.mp4', youtubeId: 'gAX8B0PXlws', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-10-3/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-10-3.mp4', youtubeId: '8yGYSEi7a70', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-10-4/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-10-4.mp4', youtubeId: 'Be4-P921kFI', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-10-5/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-10-5.mp4', youtubeId: 'trrNFlc2ueU', unchecked: true }] });
 
 // บทที่ 11 แตกห้าตอน: 11.1 p.344-352 (เซอร์วิสที่แข็งแรง, log ตอนพัฒนา, error ที่ไม่ได้คาด, log ของ Compose), 11.2 p.352-358 (kubectl logs, Stern, dashboard, รวม log, เครื่องมือองค์กร, observability), 11.3 p.358-361 (readiness กับ liveness probe), 11.4 p.361-370 (หาบั๊กเจ็ดขั้น, หาบั๊กบน production), 11.5 p.370-380 (ตั้งรับ, ปกป้องข้อมูล, replica, กั้นความเสียหาย, timeout, retry, job queue, circuit breaker)
 splitChapter(bootstrappingMicroservices, 11, [
@@ -1153,11 +1129,11 @@ splitChapter(bootstrappingMicroservices, 11, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ ยังไม่ได้รันโค้ดของบทนี้ (Compose, Kubernetes, Axios, retry) เล่าตามเล่ม เช็กกับเอกสารทางการ (ดู ch11-web-check.md)
-written(bootstrappingMicroservices, 'chapter-11-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-11-1.mp4', youtubeId: 'XeGhokyFKE0', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-11-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-11-2.mp4', youtubeId: '0vnQDyLGmNc', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-11-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-11-3.mp4', youtubeId: '-DhpZeQFmus', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-11-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 10, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-11-4.mp4', youtubeId: 'tIDsaA9fzN8', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-11-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 10, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-11-5.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-11-1/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-11-1.mp4', youtubeId: 'XeGhokyFKE0', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-11-2/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-11-2.mp4', youtubeId: '0vnQDyLGmNc', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-11-3/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-11-3.mp4', youtubeId: '-DhpZeQFmus', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-11-4/', { dateISO: '2026-12-03', readingMinutes: 10, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-11-4.mp4', youtubeId: 'tIDsaA9fzN8', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-11-5/', { dateISO: '2026-12-03', readingMinutes: 10, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-11-5.mp4', unchecked: true }] });
 
 // บทที่ 12 แตกหกตอน (ตอนสุดท้ายของเล่ม): 12.1 p.381-389 (หลายทีม, repo แยก, meta-repo), 12.2 p.389-394 (หลาย environment, branch ละชุด, repo config), 12.3 p.394-403 (ขยายคลัสเตอร์ เซอร์วิส ฐานข้อมูล, อย่ารีบขยาย), 12.4 p.403-410 (rolling update, blue-green, ความปลอดภัยพื้นฐาน), 12.5 p.410-416 (แยกโมโนลิธ, สเปกตรัม, แบบผสม), 12.6 p.417-421 (งบน้อย, ปิดเล่ม)
 splitChapter(bootstrappingMicroservices, 12, [
@@ -1187,12 +1163,12 @@ splitChapter(bootstrappingMicroservices, 12, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ ยังไม่ได้รันส่วนที่มีโค้ดของบทนี้ (Terraform, GitHub Actions, Kubernetes, git filter-branch, meta) เล่าตามเล่ม เช็กกับเอกสารทางการ (ดู ch12-web-check.md)
-written(bootstrappingMicroservices, 'chapter-12-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-12-1.mp4', youtubeId: 'sUhzWXOyOsA', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-12-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-12-2.mp4', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-12-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-12-3.mp4', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-12-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-12-4.mp4', youtubeId: 'OAiOONI9Tck', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-12-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-12-5.mp4', youtubeId: 'k8xXhF5A2iw', unchecked: true }] });
-written(bootstrappingMicroservices, 'chapter-12-6/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-12-6.mp4', youtubeId: 'nC-n2ZiedZw', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-12-1/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-12-1.mp4', youtubeId: 'sUhzWXOyOsA', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-12-2/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-12-2.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-12-3/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-12-3.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-12-4/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-12-4.mp4', youtubeId: 'OAiOONI9Tck', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-12-5/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-12-5.mp4', youtubeId: 'k8xXhF5A2iw', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-12-6/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-12-6.mp4', youtubeId: 'nC-n2ZiedZw', unchecked: true }] });
 
 const akkaInAction = chapterEpisodes('akka-in-action', AKKA_IN_ACTION_CHAPTERS);
 // บทที่ 1 (p.1-26) แตกห้าตอน: 1.1-1.3 ปัญหาและโจทย์, 1.4 ทางเดิม, 1.5 ทางของ Akka, 1.6 สี่อย่างที่แอคเตอร์ทำได้, 1.7 ข้างในของ Akka + โค้ดที่รันจริง
@@ -1220,11 +1196,11 @@ splitChapter(akkaInAction, 1, [
   ],
 ]);
 // ร่าง วิดีโอยังไม่มีใครตรวจ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz) หาร 1050
-written(akkaInAction, 'chapter-1-1/', { draft: true, dateISO: '2026-12-02', readingMinutes: 9, videos: [{ local: 'reads-video/akka-in-action/chapter-1-1.mp4', unchecked: true }] });
-written(akkaInAction, 'chapter-1-2/', { draft: true, dateISO: '2026-12-02', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-1-2.mp4', unchecked: true }] });
-written(akkaInAction, 'chapter-1-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-1-3.mp4', unchecked: true }] });
-written(akkaInAction, 'chapter-1-4/', { draft: true, dateISO: '2026-12-02', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-1-4.mp4', unchecked: true }] });
-written(akkaInAction, 'chapter-1-5/', { draft: true, dateISO: '2026-12-02', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-1-5.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-1-1/', { dateISO: '2026-12-02', readingMinutes: 9, videos: [{ local: 'reads-video/akka-in-action/chapter-1-1.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-1-2/', { dateISO: '2026-12-02', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-1-2.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-1-3/', { dateISO: '2026-12-02', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-1-3.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-1-4/', { dateISO: '2026-12-02', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-1-4.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-1-5/', { dateISO: '2026-12-02', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-1-5.mp4', unchecked: true }] });
 
 // บทที่ 2 (p.27-43) แตกสามตอน: 2.1-2.2 แอคเตอร์ตัวแรก, 2.3 สถานะเป็นค่า, 2.4-2.5 สถานะเป็นพฤติกรรม ตั้งเวลา และสรุปบท
 // โค้ดทุกตอนรันจริงบน Akka 2.6.20 และ Pekko 1.7.1
@@ -1243,9 +1219,9 @@ splitChapter(akkaInAction, 2, [
   ],
 ]);
 // ร่าง วิดีโอยังไม่มีใครตรวจ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz) หาร 1050
-written(akkaInAction, 'chapter-2-1/', { draft: true, dateISO: '2026-12-02', readingMinutes: 8, videos: [{ local: 'reads-video/akka-in-action/chapter-2-1.mp4', unchecked: true }] });
-written(akkaInAction, 'chapter-2-2/', { draft: true, dateISO: '2026-12-02', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-2-2.mp4', unchecked: true }] });
-written(akkaInAction, 'chapter-2-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-2-3.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-2-1/', { dateISO: '2026-12-02', readingMinutes: 8, videos: [{ local: 'reads-video/akka-in-action/chapter-2-1.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-2-2/', { dateISO: '2026-12-02', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-2-2.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-2-3/', { dateISO: '2026-12-02', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-2-3.mp4', unchecked: true }] });
 
 // บทที่ 3 (p.44-64) แตกสี่ตอน: 3.1-3.1.2 ต้นไม้กับ spawn, 3.1.3-3.1.8 adapter, 3.2-3.2.5 ask, 3.2.6-3.3 signature ของ ask กับ currying
 splitChapter(akkaInAction, 3, [
@@ -1266,10 +1242,10 @@ splitChapter(akkaInAction, 3, [
     'อยากส่งข้อมูลไปกับคำถาม แต่ Akka เติมให้แค่ replyTo อ่านสองช่องสำคัญใน signature ของ ask ดูว่า Worker.Parse กลายเป็นฟังก์ชันได้ยังไง แล้วใช้ currying แก้ปัญหา',
   ],
 ]);
-written(akkaInAction, 'chapter-3-1/', { draft: true, dateISO: '2026-12-02', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-3-1.mp4', unchecked: true }] });
-written(akkaInAction, 'chapter-3-2/', { draft: true, dateISO: '2026-12-02', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-3-2.mp4' }] });
-written(akkaInAction, 'chapter-3-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-3-3.mp4', unchecked: true }] });
-written(akkaInAction, 'chapter-3-4/', { draft: true, dateISO: '2026-12-02', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-3-4.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-3-1/', { dateISO: '2026-12-02', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-3-1.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-3-2/', { dateISO: '2026-12-02', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-3-2.mp4' }] });
+written(akkaInAction, 'chapter-3-3/', { dateISO: '2026-12-02', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-3-3.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-3-4/', { dateISO: '2026-12-02', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-3-4.mp4', unchecked: true }] });
 
 // บทที่ 4 (p.65-81) แตกสามตอน: เปิดบท-4.2 เทสต์แบบ sync, 4.3-4.3.2 เทสต์แบบ async กับ probe/monitor/fishing, 4.3.3-Summary log
 // โค้ดทุกตอนรันจริงบน Akka 2.6.20 และ Pekko 1.7.1 (ฝั่ง Pekko ใช้ Scala 2.13.18 เพราะชุดเทสต์บังคับ)
@@ -1287,9 +1263,9 @@ splitChapter(akkaInAction, 4, [
     'ดัก log ระหว่างรันด้วย LoggingTestKit จับข้อความที่ตกไปที่ dead letters ด้วย regex แล้วตั้ง logback ให้เงียบตอนเทสต์ผ่านและเท log ออกมาเมื่อเทสต์ตก',
   ],
 ]);
-written(akkaInAction, 'chapter-4-1/', { draft: true, dateISO: '2026-12-02', readingMinutes: 8, videos: [{ local: 'reads-video/akka-in-action/chapter-4-1.mp4', unchecked: true }] });
-written(akkaInAction, 'chapter-4-2/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-4-2.mp4', unchecked: true }] });
-written(akkaInAction, 'chapter-4-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-4-3.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-4-1/', { dateISO: '2026-12-02', readingMinutes: 8, videos: [{ local: 'reads-video/akka-in-action/chapter-4-1.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-4-2/', { dateISO: '2026-12-02', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-4-2.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-4-3/', { dateISO: '2026-12-02', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-4-3.mp4', unchecked: true }] });
 
 // บทที่ 5 (p.82-107) แตกห้าตอน: เปิดบท-5.1.2 ทำไมต้องปล่อยให้พัง, 5.2-5.3.3 สัญญาณกับสามกลยุทธ์, 5.3.3-5.3.4 backoff กับการผสมกลยุทธ์, 5.4 watching, 5.5-Summary ออกแบบแอป log
 // โค้ดทุกตอนรันจริงบน Akka 2.6.20 และ Pekko 1.7.1 (5.1 มีแต่ pseudocode)
@@ -1315,11 +1291,11 @@ splitChapter(akkaInAction, 5, [
     'เทียบสองแบบการวางแอคเตอร์ของแอปประมวลผล log ร่างแบบที่ดีกว่าเป็นโค้ดที่รันได้ ดูว่าแต่ละความผิดพลาดถูกรับมือยังไง แล้วปิดบทด้วยบทสรุปของเล่ม',
   ],
 ]);
-written(akkaInAction, 'chapter-5-1/', { draft: true, dateISO: '2026-12-02', readingMinutes: 10, videos: [{ local: 'reads-video/akka-in-action/chapter-5-1.mp4', unchecked: true }] });
-written(akkaInAction, 'chapter-5-2/', { draft: true, dateISO: '2026-12-02', readingMinutes: 8, videos: [{ local: 'reads-video/akka-in-action/chapter-5-2.mp4', unchecked: true }] });
-written(akkaInAction, 'chapter-5-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-5-3.mp4', unchecked: true }] });
-written(akkaInAction, 'chapter-5-4/', { draft: true, dateISO: '2026-12-02', readingMinutes: 4, videos: [{ local: 'reads-video/akka-in-action/chapter-5-4.mp4', unchecked: true }] });
-written(akkaInAction, 'chapter-5-5/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-5-5.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-5-1/', { dateISO: '2026-12-02', readingMinutes: 10, videos: [{ local: 'reads-video/akka-in-action/chapter-5-1.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-5-2/', { dateISO: '2026-12-02', readingMinutes: 8, videos: [{ local: 'reads-video/akka-in-action/chapter-5-2.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-5-3/', { dateISO: '2026-12-02', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-5-3.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-5-4/', { dateISO: '2026-12-02', readingMinutes: 4, videos: [{ local: 'reads-video/akka-in-action/chapter-5-4.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-5-5/', { dateISO: '2026-12-02', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-5-5.mp4', unchecked: true }] });
 
 // บทที่ 6 (p.108-125) แตกสามตอน: เปิดบท-6.2 receptionist กับเหตุผลของ router, 6.3-6.3.3 pool กับ group, 6.3.4-Summary consistent hashing กับ router ที่เป็นแอคเตอร์ธรรมดา
 // โค้ดทุกตอนรันจริงบน Akka 2.6.20 และ Pekko 1.7.1 (ฝั่ง Pekko ใช้ Scala 2.13.18 เพราะชุดเทสต์บังคับ)
@@ -1337,9 +1313,9 @@ splitChapter(akkaInAction, 6, [
     'สองครึ่งของงานเดียวกันต้องไปเจอกันที่ aggregator ตัวเดียว consistent hashing กับ virtual node ทำได้ยังไง แล้วเขียน router ตามเนื้อหาและตามสถานะด้วยแอคเตอร์ธรรมดา',
   ],
 ]);
-written(akkaInAction, 'chapter-6-1/', { draft: true, dateISO: '2026-12-02', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-6-1.mp4', unchecked: true }] });
-written(akkaInAction, 'chapter-6-2/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-6-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 8, videos: [] });
+written(akkaInAction, 'chapter-6-1/', { dateISO: '2026-12-02', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-6-1.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-6-2/', { dateISO: '2026-12-02', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-6-3/', { dateISO: '2026-12-02', readingMinutes: 8, videos: [] });
 
 // บทที่ 7 (p.126-137) แตกสองตอน: เปิดบท-7.1.4 ถึงรูป 7.3 (ไฟล์ HOCON กิ่ง แทนค่า ชั้น fallback), ท้าย 7.1.4-Summary (เลือกไฟล์ ActorSystem include lifting เทสต์)
 // โค้ดทุกตอนรันจริงบน Akka 2.6.20 และ Pekko 1.7.1 บรรทัดหนึ่งของ Listing 7.1 ไม่ผ่านทั้งสองฝั่ง (ดู ch07-run.md)
@@ -1353,8 +1329,8 @@ splitChapter(akkaInAction, 7, [
     'เลือกไฟล์เองแล้วไฟล์เดิมหายไปไหน ส่ง config ให้ ActorSystem รวมไฟล์ด้วย include ยกกิ่งขึ้นมาทับด้วย lifting และบรรทัดใน Listing 7.1 ที่ทับทั้งกิ่งจนเทสต์ไม่ผ่าน',
   ],
 ]);
-written(akkaInAction, 'chapter-7-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-7-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-7-1/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-7-2/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
 
 // บทที่ 8 (p.138-170) แตกห้าตอน: เปิดบท-8.2.3 ตั้งคลัสเตอร์, รูป 8.7-8.2.6 วงจรชีวิตของโหนด, 8.3-8.3.1 HTTP กับ subscriptions, 8.4 แอปนับคำ, 8.5-Summary โหนดตาย serialization เทสต์
 // รันจริงหลาย JVM บนเครื่องเดียวทั้ง Akka 2.6.20 และ Pekko 1.7.1 (พอร์ต 28xxx) ดู ch08-run.md
@@ -1380,11 +1356,11 @@ splitChapter(akkaInAction, 8, [
     'ฆ่า aggregator ทั้งหมดแล้วดู lag โตและหาย โหนดใหม่เข้ามาแบบ WeaklyUp ข้อความข้าม JVM ต้องแปลงเป็นไบต์ และเทสต์ logic โดยไม่ต้องมีคลัสเตอร์',
   ],
 ]);
-written(akkaInAction, 'chapter-8-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
-written(akkaInAction, 'chapter-8-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-8-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-8-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-8-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-8-1/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(akkaInAction, 'chapter-8-2/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-8-3/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-8-4/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-8-5/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
 
 // บทที่ 9 (p.171-191) แตกสี่ตอน: เปิดบท-9.1.3 entity shard region coordinator, 9.1.4-9.1.6 ย้าย shard พัก จำ, 9.2-9.2.3 persistence, 9.3-Summary ล้ม ฟื้น snapshot tag schema ตัวอย่างประกอบ
 // รันจริงบน Akka 2.6.20 และ Pekko 1.7.1 ด้วย journal ในหน่วยความจำของ test kit (ไม่ได้รัน Postgres ของเล่ม) ดู ch09-run.md
@@ -1406,10 +1382,10 @@ splitChapter(akkaInAction, 9, [
     'persist ล้มแล้วรีสตาร์ตแบบถอยรอ สัญญาณตอนฟื้นเสร็จ snapshot ที่ย่นเวลาฟื้น tag ให้คนอ่าน journal อ่าน event เก่าด้วยคลาสใหม่ และตัวอย่างที่ประกอบทุกอย่างเข้าด้วยกัน',
   ],
 ]);
-written(akkaInAction, 'chapter-9-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-9-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-9-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-9-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 9, videos: [] });
+written(akkaInAction, 'chapter-9-1/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-9-2/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-9-3/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-9-4/', { dateISO: '2026-12-03', readingMinutes: 9, videos: [] });
 
 // บทที่ 10 (p.192-216) แตกสี่ตอน: เปิดบท-10.1.8 Akka Streams, 10.2-10.2.1 Persistence Query, 10.3-10.3.3 + 10.4 โหนดเดียว projection, ท้าย 10.3.3-10.3.6 + 10.4 โหนดที่สอง + Summary ShardedDaemonProcess
 // รันจริงบน Akka 2.6.20 และ Pekko 1.7.1 กับ Postgres ใน Docker (akka-persistence-jdbc 5.0.4 / akka-projection 1.2.5, pekko-persistence-jdbc 1.4.0 / pekko-projection 1.1.0) ดู ch10-run.md
@@ -1431,10 +1407,10 @@ splitChapter(akkaInAction, 10, [
     'ต่างจาก sharding ตรงไหน LoggerBehavior สามตัวที่ย้ายช้าเกินนาทีเพราะไม่มีข้อความหยุด ห่อ projection ด้วย ProjectionBehavior main ของแอป และโหนดที่สองรับ projection ไป',
   ],
 ]);
-written(akkaInAction, 'chapter-10-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-10-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-10-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-10-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(akkaInAction, 'chapter-10-1/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-10-2/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-10-3/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-10-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 
 // บทที่ 11 (p.217-237) แตกสามตอน: เปิดบท-11.1.4 เซิร์ฟเวอร์ route directive, 11.1.5-11.1.6 marshalling และ port HTTP ของตู้, 11.2-Summary gRPC
 // รันจริงบน Akka 2.6.20 + akka-http 10.2.9 + sbt-akka-grpc 2.1.6 และ Pekko 1.7.1 + pekko-http 1.1.0 + pekko-grpc 1.1.1 ด้วย curl และ grpcurl ดู ch11-run.md
@@ -1452,9 +1428,9 @@ splitChapter(akkaInAction, 11, [
     'Protocol Buffers กับ HTTP/2 การเรียกสี่แบบ ไฟล์ที่ plugin สร้างจริง สวิตช์ HTTP/2 ที่ต้องเปิดเองฝั่ง Akka reflection กับ grpcurl และแปลงชนิดของแอคเตอร์เป็นชนิดของ .proto',
   ],
 ]);
-written(akkaInAction, 'chapter-11-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-11-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(akkaInAction, 'chapter-11-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(akkaInAction, 'chapter-11-1/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-11-2/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(akkaInAction, 'chapter-11-3/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
 
 // บทที่ 12 (p.238-263) แตกสี่ตอน: เปิดบท-12.1.2 wallet และ market, 12.1.3 ครึ่งแรก protocol สถานะ การเปิด bet, 12.1.3 ครึ่งหลัง เช็กราคา เช็กเงิน ตัดสินผล, 12.2-Summary port ของ market
 // รันจริงบน Akka 2.6.20 + sbt-akka-grpc 2.1.6 และ Pekko 1.7.1 + pekko-grpc 1.1.1 ด้วย journal ในหน่วยความจำของ persistence test kit และ grpcurl ดู ch12-run.md
@@ -1476,10 +1452,10 @@ splitChapter(akkaInAction, 12, [
     'ไฟล์ .proto ของ market กับ stream ของ Update service ที่แปลงชนิดไปมา ask ข้างนอกกับข้างในแอคเตอร์ เซิร์ฟเวอร์และ main ของแอป และเรียกจริงด้วย client กับ grpcurl',
   ],
 ]);
-written(akkaInAction, 'chapter-12-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-12-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-12-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-12-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-12-1/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-12-2/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-12-3/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-12-4/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
 
 // บทที่ 13 (p.264-283) แตกสี่ตอน: เปิดบท-13.1.2 Bootstrap บนเครื่องเดียว, 13.2-13.2.5 Kubernetes (ยังไม่ได้รัน รอเครื่อง GPU), 13.3-13.3.2 Split Brain Resolver, 13.4-Summary cluster singleton
 // รันจริงหลาย JVM บนเครื่องเดียวทั้ง Akka 2.6.20 + akka-management 1.1.4 และ Pekko 1.7.1 + pekko-management 1.2.1 (พอร์ต 33xxx) ดู ch13-run.md
@@ -1501,10 +1477,10 @@ splitChapter(akkaInAction, 13, [
     'singleton ใช้ทำอะไรและแลกกับอะไร สร้างด้วย ClusterSingleton กับ SingletonActor ฆ่าโหนดที่มันอยู่แล้วดูช่วงที่หายไป สถานะที่ไม่ตามมา และโหนดที่เก่าที่สุดคือโหนดที่เข้าคลัสเตอร์ก่อน',
   ],
 ]);
-written(akkaInAction, 'chapter-13-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-13-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
-written(akkaInAction, 'chapter-13-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 9, videos: [] });
-written(akkaInAction, 'chapter-13-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(akkaInAction, 'chapter-13-1/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-13-2/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(akkaInAction, 'chapter-13-3/', { dateISO: '2026-12-03', readingMinutes: 9, videos: [] });
+written(akkaInAction, 'chapter-13-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 
 // บทที่ 14 (p.284-305) แตกห้าตอน: เปิดบท-14.1.2 plainSource กับศัพท์ของ Kafka, 14.1.3-14.1.4 auto-commit กับ committable source, 14.2 เขียนลง Kafka, 14.3 effectively-once, 14.4-Summary CSV
 // รันจริงกับ Kafka 3.7.0 เครื่องเดียวใน Docker บน Akka 2.6.20 + akka-stream-kafka 3.0.1 + alpakka-csv 4.0.0 และ Pekko 1.7.1 + pekko-connectors 1.1.0 (ฝั่ง Akka จากสามรอบที่รันไม่ครบ) ดู ch14-run.md
@@ -1530,11 +1506,11 @@ splitChapter(akkaInAction, 14, [
     'ByteString กับ lineScanner การรอ Future ในเทสต์ เรียกช่องด้วยชื่อคอลัมน์ อ่านไฟล์ กรองตามอายุ แล้วเขียนกลับเป็นไฟล์ที่จบบรรทัดด้วย CRLF',
   ],
 ]);
-written(akkaInAction, 'chapter-14-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-14-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-14-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(akkaInAction, 'chapter-14-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-14-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(akkaInAction, 'chapter-14-1/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-14-2/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-14-3/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(akkaInAction, 'chapter-14-4/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-14-5/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
 
 // บทที่ 15 (p.306-324) แตกสามตอน: เปิดบท-15.1.1 projection ลงฐานข้อมูลกับ gRPC, 15.1.2-15.1.3 projection ลง Kafka กับ Main, 15.2-Summary ค่าตั้งสองชุดกับการ deploy (15.3.2 Kubernetes ยังไม่ได้รัน รอเครื่อง GPU)
 // รันจริงกับ Postgres 18.6 และ Kafka 3.7.0 ใน Docker บน Akka 2.6.20 + akka-projection 1.2.5 + akka-stream-kafka 3.0.1 และ Pekko 1.7.1 + pekko-projection 1.1.0 + pekko-connectors-kafka 1.1.0 ดู ch15-run.md
@@ -1552,9 +1528,9 @@ splitChapter(akkaInAction, 15, [
     'local.conf กับ application.conf ต่างกันตรงไหน seed node บนเครื่องเดียวกับ Bootstrap บน Kubernetes management ที่ฟังทั้งเครือข่าย รันบนเครื่องเรา และขั้นตอนขึ้น Kubernetes ด้วย Strimzi กับพอร์ต 2552 ที่ไม่ตรงกับ 25520',
   ],
 ]);
-written(akkaInAction, 'chapter-15-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-15-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-15-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-15-1/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-15-2/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-15-3/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
 
 // บทที่ 16 (p.325-349 บทสุดท้ายของเล่ม) แตกสี่ตอน: เปิดบท-16.1.2 map, mapAsync, mapAsyncUnordered, 16.1.2 ช่วงบริการภายนอก HTTP กับฐานข้อมูล + 16.2 แอคเตอร์, 16.3-16.3.3 exception, 16.3.4 + 16.4 + Summary RestartSource กับ Source.queue
 // รันจริงบน Akka 2.6.20 + akka-http 10.2.9 + sbt-akka-grpc 2.1.6 และ Pekko 1.7.1 + pekko-http 1.1.0 + pekko-grpc 1.1.1 ไม่ใช้ Docker (H2 แทน Postgres) ดู ch16-run.md
@@ -1576,10 +1552,10 @@ splitChapter(akkaInAction, 16, [
     'บริการ gRPC แบบ server streaming ที่ดับกลางทางแล้ว stream ต่อเองด้วย backoff 1, 2, 3 วินาที client.follow() ที่ไม่ใช่ Source และ queue ที่เติมของเข้า stream ทีหลังกับ dropHead และ dropNew',
   ],
 ]);
-written(akkaInAction, 'chapter-16-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
-written(akkaInAction, 'chapter-16-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
-written(akkaInAction, 'chapter-16-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(akkaInAction, 'chapter-16-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 9, videos: [] });
+written(akkaInAction, 'chapter-16-1/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(akkaInAction, 'chapter-16-2/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(akkaInAction, 'chapter-16-3/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(akkaInAction, 'chapter-16-4/', { dateISO: '2026-12-03', readingMinutes: 9, videos: [] });
 
 const financialSoftwareGenai = chapterEpisodes('financial-software-genai', FINANCIAL_SOFTWARE_GENAI_CHAPTERS);
 // FIN-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
@@ -1599,9 +1575,9 @@ splitChapter(financialSoftwareGenai, 1, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz) หาร 1050
-written(financialSoftwareGenai, 'chapter-1-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [{ local: 'reads-video/financial-software-genai/chapter-1-1-1.mp4', unchecked: true }] });
-written(financialSoftwareGenai, 'chapter-1-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 7, videos: [{ local: 'reads-video/financial-software-genai/chapter-1-2-1.mp4', unchecked: true }] });
-written(financialSoftwareGenai, 'chapter-1-3/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [{ local: 'reads-video/financial-software-genai/chapter-1-3-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-1-1/', { dateISO: '2026-12-04', readingMinutes: 9, videos: [{ local: 'reads-video/financial-software-genai/chapter-1-1-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-1-2/', { dateISO: '2026-12-04', readingMinutes: 7, videos: [{ local: 'reads-video/financial-software-genai/chapter-1-2-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-1-3/', { dateISO: '2026-12-04', readingMinutes: 8, videos: [{ local: 'reads-video/financial-software-genai/chapter-1-3-1.mp4', unchecked: true }] });
 // บทที่ 2 แตกห้าตอน: 2.1 = 2.1-2.3 ต้น p.29-34 (spike, เส้นทางเงิน, ไฟล์ 94 ตัว), 2.2 = 2.3.1-2.3.3 p.34-41 (ตัวแกะจาก ChatGPT/Copilot), 2.3 = 2.4-2.4.4 p.41-50 (เทสต์ type 1, 5, BDD),
 // 2.4 = 2.5-2.5.4 p.50-54 (type 6, 7, 8, 9), 2.5 = 2.6-2.7.3 + Summary p.54-62 (ไฟล์เสีย, match, type hint, ความปลอดภัย)
 // รันจริงบน Windows 11, Python 3.13.9, pytest 9.2.0, pytest-bdd 9.0.1, mypy 2.4.1 ไฟล์ตัวอย่างและตัวแกะฉบับเต็มเป็นของเราประกอบเอง ดู ch02-run.md
@@ -1627,11 +1603,11 @@ splitChapter(financialSoftwareGenai, 2, [
     'จับบรรทัดสั้น trace number ที่ไม่เรียง และ addenda flag ที่ไม่ตรง listing match ในเล่มที่เป็น SyntaxError mypy ที่จับฟังก์ชันผิดชนิด และเครื่องมือสแกนช่องโหว่',
   ],
 ]);
-written(financialSoftwareGenai, 'chapter-2-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-2-1-1.mp4', unchecked: true }] });
-written(financialSoftwareGenai, 'chapter-2-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-2-2-1.mp4', unchecked: true }] });
-written(financialSoftwareGenai, 'chapter-2-3/', { draft: true, dateISO: '2026-12-04', readingMinutes: 7, videos: [{ local: 'reads-video/financial-software-genai/chapter-2-3-1.mp4', unchecked: true }] });
-written(financialSoftwareGenai, 'chapter-2-4/', { draft: true, dateISO: '2026-12-04', readingMinutes: 5, videos: [{ local: 'reads-video/financial-software-genai/chapter-2-4-1.mp4', unchecked: true }] });
-written(financialSoftwareGenai, 'chapter-2-5/', { draft: true, dateISO: '2026-12-04', readingMinutes: 7, videos: [{ local: 'reads-video/financial-software-genai/chapter-2-5-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-2-1/', { dateISO: '2026-12-04', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-2-1-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-2-2/', { dateISO: '2026-12-04', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-2-2-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-2-3/', { dateISO: '2026-12-04', readingMinutes: 7, videos: [{ local: 'reads-video/financial-software-genai/chapter-2-3-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-2-4/', { dateISO: '2026-12-04', readingMinutes: 5, videos: [{ local: 'reads-video/financial-software-genai/chapter-2-4-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-2-5/', { dateISO: '2026-12-04', readingMinutes: 7, videos: [{ local: 'reads-video/financial-software-genai/chapter-2-5-1.mp4', unchecked: true }] });
 // บทที่ 3 แตกห้าตอน: 3.1 = ต้นบทถึง 3.2.1 p.65-71 (เริ่มตรงไหน, compose, CloudBeaver), 3.2 = 3.2.2-3.2.4 p.72-77 (postgres, Dockerfile, nginx, พอร์ต),
 // 3.3 = 3.3-3.4.1 p.77-83 (ต่อฐานข้อมูล, error, CORS), 3.4 = 3.5-3.6.3 p.83-89 (ความปลอดภัย, ขนาด image, layer), 3.5 = 3.7-3.8 + Summary p.89-93 (env_file, health check)
 // รันจริงบน Windows 11, Docker Engine 29.6.2, Docker Compose v5.3.1 พอร์ตเลื่อนเป็นช่วง 18000 Dockerfile สคริปต์ SQL และ endpoint เป็นของเราประกอบตามที่เล่มบรรยาย
@@ -1657,11 +1633,11 @@ splitChapter(financialSoftwareGenai, 3, [
     'ค่าที่ฝังอยู่ในโค้ด env_file ที่สอง container ใช้ร่วมกัน ทำไมไม่ใส่ค่าเริ่มต้น และ HEALTHCHECK ด้วย pg_isready ที่ทำให้ docker ps ขึ้น (healthy)',
   ],
 ]);
-written(financialSoftwareGenai, 'chapter-3-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-3-1-1.mp4', unchecked: true }] });
-written(financialSoftwareGenai, 'chapter-3-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-3-2-1.mp4', unchecked: true }] });
-written(financialSoftwareGenai, 'chapter-3-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
-written(financialSoftwareGenai, 'chapter-3-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
-written(financialSoftwareGenai, 'chapter-3-5/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-3-1/', { dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-3-1-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-3-2/', { dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-3-2-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-3-3/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+written(financialSoftwareGenai, 'chapter-3-4/', { dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-3-5/', { dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
 // บทที่ 4 แตกห้าตอน: 4.1 = ต้นบทถึง 4.2 p.94-97 (API คือสัญญา, ห้า endpoint), 4.2 = 4.3-4.3.3 p.97-104 (FastAPI, เทสต์, BDD, POST 201),
 // 4.3 = 4.4-4.6.5 p.104-114 (Docker, Swagger, Redoc, WSO2), 4.4 = 4.7-4.8 p.114-120 (Postman, Locust), 4.5 = 4.9-Summary p.121-126 (/api/v1, Pydantic, ตรวจข้อมูล)
 // รันจริงบน Windows 11, Python 3.13.9, FastAPI 0.165.2, Pydantic 2.14.4, Locust 2.48.0, Docker Compose v5.3.1 Postman ไม่ได้ลง (ใช้ Python + httpx แทน) WSO2 4.7.0 เปิดขึ้นแต่ไม่ได้ล็อกอิน
@@ -1687,11 +1663,11 @@ splitChapter(financialSoftwareGenai, 4, [
     'prefix ที่ย้ายทุก endpoint ด้วยบรรทัดเดียว model AchFile ที่ทำ container ล้มด้วย ModuleNotFoundError pattern ที่ตอบ 400 พร้อมรายละเอียด และ 500 เมื่อไม่มี handler',
   ],
 ]);
-written(financialSoftwareGenai, 'chapter-4-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 4, videos: [] });
-written(financialSoftwareGenai, 'chapter-4-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-4-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
-written(financialSoftwareGenai, 'chapter-4-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
-written(financialSoftwareGenai, 'chapter-4-5/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-4-1/', { dateISO: '2026-12-06', readingMinutes: 4, videos: [] });
+written(financialSoftwareGenai, 'chapter-4-2/', { dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-4-3/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
+written(financialSoftwareGenai, 'chapter-4-4/', { dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-4-5/', { dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
 // บทที่ 5 แตกห้าตอน: 5.1 = ต้นบทถึง 5.1 p.127-132 (flat file, key, แบบร่างแรก, ORM), 5.2 = 5.2-5.2.1 p.132-138 (ELT, ach_files, localhost, fixture),
 // 5.3 = 5.3-5.5 p.138-147 (CHAR/VARCHAR, file header, exception, ล้างทุกตาราง), 5.4 = 5.6-5.8 p.147-156 (อัปโหลด, foreign key, MD5, Pydantic), 5.5 = 5.9-Summary p.156-162 (ตารางดิบแยกชนิด, view)
 // รันจริงบน Windows 11, Python 3.12.2, FastAPI 0.165.2, Pydantic 2.14.4, psycopg 3.3.9 กับ PostgreSQL 19.0 ใน Docker ไฟล์ตัวอย่าง 7 บรรทัดของเรา (เล่ม 41) ตารางดิบหกตัวกับ view ช่วงกลางเป็นของเราประกอบจากรูป 5.6
@@ -1717,11 +1693,11 @@ splitChapter(financialSoftwareGenai, 5, [
     'แบบร่างแรกที่ลบ batch แล้วบรรทัดดิบค้าง สี่ทางเลือก ตารางดิบที่โยงกันตามชั้นของไฟล์ view ที่ต่อไฟล์กลับครบ 7 บรรทัด ABC ที่ไม่ได้บังคับ และล้างตารางก่อนเทสต์',
   ],
 ]);
-written(financialSoftwareGenai, 'chapter-5-1/', { draft: true, dateISO: '2026-12-07', readingMinutes: 4, videos: [] });
-written(financialSoftwareGenai, 'chapter-5-2/', { draft: true, dateISO: '2026-12-07', readingMinutes: 6, videos: [] });
-written(financialSoftwareGenai, 'chapter-5-3/', { draft: true, dateISO: '2026-12-07', readingMinutes: 7, videos: [] });
-written(financialSoftwareGenai, 'chapter-5-4/', { draft: true, dateISO: '2026-12-07', readingMinutes: 7, videos: [] });
-written(financialSoftwareGenai, 'chapter-5-5/', { draft: true, dateISO: '2026-12-07', readingMinutes: 7, videos: [] });
+written(financialSoftwareGenai, 'chapter-5-1/', { dateISO: '2026-12-07', readingMinutes: 4, videos: [] });
+written(financialSoftwareGenai, 'chapter-5-2/', { dateISO: '2026-12-07', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-5-3/', { dateISO: '2026-12-07', readingMinutes: 7, videos: [] });
+written(financialSoftwareGenai, 'chapter-5-4/', { dateISO: '2026-12-07', readingMinutes: 7, videos: [] });
+written(financialSoftwareGenai, 'chapter-5-5/', { dateISO: '2026-12-07', readingMinutes: 7, videos: [] });
 // บทที่ 6 แตกห้าตอน: 6.1 = ต้นบทถึง 6.3 p.163-170 (Next.js, React, หน้า /uploads, Jest, getByRole, แถบเมนู), 6.2 = 6.4 p.170-175 (ตารางไฟล์, formatCurrency),
 // 6.3 = 6.5 p.175-181 (WireMock, mapping, reset, axios, NEXT_PUBLIC_API_URL, CORS, $NaN), 6.4 = 6.6 p.181-186 (templating, [id], params ที่เป็น Promise), 6.5 = 6.7-Summary p.186-193 (scatterplot, tooltip, tick, สี, Docker)
 // รันจริงบน Windows 11, Node 22, Next.js 16.5, React 19, MUI 9.6 (เล่ม 5), recharts 3.11 (เล่ม 2), WireMock 3.13.2 ใน Docker แม่แบบ dashboard กับ AppShell และข้อมูล batch ส่วนใหญ่เป็นของเรา
@@ -1747,11 +1723,11 @@ splitChapter(financialSoftwareGenai, 6, [
     'scatterplot ที่รับข้อมูลเป็น Readonly, tooltip กับ tick ที่ทำเอง, recharts 3 ที่เปลี่ยนชนิด, สีจากชื่อบริษัทที่คอนทราสต์ต่ำ และ URL ที่ฝังตอน build ซึ่งต้องเป็นที่อยู่ที่เบราว์เซอร์เห็น',
   ],
 ]);
-written(financialSoftwareGenai, 'chapter-6-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
-written(financialSoftwareGenai, 'chapter-6-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
-written(financialSoftwareGenai, 'chapter-6-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
-written(financialSoftwareGenai, 'chapter-6-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-6-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-6-1/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-6-2/', { dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
+written(financialSoftwareGenai, 'chapter-6-3/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-6-4/', { dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-6-5/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
 // บทที่ 7 แตกหกตอน: 7.1 = ต้นบทถึง listing 7.4 p.194-199 (MVP, ชิ้นส่วน, NaN, NUMERIC, Decimal), 7.2 = listing 7.5 ถึง 7.3.1 p.199-207 (schema, query, แปลงชื่อ, BDD),
 // 7.3 = 7.4-7.4.2 p.207-215 (TDD 404, AchBatchesResponse, pylint plugin, จัดกลุ่ม batch), 7.4 = 7.4.3-7.6 p.215-224 (อัปโหลด, Docker, CORS, แยกแพ็กเกจ, ตัวสร้างไฟล์),
 // 7.5 = 7.7-7.8 p.224-231 (NextAuth, token, TLS ผ่าน nginx), 7.6 = 7.9-Summary p.231-236 (Playwright, ปิด MVP, แก้ปัญหา)
@@ -1782,12 +1758,12 @@ splitChapter(financialSoftwareGenai, 7, [
     'เทสต์จากมุมผู้ใช้ด้วย get_by_role กล่องที่ visible แล้วแต่ยังจาง และ error ของ CORS ที่ต้นเหตุคือ 500 จาก Pydantic',
   ],
 ]);
-written(financialSoftwareGenai, 'chapter-7-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-7-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
-written(financialSoftwareGenai, 'chapter-7-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-7-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
-written(financialSoftwareGenai, 'chapter-7-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
-written(financialSoftwareGenai, 'chapter-7-6/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-7-1/', { dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-7-2/', { dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
+written(financialSoftwareGenai, 'chapter-7-3/', { dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-7-4/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-7-5/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-7-6/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
 // บทที่ 8 แตกห้าตอน: 8.1 = ต้นบทถึง 8.3.4 p.239-247 (คำขอหลัง MVP, Gantt, error/exception/warning, ไฟล์ผิดสามระดับ, เก็บกวาดไวยากรณ์),
 // 8.2 = 8.4-8.5.3 p.247-256 (ENUM กับตารางรหัส, truncate, ทางแก้, TDD, ทางเดินในตัวแกะ, Pydantic), 8.3 = 8.6-8.6.1 p.256-263 (LEFT JOIN, API, exclude_none, ลำดับ route, บรรทัดต้นเหตุ),
 // 8.4 = 8.7-8.7.2 p.263-269 (หน้า Exceptions, valueGetter, ไอคอนเตือน), 8.5 = 8.8-Summary p.269-280 (component, สถิติ batch, Application, Grid)
@@ -1814,11 +1790,11 @@ splitChapter(financialSoftwareGenai, 8, [
     'component เดียวใช้สองหน้า กล่องสถิติที่สลับรหัส 22 กับ 27 จนเทสต์ของเล่มเองตก คอลัมน์ Application และ Grid ของ MUI 9 ที่ใช้ size แทน xs',
   ],
 ]);
-written(financialSoftwareGenai, 'chapter-8-1/', { draft: true, dateISO: '2026-12-11', readingMinutes: 8, videos: [] });
-written(financialSoftwareGenai, 'chapter-8-2/', { draft: true, dateISO: '2026-12-11', readingMinutes: 7, videos: [] });
-written(financialSoftwareGenai, 'chapter-8-3/', { draft: true, dateISO: '2026-12-11', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-8-4/', { draft: true, dateISO: '2026-12-11', readingMinutes: 4, videos: [] });
-written(financialSoftwareGenai, 'chapter-8-5/', { draft: true, dateISO: '2026-12-11', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-8-1/', { dateISO: '2026-12-11', readingMinutes: 8, videos: [] });
+written(financialSoftwareGenai, 'chapter-8-2/', { dateISO: '2026-12-11', readingMinutes: 7, videos: [] });
+written(financialSoftwareGenai, 'chapter-8-3/', { dateISO: '2026-12-11', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-8-4/', { dateISO: '2026-12-11', readingMinutes: 4, videos: [] });
+written(financialSoftwareGenai, 'chapter-8-5/', { dateISO: '2026-12-11', readingMinutes: 6, videos: [] });
 // บทที่ 9 แตกสี่ตอน: 9.1 = ต้นบทถึง 9.2.2 p.281-291 (Gantt, ฉาก Sally Saver, GET กับ log, regex สองตัว, ILIKE),
 // 9.2 = 9.2.3-9.2.4 p.291-296 (หน้าค้นหา, getRowId, ลิงก์ batch, Playwright กับปุ่มที่ไม่มี id),
 // 9.3 = 9.3-9.4 p.297-303 (ตาราง audit_log, เทสต์ AnyUrl, middleware, decorator, ตัวจดที่ทำให้คำขอพัง), 9.4 = 9.5-Summary p.303-310 (หน้า Audit Log, /32, modal, router)
@@ -1841,10 +1817,10 @@ splitChapter(financialSoftwareGenai, 9, [
     'ตาราง audit บน DataGrid, ชื่อช่องที่ตรงกับ API, CIDR และ /32 ที่เพิ่งโผล่ตอนออกจาก API, กล่องรายละเอียดของแถว และ router ของ audit',
   ],
 ]);
-written(financialSoftwareGenai, 'chapter-9-1/', { draft: true, dateISO: '2026-12-12', readingMinutes: 9, videos: [] });
-written(financialSoftwareGenai, 'chapter-9-2/', { draft: true, dateISO: '2026-12-12', readingMinutes: 6, videos: [] });
-written(financialSoftwareGenai, 'chapter-9-3/', { draft: true, dateISO: '2026-12-12', readingMinutes: 7, videos: [] });
-written(financialSoftwareGenai, 'chapter-9-4/', { draft: true, dateISO: '2026-12-12', readingMinutes: 7, videos: [] });
+written(financialSoftwareGenai, 'chapter-9-1/', { dateISO: '2026-12-12', readingMinutes: 9, videos: [] });
+written(financialSoftwareGenai, 'chapter-9-2/', { dateISO: '2026-12-12', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-9-3/', { dateISO: '2026-12-12', readingMinutes: 7, videos: [] });
+written(financialSoftwareGenai, 'chapter-9-4/', { dateISO: '2026-12-12', readingMinutes: 7, videos: [] });
 // บทที่ 10 แตกหกตอน: 10.1 = ต้นบทถึง 10.2.2 p.311-319 (ลูกค้าบริษัท, blocker, ตารางบริษัท ENUM ที่อยู่ เบอร์, ข้อมูลปลอม, listing 10.8 ที่รันไม่ผ่าน),
 // 10.2 = 10.2.3-10.2.4 p.319-326 (Testcontainers, ชื่อตารางที่ไม่ตรงกัน, API รายชื่อ, regex ของโลโก้, หน้ารายการ), 10.3 = 10.3-10.4 p.326-333 (หน้า dashboard,
 // ไฟล์ ACH ของบริษัท, ชื่อยาวเกิน 16, แถวที่เป็นผลคูณ, JSON_AGG), 10.4 = 10.5 p.333-337 (batch ล่าสุดเป็นการค้นหา, ชื่อที่ตกทาง UUID, LPAD),
@@ -1876,12 +1852,12 @@ splitChapter(financialSoftwareGenai, 10, [
     'เพดานเดบิตเครดิต ตรวจที่ batch control จนได้ exception ทุก batch ยอดต่อวันที่ไม่มีวันที่ใน query สีแดงเขียว และ modal ที่บอกบริษัทกับทางแก้',
   ],
 ]);
-written(financialSoftwareGenai, 'chapter-10-1/', { draft: true, dateISO: '2026-12-12', readingMinutes: 6, videos: [] });
-written(financialSoftwareGenai, 'chapter-10-2/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-10-3/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-10-4/', { draft: true, dateISO: '2026-12-12', readingMinutes: 4, videos: [] });
-written(financialSoftwareGenai, 'chapter-10-5/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-10-6/', { draft: true, dateISO: '2026-12-12', readingMinutes: 7, videos: [] });
+written(financialSoftwareGenai, 'chapter-10-1/', { dateISO: '2026-12-12', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-10-2/', { dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-10-3/', { dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-10-4/', { dateISO: '2026-12-12', readingMinutes: 4, videos: [] });
+written(financialSoftwareGenai, 'chapter-10-5/', { dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-10-6/', { dateISO: '2026-12-12', readingMinutes: 7, videos: [] });
 // บทที่ 11 แตกหกตอน: 11.1 = ต้นบทถึง 11.3 p.355-361 (sprint สุดท้าย, batch ของขวัญ 1 ดอลลาร์, addenda 710-716, batch header 104 ตัว),
 // 11.2 = 11.3.1-11.4 p.361-367 (เก้าตาราง, ชื่อตาราง, ตัวคั่นในช่องกว้างคงที่, เทสต์ 712 ที่ล้มสองรอบ), 11.3 = 11.5 p.367-375 (regression test, batch_type,
 // CCD ที่ถูกปฏิเสธ, addenda ผิดลำดับ), 11.4 = 11.6-11.7.1 p.375-379 (batch IAT บนหน้าไฟล์, LPAD ของเลขบัญชี, OFAC กับรายชื่อปลอม),
@@ -1913,12 +1889,12 @@ splitChapter(financialSoftwareGenai, 11, [
     'เทสต์ที่ต้องได้สามแถว endpoint ที่คืน list ว่างก่อน DataGrid ที่มีลิงก์และเครื่องหมายถูก หน้าจอมือถือ และสามเรื่องที่ทำให้ยังใช้จริงไม่ได้',
   ],
 ]);
-written(financialSoftwareGenai, 'chapter-11-1/', { draft: true, dateISO: '2026-12-18', readingMinutes: 4, videos: [] });
-written(financialSoftwareGenai, 'chapter-11-2/', { draft: true, dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-11-3/', { draft: true, dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-11-4/', { draft: true, dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-11-5/', { draft: true, dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-11-6/', { draft: true, dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-11-1/', { dateISO: '2026-12-18', readingMinutes: 4, videos: [] });
+written(financialSoftwareGenai, 'chapter-11-2/', { dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-11-3/', { dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-11-4/', { dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-11-5/', { dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-11-6/', { dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
 // บทที่ 12 (p.393-403 บทสุดท้ายของเล่ม) แตกสองตอน (ตอนสุดท้ายของเล่ม): 12.1 = ต้นบทถึง 12.2.5 p.393-398 (แผนที่ระบบ, asynchronous กับสถานะของไฟล์, ORM, API ที่ขาด, GraphQL,
 // Docker, multitenant สองทาง, CI/CD, เทสต์, เปลี่ยนฐานข้อมูล), 12.2 = 12.3-Summary p.398-403 (กราฟข้ามเวลา, ฟอร์ม, dashboard สามขั้น, มือถือ, บัญชี, origination กับ return, Positive Pay, ค่าธรรมเนียม, ปิดเล่ม)
 // บทนี้ไม่มีโค้ด ไม่ได้รันอะไรเพิ่ม ตัวเลขที่ชี้กลับเป็นผลที่รันไว้ในตอนก่อน ภาพทั้งหมดวาดเอง
@@ -1932,8 +1908,8 @@ splitChapter(financialSoftwareGenai, 12, [
     'กราฟที่ดูข้ามเวลา dashboard ที่ผู้ใช้จัดเองสามขั้น บัญชีที่ลงซ้ำแล้วต้องย้อนสามขั้น ส่งไฟล์ออกกับรายการที่ถูกตีกลับ Positive Pay และแผนที่ทั้งเล่มจากตอนที่ 1 ถึง 57',
   ],
 ]);
-written(financialSoftwareGenai, 'chapter-12-1/', { draft: true, dateISO: '2026-12-18', readingMinutes: 9, videos: [] });
-written(financialSoftwareGenai, 'chapter-12-2/', { draft: true, dateISO: '2026-12-18', readingMinutes: 9, videos: [] });
+written(financialSoftwareGenai, 'chapter-12-1/', { dateISO: '2026-12-18', readingMinutes: 9, videos: [] });
+written(financialSoftwareGenai, 'chapter-12-2/', { dateISO: '2026-12-18', readingMinutes: 9, videos: [] });
 
 const promptEngineeringInPractice = chapterEpisodes('prompt-engineering-in-practice', PROMPT_ENGINEERING_IN_PRACTICE_CHAPTERS);
 // PE-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
@@ -1949,8 +1925,8 @@ splitChapter(promptEngineeringInPractice, 1, [
   ],
 ]);
 // ร่าง วิดีโอยังไม่มีใครตรวจ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz) หาร 1050
-written(promptEngineeringInPractice, 'chapter-1-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-1-1.mp4', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-1-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-1-2.mp4', youtubeId: 'LisdgrTairw', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-1-1/', { dateISO: '2026-12-04', readingMinutes: 9, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-1-1.mp4', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-1-2/', { dateISO: '2026-12-04', readingMinutes: 9, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-1-2.mp4', youtubeId: 'LisdgrTairw', unchecked: true }] });
 // บทที่ 2 (p.21-42) แตกสามตอน: เปิดบท + 2.1-2.3 หกชิ้นส่วน คำสั่งและข้อจำกัด, 2.4-2.5 บริบทและพารามิเตอร์ขาเข้า, 2.6-2.8 รูปแบบคำตอบ ตัวคั่น และการประกอบ
 splitChapter(promptEngineeringInPractice, 2, [
   [
@@ -1966,9 +1942,9 @@ splitChapter(promptEngineeringInPractice, 2, [
     'checklist ที่หน้าตาคงที่ ตัวคั่นแบบ backtick กับแท็ก XML ตอนที่ runbook มี backtick อยู่แล้ว prompt injection และสรุป GO หรือ NO-GO ที่ความยาวไม่ผ่านข้อจำกัด',
   ],
 ]);
-written(promptEngineeringInPractice, 'chapter-2-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-2-1.mp4', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-2-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-2-2.mp4', youtubeId: 'xpPUafz7S8s', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-2-3/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-2-3.mp4', youtubeId: 'pgZpSF9FpIk', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-2-1/', { dateISO: '2026-12-04', readingMinutes: 9, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-2-1.mp4', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-2-2/', { dateISO: '2026-12-04', readingMinutes: 8, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-2-2.mp4', youtubeId: 'xpPUafz7S8s', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-2-3/', { dateISO: '2026-12-04', readingMinutes: 9, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-2-3.mp4', youtubeId: 'pgZpSF9FpIk', unchecked: true }] });
 // บทที่ 3 (p.43-59) แตกสามตอน: เปิดบท + 3.1 ความแม่น, 3.2 ความตรง, 3.3-3.4 ความกระชับ ตัวเก็บงาน และแบบฝึกหัด
 splitChapter(promptEngineeringInPractice, 3, [
   [
@@ -1984,9 +1960,9 @@ splitChapter(promptEngineeringInPractice, 3, [
     'สรุปเหตุขัดข้องจากบันทึกเวรด้วยคำสั่งหกสิบกว่าคำเทียบกับบรรทัดเดียว ค่า token ที่ทบกัน บอกสิ่งที่ต้องการแทนข้อห้าม น้ำเสียง และคำถามเทียบกับประโยคบอกเล่า',
   ],
 ]);
-written(promptEngineeringInPractice, 'chapter-3-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-3-1.mp4', youtubeId: '8-2G8LBef14', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-3-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 5, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-3-2.mp4', youtubeId: 'K2-g3iF4BUc', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-3-3/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-3-3.mp4', youtubeId: 'LpKlajUcqUQ', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-3-1/', { dateISO: '2026-12-04', readingMinutes: 8, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-3-1.mp4', youtubeId: '8-2G8LBef14', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-3-2/', { dateISO: '2026-12-04', readingMinutes: 5, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-3-2.mp4', youtubeId: 'K2-g3iF4BUc', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-3-3/', { dateISO: '2026-12-04', readingMinutes: 8, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-3-3.mp4', youtubeId: 'LpKlajUcqUQ', unchecked: true }] });
 // บทที่ 4 (p.60-82) แตกสี่ตอนตามกลุ่มของเล่ม: เปิดบท + 4.1-4.3 แพตเทิร์นคืออะไร role assignment และ delimiter, 4.4-4.5 template และ repetition, 4.6-4.7 self-reflection และ inversion, 4.8-4.9 + แบบฝึกหัด refinement และ comment-driven generation
 splitChapter(promptEngineeringInPractice, 4, [
   [
@@ -2006,10 +1982,10 @@ splitChapter(promptEngineeringInPractice, 4, [
     'สองทางจากคำตอบแรกไปถึงฉบับปรับปรุง เอกสาร POST /orders ที่ผ่านสามรอบ RFC เรื่อง rate limit กับคอมเมนต์ที่ผูกกับข้อความ และงานที่ต่อหลายแพตเทิร์นเข้าด้วยกัน',
   ],
 ]);
-written(promptEngineeringInPractice, 'chapter-4-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-4-1.mp4', youtubeId: '2edY0zDXvEo', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-4-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-4-2.mp4', youtubeId: 'tcg8g30Pd8w', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-4-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-4-3.mp4', youtubeId: '6lfNcy6QDWs', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-4-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-4-4.mp4', youtubeId: 'YRQi9qfmNNQ', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-4-1/', { dateISO: '2026-12-06', readingMinutes: 10, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-4-1.mp4', youtubeId: '2edY0zDXvEo', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-4-2/', { dateISO: '2026-12-06', readingMinutes: 10, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-4-2.mp4', youtubeId: 'tcg8g30Pd8w', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-4-3/', { dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-4-3.mp4', youtubeId: '6lfNcy6QDWs', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-4-4/', { dateISO: '2026-12-06', readingMinutes: 10, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-4-4.mp4', youtubeId: 'YRQi9qfmNNQ', unchecked: true }] });
 // บทที่ 5 (p.83-95) แตกสองตอน: เปิดบท + 5.1-5.2 prompt template คืออะไร และเทมเพลตแปลง ticket เป็นแผน, 5.3 + แบบฝึกหัด เทมเพลตสองขั้นสำหรับแผน refactor
 splitChapter(promptEngineeringInPractice, 5, [
   [
@@ -2021,8 +1997,8 @@ splitChapter(promptEngineeringInPractice, 5, [
     'โมดูลออกบิลอายุเจ็ดปีกับตาราง billing_events ที่งาน analytics อ่านอยู่ คำถามสามข้อจาก inversion คำตอบของทีมที่กลายเป็นแผนผ่าน refinement แผนที่ให้มาเกินช่อง และห้าโจทย์ลองทำเอง',
   ],
 ]);
-written(promptEngineeringInPractice, 'chapter-5-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-5-1.mp4', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-5-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-5-2.mp4', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-5-1/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-5-1.mp4', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-5-2/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-5-2.mp4', unchecked: true }] });
 // บทที่ 6 (p.96-120) แตกสามตอน: เปิดบท + 6.1 ข้อความสามชนิดของโมเดลแบบแชต, 6.2-6.3 system prompt กับ user prompt และตัวอย่าง Linear กับ Harvest, 6.4 + แบบฝึกหัด คำถามข้อเดียวที่ใช้แยก prompt
 splitChapter(promptEngineeringInPractice, 6, [
   [
@@ -2038,9 +2014,9 @@ splitChapter(promptEngineeringInPractice, 6, [
     'ผ่า prompt รีวิวแผน rollout ทีละขั้น ข้อตัดสินเร็ว อีเมลขอโทษไม่กี่ฉบับกับหลายพันฉบับต่อวัน ความผิดพลาดสี่แบบ และหกโจทย์ลองทำเอง',
   ],
 ]);
-written(promptEngineeringInPractice, 'chapter-6-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-6-1.mp4', youtubeId: 'M6_f_zSDSoo', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-6-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-6-2.mp4', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-6-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-6-3.mp4', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-6-1/', { dateISO: '2026-12-06', readingMinutes: 5, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-6-1.mp4', youtubeId: 'M6_f_zSDSoo', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-6-2/', { dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-6-2.mp4', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-6-3/', { dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-6-3.mp4', unchecked: true }] });
 // บทที่ 7 (p.121-134) แตกสองตอน: เปิด Part 3 + เปิดบท + 7.1-7.2 + ต้น 7.3 in-context learning zero-shot และเมื่อไรควรเพิ่มตัวอย่าง, 7.3.1-7.3.5 ตัวอย่าง CI หน้าตาและการเลือกตัวอย่าง แบบต่อยอด และโจทย์
 splitChapter(promptEngineeringInPractice, 7, [
   [
@@ -2052,8 +2028,8 @@ splitChapter(promptEngineeringInPractice, 7, [
     'ข้อความส่งต่องานเมื่อ CI ล้มที่ได้สี่ช่องของทีม ตัวอย่างที่หน้าตาไม่ตรงกันจนคำตอบมีย่อหน้าแถม endpoint รีเซ็ต MFA ที่ได้ Public เพราะตัวอย่างแคบ แบบต่อยอดสามแบบ และสี่โจทย์ลองทำเอง',
   ],
 ]);
-written(promptEngineeringInPractice, 'chapter-7-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-7-1.mp4', youtubeId: 'yOuzFMRAbEI', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-7-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-7-2.mp4', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-7-1/', { dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-7-1.mp4', youtubeId: 'yOuzFMRAbEI', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-7-2/', { dateISO: '2026-12-06', readingMinutes: 10, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-7-2.mp4', unchecked: true }] });
 // บทที่ 8 (p.135-147) แตกสองตอน: เปิดบท + 8.1-8.3 ทำไมต้องถามหลายครั้ง temperature จำนวนครั้ง mean และ mode, 8.4-8.6 self-consistency best-of-N เมื่อไรคุ้ม และโจทย์
 splitChapter(promptEngineeringInPractice, 8, [
   [
@@ -2065,8 +2041,8 @@ splitChapter(promptEngineeringInPractice, 8, [
     'ร่าง root cause สามฉบับที่ตรงกันเรื่องจุดชนวนแต่มองสาเหตุต่างกัน prompt ผู้ตรวจที่เทียบร่าง รายงานผู้บริหารที่ตั้งเกณฑ์ก่อนอ่าน เมื่อไรคุ้มที่จะถามหลายครั้ง และห้าโจทย์ลองทำเอง',
   ],
 ]);
-written(promptEngineeringInPractice, 'chapter-8-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-8-1.mp4', youtubeId: 'rhZvNOoFot4', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-8-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-8-2.mp4', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-8-1/', { dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-8-1.mp4', youtubeId: 'rhZvNOoFot4', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-8-2/', { dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-8-2.mp4', unchecked: true }] });
 // บทที่ 9 (p.148-164) แตกสามตอน: เปิดบท + 9.1 chain of thought, 9.2 meta prompting, 9.3 ReAct + รูป 9.1 + โจทย์ + สรุปบท
 splitChapter(promptEngineeringInPractice, 9, [
   [
@@ -2082,9 +2058,9 @@ splitChapter(promptEngineeringInPractice, 9, [
     'dashboard ค้างหกชั่วโมงครึ่งที่ alert ไม่บอกว่าพังขั้นไหน วง Thought Action Observation system prompt ที่มีเงื่อนไขหยุด สามรอบจนเจอ null ใน user_segment ReAct หรือ CoT เลือกแพตเทิร์นจากรูป 9.1 และห้าโจทย์ลองทำเอง',
   ],
 ]);
-written(promptEngineeringInPractice, 'chapter-9-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-9-1.mp4', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-9-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-9-2.mp4', youtubeId: '3oauU6NnaMM', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-9-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-9-3.mp4', youtubeId: 'uB_tZvhfkoc', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-9-1/', { dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-9-1.mp4', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-9-2/', { dateISO: '2026-12-06', readingMinutes: 5, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-9-2.mp4', youtubeId: '3oauU6NnaMM', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-9-3/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-9-3.mp4', youtubeId: 'uB_tZvhfkoc', unchecked: true }] });
 // บทที่ 10 (เปิด Part 4 + p.165-190) แตกห้าตอน: เปิด Part 4 + เปิดบท + 10.1 ทำไม prompt โดนเจาะได้, 10.2 prompt injection, 10.3 jailbreaking กับคำสั่งที่ขัดกัน,
 // 10.4 ห้าวิธี hardening + รูป 10.2, 10.5 เพดานของการป้องกันด้วย prompt + โจทย์ + ปิดบท
 splitChapter(promptEngineeringInPractice, 10, [
@@ -2109,11 +2085,11 @@ splitChapter(promptEngineeringInPractice, 10, [
     'ทำไม prompt ลดโอกาสได้แต่รับประกันไม่ได้ สามสถานการณ์ที่เขียน prompt ใหม่ไม่ช่วย ผู้ช่วยคู่มือวิศวกรรมที่ครบห้าวิธีแต่ค่อย ๆ หลุดในบทสนทนายาว งานระดับระบบ และห้าโจทย์ลองทำเอง',
   ],
 ]);
-written(promptEngineeringInPractice, 'chapter-10-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-10-1.mp4', youtubeId: 'ZsxzEVYnmxg', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-10-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-10-2.mp4', youtubeId: 'LmhZs7R8xa4', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-10-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-10-3.mp4', youtubeId: 'NyDFU3tySbw', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-10-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-10-4.mp4', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-10-5/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-10-5.mp4', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-10-1/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-10-1.mp4', youtubeId: 'ZsxzEVYnmxg', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-10-2/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-10-2.mp4', youtubeId: 'LmhZs7R8xa4', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-10-3/', { dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-10-3.mp4', youtubeId: 'NyDFU3tySbw', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-10-4/', { dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-10-4.mp4', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-10-5/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-10-5.mp4', unchecked: true }] });
 // บทที่ 11 (p.191-218) แตกห้าตอน: เปิดบท + 11.1 ทำไมต้องจัดการ prompt และหกเสา, 11.2 สี่ขั้นของการจัดการ, 11.3 เจ็ดช่วงของวงจรชีวิต,
 // 11.4-11.5 governance กับสัญญาณที่ใช้เลือกว่าจะแก้ตัวไหน, 11.6 สิบ anti-pattern + โจทย์ + 11.7 + ปิดเล่ม
 splitChapter(promptEngineeringInPractice, 11, [
@@ -2138,11 +2114,11 @@ splitChapter(promptEngineeringInPractice, 11, [
     'คำที่ผิดคำเดียวแต่ค้างทั้งสุดสัปดาห์ สิบ anti-pattern ในสี่กลุ่มพร้อมทางแก้ โจทย์ลองทำเอง และมองย้อนจากวงจรสี่ช่วงในบทที่ 1 มาถึงเจ็ดช่วงในบทสุดท้าย',
   ],
 ]);
-written(promptEngineeringInPractice, 'chapter-11-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-11-1.mp4', youtubeId: '_q8cKPhC_SE', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-11-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 9, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-11-2.mp4', youtubeId: 'TRlW6S0iTPY', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-11-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-11-3.mp4', youtubeId: 'LbksRu_UzdQ', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-11-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-11-4.mp4', youtubeId: 'evVF4dRy1yE', unchecked: true }] });
-written(promptEngineeringInPractice, 'chapter-11-5/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-11-5.mp4', youtubeId: 'tBpV4lTTh4A', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-11-1/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-11-1.mp4', youtubeId: '_q8cKPhC_SE', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-11-2/', { dateISO: '2026-12-06', readingMinutes: 9, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-11-2.mp4', youtubeId: 'TRlW6S0iTPY', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-11-3/', { dateISO: '2026-12-06', readingMinutes: 10, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-11-3.mp4', youtubeId: 'LbksRu_UzdQ', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-11-4/', { dateISO: '2026-12-06', readingMinutes: 10, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-11-4.mp4', youtubeId: 'evVF4dRy1yE', unchecked: true }] });
+written(promptEngineeringInPractice, 'chapter-11-5/', { dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/prompt-engineering-in-practice/chapter-11-5.mp4', youtubeId: 'tBpV4lTTh4A', unchecked: true }] });
 
 const howLlmsWork = chapterEpisodes('how-llms-work', HOW_LLMS_WORK_CHAPTERS);
 // LLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
@@ -2158,8 +2134,8 @@ splitChapter(howLlmsWork, 1, [
   ],
 ]);
 // ร่าง วิดีโอยังไม่มีใครตรวจ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz) หาร 1050
-written(howLlmsWork, 'chapter-1-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-1-1.mp4', youtubeId: 'idHKvMhAPcw', unchecked: true }] });
-written(howLlmsWork, 'chapter-1-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [{ local: 'reads-video/how-llms-work/chapter-1-2.mp4', youtubeId: 'o-cCNbyVVd8', unchecked: true }] });
+written(howLlmsWork, 'chapter-1-1/', { dateISO: '2026-12-04', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-1-1.mp4', youtubeId: 'idHKvMhAPcw', unchecked: true }] });
+written(howLlmsWork, 'chapter-1-2/', { dateISO: '2026-12-04', readingMinutes: 9, videos: [{ local: 'reads-video/how-llms-work/chapter-1-2.mp4', youtubeId: 'o-cCNbyVVd8', unchecked: true }] });
 // บทที่ 2 (p.14-28) แตกสองตอน: หัวข้อเปิดบทถึง 2.2.3 token, สี่ขั้น, normalization, BPE, 2.2.4 ถึงท้ายบท ความเสี่ยงและสิ่งที่ token ทำให้ LLM พลาด
 splitChapter(howLlmsWork, 2, [
   [
@@ -2171,8 +2147,8 @@ splitChapter(howLlmsWork, 2, [
     'ประโยคสั้นกว่าอาจได้ token มากกว่า ตัวอักษรหน้าเหมือนที่หลอกโมเดล ทำไม LLM นับตัวอักษรกับบวกเลขพลาด และประโยคไทยใช้ token มากกว่าอังกฤษ 1.6 ถึง 8 เท่า',
   ],
 ]);
-written(howLlmsWork, 'chapter-2-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 11, videos: [{ local: 'reads-video/how-llms-work/chapter-2-1.mp4', youtubeId: '1v6iyvJMYqs', unchecked: true }] });
-written(howLlmsWork, 'chapter-2-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 9, videos: [{ local: 'reads-video/how-llms-work/chapter-2-2.mp4', youtubeId: 'HGK3hBm7VoY', unchecked: true }] });
+written(howLlmsWork, 'chapter-2-1/', { dateISO: '2026-12-04', readingMinutes: 11, videos: [{ local: 'reads-video/how-llms-work/chapter-2-1.mp4', youtubeId: '1v6iyvJMYqs', unchecked: true }] });
+written(howLlmsWork, 'chapter-2-2/', { dateISO: '2026-12-04', readingMinutes: 9, videos: [{ local: 'reads-video/how-llms-work/chapter-2-2.mp4', youtubeId: 'HGK3hBm7VoY', unchecked: true }] });
 // บทที่ 3 (p.29-45) แตกสามตอน: หัวข้อเปิดบทถึง 3.2.1 word embedding, 3.2.1 ตำแหน่งกับ 3.2.2 attention, 3.2.3 ถึงท้ายบท unembedding, sampling และ temperature
 splitChapter(howLlmsWork, 3, [
   [
@@ -2188,9 +2164,9 @@ splitChapter(howLlmsWork, 3, [
     'unembedding ให้คะแนนทุก token ลูกเต๋าถ่วงน้ำหนัก ทำไม 65.2 กับ 65.1 ได้ 52.5% ไม่ใช่ 50.5% และ temperature ที่ 0.2, 1 และ 2',
   ],
 ]);
-written(howLlmsWork, 'chapter-3-1/', { draft: true, dateISO: '2026-12-04', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-3-1.mp4', youtubeId: '_Rx8r7IDRTI', unchecked: true }] });
-written(howLlmsWork, 'chapter-3-2/', { draft: true, dateISO: '2026-12-04', readingMinutes: 6, videos: [{ local: 'reads-video/how-llms-work/chapter-3-2.mp4', youtubeId: 'pcp-h1HZD34', unchecked: true }] });
-written(howLlmsWork, 'chapter-3-3/', { draft: true, dateISO: '2026-12-04', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-3-3.mp4', youtubeId: 'fD1wn4eEZjg', unchecked: true }] });
+written(howLlmsWork, 'chapter-3-1/', { dateISO: '2026-12-04', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-3-1.mp4', youtubeId: '_Rx8r7IDRTI', unchecked: true }] });
+written(howLlmsWork, 'chapter-3-2/', { dateISO: '2026-12-04', readingMinutes: 6, videos: [{ local: 'reads-video/how-llms-work/chapter-3-2.mp4', youtubeId: 'pcp-h1HZD34', unchecked: true }] });
+written(howLlmsWork, 'chapter-3-3/', { dateISO: '2026-12-04', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-3-3.mp4', youtubeId: 'fD1wn4eEZjg', unchecked: true }] });
 // บทที่ 4 (p.46-64) แตกสี่ตอน: หัวข้อเปิดบทกับ 4.1.1 loss function, 4.1.2 gradient descent SGD และ Adam, 4.2 LLM เลียนแบบข้อความ, 4.3 ถึงท้ายบท งานใหม่ ขอบเขตการใช้ และขนาดโมเดล
 splitChapter(howLlmsWork, 4, [
   [
@@ -2210,10 +2186,10 @@ splitChapter(howLlmsWork, 4, [
     'ค่า pi ใน Python ถูกแต่ใน Modula-3 พลาดสามจุด ปริศนาแพะ หมาป่า กะหล่ำที่ถูกแก้ เกม 20 คำถาม จำกัดขอบเขตการใช้งาน และราคาของโมเดลใหญ่',
   ],
 ]);
-written(howLlmsWork, 'chapter-4-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-4-1.mp4', youtubeId: '81Ro5VZOH7Y', unchecked: true }] });
-written(howLlmsWork, 'chapter-4-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 9, videos: [{ local: 'reads-video/how-llms-work/chapter-4-2.mp4', youtubeId: 'Blqm2B1cmwk', unchecked: true }] });
-written(howLlmsWork, 'chapter-4-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-4-3.mp4', youtubeId: 'N671XgTEe98', unchecked: true }] });
-written(howLlmsWork, 'chapter-4-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [{ local: 'reads-video/how-llms-work/chapter-4-4.mp4', youtubeId: 'IYrfuqX3h5s', unchecked: true }] });
+written(howLlmsWork, 'chapter-4-1/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-4-1.mp4', youtubeId: '81Ro5VZOH7Y', unchecked: true }] });
+written(howLlmsWork, 'chapter-4-2/', { dateISO: '2026-12-06', readingMinutes: 9, videos: [{ local: 'reads-video/how-llms-work/chapter-4-2.mp4', youtubeId: 'Blqm2B1cmwk', unchecked: true }] });
+written(howLlmsWork, 'chapter-4-3/', { dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-4-3.mp4', youtubeId: 'N671XgTEe98', unchecked: true }] });
+written(howLlmsWork, 'chapter-4-4/', { dateISO: '2026-12-06', readingMinutes: 10, videos: [{ local: 'reads-video/how-llms-work/chapter-4-4.mp4', youtubeId: 'IYrfuqX3h5s', unchecked: true }] });
 // บทที่ 5 (p.65-87) แตกสี่ตอน: หัวข้อเปิดบทกับ 5.1 ทำไมต้องคุม, 5.2 fine-tuning SFT กับ RLHF, 5.3 ถึง 5.4.2 กลไก RLHF ข้อมูลฝึกและการฝึก, 5.4.3 ถึงท้ายบท ตรวจเอาต์พุต RAG และ DSPy
 splitChapter(howLlmsWork, 5, [
   [
@@ -2233,10 +2209,10 @@ splitChapter(howLlmsWork, 5, [
     'ตรวจไวยากรณ์ระหว่างเขียนแล้วใช้ token ที่น่าจะเป็นรองลงมา ค้นเอกสาร 3 ชิ้นมาใส่ prompt context size 2,048 token และ signature ของ DSPy แทนการเขียน prompt เอง',
   ],
 ]);
-written(howLlmsWork, 'chapter-5-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-5-1.mp4', youtubeId: 'TuU0H3SM7Jw', unchecked: true }] });
-written(howLlmsWork, 'chapter-5-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-5-2.mp4', youtubeId: 'pfb9pdyCOxg', unchecked: true }] });
-written(howLlmsWork, 'chapter-5-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-5-3.mp4', youtubeId: 'eOQ_yMqhe5k', unchecked: true }] });
-written(howLlmsWork, 'chapter-5-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-5-4.mp4', youtubeId: 'EJlfKsmLygw', unchecked: true }] });
+written(howLlmsWork, 'chapter-5-1/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-5-1.mp4', youtubeId: 'TuU0H3SM7Jw', unchecked: true }] });
+written(howLlmsWork, 'chapter-5-2/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-5-2.mp4', youtubeId: 'pfb9pdyCOxg', unchecked: true }] });
+written(howLlmsWork, 'chapter-5-3/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-5-3.mp4', youtubeId: 'eOQ_yMqhe5k', unchecked: true }] });
+written(howLlmsWork, 'chapter-5-4/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-5-4.mp4', youtubeId: 'EJlfKsmLygw', unchecked: true }] });
 // บทที่ 6 (p.88-106) แตกสี่ตอน: หัวข้อเปิดบทกับ 6.1-6.1.1 โค้ดกับ tokenizer เดิมและสูตรฝึก, 6.1.2-6.1.3 ตรวจโค้ดและจัดรูปแบบ, 6.2 คณิตศาสตร์, 6.3 ถึงท้ายบท ภาพและ multimodal
 splitChapter(howLlmsWork, 6, [
   [
@@ -2256,10 +2232,10 @@ splitChapter(howLlmsWork, 6, [
     'ตัดภาพเป็น patch 16 × 16 ได้ vector ยาว 768 network เล็กก่อนเข้า transformer patch combiner ฝั่งทางออก ข้อความกับภาพจับคู่ได้สี่แบบ และสั่งห้ามวาดแมวแล้วได้แมว',
   ],
 ]);
-written(howLlmsWork, 'chapter-6-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/how-llms-work/chapter-6-1.mp4', youtubeId: 'CFaE1s9kRzU', unchecked: true }] });
-written(howLlmsWork, 'chapter-6-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [{ local: 'reads-video/how-llms-work/chapter-6-2.mp4', youtubeId: 'yenymMjVxaQ', unchecked: true }] });
-written(howLlmsWork, 'chapter-6-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-6-3.mp4', youtubeId: '4DFNjxKF370', unchecked: true }] });
-written(howLlmsWork, 'chapter-6-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [{ local: 'reads-video/how-llms-work/chapter-6-4.mp4', youtubeId: 'GP0or_HhniI', unchecked: true }] });
+written(howLlmsWork, 'chapter-6-1/', { dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/how-llms-work/chapter-6-1.mp4', youtubeId: 'CFaE1s9kRzU', unchecked: true }] });
+written(howLlmsWork, 'chapter-6-2/', { dateISO: '2026-12-06', readingMinutes: 5, videos: [{ local: 'reads-video/how-llms-work/chapter-6-2.mp4', youtubeId: 'yenymMjVxaQ', unchecked: true }] });
+written(howLlmsWork, 'chapter-6-3/', { dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-6-3.mp4', youtubeId: '4DFNjxKF370', unchecked: true }] });
+written(howLlmsWork, 'chapter-6-4/', { dateISO: '2026-12-06', readingMinutes: 5, videos: [{ local: 'reads-video/how-llms-work/chapter-6-4.mp4', youtubeId: 'GP0or_HhniI', unchecked: true }] });
 // บทที่ 7 (p.107-124) แตกสี่ตอน: หัวข้อเปิดบทกับ 7.1 คนกับ LLM เรียนรู้ต่างกัน, 7.1.1-7.1.2 พัฒนาตัวเองไม่ได้และ few-shot, 7.2-7.3 ความคุ้มหลายแบบและการคิดกับการคำนวณ, 7.4 ถึงท้ายบท ความซับซ้อนของการคำนวณ
 splitChapter(howLlmsWork, 7, [
   [
@@ -2279,10 +2255,10 @@ splitChapter(howLlmsWork, 7, [
     'ข้อมูลเพิ่มสองเท่า งาน 2 วันกลายเป็น 4, 8 วันหรือไม่จบ LLM ทำงานแบบ O(n²) ขั้นกลางพาไปได้ถึง P แต่ไม่ถึง NP-hard โจทย์ fuzzy เส้นทางส่งของที่ยาวไม่เกินสองเท่า หมากรุก บอตโกะ และทบทวนทั้งบท',
   ],
 ]);
-written(howLlmsWork, 'chapter-7-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 5, videos: [{ local: 'reads-video/how-llms-work/chapter-7-1.mp4', unchecked: true }] });
-written(howLlmsWork, 'chapter-7-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/how-llms-work/chapter-7-2.mp4', youtubeId: '_z6FYH-icqk', unchecked: true }] });
-written(howLlmsWork, 'chapter-7-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-7-3.mp4', youtubeId: 'vSf3eK7VNn8', unchecked: true }] });
-written(howLlmsWork, 'chapter-7-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-7-4.mp4', youtubeId: 'llITtIGpfCo', unchecked: true }] });
+written(howLlmsWork, 'chapter-7-1/', { dateISO: '2026-12-06', readingMinutes: 5, videos: [{ local: 'reads-video/how-llms-work/chapter-7-1.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-7-2/', { dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/how-llms-work/chapter-7-2.mp4', youtubeId: '_z6FYH-icqk', unchecked: true }] });
+written(howLlmsWork, 'chapter-7-3/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-7-3.mp4', youtubeId: 'vSf3eK7VNn8', unchecked: true }] });
+written(howLlmsWork, 'chapter-7-4/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-7-4.mp4', youtubeId: 'llITtIGpfCo', unchecked: true }] });
 // บทที่ 8 (p.125-139) แตกสี่ตอน: หัวข้อเปิดบท 8.1 กับต้น 8.2 แชตบอตกับ automation bias, 8.2 ที่เหลือ 8.2.1-8.2.2 ทางหนีไปหาคน เปลี่ยนกระบวนการ และให้ LLM ตรวจคน, 8.3 embedding กับเครื่องมือ ML รุ่นเก่า, 8.4 ถึงท้ายบท explainable AI ความโปร่งใส แรงจูงใจ และวงจรผลย้อน
 splitChapter(howLlmsWork, 8, [
   [
@@ -2302,10 +2278,10 @@ splitChapter(howLlmsWork, 8, [
     'คำอธิบายที่ทำให้คนเชื่อแม้คำตอบผิด สมการที่นักฟิสิกส์ตรวจได้ แอปถามคุณหมอ AI ต้องบอกว่าเป็นบอต ส่วนลดที่ได้ทั้งสองฝ่าย ค่ายมือถือที่เสียทั้ง family plan และทบทวนทั้งบท',
   ],
 ]);
-written(howLlmsWork, 'chapter-8-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-8-1.mp4', unchecked: true }] });
-written(howLlmsWork, 'chapter-8-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-8-2.mp4', youtubeId: 'yigqgRUqn3U', unchecked: true }] });
-written(howLlmsWork, 'chapter-8-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-8-3.mp4', youtubeId: 'k9ioBtje8_g', unchecked: true }] });
-written(howLlmsWork, 'chapter-8-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-8-4.mp4', youtubeId: 'BLklQsjjSZo', unchecked: true }] });
+written(howLlmsWork, 'chapter-8-1/', { dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-8-1.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-8-2/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-8-2.mp4', youtubeId: 'yigqgRUqn3U', unchecked: true }] });
+written(howLlmsWork, 'chapter-8-3/', { dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-8-3.mp4', youtubeId: 'k9ioBtje8_g', unchecked: true }] });
+written(howLlmsWork, 'chapter-8-4/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/how-llms-work/chapter-8-4.mp4', youtubeId: 'BLklQsjjSZo', unchecked: true }] });
 // บทที่ 9 (p.140-161) แตกห้าตอน: หัวข้อเปิดบทกับ 9.1-9.1.1 สร้าง LLM ไปทำไมและความเสี่ยงที่ทดสอบไม่หมด, 9.1.2 งานกับข้อมูลฝึก, 9.2 ความเสี่ยงต่อการอยู่รอดของมนุษย์, 9.3 ข้อมูลฝึกกับลิขสิทธิ์, 9.4 ถึงท้ายเล่ม ผลลัพธ์ของ LLM
 splitChapter(howLlmsWork, 9, [
   [
@@ -2329,11 +2305,11 @@ splitChapter(howLlmsWork, 9, [
     'หมอเป็นผู้ชาย พยาบาลเป็นผู้หญิง โค้ดที่ LLM เขียนต้องเป็น GPL ไหม ข้อมูลที่จืดลงทุกรอบ ลายน้ำจาก homoglyph คำถามที่หายไปจาก Stack Exchange และปิดเล่ม',
   ],
 ]);
-written(howLlmsWork, 'chapter-9-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/how-llms-work/chapter-9-1.mp4', youtubeId: 'P2WLboUuUGY', unchecked: true }] });
-written(howLlmsWork, 'chapter-9-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/how-llms-work/chapter-9-2.mp4', youtubeId: 'Ut4L7cDvAO8', unchecked: true }] });
-written(howLlmsWork, 'chapter-9-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 9, videos: [{ local: 'reads-video/how-llms-work/chapter-9-3.mp4', youtubeId: 'vbdFhIarroA', unchecked: true }] });
-written(howLlmsWork, 'chapter-9-4/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-9-4.mp4', youtubeId: 'CZzD-ymOyCs', unchecked: true }] });
-written(howLlmsWork, 'chapter-9-5/', { draft: true, dateISO: '2026-12-06', readingMinutes: 10, videos: [{ local: 'reads-video/how-llms-work/chapter-9-5.mp4', unchecked: true }] });
+written(howLlmsWork, 'chapter-9-1/', { dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/how-llms-work/chapter-9-1.mp4', youtubeId: 'P2WLboUuUGY', unchecked: true }] });
+written(howLlmsWork, 'chapter-9-2/', { dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/how-llms-work/chapter-9-2.mp4', youtubeId: 'Ut4L7cDvAO8', unchecked: true }] });
+written(howLlmsWork, 'chapter-9-3/', { dateISO: '2026-12-06', readingMinutes: 9, videos: [{ local: 'reads-video/how-llms-work/chapter-9-3.mp4', youtubeId: 'vbdFhIarroA', unchecked: true }] });
+written(howLlmsWork, 'chapter-9-4/', { dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/how-llms-work/chapter-9-4.mp4', youtubeId: 'CZzD-ymOyCs', unchecked: true }] });
+written(howLlmsWork, 'chapter-9-5/', { dateISO: '2026-12-06', readingMinutes: 10, videos: [{ local: 'reads-video/how-llms-work/chapter-9-5.mp4', unchecked: true }] });
 
 /** ทุกตอนของทุกเล่ม ลำดับในอาเรย์ = ลำดับในสารบัญ และลำดับก่อนหน้า/ถัดไป */
 const buildAiAgent = chapterEpisodes('build-ai-agent', BUILD_AI_AGENT_CHAPTERS);
@@ -2354,9 +2330,9 @@ splitChapter(buildAiAgent, 1, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz ไม่รวมภาพ) หาร 1050
-written(buildAiAgent, 'chapter-1-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-1-1.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-1-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/build-ai-agent/chapter-1-2.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-1-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/build-ai-agent/chapter-1-3.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-1-1/', { dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-1-1.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-1-2/', { dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/build-ai-agent/chapter-1-2.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-1-3/', { dateISO: '2026-12-06', readingMinutes: 8, videos: [{ local: 'reads-video/build-ai-agent/chapter-1-3.mp4', unchecked: true }] });
 // บทที่ 2 (p.20-44) แตกสี่ตอน: เปิดบทกับ 2.1 และ 2.2.1-2.2.3 เลือก LLM และเรียก API, 2.2.4-2.2.6 ประวัติการคุย structured output และ async, 2.3 system prompt ของ agent, 2.4 สอบ GAIA โดยไม่มี tool
 splitChapter(buildAiAgent, 2, [
   [
@@ -2376,10 +2352,10 @@ splitChapter(buildAiAgent, 2, [
     'ข้อสอบ GAIA สามระดับ ระบบสอบอัตโนมัติที่ตรวจคำตอบเอง สี่โมเดลกับยี่สิบข้อ เพดาน 25% โมเดลที่ไม่ยอมตอบ และสามในสี่ข้อที่ต้องค้นเว็บหรืออ่านไฟล์',
   ],
 ]);
-written(buildAiAgent, 'chapter-2-1/', { draft: true, dateISO: '2026-12-07', readingMinutes: 7, videos: [{ local: 'reads-video/build-ai-agent/chapter-2-1.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-2-2/', { draft: true, dateISO: '2026-12-07', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-2-2.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-2-3/', { draft: true, dateISO: '2026-12-07', readingMinutes: 7, videos: [{ local: 'reads-video/build-ai-agent/chapter-2-3.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-2-4/', { draft: true, dateISO: '2026-12-07', readingMinutes: 9, videos: [{ local: 'reads-video/build-ai-agent/chapter-2-4.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-2-1/', { dateISO: '2026-12-07', readingMinutes: 7, videos: [{ local: 'reads-video/build-ai-agent/chapter-2-1.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-2-2/', { dateISO: '2026-12-07', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-2-2.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-2-3/', { dateISO: '2026-12-07', readingMinutes: 7, videos: [{ local: 'reads-video/build-ai-agent/chapter-2-3.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-2-4/', { dateISO: '2026-12-07', readingMinutes: 9, videos: [{ local: 'reads-video/build-ai-agent/chapter-2-4.mp4', unchecked: true }] });
 // บทที่ 3 (p.45-78) แตกสี่ตอน: เปิดบทกับ 3.1-3.2.1 ทำไมต้องมี tool และห้าขั้นของการเรียก tool, 3.2.2-3.2.3 โมเดลเรียนเรียก tool และวิธีเขียน definition, 3.3.1-3.3.3 tool ค้นเว็บ ตัวแปลง และวงวน, 3.3.4 กับ 3.4 ความยากของ tool ที่เขียนเองและ MCP
 // รันคู่กับ llama3.2:3b ผ่าน Ollama ในเครื่อง (10 ธ.ค. 2026) tool ค้นเว็บของเราค้น Wikipedia แทน Tavily
 splitChapter(buildAiAgent, 3, [
@@ -2400,10 +2376,10 @@ splitChapter(buildAiAgent, 3, [
     'สี่ความยากของ tool ที่เขียนเอง host client server ทาง stdio กับ Streamable HTTP server ทางการของ Tavily และ server กับ client ที่เขียนเองด้วย FastMCP',
   ],
 ]);
-written(buildAiAgent, 'chapter-3-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 7, videos: [{ local: 'reads-video/build-ai-agent/chapter-3-1.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-3-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-3-2.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-3-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-3-3.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-3-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 8, videos: [{ local: 'reads-video/build-ai-agent/chapter-3-4.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-3-1/', { dateISO: '2026-12-10', readingMinutes: 7, videos: [{ local: 'reads-video/build-ai-agent/chapter-3-1.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-3-2/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-3-2.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-3-3/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-3-3.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-3-4/', { dateISO: '2026-12-10', readingMinutes: 8, videos: [{ local: 'reads-video/build-ai-agent/chapter-3-4.mp4', unchecked: true }] });
 // บทที่ 4 (p.79-112) แตกห้าตอน: เปิดบทกับ 4.1-4.2 ReAct และภาพรวมของ agent, 4.3-4.4 ExecutionContext กับ tool หน้าตาเดียว, 4.5 ชั้นคุยกับ LLM, 4.6 คลาส Agent, 4.7-4.8 คำตอบเป็นแบบฟอร์มกับ GAIA รอบสอง
 // รันโค้ดบทที่ 4 ของ repo คู่กับ llama3.2:3b ผ่าน Ollama ในเครื่อง (10 ธ.ค. 2026) ผล GAIA เป็นของเล่ม
 splitChapter(buildAiAgent, 4, [
@@ -2428,11 +2404,11 @@ splitChapter(buildAiAgent, 4, [
     'tool final_answer กับ tool_choice required ห้าจุดที่แก้ รีวิวสินค้าที่ได้แบบฟอร์มหนึ่งในสามครั้ง แบบฟอร์มที่ผ่านแต่ข้างในว่าง และ GAIA 7 จาก 10 เมื่อมี tool ค้นเว็บ',
   ],
 ]);
-written(buildAiAgent, 'chapter-4-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-4-1.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-4-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-4-2.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-4-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [{ local: 'reads-video/build-ai-agent/chapter-4-3.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-4-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [{ local: 'reads-video/build-ai-agent/chapter-4-4.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-4-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-4-5.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-4-1/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-4-1.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-4-2/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-4-2.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-4-3/', { dateISO: '2026-12-10', readingMinutes: 5, videos: [{ local: 'reads-video/build-ai-agent/chapter-4-3.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-4-4/', { dateISO: '2026-12-10', readingMinutes: 5, videos: [{ local: 'reads-video/build-ai-agent/chapter-4-4.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-4-5/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-4-5.mp4', unchecked: true }] });
 // บทที่ 5 (p.115-148) แตกห้าตอน: เปิดบทกับ 5.1-5.2 ข้อมูลภายในสามแบบและสี่วิธีค้น, 5.3.1-5.3.4 embedding chunking vector search และ vector database, 5.3.5 แบบฝึกหัดย่อผลค้น, 5.4 ค้นตามโครงสร้างด้วย tool อ่านไฟล์, 5.5 callback ขออนุมัติและย่อผลค้น
 // รันคู่กับ llama3.2:3b และ nomic-embed-text ผ่าน Ollama ในเครื่อง (10 ธ.ค. 2026) ค้น Wikipedia แทน Tavily ผล GAIA เป็นของเล่ม
 splitChapter(buildAiAgent, 5, [
@@ -2457,11 +2433,11 @@ splitChapter(buildAiAgent, 5, [
     'จุดเสียบรอบ LLM และ tool สองกติกาของค่าที่คืน Early Exit คนตอบ y กับ n ที่ได้ผลเป็น success ทั้งคู่ และผลค้นสองแสนตัวอักษรที่เหลือ 1,503 ก่อนเข้า context',
   ],
 ]);
-written(buildAiAgent, 'chapter-5-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-5-1.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-5-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-5-2.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-5-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-ai-agent/chapter-5-3.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-5-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-5-4.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-5-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [{ local: 'reads-video/build-ai-agent/chapter-5-5.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-5-1/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-5-1.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-5-2/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-5-2.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-5-3/', { dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-ai-agent/chapter-5-3.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-5-4/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-5-4.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-5-5/', { dateISO: '2026-12-10', readingMinutes: 5, videos: [{ local: 'reads-video/build-ai-agent/chapter-5-5.mp4', unchecked: true }] });
 // บทที่ 6 (p.149-200) แตกหกตอน: เปิดบทกับ 6.1 ความจำสามแบบและสามรูปแบบ, 6.2.1-6.2.3 แยกที่เก็บกับที่ส่ง นับ token และ sliding window, 6.2.4-6.2.6 compaction summarization และการเรียงเป็นชั้น, 6.3-6.3.4 Session กับ SessionManager, 6.3.5-6.3.8 หยุดรออนุมัติแล้วทำต่อ, 6.4 ความจำระยะยาว
 // รันคู่กับ llama3.2:3b และ nomic-embed-text ผ่าน Ollama ในเครื่อง (10 ธ.ค. 2026) บทสนทนาทดลองกับความจำสามรายการผมเขียนเอง คนอนุมัติเป็นสคริปต์
 splitChapter(buildAiAgent, 6, [
@@ -2490,12 +2466,12 @@ splitChapter(buildAiAgent, 6, [
     'ต่อแนวนอนกับแนวตั้ง ADD กับ SKIP แบบฟอร์ม TaskMemory ChromaDB ขั้นดึงความจำที่โมเดล 3B ทำพัง ความจำสามรายการที่ผมเขียนเอง กลอนที่ก็ยังค้นเจอ และบทเรียนเรื่อง PDF ที่ข้ามไป session ใหม่',
   ],
 ]);
-written(buildAiAgent, 'chapter-6-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [{ local: 'reads-video/build-ai-agent/chapter-6-1.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-6-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-6-2.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-6-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 7, videos: [{ local: 'reads-video/build-ai-agent/chapter-6-3.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-6-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-ai-agent/chapter-6-4.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-6-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-6-5.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-6-6/', { draft: true, dateISO: '2026-12-10', readingMinutes: 8, videos: [{ local: 'reads-video/build-ai-agent/chapter-6-6.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-6-1/', { dateISO: '2026-12-10', readingMinutes: 5, videos: [{ local: 'reads-video/build-ai-agent/chapter-6-1.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-6-2/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-6-2.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-6-3/', { dateISO: '2026-12-10', readingMinutes: 7, videos: [{ local: 'reads-video/build-ai-agent/chapter-6-3.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-6-4/', { dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-ai-agent/chapter-6-4.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-6-5/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-6-5.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-6-6/', { dateISO: '2026-12-10', readingMinutes: 8, videos: [{ local: 'reads-video/build-ai-agent/chapter-6-6.mp4', unchecked: true }] });
 // บทที่ 7 (p.201-215) แตกสี่ตอน: เปิดบทกับ 7.1 ReAct พังตรงไหนและเวลาคิด, 7.2 tool วางแผน, 7.3 tool ทบทวนงาน, 7.4 ต่อเป็นวงเดียวกับปิดบท
 // รันคู่กับ llama3.2:3b ผ่าน Ollama ในเครื่อง (12 ธ.ค. 2026) ค้น Wikipedia แทน Tavily โมเดล 3B ไม่เคยเดินวงวางแผน ติ๊ก ทบทวน ตามที่เล่มเล่า ผลของ gpt-5-mini เป็นของเล่ม
 splitChapter(buildAiAgent, 7, [
@@ -2516,10 +2492,10 @@ splitChapter(buildAiAgent, 7, [
     'Wikipedia พังกับข้อมูลฮาล์ฟมาราธอนที่ผิด วงจรวางแผน ลงมือ ทบทวน ตารางสี่อาการกับตัวที่แก้ ใส่ครบทุก tool แล้วช้าลงแต่ไม่แม่นขึ้น และ sandbox ในบทที่ 8',
   ],
 ]);
-written(buildAiAgent, 'chapter-7-1/', { draft: true, dateISO: '2026-12-12', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-7-1.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-7-2/', { draft: true, dateISO: '2026-12-12', readingMinutes: 7, videos: [{ local: 'reads-video/build-ai-agent/chapter-7-2.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-7-3/', { draft: true, dateISO: '2026-12-12', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-7-3.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-7-4/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [{ local: 'reads-video/build-ai-agent/chapter-7-4.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-7-1/', { dateISO: '2026-12-12', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-7-1.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-7-2/', { dateISO: '2026-12-12', readingMinutes: 7, videos: [{ local: 'reads-video/build-ai-agent/chapter-7-2.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-7-3/', { dateISO: '2026-12-12', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-7-3.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-7-4/', { dateISO: '2026-12-12', readingMinutes: 5, videos: [{ local: 'reads-video/build-ai-agent/chapter-7-4.mp4', unchecked: true }] });
 // บทที่ 8 (p.216-251) แตกหกตอน: เปิดบทกับ 8.1 tool ที่เตรียมไว้กับโค้ดและ CodeAct, 8.2.1-8.2.2 sandbox กับ E2B, 8.2.3-8.2.4 ต่อเข้า Agent กับ Fibonacci, 8.3 port tool เข้า sandbox, 8.4 workspace, 8.5 agent skills กับปิดบท
 // รันคู่กับ llama3.2:3b ผ่าน Ollama ในเครื่อง (12 ธ.ค. 2026) sandbox เป็น Docker ในเครื่องของผมแทน E2B (ไม่มีเน็ต) ทางที่ถูกเดินด้วยมือได้ครบ โมเดล 3B ไม่ได้คำตอบเองสักรอบ ผลของ gpt-5 เป็นของเล่ม
 splitChapter(buildAiAgent, 8, [
@@ -2548,12 +2524,12 @@ splitChapter(buildAiAgent, 8, [
     'พนักงานใหม่กับคู่มือบริษัท SKILL.md สามระดับ token ที่วัดจริง 896 กับ 735 skill รวม PDF ที่โมเดลไม่เคยเปิดอ่าน tool สามชั้น และหลาย agent ในบทที่ 9',
   ],
 ]);
-written(buildAiAgent, 'chapter-8-1/', { draft: true, dateISO: '2026-12-12', readingMinutes: 8, videos: [{ local: 'reads-video/build-ai-agent/chapter-8-1.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-8-2/', { draft: true, dateISO: '2026-12-12', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-8-2.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-8-3/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [{ local: 'reads-video/build-ai-agent/chapter-8-3.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-8-4/', { draft: true, dateISO: '2026-12-12', readingMinutes: 8, videos: [{ local: 'reads-video/build-ai-agent/chapter-8-4.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-8-5/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [{ local: 'reads-video/build-ai-agent/chapter-8-5.mp4', unchecked: true }] });
-written(buildAiAgent, 'chapter-8-6/', { draft: true, dateISO: '2026-12-12', readingMinutes: 8, videos: [{ local: 'reads-video/build-ai-agent/chapter-8-6.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-8-1/', { dateISO: '2026-12-12', readingMinutes: 8, videos: [{ local: 'reads-video/build-ai-agent/chapter-8-1.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-8-2/', { dateISO: '2026-12-12', readingMinutes: 6, videos: [{ local: 'reads-video/build-ai-agent/chapter-8-2.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-8-3/', { dateISO: '2026-12-12', readingMinutes: 5, videos: [{ local: 'reads-video/build-ai-agent/chapter-8-3.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-8-4/', { dateISO: '2026-12-12', readingMinutes: 8, videos: [{ local: 'reads-video/build-ai-agent/chapter-8-4.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-8-5/', { dateISO: '2026-12-12', readingMinutes: 5, videos: [{ local: 'reads-video/build-ai-agent/chapter-8-5.mp4', unchecked: true }] });
+written(buildAiAgent, 'chapter-8-6/', { dateISO: '2026-12-12', readingMinutes: 8, videos: [{ local: 'reads-video/build-ai-agent/chapter-8-6.mp4', unchecked: true }] });
 // บทที่ 9 (p.252-287) แตกหกตอน: เปิดบทกับ 9.1-9.2 ทำไมต้องหลาย agent และสามแบบ, 9.3-9.3.2 workflow ที่เป็น agent กับ Sequential, 9.3.3-9.3.5 Parallel Loop และการซ้อน, 9.4 Agent as Tool, 9.5 Transfer, 9.6 A2A กับปิดบท
 // รันคู่กับ llama3.2:3b ผ่าน Ollama ในเครื่อง (18 ธ.ค. 2026) ค้น Wikipedia แทน Tavily sandbox Docker ของผมแทน E2B แอป Starlette บน 127.0.0.1 แทน a2a-sdk callback เติมบรรทัด user เป็นของผม ผลของ gpt-5 เป็นของเล่ม
 splitChapter(buildAiAgent, 9, [
@@ -2582,12 +2558,12 @@ splitChapter(buildAiAgent, 9, [
     'agent ของอีกทีมที่ import ไม่ได้ agent card ที่ /.well-known/agent.json server กับ client ตามเล่ม math_expert บน 127.0.0.1 ที่ได้ 579 กับ 8 ความปลอดภัย ตารางรวมผลของทั้งบท และบทที่ 10',
   ],
 ]);
-written(buildAiAgent, 'chapter-9-1/', { draft: true, dateISO: '2026-12-18', readingMinutes: 7, videos: [] });
-written(buildAiAgent, 'chapter-9-2/', { draft: true, dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
-written(buildAiAgent, 'chapter-9-3/', { draft: true, dateISO: '2026-12-18', readingMinutes: 7, videos: [] });
-written(buildAiAgent, 'chapter-9-4/', { draft: true, dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
-written(buildAiAgent, 'chapter-9-5/', { draft: true, dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
-written(buildAiAgent, 'chapter-9-6/', { draft: true, dateISO: '2026-12-18', readingMinutes: 7, videos: [] });
+written(buildAiAgent, 'chapter-9-1/', { dateISO: '2026-12-18', readingMinutes: 7, videos: [] });
+written(buildAiAgent, 'chapter-9-2/', { dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-9-3/', { dateISO: '2026-12-18', readingMinutes: 7, videos: [] });
+written(buildAiAgent, 'chapter-9-4/', { dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-9-5/', { dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-9-6/', { dateISO: '2026-12-18', readingMinutes: 7, videos: [] });
 // บทที่ 10 (p.288-306 บทสุดท้ายของเล่ม) แตกห้าตอน (ตอนสุดท้ายของเล่ม): เปิดบทกับ 10.1 observability และ OpenTelemetry, 10.2-10.2.2 สามมุมของการวัดและชุดโจทย์, 10.2.3-10.2.4 วิเคราะห์ข้อผิดพลาด rubric และ OPR, 10.3 LLM-as-a-judge, 10.4 ประตูกั้นก่อนปล่อย วงล้อคุณภาพ และปิดเล่ม (ภาคผนวก OpenAI API key ไม่ได้ทำเป็นตอน)
 // รันคู่กับ llama3.2:3b ผ่าน Ollama ในเครื่อง (18 ธ.ค. 2026) span ของ OpenTelemetry เก็บในหน่วยความจำ ไม่มี backend ชุดโจทย์ 12 ข้อ ป้ายมือ และสคริปต์ประตูกั้นเป็นของผม คนตรวจเป็นโมเดล 3B ตัวเดียวกับ agent GAIA กับ backend เชิงพาณิชย์เล่าตามเล่ม
 splitChapter(buildAiAgent, 10, [
@@ -2612,11 +2588,11 @@ splitChapter(buildAiAgent, 10, [
     'คำสั่ง v2 ที่ดูดีแต่ทำให้ OPR ตกเหลือศูนย์ CI ก่อนรวมโค้ด staging สคริปต์ที่ exit 1 วงล้อสี่ขั้น และแผนที่ agent ทั้งเล่มจากตอนที่ 1 ถึง 48',
   ],
 ]);
-written(buildAiAgent, 'chapter-10-1/', { draft: true, dateISO: '2026-12-18', readingMinutes: 7, videos: [] });
-written(buildAiAgent, 'chapter-10-2/', { draft: true, dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
-written(buildAiAgent, 'chapter-10-3/', { draft: true, dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
-written(buildAiAgent, 'chapter-10-4/', { draft: true, dateISO: '2026-12-18', readingMinutes: 8, videos: [] });
-written(buildAiAgent, 'chapter-10-5/', { draft: true, dateISO: '2026-12-18', readingMinutes: 7, videos: [] });
+written(buildAiAgent, 'chapter-10-1/', { dateISO: '2026-12-18', readingMinutes: 7, videos: [] });
+written(buildAiAgent, 'chapter-10-2/', { dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-10-3/', { dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
+written(buildAiAgent, 'chapter-10-4/', { dateISO: '2026-12-18', readingMinutes: 8, videos: [] });
+written(buildAiAgent, 'chapter-10-5/', { dateISO: '2026-12-18', readingMinutes: 7, videos: [] });
 
 const buildLlmFromScratch = chapterEpisodes('build-llm-from-scratch', BUILD_LLM_FROM_SCRATCH_CHAPTERS);
 // BLLM-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
@@ -2635,9 +2611,9 @@ splitChapter(buildLlmFromScratch, 1, [
     'ข้อมูลฝึก 300,000 ล้าน token ของ GPT-3 ค่า pretrain 4.6 ล้านดอลลาร์ ประโยคเดียวแตกเป็นโจทย์ฝึกหลายข้อ GPT เขียนทีละคำแบบ autoregressive ความสามารถที่ไม่มีใครสอน และเก้าขั้นที่เล่มจะลงมือเขียน',
   ],
 ]);
-written(buildLlmFromScratch, 'chapter-1-1/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-1-1.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-1-2/', { draft: true, dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-1-2.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-1-3/', { draft: true, dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-1-3.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-1-1/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-1-1.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-1-2/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-1-2.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-1-3/', { dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-1-3.mp4', unchecked: true }] });
 // บทที่ 2 (p.17-49) แตกสี่ตอน: หัวข้อเปิดบทกับ 2.1-2.2 embedding และหั่นข้อความด้วย regex, 2.3-2.5 คลังคำ token พิเศษ และ BPE, 2.6 หน้าต่างเลื่อนกับ DataLoader, 2.7-2.8 embedding layer ตำแหน่ง และปิดบท
 splitChapter(buildLlmFromScratch, 2, [
   [
@@ -2657,10 +2633,10 @@ splitChapter(buildLlmFromScratch, 2, [
     'embedding layer คือตารางให้เปิดหา เทียบกับ one-hot token เดิมได้ vector เดิมทุกที่ ตำแหน่งแบบ absolute กับ relative และ tensor 8 x 4 x 256 ที่พร้อมส่งเข้าบทที่ 3',
   ],
 ]);
-written(buildLlmFromScratch, 'chapter-2-1/', { draft: true, dateISO: '2026-12-07', readingMinutes: 6, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-2-1.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-2-2/', { draft: true, dateISO: '2026-12-07', readingMinutes: 7, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-2-2.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-2-3/', { draft: true, dateISO: '2026-12-07', readingMinutes: 5, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-2-3.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-2-4/', { draft: true, dateISO: '2026-12-07', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-2-4.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-2-1/', { dateISO: '2026-12-07', readingMinutes: 6, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-2-1.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-2-2/', { dateISO: '2026-12-07', readingMinutes: 7, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-2-2.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-2-3/', { dateISO: '2026-12-07', readingMinutes: 5, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-2-3.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-2-4/', { dateISO: '2026-12-07', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-2-4.mp4', unchecked: true }] });
 // บทที่ 3 (p.50-91) แตกห้าตอน: หัวข้อเปิดบทถึง 3.3.1 self-attention แบบง่าย, 3.3.2-3.4.1 ทุกคำในคราวเดียวกับ query key value, 3.4.2-3.5.1 คลาสกับมาส์ก causal, 3.5.2-3.6.1 dropout CausalAttention และหลายหัวแบบ wrapper, 3.6.2 กับสรุปท้ายบท multi-head attention ตัวจริง
 splitChapter(buildLlmFromScratch, 3, [
   [
@@ -2684,11 +2660,11 @@ splitChapter(buildLlmFromScratch, 3, [
     'ตารางใหญ่ตัวเดียวแทนหลายตาราง view กับ transpose ทีละขั้น batched matrix multiplication out_proj และโมดูลขนาด GPT-2 ที่มี 12 หัว 2,360,064 พารามิเตอร์',
   ],
 ]);
-written(buildLlmFromScratch, 'chapter-3-1/', { draft: true, dateISO: '2026-12-07', readingMinutes: 6, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-3-1.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-3-2/', { draft: true, dateISO: '2026-12-07', readingMinutes: 5, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-3-2.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-3-3/', { draft: true, dateISO: '2026-12-07', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-3-3.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-3-4/', { draft: true, dateISO: '2026-12-07', readingMinutes: 5, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-3-4.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-3-5/', { draft: true, dateISO: '2026-12-07', readingMinutes: 5, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-3-5.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-3-1/', { dateISO: '2026-12-07', readingMinutes: 6, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-3-1.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-3-2/', { dateISO: '2026-12-07', readingMinutes: 5, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-3-2.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-3-3/', { dateISO: '2026-12-07', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-3-3.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-3-4/', { dateISO: '2026-12-07', readingMinutes: 5, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-3-4.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-3-5/', { dateISO: '2026-12-07', readingMinutes: 5, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-3-5.mp4', unchecked: true }] });
 // ภาคผนวก A (p.251-288) วางต่อจากบทที่ 3 แตกห้าตอน: A.1-A.2 PyTorch กับ tensor, A.3-A.4 computation graph กับ autograd, A.5 MLP, A.6-A.7 DataLoader กับวงวนการฝึก, A.8-A.9 บันทึกโมเดล GPU และ DDP
 addAppendix(buildLlmFromScratch, 'A', 3, [
   [
@@ -2712,11 +2688,11 @@ addAppendix(buildLlmFromScratch, 'A', 3, [
     'state_dict ในไฟล์ 5,885 ไบต์ tensor ต้องอยู่ device เดียวกัน แก้สามบรรทัดให้รันได้ทั้ง CPU และ GPU เวลาคูณตาราง และ DDP สองโปรเซสบน CPU ที่ได้ weight ตรงกัน',
   ],
 ]);
-written(buildLlmFromScratch, 'appendix-a-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [{ local: 'reads-video/build-llm-from-scratch/appendix-a-1.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'appendix-a-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 3, videos: [{ local: 'reads-video/build-llm-from-scratch/appendix-a-2.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'appendix-a-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/appendix-a-3.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'appendix-a-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [{ local: 'reads-video/build-llm-from-scratch/appendix-a-4.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'appendix-a-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-llm-from-scratch/appendix-a-5.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'appendix-a-1/', { dateISO: '2026-12-10', readingMinutes: 5, videos: [{ local: 'reads-video/build-llm-from-scratch/appendix-a-1.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'appendix-a-2/', { dateISO: '2026-12-10', readingMinutes: 3, videos: [{ local: 'reads-video/build-llm-from-scratch/appendix-a-2.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'appendix-a-3/', { dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/appendix-a-3.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'appendix-a-4/', { dateISO: '2026-12-10', readingMinutes: 5, videos: [{ local: 'reads-video/build-llm-from-scratch/appendix-a-4.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'appendix-a-5/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-llm-from-scratch/appendix-a-5.mp4', unchecked: true }] });
 // บทที่ 4 (p.92-127) แตกห้าตอน: หัวข้อเปิดบทกับ 4.1 โครง GPT, 4.2 layer normalization, 4.3-4.4 GELU feed forward และ shortcut, 4.5-4.6 transformer block กับ GPTModel, 4.7 การเขียนข้อความ Exercise 4.3 และสรุปท้ายบท
 splitChapter(buildLlmFromScratch, 4, [
   [
@@ -2740,11 +2716,11 @@ splitChapter(buildLlmFromScratch, 4, [
     'หนึ่งรอบจากคะแนนเป็นคำ generate_text_simple softmax ที่ไม่เปลี่ยนตัวที่ชนะ Hello, I am Featureiman Byeswickattribute argue จากโมเดลที่ยังไม่ฝึก และ dropout แยกสามที่ใน Exercise 4.3',
   ],
 ]);
-written(buildLlmFromScratch, 'chapter-4-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-4-1.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-4-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-4-2.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-4-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-4-3.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-4-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-4-4.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-4-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-4-5.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-4-1/', { dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-4-1.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-4-2/', { dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-4-2.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-4-3/', { dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-4-3.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-4-4/', { dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-4-4.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-4-5/', { dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-4-5.mp4', unchecked: true }] });
 // บทที่ 5 (p.128-168) แตกห้าตอน: หัวข้อเปิดบทกับ 5.1.1-5.1.2 loss, 5.1.3 ชุดฝึกกับชุดตรวจ, 5.2 ฝึกจริง, 5.3 temperature กับ top-k (Exercise 5.1-5.3), 5.4-5.5 เซฟ โหลด weight ของ OpenAI (Exercise 5.4-5.6) และสรุปท้ายบท
 splitChapter(buildLlmFromScratch, 5, [
   [
@@ -2768,11 +2744,11 @@ splitChapter(buildLlmFromScratch, 5, [
     'ไฟล์ 653 MB กับ 1.95 GB ฝึกต่อด้วย optimizer เดิม ย้าย weight ของ GPT-2 ใส่ GPTModel ข้อความที่ตรงกับเล่มทุกคำ และ Exercise 5.4-5.6',
   ],
 ]);
-written(buildLlmFromScratch, 'chapter-5-1/', { draft: true, dateISO: '2026-12-10', readingMinutes: 5, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-5-1.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-5-2/', { draft: true, dateISO: '2026-12-10', readingMinutes: 3, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-5-2.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-5-3/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-5-3.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-5-4/', { draft: true, dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-5-4.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-5-5/', { draft: true, dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-5-5.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-5-1/', { dateISO: '2026-12-10', readingMinutes: 5, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-5-1.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-5-2/', { dateISO: '2026-12-10', readingMinutes: 3, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-5-2.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-5-3/', { dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-5-3.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-5-4/', { dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-5-4.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-5-5/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-5-5.mp4', unchecked: true }] });
 // ภาคผนวก D (p.313-321) วางต่อจากบทที่ 5 แตกสองตอน: หัวข้อเปิดกับ D.1-D.2 warmup และ cosine decay, D.3-D.4 gradient clipping กับ train_model ที่ฝึก 15 epoch
 addAppendix(buildLlmFromScratch, 'D', 5, [
   [
@@ -2784,8 +2760,8 @@ addAppendix(buildLlmFromScratch, 'D', 5, [
     'L2 norm ของ matrix ที่ได้ 5 ย่อด้วย 1/5 gradient สูงสุด 0.0411 เหลือ 0.0185 เพราะ norm รวม 2.22 ฝึก 15 epoch ได้ 0.035 กับ 6.936 ก้าว 28 ที่ norm พุ่ง 33.1 และรอบเทียบกับ train_model_simple',
   ],
 ]);
-written(buildLlmFromScratch, 'appendix-d-1/', { draft: true, dateISO: '2026-12-11', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/appendix-d-1.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'appendix-d-2/', { draft: true, dateISO: '2026-12-11', readingMinutes: 6, videos: [{ local: 'reads-video/build-llm-from-scratch/appendix-d-2.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'appendix-d-1/', { dateISO: '2026-12-11', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/appendix-d-1.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'appendix-d-2/', { dateISO: '2026-12-11', readingMinutes: 6, videos: [{ local: 'reads-video/build-llm-from-scratch/appendix-d-2.mp4', unchecked: true }] });
 // บทที่ 6 (p.169-203) แตกห้าตอน: หัวข้อเปิดบทกับ 6.1-6.2 fine-tune สองแบบและชุดข้อมูล, 6.3 data loader, 6.4-6.5 โหลด GPT-2 กับเปลี่ยนหัว, 6.6-6.7 ความแม่น loss และฝึกจริง, 6.8 ใช้งาน Exercise 6.1-6.3 และสรุปท้ายบท
 splitChapter(buildLlmFromScratch, 6, [
   [
@@ -2809,11 +2785,11 @@ splitChapter(buildLlmFromScratch, 6, [
     'classify_review กับข้อความที่ไม่เคยเห็น ไฟล์ 548 MB token แรกแทน token สุดท้ายได้ 75.67% ฝึกทั้งโมเดลได้ 97.67% กับเติมจนยาว 1,024 ได้ 84.33%',
   ],
 ]);
-written(buildLlmFromScratch, 'chapter-6-1/', { draft: true, dateISO: '2026-12-12', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-6-1.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-6-2/', { draft: true, dateISO: '2026-12-12', readingMinutes: 3, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-6-2.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-6-3/', { draft: true, dateISO: '2026-12-12', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-6-3.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-6-4/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-6-4.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'chapter-6-5/', { draft: true, dateISO: '2026-12-12', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-6-5.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-6-1/', { dateISO: '2026-12-12', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-6-1.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-6-2/', { dateISO: '2026-12-12', readingMinutes: 3, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-6-2.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-6-3/', { dateISO: '2026-12-12', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-6-3.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-6-4/', { dateISO: '2026-12-12', readingMinutes: 5, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-6-4.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'chapter-6-5/', { dateISO: '2026-12-12', readingMinutes: 4, videos: [{ local: 'reads-video/build-llm-from-scratch/chapter-6-5.mp4', unchecked: true }] });
 // ภาคผนวก E (p.322-336) วางต่อจากบทที่ 6 แตกสองตอน: หัวข้อเปิดกับ E.1 และ LoRALayer/LinearWithLoRA ของ E.4, E.2-E.3 กับส่วนที่เหลือของ E.4 ที่ฝึกงานสแปมด้วย LoRA
 addAppendix(buildLlmFromScratch, 'E', 6, [
   [
@@ -2825,8 +2801,8 @@ addAppendix(buildLlmFromScratch, 'E', 6, [
     'สลับ Linear 73 ตัว ฝึกได้น้อยลง 46.7 เท่า ความแม่นก่อนฝึกเท่าเดิม ฝึกจริง 69.89 นาทีได้ 97.00% ที่ไม่ตรงกับเล่ม (เล่มเองเขียนทั้ง 98.00 และ 97.33) และไฟล์ 10.7 MB เทียบ 548 MB ของบทที่ 6',
   ],
 ]);
-written(buildLlmFromScratch, 'appendix-e-1/', { draft: true, dateISO: '2026-12-12', readingMinutes: 5, videos: [{ local: 'reads-video/build-llm-from-scratch/appendix-e-1.mp4', unchecked: true }] });
-written(buildLlmFromScratch, 'appendix-e-2/', { draft: true, dateISO: '2026-12-12', readingMinutes: 7, videos: [{ local: 'reads-video/build-llm-from-scratch/appendix-e-2.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'appendix-e-1/', { dateISO: '2026-12-12', readingMinutes: 5, videos: [{ local: 'reads-video/build-llm-from-scratch/appendix-e-1.mp4', unchecked: true }] });
+written(buildLlmFromScratch, 'appendix-e-2/', { dateISO: '2026-12-12', readingMinutes: 7, videos: [{ local: 'reads-video/build-llm-from-scratch/appendix-e-2.mp4', unchecked: true }] });
 // บทที่ 7 (p.204-250) บทสุดท้ายของเล่ม แตกเจ็ดตอน chapter-7-7 เป็นตอนปิด (ตอนสุดท้ายของเล่ม): หัวข้อเปิดบทกับ 7.1-7.2 ข้อมูลและแบบฟอร์ม Exercise 7.1, 7.3 ช่วงแรก collate function, 7.3 ช่วงหลัง -100 กับ Exercise 7.2, 7.4-7.5 data loader กับ GPT-2 355M, 7.6-7.7 ฝึกและเก็บคำตอบ Exercise 7.3, 7.7-7.8 ให้ Llama 3 ให้คะแนน, Exercise 7.4 กับ 7.9 ปิดเล่มและสรุปท้ายบท
 splitChapter(buildLlmFromScratch, 7, [
   [
@@ -2858,13 +2834,13 @@ splitChapter(buildLlmFromScratch, 7, [
     'Exercise 7.4 เร็วขึ้นราว 28% คะแนนราว 50 เก้าขั้นของเล่มกับตอนที่สร้างแต่ละขั้น preference fine-tuning กับ DPO แหล่งตามข่าววงการ และคำปิดของผู้เขียน',
   ],
 ]);
-written(buildLlmFromScratch, 'chapter-7-1/', { draft: true, dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
-written(buildLlmFromScratch, 'chapter-7-2/', { draft: true, dateISO: '2026-12-18', readingMinutes: 3, videos: [] });
-written(buildLlmFromScratch, 'chapter-7-3/', { draft: true, dateISO: '2026-12-18', readingMinutes: 4, videos: [] });
-written(buildLlmFromScratch, 'chapter-7-4/', { draft: true, dateISO: '2026-12-18', readingMinutes: 3, videos: [] });
-written(buildLlmFromScratch, 'chapter-7-5/', { draft: true, dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
-written(buildLlmFromScratch, 'chapter-7-6/', { draft: true, dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
-written(buildLlmFromScratch, 'chapter-7-7/', { draft: true, dateISO: '2026-12-18', readingMinutes: 3, videos: [] });
+written(buildLlmFromScratch, 'chapter-7-1/', { dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
+written(buildLlmFromScratch, 'chapter-7-2/', { dateISO: '2026-12-18', readingMinutes: 3, videos: [] });
+written(buildLlmFromScratch, 'chapter-7-3/', { dateISO: '2026-12-18', readingMinutes: 4, videos: [] });
+written(buildLlmFromScratch, 'chapter-7-4/', { dateISO: '2026-12-18', readingMinutes: 3, videos: [] });
+written(buildLlmFromScratch, 'chapter-7-5/', { dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
+written(buildLlmFromScratch, 'chapter-7-6/', { dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
+written(buildLlmFromScratch, 'chapter-7-7/', { dateISO: '2026-12-18', readingMinutes: 3, videos: [] });
 
 const managersPath = chapterEpisodes('managers-path', MANAGERS_PATH_CHAPTERS);
 // MGR-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
@@ -2880,8 +2856,8 @@ splitChapter(managersPath, 1, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz ไม่รวมภาพ) หาร 1050
-written(managersPath, 'chapter-1-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 9, videos: [] });
-written(managersPath, 'chapter-1-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-1-1/', { dateISO: '2026-12-19', readingMinutes: 9, videos: [] });
+written(managersPath, 'chapter-1-2/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
 // บทที่ 2 (Mentoring) แตกสามตอน: พี่เลี้ยงน้องฝึกงาน, พี่เลี้ยงคนใหม่กับพี่เลี้ยงด้านเทคนิคและอาชีพ, alpha geek กับงานของหัวหน้าที่จับคู่พี่เลี้ยงและคำถามทบทวน
 splitChapter(managersPath, 2, [
   [
@@ -2897,9 +2873,9 @@ splitChapter(managersPath, 2, [
     'ทำไมไม่มีใครกล้าถามคนที่เก่งที่สุด เรากำลังเป็นแบบนั้นหรือเปล่า ควรดันเขาขึ้นเป็นหัวหน้าไหม และหัวหน้าเลือกพี่เลี้ยงให้คนใหม่ยังไง',
   ],
 ]);
-written(managersPath, 'chapter-2-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-2-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
-written(managersPath, 'chapter-2-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-2-1/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-2-2/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
+written(managersPath, 'chapter-2-3/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
 // บทที่ 3 (Tech Lead) แตกสี่ตอน เล่าตามคำถามของเราเอง: มายด์ได้หมวก tech lead, ทำแผนโปรเจกต์, เลือกสายเทคนิคหรือสายหัวหน้า, เจรับหมวกต่อ (process czar และ tech lead ที่ดี)
 splitChapter(managersPath, 3, [
   [
@@ -2919,10 +2895,10 @@ splitChapter(managersPath, 3, [
     'sprint เลื่อนแล้วแก้ด้วยกระบวนการใหม่ได้ไหม เรื่องไหน tech lead ควรตัดสินเอง จะคืนเวลาให้ทีมยังไง และระบบที่ไม่เคยแตะจะนำงานได้ยังไง',
   ],
 ]);
-written(managersPath, 'chapter-3-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
-written(managersPath, 'chapter-3-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-3-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
-written(managersPath, 'chapter-3-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-3-1/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-3-2/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-3-3/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
+written(managersPath, 'chapter-3-4/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
 // บทที่ 4 (Managing People) แตกสี่ตอน เล่าตามคำถามของเราเอง: มายด์เป็นหัวหน้าเต็มตัวและรับตั้มเข้าทีม (1-1), มอบงานให้เจ (micromanager, continuous feedback), รอบประเมินผลและการเลื่อนขั้น, ลูกทีมที่ผลงานไม่ถึง
 splitChapter(managersPath, 4, [
   [
@@ -2942,10 +2918,10 @@ splitChapter(managersPath, 4, [
     'ทำไมคุยตอนเดือนที่หกยากกว่าตอนวันที่ 60 แผนปรับปรุงผลงานคืออะไรและควรใช้ตอนไหน และลูกทีมที่ไม่ได้ทำงานแย่แต่ไม่โตต่อแล้ว',
   ],
 ]);
-written(managersPath, 'chapter-4-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
-written(managersPath, 'chapter-4-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
-written(managersPath, 'chapter-4-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
-written(managersPath, 'chapter-4-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
+written(managersPath, 'chapter-4-1/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-4-2/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-4-3/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-4-4/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
 // บทที่ 5 (Managing a Team) แตกสี่ตอน เล่าตามคำถามของเราเอง: งานใหม่ของหัวหน้าทั้งทีม อดีตเพื่อนร่วมระดับกับการอยู่ในโค้ด, ทีมป่วยสี่แบบกับหัวหน้าที่เป็นโล่, ทีมเถียงเรื่องออกแบบกับการตัดสินใจ, วางแผนไตรมาสกับคนที่ทำทีมแตก
 splitChapter(managersPath, 5, [
   [
@@ -2965,10 +2941,10 @@ splitChapter(managersPath, 5, [
     'ไตรมาสหน้ารับโปรเจกต์ใหม่ได้ไหม ตอบจากตัวเลขอะไร คนเก่งที่เหยียดเพื่อนกลางประชุมต้องพูดทันทีไหม ทีมที่ดีวัดจากอะไร และหัวหน้าที่ย้ายมาใหม่ควรเริ่มยังไง',
   ],
 ]);
-written(managersPath, 'chapter-5-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
-written(managersPath, 'chapter-5-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-5-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
-written(managersPath, 'chapter-5-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
+written(managersPath, 'chapter-5-1/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
+written(managersPath, 'chapter-5-2/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-5-3/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
+written(managersPath, 'chapter-5-4/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
 // บทที่ 6 (Managing Multiple Teams) แตกสี่ตอน เล่าตามคำถามของเราเอง: มายด์ดูสองทีมกับปฏิทินที่เต็ม (ด่วนกับสำคัญ), มอบงานและการปฏิเสธ, งานเทคนิคที่ไม่ใช่โค้ด (สามตัวเลขสุขภาพทีม), เร็วขึ้นแบบไม่ทำงานดึกกับทีมของเราหรือทีมของบริษัท
 splitChapter(managersPath, 6, [
   [
@@ -2988,10 +2964,10 @@ splitChapter(managersPath, 6, [
     'เร็วกว่านี้แปลว่าอะไร ข้อความตอนห้าทุ่มของหัวหน้าทำอะไรกับทีม ทีมที่ภูมิใจว่าเก่งกว่าทีมอื่นดีหรือไม่ดี และทีมแรกของหัวหน้าคือใคร',
   ],
 ]);
-written(managersPath, 'chapter-6-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-6-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-6-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
-written(managersPath, 'chapter-6-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-6-1/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-6-2/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-6-3/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
+written(managersPath, 'chapter-6-4/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
 // บทที่ 7 (Managing Managers) แตกห้าตอน เล่าจากมุมพี่ต่อ ตามคำถามของเราเอง: skip-level กับ accountability, หัวหน้าสี่คนที่ต้องการคนละอย่าง, สัมภาษณ์หัวหน้ากับทีมนอกความถนัด, ไล่บั๊กของทีมกับทำไมนานจัง, แผนที่เปลี่ยนกับการยังรู้เทคนิค
 splitChapter(managersPath, 7, [
   [
@@ -3015,11 +2991,11 @@ splitChapter(managersPath, 7, [
     'งานเทคนิคที่สัญญาว่าไว้ทีหลังทำยังไงให้เกิด แผนเปลี่ยนกลางปีบอกทีมยังไง ไม่ได้เขียนโค้ดแล้วต้องรู้เทคนิคแค่ไหน และคำขอจากข้างบนควรกรองหรือส่งต่อ',
   ],
 ]);
-written(managersPath, 'chapter-7-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-7-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
-written(managersPath, 'chapter-7-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-7-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
-written(managersPath, 'chapter-7-5/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-7-1/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-7-2/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-7-3/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-7-4/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-7-5/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
 // บทที่ 8 (The Big Leagues) แตกห้าตอน เล่าจากมุมพี่ต่อที่เป็น VP ตามคำถามของเราเอง (เขียนจาก digest ของบท): วันของ VP กับชิ้นงานของผู้บริหาร, CTO กับการเปลี่ยนลำดับงาน, กลยุทธ์ ข่าวร้าย และหัวหน้าที่ไม่ใช่สายเทคนิค, เพื่อนผู้บริหารกับเสียงสะท้อน, ความกลัว True North และคำถามทบทวน
 splitChapter(managersPath, 8, [
   [
@@ -3043,11 +3019,11 @@ splitChapter(managersPath, 8, [
     'ทำไมข่าวร้ายมาถึงช้าทั้งที่ทีมรู้ แก้เริ่มจากคำขอโทษสั้น ๆ มาตรฐานที่ไม่ลดแม้งานด่วน และถ้าไม่ได้อ่านโค้ดมาครึ่งปีจะถือมาตรฐานยังไง',
   ],
 ]);
-written(managersPath, 'chapter-8-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-8-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
-written(managersPath, 'chapter-8-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-8-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-8-5/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-8-1/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-8-2/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
+written(managersPath, 'chapter-8-3/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-8-4/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-8-5/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
 // บทที่ 9 (Bootstrapping Culture) แตกสี่ตอน เล่าจากมุมพี่ต่อกับมายด์ ตามคำถามของเราเอง: โครงสร้างที่ซ่อนกับเพิ่มโครงสร้างตรงไหน, ค่านิยมที่ใช้จริงกับนโยบายที่ยืมมา, career ladder กับทีมข้ามสายงาน, กระบวนการตามความเสี่ยง (รีวิวโค้ด learning review architecture review)
 splitChapter(managersPath, 9, [
   [
@@ -3067,10 +3043,10 @@ splitChapter(managersPath, 9, [
     'กระบวนการแค่ไหนถึงพอดี รีวิวโค้ดมีไว้ทำอะไร หลังระบบล่มคุยยังไงไม่ให้เป็นการหาคนผิด และใครตัดสินเรื่องเปลี่ยนเครื่องมือใหญ่',
   ],
 ]);
-written(managersPath, 'chapter-9-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
-written(managersPath, 'chapter-9-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-9-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
-written(managersPath, 'chapter-9-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-9-1/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-9-2/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-9-3/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-9-4/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
 // บทที่ 10 (Conclusion) ตอนเดียว ตอนสุดท้ายของเล่ม เล่าจากมุมมายด์ (เขียนจาก digest ของบท): มองย้อนเก้าขั้นของเรา ดูแลตัวเองก่อน ego กับเรื่องที่แต่งเพิ่ม ความอยากรู้ และคำถามสำหรับวันจันทร์
 splitChapter(managersPath, 10, [
   [
@@ -3078,7 +3054,7 @@ splitChapter(managersPath, 10, [
     'ทางทั้งเล่มผ่านอะไรมาบ้าง ทุกขั้นเปลี่ยนงานในมือแล้วอะไรที่ไม่เปลี่ยน เวลาขัดกับใครเราเห็นข้อเท็จจริงหรือเรื่องที่แต่งเพิ่ม ถามอะไรเมื่อหงุดหงิดกับใคร และฝึกเห็นตัวเองให้ทันยังไง',
   ],
 ]);
-written(managersPath, 'chapter-10-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 8, videos: [] });
+written(managersPath, 'chapter-10-1/', { dateISO: '2026-12-19', readingMinutes: 8, videos: [] });
 
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
@@ -3131,9 +3107,8 @@ function assertReadsData(): void {
       throw new Error(`${at}: dateISO "${e.dateISO ?? ''}" ต้องเป็นวันที่จริงในรูป YYYY-MM-DD`);
     if (e.readingMinutes === undefined || !Number.isInteger(e.readingMinutes) || e.readingMinutes <= 0)
       throw new Error(`${at}: readingMinutes ต้องเป็นจำนวนเต็มบวก`);
-    // ตอน draft ยังไม่มีวิดีโอได้ (ReadsLayout ไม่วางตัวเล่นเมื่อ videos ว่าง) ตอนที่จะขึ้นเว็บต้องมีอย่างน้อยหนึ่งคลิป
-    if (e.videos.length === 0 && !e.draft)
-      throw new Error(`${at}: ตอนที่เขียนแล้วต้องมีวิดีโออย่างน้อยหนึ่งคลิป (หรือใส่ draft: true ไว้ก่อน)`);
+    // ตอนที่ยังไม่มีคลิปก็ขึ้นเว็บได้ (Chi 2026-12-20: อ่านบทความได้ก่อน มีคลิปเมื่อไหร่ค่อยดู)
+    // ReadsLayout ไม่วางตัวเล่นเมื่อ videos ว่าง และป้ายบอกว่า "ยังไม่มีคลิป"
     e.videos.forEach((v, i) => {
       if (!v.local && !v.youtubeId)
         throw new Error(`${at}: วิดีโอคลิปที่ ${i + 1} ต้องมี local หรือ youtubeId อย่างน้อยหนึ่งอย่าง`);
@@ -3154,17 +3129,12 @@ const listedEpisodes: ReadEpisode[] = readEpisodes.filter(
 /** ตอนที่มีหน้าเว็บจริงใน build นี้ */
 export const visibleReadEpisodes: ReadEpisode[] = listedEpisodes.filter((e) => !e.soon);
 
-// ด่านขึ้นเว็บ: ทุกตอนที่จะขึ้นเว็บจริงต้องมีคลิปบน YouTube แล้ว (ไฟล์ local ไม่ได้ commit)
+// เว็บจริงไม่มีไฟล์ใน public/reads-video/ (ไม่ได้ขึ้น repo) คลิปที่ยังไม่มี youtubeId จึงถูกตัดออกตอน build ขึ้นเว็บ
+// ตอนนั้นยังขึ้นเว็บเป็นบทความ ป้ายบอกว่า "ยังไม่มีคลิป" ส่วนในเครื่องยังเล่นไฟล์ local ได้ตามเดิม
+// (เดิม build ล้มแทน แต่ Chi อยากอ่านบทความได้ก่อนคลิปขึ้น YouTube, 2026-12-20)
 if (IS_CI) {
   for (const e of visibleReadEpisodes) {
-    e.videos.forEach((v, i) => {
-      if (!v.youtubeId)
-        throw new Error(
-          `reads.ts: ตอน "${e.title}" (/reads/${e.bookId}/${e.href}) วิดีโอคลิปที่ ${i + 1} ยังไม่มี youtubeId ` +
-            'build ขึ้นเว็บจริงไม่ได้ เพราะไฟล์ใน public/reads-video/ ไม่ได้ขึ้น repo ' +
-            'ให้อัป YouTube แบบ Unlisted แล้วเติม youtubeId หรือใส่ draft: true ไว้ก่อน',
-        );
-    });
+    e.videos = e.videos.filter((v) => v.youtubeId);
   }
 }
 
