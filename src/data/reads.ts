@@ -810,19 +810,19 @@ written(bootstrappingMicroservices, 'chapter-3-2/', {
   draft: true,
   dateISO: '2026-12-02',
   readingMinutes: 8,
-  videos: [],
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-3-2.mp4', unchecked: true }],
 });
 written(bootstrappingMicroservices, 'chapter-3-3/', {
   draft: true,
   dateISO: '2026-12-02',
   readingMinutes: 7,
-  videos: [],
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-3-3.mp4', unchecked: true }],
 });
 written(bootstrappingMicroservices, 'chapter-3-4/', {
   draft: true,
   dateISO: '2026-12-02',
   readingMinutes: 9,
-  videos: [],
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-3-4.mp4', unchecked: true }],
 });
 
 // บทที่ 4 แตกสี่ตอน: 4.1 p.89-101 (Docker Compose), 4.2 p.101-117 (ที่เก็บไฟล์, ยังไม่ได้รัน), 4.3 p.117-124 (MongoDB), 4.4 p.124-128 (production, หนึ่งเซอร์วิสหนึ่งฐานข้อมูล, ทบทวน)
@@ -849,25 +849,25 @@ written(bootstrappingMicroservices, 'chapter-4-1/', {
   draft: true,
   dateISO: '2026-12-02',
   readingMinutes: 10,
-  videos: [],
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-4-1.mp4', unchecked: true }],
 });
 written(bootstrappingMicroservices, 'chapter-4-2/', {
   draft: true,
   dateISO: '2026-12-02',
   readingMinutes: 11,
-  videos: [],
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-4-2.mp4', unchecked: true }],
 });
 written(bootstrappingMicroservices, 'chapter-4-3/', {
   draft: true,
   dateISO: '2026-12-02',
   readingMinutes: 9,
-  videos: [],
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-4-3.mp4', unchecked: true }],
 });
 written(bootstrappingMicroservices, 'chapter-4-4/', {
   draft: true,
   dateISO: '2026-12-02',
   readingMinutes: 5,
-  videos: [],
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-4-4.mp4', unchecked: true }],
 });
 
 // บทที่ 5 แตกห้าตอน: 5.1 p.129-143 (live reload ทั้งแอป), 5.2 p.143-151 (ส่งตรงกับส่งอ้อม, HTTP POST), 5.3 p.151-158 (ตั้ง RabbitMQ), 5.4 p.158-164 (คิวกับ exchange), 5.5 p.164-168 (เลือกแบบ, ทบทวน)
@@ -898,31 +898,31 @@ written(bootstrappingMicroservices, 'chapter-5-1/', {
   draft: true,
   dateISO: '2026-12-02',
   readingMinutes: 10,
-  videos: [],
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-5-1.mp4', unchecked: true }],
 });
 written(bootstrappingMicroservices, 'chapter-5-2/', {
   draft: true,
   dateISO: '2026-12-02',
   readingMinutes: 8,
-  videos: [],
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-5-2.mp4', unchecked: true }],
 });
 written(bootstrappingMicroservices, 'chapter-5-3/', {
   draft: true,
   dateISO: '2026-12-02',
   readingMinutes: 7,
-  videos: [],
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-5-3.mp4', unchecked: true }],
 });
 written(bootstrappingMicroservices, 'chapter-5-4/', {
   draft: true,
   dateISO: '2026-12-02',
   readingMinutes: 8,
-  videos: [],
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-5-4.mp4', unchecked: true }],
 });
 written(bootstrappingMicroservices, 'chapter-5-5/', {
   draft: true,
   dateISO: '2026-12-02',
   readingMinutes: 5,
-  videos: [],
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-5-5.mp4', unchecked: true }],
 });
 
 // บทที่ 6 แตกห้าตอน: 6.1 p.169-176 (ทำไม Kubernetes, โหนด พ็อด Deployment Service), 6.2 p.176-184 (Kubernetes ในเครื่อง, deploy.yaml, context), 6.3 p.184-187 (apply, ทดสอบ, ลบ, ทำไมไม่ใช้ตอนพัฒนา), 6.4 p.187-193 (คลัสเตอร์บนอาชัวร์, อาชัวร์ CLI), 6.5 p.193-202 (registry, ขึ้นจริง, ทบทวน)
@@ -949,11 +949,11 @@ splitChapter(bootstrappingMicroservices, 6, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ ยังไม่ได้รัน Kubernetes และอาชัวร์ เล่าตามเล่ม เช็กกับเอกสารทางการ (ดู ch06-web-check.md)
-written(bootstrappingMicroservices, 'chapter-6-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
-written(bootstrappingMicroservices, 'chapter-6-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(bootstrappingMicroservices, 'chapter-6-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(bootstrappingMicroservices, 'chapter-6-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(bootstrappingMicroservices, 'chapter-6-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(bootstrappingMicroservices, 'chapter-6-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-6-1.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-6-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-6-2.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-6-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-6-3.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-6-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-6-4.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-6-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-6-5.mp4', unchecked: true }] });
 
 // บทที่ 7 แตกห้าตอน: 7.1 p.203-209 (โค้ดแทนการคลิก, เลือกรุ่น Kubernetes, HCL กับ provider, ลง Terraform), 7.2 p.210-215 (resource group, ล็อกรุ่น provider, init, apply), 7.3 p.215-219 (state, destroy), 7.4 p.220-225 (registry, output, ค่า sensitive, ตัวแปร), 7.5 p.225-231 (คลัสเตอร์, AcrPull, ลอง deploy, ทบทวน)
 splitChapter(bootstrappingMicroservices, 7, [
@@ -979,11 +979,11 @@ splitChapter(bootstrappingMicroservices, 7, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ ยังไม่ได้รัน Terraform และอาชัวร์ เล่าตามเล่ม เช็กกับเอกสารทางการ (ดู ch07-web-check.md)
-written(bootstrappingMicroservices, 'chapter-7-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(bootstrappingMicroservices, 'chapter-7-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(bootstrappingMicroservices, 'chapter-7-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(bootstrappingMicroservices, 'chapter-7-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(bootstrappingMicroservices, 'chapter-7-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(bootstrappingMicroservices, 'chapter-7-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-7-1.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-7-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-7-2.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-7-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-7-3.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-7-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-7-4.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-7-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-7-5.mp4', unchecked: true }] });
 
 // บทที่ 8 แตกสี่ตอน: 8.1 p.232-239 (repo สามตัว, fork, CI, CD, delivery กับ deployment, ทำไมต้องอัตโนมัติ), 8.2 p.239-247 (GitHub Actions, workflow/job/step/runner, example-1), 8.3 p.247-255 (CI ของ example-2, envsubst, สคริปต์ build/push/deploy), 8.4 p.255-265 (workflow ที่ deploy, kubeconfig, secrets, github.sha, เมื่อล้ม, ทบทวน)
 splitChapter(bootstrappingMicroservices, 8, [
@@ -1005,10 +1005,10 @@ splitChapter(bootstrappingMicroservices, 8, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ ยังไม่ได้รัน GitHub Actions อาชัวร์ และ Kubernetes เล่าตามเล่ม เช็กกับเอกสารทางการ (ดู ch08-web-check.md)
-written(bootstrappingMicroservices, 'chapter-8-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(bootstrappingMicroservices, 'chapter-8-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(bootstrappingMicroservices, 'chapter-8-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(bootstrappingMicroservices, 'chapter-8-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(bootstrappingMicroservices, 'chapter-8-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-8-1.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-8-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-8-2.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-8-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-8-3.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-8-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-8-4.mp4', unchecked: true }] });
 
 // บทที่ 9 แตกหกตอน (เขียนล่วงหน้าก่อนบทที่ 6-8): 9.1 p.266-270 (ทำไม สามระดับ พีระมิด), 9.2 p.270-280 (Jest), 9.3 p.280-286 (unit test), 9.4 p.286-292 (integration test), 9.5 p.292-297 (end-to-end: Playwright กับ fixture API), 9.6 p.297-305 (เขียนและรัน end-to-end, pipeline, ทบทวน)
 splitChapter(bootstrappingMicroservices, 9, [
@@ -1042,37 +1042,37 @@ written(bootstrappingMicroservices, 'chapter-9-1/', {
   draft: true,
   dateISO: '2026-12-03',
   readingMinutes: 7,
-  videos: [],
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-9-1.mp4', unchecked: true }],
 });
 written(bootstrappingMicroservices, 'chapter-9-2/', {
   draft: true,
   dateISO: '2026-12-03',
   readingMinutes: 8,
-  videos: [],
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-9-2.mp4', unchecked: true }],
 });
 written(bootstrappingMicroservices, 'chapter-9-3/', {
   draft: true,
   dateISO: '2026-12-03',
   readingMinutes: 6,
-  videos: [],
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-9-3.mp4', unchecked: true }],
 });
 written(bootstrappingMicroservices, 'chapter-9-4/', {
   draft: true,
   dateISO: '2026-12-03',
   readingMinutes: 6,
-  videos: [],
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-9-4.mp4', unchecked: true }],
 });
 written(bootstrappingMicroservices, 'chapter-9-5/', {
   draft: true,
   dateISO: '2026-12-03',
   readingMinutes: 6,
-  videos: [],
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-9-5.mp4', unchecked: true }],
 });
 written(bootstrappingMicroservices, 'chapter-9-6/', {
   draft: true,
   dateISO: '2026-12-03',
   readingMinutes: 7,
-  videos: [],
+  videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-9-6.mp4', unchecked: true }],
 });
 
 // บทที่ 10 แตกห้าตอน: 10.1 p.306-312 (ไม่มีเครื่องมือใหม่, เซอร์วิสทั้งเจ็ด, monorepo), 10.2 p.312-317 (เปิดเซอร์วิสเดี่ยวและทั้งแอป, Jest, Playwright), 10.3 p.317-323 (fixture, mock-storage, gateway), 10.4 p.324-332 (หน้าเว็บ, เส้นทางสตรีมและอัปโหลด), 10.5 p.332-343 (Kubernetes บนเครื่อง, ขึ้นจริงด้วยมือ, pipeline แยกตามเซอร์วิส, อนาคต)
@@ -1099,11 +1099,11 @@ splitChapter(bootstrappingMicroservices, 10, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ ยังไม่ได้รันโค้ดของบทนี้ (Compose, Jest, Playwright, Kubernetes, อาชัวร์, GitHub Actions) เล่าตามเล่ม เช็กกับเอกสารทางการ (ดู ch10-web-check.md)
-written(bootstrappingMicroservices, 'chapter-10-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(bootstrappingMicroservices, 'chapter-10-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(bootstrappingMicroservices, 'chapter-10-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(bootstrappingMicroservices, 'chapter-10-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(bootstrappingMicroservices, 'chapter-10-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(bootstrappingMicroservices, 'chapter-10-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-10-1.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-10-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-10-2.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-10-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-10-3.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-10-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-10-4.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-10-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-10-5.mp4', unchecked: true }] });
 
 // บทที่ 11 แตกห้าตอน: 11.1 p.344-352 (เซอร์วิสที่แข็งแรง, log ตอนพัฒนา, error ที่ไม่ได้คาด, log ของ Compose), 11.2 p.352-358 (kubectl logs, Stern, dashboard, รวม log, เครื่องมือองค์กร, observability), 11.3 p.358-361 (readiness กับ liveness probe), 11.4 p.361-370 (หาบั๊กเจ็ดขั้น, หาบั๊กบน production), 11.5 p.370-380 (ตั้งรับ, ปกป้องข้อมูล, replica, กั้นความเสียหาย, timeout, retry, job queue, circuit breaker)
 splitChapter(bootstrappingMicroservices, 11, [
@@ -1129,11 +1129,11 @@ splitChapter(bootstrappingMicroservices, 11, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ ยังไม่ได้รันโค้ดของบทนี้ (Compose, Kubernetes, Axios, retry) เล่าตามเล่ม เช็กกับเอกสารทางการ (ดู ch11-web-check.md)
-written(bootstrappingMicroservices, 'chapter-11-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
-written(bootstrappingMicroservices, 'chapter-11-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(bootstrappingMicroservices, 'chapter-11-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(bootstrappingMicroservices, 'chapter-11-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 10, videos: [] });
-written(bootstrappingMicroservices, 'chapter-11-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 10, videos: [] });
+written(bootstrappingMicroservices, 'chapter-11-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-11-1.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-11-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-11-2.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-11-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-11-3.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-11-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 10, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-11-4.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-11-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 10, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-11-5.mp4', unchecked: true }] });
 
 // บทที่ 12 แตกหกตอน (ตอนสุดท้ายของเล่ม): 12.1 p.381-389 (หลายทีม, repo แยก, meta-repo), 12.2 p.389-394 (หลาย environment, branch ละชุด, repo config), 12.3 p.394-403 (ขยายคลัสเตอร์ เซอร์วิส ฐานข้อมูล, อย่ารีบขยาย), 12.4 p.403-410 (rolling update, blue-green, ความปลอดภัยพื้นฐาน), 12.5 p.410-416 (แยกโมโนลิธ, สเปกตรัม, แบบผสม), 12.6 p.417-421 (งบน้อย, ปิดเล่ม)
 splitChapter(bootstrappingMicroservices, 12, [
@@ -1163,12 +1163,12 @@ splitChapter(bootstrappingMicroservices, 12, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ ยังไม่ได้รันส่วนที่มีโค้ดของบทนี้ (Terraform, GitHub Actions, Kubernetes, git filter-branch, meta) เล่าตามเล่ม เช็กกับเอกสารทางการ (ดู ch12-web-check.md)
-written(bootstrappingMicroservices, 'chapter-12-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(bootstrappingMicroservices, 'chapter-12-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(bootstrappingMicroservices, 'chapter-12-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
-written(bootstrappingMicroservices, 'chapter-12-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
-written(bootstrappingMicroservices, 'chapter-12-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
-written(bootstrappingMicroservices, 'chapter-12-6/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(bootstrappingMicroservices, 'chapter-12-1/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-12-1.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-12-2/', { draft: true, dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-12-2.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-12-3/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-12-3.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-12-4/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-12-4.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-12-5/', { draft: true, dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-12-5.mp4', unchecked: true }] });
+written(bootstrappingMicroservices, 'chapter-12-6/', { draft: true, dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/bootstrapping-microservices/chapter-12-6.mp4', unchecked: true }] });
 
 const akkaInAction = chapterEpisodes('akka-in-action', AKKA_IN_ACTION_CHAPTERS);
 // บทที่ 1 (p.1-26) แตกห้าตอน: 1.1-1.3 ปัญหาและโจทย์, 1.4 ทางเดิม, 1.5 ทางของ Akka, 1.6 สี่อย่างที่แอคเตอร์ทำได้, 1.7 ข้างในของ Akka + โค้ดที่รันจริง
@@ -1244,8 +1244,8 @@ splitChapter(akkaInAction, 3, [
 ]);
 written(akkaInAction, 'chapter-3-1/', { draft: true, dateISO: '2026-12-02', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-3-1.mp4', unchecked: true }] });
 written(akkaInAction, 'chapter-3-2/', { draft: true, dateISO: '2026-12-02', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-3-2.mp4' }] });
-written(akkaInAction, 'chapter-3-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-3-4/', { draft: true, dateISO: '2026-12-02', readingMinutes: 5, videos: [] });
+written(akkaInAction, 'chapter-3-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-3-3.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-3-4/', { draft: true, dateISO: '2026-12-02', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-3-4.mp4', unchecked: true }] });
 
 // บทที่ 4 (p.65-81) แตกสามตอน: เปิดบท-4.2 เทสต์แบบ sync, 4.3-4.3.2 เทสต์แบบ async กับ probe/monitor/fishing, 4.3.3-Summary log
 // โค้ดทุกตอนรันจริงบน Akka 2.6.20 และ Pekko 1.7.1 (ฝั่ง Pekko ใช้ Scala 2.13.18 เพราะชุดเทสต์บังคับ)
@@ -1263,9 +1263,9 @@ splitChapter(akkaInAction, 4, [
     'ดัก log ระหว่างรันด้วย LoggingTestKit จับข้อความที่ตกไปที่ dead letters ด้วย regex แล้วตั้ง logback ให้เงียบตอนเทสต์ผ่านและเท log ออกมาเมื่อเทสต์ตก',
   ],
 ]);
-written(akkaInAction, 'chapter-4-1/', { draft: true, dateISO: '2026-12-02', readingMinutes: 8, videos: [] });
-written(akkaInAction, 'chapter-4-2/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-4-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-4-1/', { draft: true, dateISO: '2026-12-02', readingMinutes: 8, videos: [{ local: 'reads-video/akka-in-action/chapter-4-1.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-4-2/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-4-2.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-4-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-4-3.mp4', unchecked: true }] });
 
 // บทที่ 5 (p.82-107) แตกห้าตอน: เปิดบท-5.1.2 ทำไมต้องปล่อยให้พัง, 5.2-5.3.3 สัญญาณกับสามกลยุทธ์, 5.3.3-5.3.4 backoff กับการผสมกลยุทธ์, 5.4 watching, 5.5-Summary ออกแบบแอป log
 // โค้ดทุกตอนรันจริงบน Akka 2.6.20 และ Pekko 1.7.1 (5.1 มีแต่ pseudocode)
@@ -1291,11 +1291,11 @@ splitChapter(akkaInAction, 5, [
     'เทียบสองแบบการวางแอคเตอร์ของแอปประมวลผล log ร่างแบบที่ดีกว่าเป็นโค้ดที่รันได้ ดูว่าแต่ละความผิดพลาดถูกรับมือยังไง แล้วปิดบทด้วยบทสรุปของเล่ม',
   ],
 ]);
-written(akkaInAction, 'chapter-5-1/', { draft: true, dateISO: '2026-12-02', readingMinutes: 10, videos: [] });
-written(akkaInAction, 'chapter-5-2/', { draft: true, dateISO: '2026-12-02', readingMinutes: 8, videos: [] });
-written(akkaInAction, 'chapter-5-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 5, videos: [] });
-written(akkaInAction, 'chapter-5-4/', { draft: true, dateISO: '2026-12-02', readingMinutes: 4, videos: [] });
-written(akkaInAction, 'chapter-5-5/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-5-1/', { draft: true, dateISO: '2026-12-02', readingMinutes: 10, videos: [{ local: 'reads-video/akka-in-action/chapter-5-1.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-5-2/', { draft: true, dateISO: '2026-12-02', readingMinutes: 8, videos: [{ local: 'reads-video/akka-in-action/chapter-5-2.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-5-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-5-3.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-5-4/', { draft: true, dateISO: '2026-12-02', readingMinutes: 4, videos: [{ local: 'reads-video/akka-in-action/chapter-5-4.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-5-5/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-5-5.mp4', unchecked: true }] });
 
 // บทที่ 6 (p.108-125) แตกสามตอน: เปิดบท-6.2 receptionist กับเหตุผลของ router, 6.3-6.3.3 pool กับ group, 6.3.4-Summary consistent hashing กับ router ที่เป็นแอคเตอร์ธรรมดา
 // โค้ดทุกตอนรันจริงบน Akka 2.6.20 และ Pekko 1.7.1 (ฝั่ง Pekko ใช้ Scala 2.13.18 เพราะชุดเทสต์บังคับ)
@@ -1313,7 +1313,7 @@ splitChapter(akkaInAction, 6, [
     'สองครึ่งของงานเดียวกันต้องไปเจอกันที่ aggregator ตัวเดียว consistent hashing กับ virtual node ทำได้ยังไง แล้วเขียน router ตามเนื้อหาและตามสถานะด้วยแอคเตอร์ธรรมดา',
   ],
 ]);
-written(akkaInAction, 'chapter-6-1/', { draft: true, dateISO: '2026-12-02', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-6-1/', { draft: true, dateISO: '2026-12-02', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-6-1.mp4', unchecked: true }] });
 written(akkaInAction, 'chapter-6-2/', { draft: true, dateISO: '2026-12-02', readingMinutes: 6, videos: [] });
 written(akkaInAction, 'chapter-6-3/', { draft: true, dateISO: '2026-12-02', readingMinutes: 8, videos: [] });
 
