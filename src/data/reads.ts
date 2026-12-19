@@ -222,6 +222,17 @@ export const readBooks: ReadBook[] = [
     year: 2025,
     desc: 'อ่านคู่กับเล่มนี้ทีละบท เขียน LLM แบบ GPT เองด้วย PyTorch ตั้งแต่ตัดข้อความเป็น token กลไก attention ประกอบโมเดล pretrain ไปจนถึง fine-tune ให้จำแนกข้อความและทำตามคำสั่ง',
   },
+  {
+    id: 'managers-path',
+    kind: 'book',
+    license: 'copyrighted',
+    theme: 'linen',
+    title: 'เส้นทางของคนนำทีมสายเทค',
+    originalTitle: "The Manager's Path (O'Reilly)",
+    author: 'Camille Fournier',
+    year: 2017,
+    desc: 'อ่านคู่กับเล่มนี้ทีละบท เส้นทางสายบริหารของวิศวกร ตั้งแต่เป็นลูกทีม เป็นพี่เลี้ยง เป็น tech lead ดูแลคน ดูแลทีม หลายทีม หัวหน้าของหัวหน้า จนถึงผู้บริหารระดับสูงและการสร้างวัฒนธรรม',
+  },
 ];
 
 const BUILD_AI_AGENT_CHAPTERS: [string, string][] = [
@@ -245,6 +256,19 @@ const BUILD_LLM_FROM_SCRATCH_CHAPTERS: [string, string][] = [
   ['pretrain บนข้อความที่ไม่มีป้ายกำกับ', 'วัด loss วนเทรน กลยุทธ์ถอดรหัส และโหลด weight ของ GPT-2'],
   ['fine-tune เพื่อจำแนกข้อความ', 'ปรับโมเดลให้แยกข้อความสแปม'],
   ['fine-tune ให้ทำตามคำสั่ง', 'ปรับโมเดลให้ตอบตามคำสั่งแบบผู้ช่วย'],
+];
+
+const MANAGERS_PATH_CHAPTERS: [string, string][] = [
+  ['Management 101', 'หัวหน้าที่ดีทำอะไรให้เรา และเราควรทำตัวยังไงเมื่อเป็นคนถูกดูแล'],
+  ['การเป็นพี่เลี้ยง', 'งานดูแลคนชิ้นแรกของวิศวกร: ดูแลเด็กฝึกงาน คนใหม่ และคนที่มาขอคำปรึกษา'],
+  ['Tech lead', 'tech lead ทำอะไร แบ่งเวลาระหว่างเขียนโค้ดกับดูแลทีมยังไง และพาโปรเจกต์ไปถึงปลายทาง'],
+  ['ดูแลคนในทีม', 'เริ่มความสัมพันธ์กับลูกทีม คุยตัวต่อตัว ให้ feedback และรับมือกับสถานการณ์ยาก'],
+  ['ดูแลทั้งทีม', 'ทีมที่ทำงานไม่เวิร์ก การตัดสินใจ และการดูแลทีมให้ส่งงานได้'],
+  ['ดูแลหลายทีม', 'แบ่งเวลา จัดลำดับงาน และตัดสินใจเรื่องเทคนิคเมื่อดูแลหลายทีม'],
+  ['หัวหน้าของหัวหน้า', 'จ้าง ดูแล และวัดผลผู้จัดการที่อยู่ใต้เรา'],
+  ['ผู้บริหารระดับสูง', 'งานของ VP และ CTO การตั้งทิศทาง และการอยู่ในทีมผู้บริหาร'],
+  ['สร้างวัฒนธรรม', 'วางคุณค่า ขั้นตอน และโครงสร้างที่ทำให้ทีมโตไปในทางที่ต้องการ'],
+  ['บทส่งท้าย', 'ทบทวนเส้นทางทั้งเล่ม และการดูแลตัวเองในฐานะผู้นำ'],
 ];
 
 const FINANCIAL_SOFTWARE_GENAI_CHAPTERS: [string, string][] = [
@@ -2842,6 +2866,22 @@ written(buildLlmFromScratch, 'chapter-7-5/', { draft: true, dateISO: '2026-12-18
 written(buildLlmFromScratch, 'chapter-7-6/', { draft: true, dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
 written(buildLlmFromScratch, 'chapter-7-7/', { draft: true, dateISO: '2026-12-18', readingMinutes: 3, videos: [] });
 
+const managersPath = chapterEpisodes('managers-path', MANAGERS_PATH_CHAPTERS);
+// MGR-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
+// บทที่ 1 (Management 101) แตกสองตอน: What to Expect from a Manager (1-1, feedback, การเติบโต), How to Be Managed กับ Choose Your Managers Wisely และคำถามทบทวน
+splitChapter(managersPath, 1, [
+  [
+    'หัวหน้าที่ดีควรทำอะไรให้เรา',
+    'หัวหน้าห้าแบบตั้งแต่ปล่อยตามสบายถึงคุมทุกจุด 1-1 มีไว้สองอย่าง 1-1 ที่กลายเป็นประชุมสถานะ ติให้เร็ว ชมให้เห็น หัวหน้าเป็นพวกเราแต่เราต้องพูดก่อน และการเลื่อนขั้นสองแบบ',
+  ],
+  [
+    'ถูกดูแลก็เป็นทักษะ และเลือกหัวหน้าให้เป็น',
+    'หัวหน้าอ่านใจเราไม่ได้ ลงมือขอเอง เส้นแบ่งเวลางานที่ต้องขีดเอง คนเดียวที่เราเปลี่ยนได้คือตัวเรา มาพร้อมทางแก้ หัวหน้าแบบพี่เลี้ยงกับแบบคนผลักดัน และคำถามทบทวนตัวเอง',
+  ],
+]);
+// ร่าง ยังไม่มีวิดีโอ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz ไม่รวมภาพ) หาร 1050
+written(managersPath, 'chapter-1-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 9, videos: [] });
+written(managersPath, 'chapter-1-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
   ...akkaInAction,
@@ -2851,6 +2891,7 @@ export const readEpisodes: ReadEpisode[] = [
   ...howLlmsWork,
   ...buildLlmFromScratch,
   ...buildAiAgent,
+  ...managersPath,
 ];
 
 /**
