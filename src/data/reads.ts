@@ -2969,6 +2969,29 @@ written(managersPath, 'chapter-5-1/', { draft: true, dateISO: '2026-12-19', read
 written(managersPath, 'chapter-5-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
 written(managersPath, 'chapter-5-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
 written(managersPath, 'chapter-5-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
+// บทที่ 6 (Managing Multiple Teams) แตกสี่ตอน เล่าตามคำถามของเราเอง: มายด์ดูสองทีมกับปฏิทินที่เต็ม (ด่วนกับสำคัญ), มอบงานและการปฏิเสธ, งานเทคนิคที่ไม่ใช่โค้ด (สามตัวเลขสุขภาพทีม), เร็วขึ้นแบบไม่ทำงานดึกกับทีมของเราหรือทีมของบริษัท
+splitChapter(managersPath, 6, [
+  [
+    'สองทีมในปฏิทินเดียว',
+    'ปฏิทินเต็มจะตัดอะไรออก งานไหนไม่มีใครนัดแต่ต้องทำ หัวหน้าหลายทีมยังเขียนโค้ดได้แค่ไหน และคิดถึงโค้ดจนสงสัยว่าเลือกทางผิดหรือเปล่า',
+  ],
+  [
+    'มอบงานแบบไหน และปฏิเสธใครยังไง',
+    'ทำไมเหนื่อยทั้งที่ไม่ได้เขียนโค้ด สัญญาณของคนที่กำลังจะลาออก งานไหนยกให้คนอื่นและงานไหนทำเอง และปฏิเสธเพื่อนร่วมระดับ ลูกทีม กับหัวหน้ายังไง',
+  ],
+  [
+    'งานเทคนิคที่ไม่ใช่การเขียนโค้ด',
+    'ไม่ได้เขียนโค้ดแล้วยังเป็นงานเทคนิคไหม ตัวเลขสามตัวที่บอกสุขภาพทีม เวร on-call ที่หมดไปกับการดับไฟ ทำไมทีมไม่ปล่อยงานบ่อยกว่านี้ และ tech lead ที่ไม่ตามงานที่ควรตาม',
+  ],
+  [
+    'เร็วขึ้นแบบไม่ต้องทำงานดึก',
+    'เร็วกว่านี้แปลว่าอะไร ข้อความตอนห้าทุ่มของหัวหน้าทำอะไรกับทีม ทีมที่ภูมิใจว่าเก่งกว่าทีมอื่นดีหรือไม่ดี และทีมแรกของหัวหน้าคือใคร',
+  ],
+]);
+written(managersPath, 'chapter-6-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-6-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-6-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
+written(managersPath, 'chapter-6-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
   ...akkaInAction,
