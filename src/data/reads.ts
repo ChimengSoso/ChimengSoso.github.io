@@ -2923,6 +2923,29 @@ written(managersPath, 'chapter-3-1/', { draft: true, dateISO: '2026-12-19', read
 written(managersPath, 'chapter-3-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
 written(managersPath, 'chapter-3-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
 written(managersPath, 'chapter-3-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+// บทที่ 4 (Managing People) แตกสี่ตอน เล่าตามคำถามของเราเอง: มายด์เป็นหัวหน้าเต็มตัวและรับตั้มเข้าทีม (1-1), มอบงานให้เจ (micromanager, continuous feedback), รอบประเมินผลและการเลื่อนขั้น, ลูกทีมที่ผลงานไม่ถึง
+splitChapter(managersPath, 4, [
+  [
+    'ลูกทีมคนใหม่ กับ 1-1 ทุกสัปดาห์',
+    '1-1 ทุกสัปดาห์จำเป็นแค่ไหน คนใหม่มาวันจันทร์ต้องรู้อะไรเกี่ยวกับเขาบ้าง 90 วันแรกวัดยังไงว่าไปถูกทาง และครึ่งชั่วโมงของ 1-1 ใช้ทำอะไรดี',
+  ],
+  [
+    'มอบงานให้เจ โดยไม่คุมทุกจุด',
+    'ลูกทีมเงียบมาสองสัปดาห์ควรให้รายงานทุกวันไหม อยากเข้าไปคุมงานเองผิดตรงไหน อยากรู้ว่างานไปถึงไหนโดยไม่ต้องถามใคร และ feedback ทุกสัปดาห์ทำยังไงไม่ให้กลายเป็นการจับผิด',
+  ],
+  [
+    'รอบประเมินผลครั้งแรกของมายด์',
+    'ลูกทีมถามเรื่องเลื่อนขั้นหัวหน้าต้องรู้อะไรก่อนตอบ ทำไมยังต้องมีรอบประเมิน เขียนรีวิวไม่ให้เหลือแค่สองเดือนล่าสุด ความเห็นที่มีคนเดียวพูด และวันคุยรีวิวเริ่มจากตรงไหน',
+  ],
+  [
+    'ลูกทีมที่ผลงานไม่ถึง',
+    'ทำไมคุยตอนเดือนที่หกยากกว่าตอนวันที่ 60 แผนปรับปรุงผลงานคืออะไรและควรใช้ตอนไหน และลูกทีมที่ไม่ได้ทำงานแย่แต่ไม่โตต่อแล้ว',
+  ],
+]);
+written(managersPath, 'chapter-4-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-4-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-4-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-4-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
   ...akkaInAction,
