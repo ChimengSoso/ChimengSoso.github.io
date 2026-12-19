@@ -2900,6 +2900,29 @@ splitChapter(managersPath, 2, [
 written(managersPath, 'chapter-2-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
 written(managersPath, 'chapter-2-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
 written(managersPath, 'chapter-2-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+// บทที่ 3 (Tech Lead) แตกสี่ตอน เล่าตามคำถามของเราเอง: มายด์ได้หมวก tech lead, ทำแผนโปรเจกต์, เลือกสายเทคนิคหรือสายหัวหน้า, เจรับหมวกต่อ (process czar และ tech lead ที่ดี)
+splitChapter(managersPath, 3, [
+  [
+    'Tech lead: หมวกใหม่ที่กินเวลาเขียนโค้ด',
+    'เวลาเขียนโค้ดของ tech lead หายไปไหน หมวกนี้คืองานอะไรกันแน่ ทำไมคนที่เก่งที่สุดไม่ได้หมวกเสมอ และงานก้อนเดียวแบ่งให้คนห้าคนยังไง',
+  ],
+  [
+    'แผนโปรเจกต์ที่รู้อยู่แล้วว่าจะผิด',
+    'ทีมที่ทำ agile อยู่แล้วต้องมีแผนไปทำไม แผนที่ยังไงก็ผิดซื้ออะไรให้เรา ลงมือทำแผนจริง ๆ ทำยังไง และสัปดาห์สุดท้ายก่อนปล่อยงานต้องมีอะไร',
+  ],
+  [
+    'สายเทคนิคหรือสายหัวหน้า',
+    'ลองเป็นหัวหน้าแล้วไม่ชอบกลับได้ไหม อยู่สายเทคนิคต่อชีวิตจริงเป็นยังไง เป็นหัวหน้าแล้วอะไรไม่เหมือนที่คิด และถ้ายังไม่พร้อม ปฏิเสธได้ไหม',
+  ],
+  [
+    'Process czar และ tech lead ที่ดี',
+    'sprint เลื่อนแล้วแก้ด้วยกระบวนการใหม่ได้ไหม เรื่องไหน tech lead ควรตัดสินเอง จะคืนเวลาให้ทีมยังไง และระบบที่ไม่เคยแตะจะนำงานได้ยังไง',
+  ],
+]);
+written(managersPath, 'chapter-3-1/', { draft: true, dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-3-2/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-3-3/', { draft: true, dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
+written(managersPath, 'chapter-3-4/', { draft: true, dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
 export const readEpisodes: ReadEpisode[] = [
   ...bootstrappingMicroservices,
   ...akkaInAction,
