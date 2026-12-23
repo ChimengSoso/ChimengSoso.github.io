@@ -4177,8 +4177,8 @@ splitChapter(managersPath, 1, [
   ],
 ]);
 // ร่าง ยังไม่มีวิดีโอ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz ไม่รวมภาพ) หาร 1050
-written(managersPath, 'chapter-1-1/', { dateISO: '2026-12-19', readingMinutes: 9, videos: [] });
-written(managersPath, 'chapter-1-2/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-1-1/', { dateISO: '2026-12-19', readingMinutes: 9, videos: [{ local: 'reads-video/managers-path/chapter-1-1-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-1-2/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [{ local: 'reads-video/managers-path/chapter-1-2-1.mp4', unchecked: true }] });
 // บทที่ 2 (Mentoring) แตกสามตอน: พี่เลี้ยงน้องฝึกงาน, พี่เลี้ยงคนใหม่กับพี่เลี้ยงด้านเทคนิคและอาชีพ, alpha geek กับงานของหัวหน้าที่จับคู่พี่เลี้ยงและคำถามทบทวน
 splitChapter(managersPath, 2, [
   [
@@ -4194,9 +4194,9 @@ splitChapter(managersPath, 2, [
     'ทำไมไม่มีใครกล้าถามคนที่เก่งที่สุด เรากำลังเป็นแบบนั้นหรือเปล่า ควรดันเขาขึ้นเป็นหัวหน้าไหม และหัวหน้าเลือกพี่เลี้ยงให้คนใหม่ยังไง',
   ],
 ]);
-written(managersPath, 'chapter-2-1/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-2-2/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
-written(managersPath, 'chapter-2-3/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-2-1/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [{ local: 'reads-video/managers-path/chapter-2-1-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-2-2/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [{ local: 'reads-video/managers-path/chapter-2-2-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-2-3/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [{ local: 'reads-video/managers-path/chapter-2-3-1.mp4', unchecked: true }] });
 // บทที่ 3 (Tech Lead) แตกสี่ตอน เล่าตามคำถามของเราเอง: มายด์ได้หมวก tech lead, ทำแผนโปรเจกต์, เลือกสายเทคนิคหรือสายหัวหน้า, เจรับหมวกต่อ (process czar และ tech lead ที่ดี)
 splitChapter(managersPath, 3, [
   [
@@ -4216,10 +4216,10 @@ splitChapter(managersPath, 3, [
     'sprint เลื่อนแล้วแก้ด้วยกระบวนการใหม่ได้ไหม เรื่องไหน tech lead ควรตัดสินเอง จะคืนเวลาให้ทีมยังไง และระบบที่ไม่เคยแตะจะนำงานได้ยังไง',
   ],
 ]);
-written(managersPath, 'chapter-3-1/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
-written(managersPath, 'chapter-3-2/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-3-3/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
-written(managersPath, 'chapter-3-4/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-3-1/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [{ local: 'reads-video/managers-path/chapter-3-1-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-3-2/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [{ local: 'reads-video/managers-path/chapter-3-2-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-3-3/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [{ local: 'reads-video/managers-path/chapter-3-3-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-3-4/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [{ local: 'reads-video/managers-path/chapter-3-4-1.mp4', unchecked: true }] });
 // บทที่ 4 (Managing People) แตกสี่ตอน เล่าตามคำถามของเราเอง: มายด์เป็นหัวหน้าเต็มตัวและรับตั้มเข้าทีม (1-1), มอบงานให้เจ (micromanager, continuous feedback), รอบประเมินผลและการเลื่อนขั้น, ลูกทีมที่ผลงานไม่ถึง
 splitChapter(managersPath, 4, [
   [
@@ -4239,10 +4239,10 @@ splitChapter(managersPath, 4, [
     'ทำไมคุยตอนเดือนที่หกยากกว่าตอนวันที่ 60 แผนปรับปรุงผลงานคืออะไรและควรใช้ตอนไหน และลูกทีมที่ไม่ได้ทำงานแย่แต่ไม่โตต่อแล้ว',
   ],
 ]);
-written(managersPath, 'chapter-4-1/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
-written(managersPath, 'chapter-4-2/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
-written(managersPath, 'chapter-4-3/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
-written(managersPath, 'chapter-4-4/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
+written(managersPath, 'chapter-4-1/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [{ local: 'reads-video/managers-path/chapter-4-1-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-4-2/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [{ local: 'reads-video/managers-path/chapter-4-2-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-4-3/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [{ local: 'reads-video/managers-path/chapter-4-3-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-4-4/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [{ local: 'reads-video/managers-path/chapter-4-4-1.mp4', unchecked: true }] });
 // บทที่ 5 (Managing a Team) แตกสี่ตอน เล่าตามคำถามของเราเอง: งานใหม่ของหัวหน้าทั้งทีม อดีตเพื่อนร่วมระดับกับการอยู่ในโค้ด, ทีมป่วยสี่แบบกับหัวหน้าที่เป็นโล่, ทีมเถียงเรื่องออกแบบกับการตัดสินใจ, วางแผนไตรมาสกับคนที่ทำทีมแตก
 splitChapter(managersPath, 5, [
   [
@@ -4262,10 +4262,10 @@ splitChapter(managersPath, 5, [
     'ไตรมาสหน้ารับโปรเจกต์ใหม่ได้ไหม ตอบจากตัวเลขอะไร คนเก่งที่เหยียดเพื่อนกลางประชุมต้องพูดทันทีไหม ทีมที่ดีวัดจากอะไร และหัวหน้าที่ย้ายมาใหม่ควรเริ่มยังไง',
   ],
 ]);
-written(managersPath, 'chapter-5-1/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
-written(managersPath, 'chapter-5-2/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-5-3/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
-written(managersPath, 'chapter-5-4/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
+written(managersPath, 'chapter-5-1/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [{ local: 'reads-video/managers-path/chapter-5-1-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-5-2/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [{ local: 'reads-video/managers-path/chapter-5-2-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-5-3/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [{ local: 'reads-video/managers-path/chapter-5-3-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-5-4/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [{ local: 'reads-video/managers-path/chapter-5-4-1.mp4', unchecked: true }] });
 // บทที่ 6 (Managing Multiple Teams) แตกสี่ตอน เล่าตามคำถามของเราเอง: มายด์ดูสองทีมกับปฏิทินที่เต็ม (ด่วนกับสำคัญ), มอบงานและการปฏิเสธ, งานเทคนิคที่ไม่ใช่โค้ด (สามตัวเลขสุขภาพทีม), เร็วขึ้นแบบไม่ทำงานดึกกับทีมของเราหรือทีมของบริษัท
 splitChapter(managersPath, 6, [
   [
@@ -4285,10 +4285,10 @@ splitChapter(managersPath, 6, [
     'เร็วกว่านี้แปลว่าอะไร ข้อความตอนห้าทุ่มของหัวหน้าทำอะไรกับทีม ทีมที่ภูมิใจว่าเก่งกว่าทีมอื่นดีหรือไม่ดี และทีมแรกของหัวหน้าคือใคร',
   ],
 ]);
-written(managersPath, 'chapter-6-1/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-6-2/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-6-3/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
-written(managersPath, 'chapter-6-4/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-6-1/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [{ local: 'reads-video/managers-path/chapter-6-1-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-6-2/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [{ local: 'reads-video/managers-path/chapter-6-2-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-6-3/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [{ local: 'reads-video/managers-path/chapter-6-3-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-6-4/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [{ local: 'reads-video/managers-path/chapter-6-4-1.mp4', unchecked: true }] });
 // บทที่ 7 (Managing Managers) แตกห้าตอน เล่าจากมุมพี่ต่อ ตามคำถามของเราเอง: skip-level กับ accountability, หัวหน้าสี่คนที่ต้องการคนละอย่าง, สัมภาษณ์หัวหน้ากับทีมนอกความถนัด, ไล่บั๊กของทีมกับทำไมนานจัง, แผนที่เปลี่ยนกับการยังรู้เทคนิค
 splitChapter(managersPath, 7, [
   [
@@ -4312,11 +4312,11 @@ splitChapter(managersPath, 7, [
     'งานเทคนิคที่สัญญาว่าไว้ทีหลังทำยังไงให้เกิด แผนเปลี่ยนกลางปีบอกทีมยังไง ไม่ได้เขียนโค้ดแล้วต้องรู้เทคนิคแค่ไหน และคำขอจากข้างบนควรกรองหรือส่งต่อ',
   ],
 ]);
-written(managersPath, 'chapter-7-1/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-7-2/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
-written(managersPath, 'chapter-7-3/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-7-4/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
-written(managersPath, 'chapter-7-5/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
+written(managersPath, 'chapter-7-1/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [{ local: 'reads-video/managers-path/chapter-7-1-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-7-2/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [{ local: 'reads-video/managers-path/chapter-7-2-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-7-3/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [{ local: 'reads-video/managers-path/chapter-7-3-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-7-4/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [{ local: 'reads-video/managers-path/chapter-7-4-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-7-5/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [{ local: 'reads-video/managers-path/chapter-7-5-1.mp4', unchecked: true }] });
 // บทที่ 8 (The Big Leagues) แตกห้าตอน เล่าจากมุมพี่ต่อที่เป็น VP ตามคำถามของเราเอง (เขียนจาก digest ของบท): วันของ VP กับชิ้นงานของผู้บริหาร, CTO กับการเปลี่ยนลำดับงาน, กลยุทธ์ ข่าวร้าย และหัวหน้าที่ไม่ใช่สายเทคนิค, เพื่อนผู้บริหารกับเสียงสะท้อน, ความกลัว True North และคำถามทบทวน
 splitChapter(managersPath, 8, [
   [
@@ -4340,11 +4340,11 @@ splitChapter(managersPath, 8, [
     'ทำไมข่าวร้ายมาถึงช้าทั้งที่ทีมรู้ แก้เริ่มจากคำขอโทษสั้น ๆ มาตรฐานที่ไม่ลดแม้งานด่วน และถ้าไม่ได้อ่านโค้ดมาครึ่งปีจะถือมาตรฐานยังไง',
   ],
 ]);
-written(managersPath, 'chapter-8-1/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-8-2/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [] });
-written(managersPath, 'chapter-8-3/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-8-4/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-8-5/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-8-1/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [{ local: 'reads-video/managers-path/chapter-8-1-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-8-2/', { dateISO: '2026-12-19', readingMinutes: 5, videos: [{ local: 'reads-video/managers-path/chapter-8-2-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-8-3/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [{ local: 'reads-video/managers-path/chapter-8-3-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-8-4/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [{ local: 'reads-video/managers-path/chapter-8-4-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-8-5/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [{ local: 'reads-video/managers-path/chapter-8-5-1.mp4', unchecked: true }] });
 // บทที่ 9 (Bootstrapping Culture) แตกสี่ตอน เล่าจากมุมพี่ต่อกับมายด์ ตามคำถามของเราเอง: โครงสร้างที่ซ่อนกับเพิ่มโครงสร้างตรงไหน, ค่านิยมที่ใช้จริงกับนโยบายที่ยืมมา, career ladder กับทีมข้ามสายงาน, กระบวนการตามความเสี่ยง (รีวิวโค้ด learning review architecture review)
 splitChapter(managersPath, 9, [
   [
@@ -4364,10 +4364,10 @@ splitChapter(managersPath, 9, [
     'กระบวนการแค่ไหนถึงพอดี รีวิวโค้ดมีไว้ทำอะไร หลังระบบล่มคุยยังไงไม่ให้เป็นการหาคนผิด และใครตัดสินเรื่องเปลี่ยนเครื่องมือใหญ่',
   ],
 ]);
-written(managersPath, 'chapter-9-1/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
-written(managersPath, 'chapter-9-2/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [] });
-written(managersPath, 'chapter-9-3/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
-written(managersPath, 'chapter-9-4/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [] });
+written(managersPath, 'chapter-9-1/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [{ local: 'reads-video/managers-path/chapter-9-1-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-9-2/', { dateISO: '2026-12-19', readingMinutes: 6, videos: [{ local: 'reads-video/managers-path/chapter-9-2-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-9-3/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [{ local: 'reads-video/managers-path/chapter-9-3-1.mp4', unchecked: true }] });
+written(managersPath, 'chapter-9-4/', { dateISO: '2026-12-19', readingMinutes: 7, videos: [{ local: 'reads-video/managers-path/chapter-9-4-1.mp4', unchecked: true }] });
 // บทที่ 10 (Conclusion) ตอนเดียว ตอนสุดท้ายของเล่ม เล่าจากมุมมายด์ (เขียนจาก digest ของบท): มองย้อนเก้าขั้นของเรา ดูแลตัวเองก่อน ego กับเรื่องที่แต่งเพิ่ม ความอยากรู้ และคำถามสำหรับวันจันทร์
 splitChapter(managersPath, 10, [
   [
@@ -4375,7 +4375,7 @@ splitChapter(managersPath, 10, [
     'ทางทั้งเล่มผ่านอะไรมาบ้าง ทุกขั้นเปลี่ยนงานในมือแล้วอะไรที่ไม่เปลี่ยน เวลาขัดกับใครเราเห็นข้อเท็จจริงหรือเรื่องที่แต่งเพิ่ม ถามอะไรเมื่อหงุดหงิดกับใคร และฝึกเห็นตัวเองให้ทันยังไง',
   ],
 ]);
-written(managersPath, 'chapter-10-1/', { dateISO: '2026-12-19', readingMinutes: 8, videos: [] });
+written(managersPath, 'chapter-10-1/', { dateISO: '2026-12-19', readingMinutes: 8, videos: [{ local: 'reads-video/managers-path/chapter-10-1-1.mp4', unchecked: true }] });
 
 const programmersBrain = chapterEpisodes('programmers-brain', PROGRAMMERS_BRAIN_CHAPTERS);
 // BRAIN-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
