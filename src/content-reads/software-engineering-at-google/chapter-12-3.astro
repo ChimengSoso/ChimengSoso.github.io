@@ -1,0 +1,299 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 3 ของบทที่ 12 "Unit Testing" · p.241-246 (Test Behaviors, Structure tests, Name tests)
+// เขียนจาก digest ของบท เริ่มจากรายชื่อเทสต์สามชื่อที่คนบัญชีอ่านแล้วไม่รู้เรื่อง แล้วเขียนสัญญาห้าข้อเป็นชื่อเทสต์
+// ผลรันจริง: รายชื่อเก่า 3 ใหม่ 5 · เอากติกาวันหยุดออก เก่าแดง 1 จาก 3 ใหม่แดง 1 จาก 5 (ไฟล์อยู่ที่ seg12/tmp/names)
+// บั๊กปิดบิลตอนจ่ายครั้งที่สอง: ชุดเก่าเขียว 3 ใหม่แดง 1 จาก 5 ลบตรวจตรงกลางแล้วเขียว (seg12/tmp/fix/parts)
+// วันที่: ออกบิล พฤ. 12 พ.ย. + 30 วัน = ส. 12 ธ.ค. เลื่อนเป็น จ. 14 ธ.ค. · ออก จ. 16 พ.ย. + 30 = พ. 16 ธ.ค.
+
+const TERMS = {
+  behavior: {
+    term: 'Behavior',
+    say: 'บีเฮฟวิเยอร์',
+    meaning: 'คำรับปากหนึ่งข้อของระบบ เช่น บิลที่ครบกำหนดวันเสาร์ต้องเลื่อนเป็นวันจันทร์',
+    root: 'แปลว่าพฤติกรรม',
+  },
+  gwt: {
+    term: 'Given, when, then',
+    say: 'กิฟเวน เวน เดน',
+    meaning: 'มีอะไรอยู่ ทำอะไร แล้วต้องได้อะไร สามท่อนนี้อยู่ในประโยคที่พี่ตุ๊กพูดอยู่แล้ว บางทีเรียกว่า arrange, act, assert',
+  },
+  bdd: {
+    term: 'BDD (behavior-driven development)',
+    say: 'บีดีดี',
+    meaning: 'แนวทำงานที่เขียนคำรับปากเป็นประโยคก่อน แล้วค่อยเขียนโค้ด',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const oldList = `$ pytest --collect-only -q test_old.py
+test_old.py::test_issue
+test_old.py::test_issue_2
+test_old.py::test_pay`;
+
+const newList = `$ pytest --collect-only -q test_new.py
+test_new.py::test_numbers_should_run_without_gaps
+test_new.py::test_due_date_should_follow_credit_days
+test_new.py::test_due_date_on_saturday_should_move_to_monday
+test_new.py::test_partly_paid_bill_should_stay_unpaid
+test_new.py::test_bill_paid_in_three_parts_should_close_after_the_last_part`;
+
+const oldTest = `def test_issue():
+    billing = Billing()
+    number, due = billing.issue(date(2026, 11, 16), 30, 1070)
+    assert number == 'INV-0001'
+    assert due == date(2026, 12, 16)
+    number, due = billing.issue(date(2026, 11, 12), 30, 1070)
+    assert number == 'INV-0002'
+    assert due == date(2026, 12, 14)`;
+
+const redTwo = `ชุดเก่า
+FAILED test_old.py::test_issue
+1 failed, 2 passed
+
+ชุดใหม่
+FAILED test_new.py::test_due_date_on_saturday_should_move_to_monday
+1 failed, 4 passed`;
+
+const saturday = `THURSDAY = date(2026, 11, 12)
+
+def test_due_date_on_saturday_should_move_to_monday():
+    _, due = Billing().issue(THURSDAY, 30, 1070)
+
+    assert due == date(2026, 12, 14)`;
+
+const partly = `def test_partly_paid_bill_should_stay_unpaid():
+    # มีบิลใบหนึ่งที่ยังไม่จ่าย
+    billing = Billing()
+    number, _ = billing.issue(MONDAY, 30, 1070)
+
+    # ลูกค้าจ่ายมาครึ่งหนึ่ง
+    billing.pay(number, 535)
+
+    # บิลยังอยู่ในรายการค้าง
+    assert billing.unpaid() == [number]`;
+
+const threeParts = `def test_bill_paid_in_three_parts_should_close_after_the_last_part():
+    billing = Billing()
+    number, _ = billing.issue(MONDAY, 30, 1200)
+
+    billing.pay(number, 400)
+    billing.pay(number, 400)
+    assert billing.unpaid() == [number]
+
+    billing.pay(number, 400)
+    assert billing.unpaid() == []`;
+
+const cutRun = `มีบรรทัดตรวจตรงกลาง     FAILED
+ลบบรรทัดตรวจตรงกลาง     PASSED`;
+---
+<p>
+  สมมุติวันศุกร์ที่ 20 พฤศจิกายน พี่ตุ๊กหัวหน้าฝ่ายบริการบัญชีเดินมาถามหมิวจากทีมออกบิลว่า "โค้ดออกบิลมันรับปากอะไรพี่ไว้บ้าง" พี่ตุ๊กกำลังจะเขียนคู่มือให้พนักงานใหม่
+</p>
+<p>หมิวตอบว่ามีเทสต์อยู่ แล้วสั่งให้มันบอกชื่อทั้งหมด</p>
+<CodeBlock lang="text" title="รายชื่อเทสต์จากการรันจริง" code={oldList} />
+<p>พี่ตุ๊กอ่านจบแล้วเงยหน้า "issue สองนี่คือบิลใบที่สองเหรอ"</p>
+<p class="sg-tone">คนและเหตุการณ์ผมแต่งเอง โค้ดกับผลมาจากการรันจริงบน Python 3.13 กับ pytest 9.2 ที่บอกว่าเป็นของเล่มหรือผู้เขียนมาจากบทที่ 12</p>
+
+<h2>เขียนคำรับปากก่อน</h2>
+<p class="sg-where">บทที่ 12 · p.242, p.244-246</p>
+<p>หมิวปิดจอ หยิบปากกา ให้พี่ตุ๊กพูดเป็นภาษาบัญชี แล้วจดตามนั้น</p>
+<div class="sg-note">
+  <p>เลขที่บิลเรียงกัน ห้ามขาด</p>
+  <p>วันครบกำหนดนับตามเครดิตของลูกค้า</p>
+  <p>ถ้าครบกำหนดวันเสาร์อาทิตย์ เลื่อนเป็นวันจันทร์</p>
+  <p>จ่ายไม่ครบ ยังนับว่าค้าง</p>
+  <p>แบ่งจ่ายสามงวดได้ งวดสุดท้ายครบแล้วถึงปิดบิล</p>
+</div>
+<p>
+  ห้าข้อ จากคลาสชื่อ <code>Billing</code> ที่มีฟังก์ชันหลักแค่สามตัว คือออกบิล <code>issue()</code> รับเงิน <code>pay()</code> และดูบิลค้าง <code>unpaid()</code> (เป็นตัวอย่างอีกชุด ไม่ใช่สมุดบิลของตอนที่แล้ว และยังยกเลิกบิลไม่ได้) <code>issue()</code> ตัวเดียวถือไว้สามข้อ ส่วนข้อสุดท้ายต้องใช้ทั้งสามตัวช่วยกัน คำรับปากหนึ่งข้อแบบนี้เรียกว่า <ReadsTerm t={TERMS.behavior} text="behavior" />
+</p>
+<p>หมิวแปลแต่ละข้อเป็นชื่อเทสต์ แล้วสั่งดูรายชื่ออีกรอบ</p>
+<CodeBlock lang="text" title="รายชื่อชุดใหม่" code={newList} />
+<p>
+  พี่ตุ๊กอ่านภาษาอังกฤษช้า ๆ แล้วพยักหน้าได้ครบห้าบรรทัด นี่เป็นวิธีเช็กที่เร็วมาก อ่านแค่ชื่อแล้วรู้ว่าระบบทำอะไร แปลว่าแบ่งเทสต์ถูกที่แล้ว
+</p>
+<p>
+  ชื่อสุดท้ายยาว 62 ตัวอักษร ไม่เป็นไร ไม่มีใครต้องพิมพ์เรียกมัน มีแต่คนอ่าน ชื่อที่ดีบอกว่าทำอะไรแล้วต้องได้อะไร ถ้าสถานการณ์สำคัญก็ใส่ด้วย อย่าง <code>on_saturday</code>
+</p>
+
+<h2>แล้วให้มันแดงดู</h2>
+<p class="sg-where">บทที่ 12 · p.241-242, p.244-245</p>
+<p>หมิวลบกติกาวันหยุดออกจากโค้ด แล้วรันทั้งสองชุด</p>
+<CodeBlock lang="text" title="ลองรันจริง (ตัดเหลือบรรทัดสรุป)" code={redTwo} />
+<p>
+  สมมุติบรรทัดนี้เด้งในห้องแชตตอนคุณอยู่บนรถไฟฟ้า ชุดใหม่ คุณรู้แล้วว่าต้องไปดูอะไร ชุดเก่า คุณรู้แค่ว่าออกบิลมีปัญหา บางทีชื่อก็เป็นอย่างเดียวที่คนได้เห็น
+</p>
+<p>เปิด <code>test_issue</code> ดูว่าข้างในมีอะไร</p>
+<CodeBlock lang="python" title="test_old.py" code={oldTest} />
+
+<ZoomableDiagram caption="ชื่อเก่าผูกกับฟังก์ชัน ชื่อใหม่ผูกกับคำรับปาก (วาดเอง)">
+  <svg viewBox="0 0 700 372" role="img" aria-label="ตรงกลางคือคำรับปากห้าข้อ ด้านซ้ายคือเทสต์เก่าสามตัว test_issue โยงไปสามข้อแรก test_issue_2 กับ test_pay ไม่ตรงกับข้อไหนเลย ด้านขวาคือเทสต์ใหม่ห้าตัว โยงตัวละข้อ" font-family="Sarabun, sans-serif">
+    <text x="104" y="36" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">เทสต์เก่า</text>
+    <text x="368" y="36" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">คำรับปาก</text>
+    <text x="612" y="36" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">เทสต์ใหม่</text>
+    {([[78], [132], [186]] as const).map(([y]) => (
+      <line x1="170" y1="132" x2="268" y2={y} style="stroke:var(--rd-bad)" stroke-width="2.5" />
+    ))}
+    {([
+      ['test_issue', 132, 'var(--rd-bad)'],
+      ['test_issue_2', 240, 'var(--rd-line-strong)'],
+      ['test_pay', 294, 'var(--rd-line-strong)'],
+    ] as const).map(([t, y, c]) => (
+      <g>
+        <rect x="38" y={y - 20} width="132" height="40" rx="6" style={`fill:var(--rd-surface-2);stroke:${c}`} stroke-width="2" />
+        <text x="104" y={y + 6} text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{t}</text>
+      </g>
+    ))}
+    {([
+      ['เลขเรียงกัน', 78],
+      ['ครบกำหนดตามเครดิต', 132],
+      ['วันหยุดเลื่อนเป็นจันทร์', 186],
+      ['จ่ายไม่ครบยังค้าง', 240],
+      ['ครบสามงวดแล้วปิด', 294],
+    ] as const).map(([t, y]) => (
+      <g>
+        <line x1="468" y1={y} x2="562" y2={y} style="stroke:var(--rd-good)" stroke-width="2.5" />
+        <rect x="268" y={y - 20} width="200" height="40" rx="6" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="2" />
+        <text x="368" y={y + 6} text-anchor="middle" font-size="16" style="fill:var(--rd-ink)">{t}</text>
+        <rect x="562" y={y - 20} width="100" height="40" rx="6" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="2" />
+        <text x="612" y={y + 6} text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">1 ตัว</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ตัวเดียวแบกไว้สามข้อ ส่วนสองข้อล่างไม่มีเส้นจากฝั่งซ้ายเลย <code>test_issue_2</code> ดูแค่ว่าบิลที่เพิ่งออกอยู่ในรายการค้าง ส่วน <code>test_pay</code> จ่ายเต็มจำนวนในครั้งเดียว ไม่มีตัวไหนลองจ่ายไม่ครบ
+</p>
+<p>
+  พี่ตุ๊กเห็นรูปแล้วชี้สองข้อล่าง "สองข้อนี้ลูกค้าโทรมาถามพี่ทุกเดือน" หมิวเลยแกล้งทำโค้ดให้ผิดอีกแบบ จ่ายครั้งที่สองปุ๊บปิดบิลเลย ไม่ดูว่าครบหรือยัง ชุดเก่าเขียวทั้งสามตัว ชุดใหม่แดงหนึ่ง คือข้อสามงวด ถ้าดูแค่ว่าฟังก์ชันจ่ายเงินมีเทสต์หรือยัง คำตอบคือมีแล้ว ช่องว่างนี้จึงไม่มีใครเห็น
+</p>
+<p>
+  เดือนหน้ากติกาวันหยุดราชการจะเข้ามา ชุดใหม่แค่เพิ่มตัวที่หก ห้าตัวเดิมไม่ต้องแตะ ตรงกับที่ตกลงกันไว้เมื่อวันจันทร์ (<a href="/reads/software-engineering-at-google/chapter-12-1/">ตอนแรกของบทนี้</a>)
+</p>
+<blockquote class="sg-quote">
+  <p lang="en">write a test for each behavior</p>
+  <cite>บทที่ 12 · p.242</cite>
+</blockquote>
+<p>แปลว่า เขียนเทสต์หนึ่งตัวต่อคำรับปากหนึ่งข้อ</p>
+
+<h2>ตรวจสองครั้งในเทสต์เดียวได้ไหม</h2>
+<p class="sg-where">บทที่ 12 · p.242-244</p>
+<p>ตัวที่จับบั๊กเมื่อกี้ได้หน้าตาแบบนี้</p>
+<CodeBlock lang="python" title="test_new.py (ตัดส่วน import ออก)" code={threeParts} />
+<p>
+  เปาเห็นว่ามีบรรทัดตรวจสองที่ เลยเสนอให้เหลือแค่ตัวท้าย หมิวไม่เถียง ลองลบตัวตรงกลางออกแล้วรันกับโค้ดที่ปิดบิลเร็วไป
+</p>
+<CodeBlock lang="text" title="ลองรันจริงกับโค้ดที่ผิด" code={cutRun} />
+<p>
+  ลบแล้วบั๊กหลุด บรรทัดนั้นจึงเป็นส่วนหนึ่งของคำรับปากข้อนี้ ต้องเก็บไว้ ส่วน <code>test_issue</code> ตัวเก่าก็ตรวจหลายที่เหมือนกัน แต่ตรวจเลขบิล แล้วไปตรวจวันครบกำหนด เป็นคนละเรื่อง แบบนั้นควรแยก
+</p>
+<p>เทสต์ที่ตรวจสองรอบแบบข้อนี้มีไม่มาก อีกสี่ตัวของหมิวทำครั้งเดียวแล้วตรวจครั้งเดียว เช่น ข้อ "จ่ายไม่ครบ ยังนับว่าค้าง"</p>
+<CodeBlock lang="python" title="test_new.py" code={partly} />
+<p>
+  คอมเมนต์สามบรรทัดคือประโยคของพี่ตุ๊กที่หมิวแบ่งเป็นสามท่อน ภาษาอังกฤษเรียกว่า <ReadsTerm t={TERMS.gwt} text="given, when, then" /> ตัวที่สั้นกว่านี้เว้นบรรทัดให้เห็นท่อนก็พอ อย่างข้อวันเสาร์
+</p>
+<CodeBlock lang="python" title="test_new.py" code={saturday} />
+<p>
+  บิลออกวันพฤหัส เครดิต 30 วัน ไปตกวันเสาร์ที่ 12 ธันวาคม ต้องได้วันจันทร์ที่ 14 เหตุกับผลอยู่ห่างกันสองบรรทัด ไม่ต้องไล่ว่าก่อนหน้านี้มีบิลอะไรอยู่
+</p>
+
+<h2>ชื่อที่คิดไม่ออก</h2>
+<p class="sg-where">บทที่ 12 · p.245-246</p>
+<p>
+  พี่ตุ๊กอยากเพิ่มเรื่องยกเลิกบิล หมิวพิมพ์ <code>test_cancelled_number_is_not_reused_and_bill_leaves_unpaid_list</code> แล้วหยุดที่คำว่า and พี่ตุ๊กถามว่า "ถ้าผิดแค่ครึ่งแรก มันจะบอกพี่ไหมว่าครึ่งไหน" กลายเป็นสองตัว คำว่า "และ" ใช้คั่นท่อนยาว ๆ ข้างในเทสต์ได้ แต่พอมาอยู่ในชื่อ มักแปลว่ามีสองเรื่อง
+</p>
+<p>
+  อีกข้อหนึ่งคิดชื่อไม่ออกเลย หมิวใช้วิธีในเล่ม ขึ้นด้วย should แล้วเติมให้จบ Billing should อะไร ถ้าเติมไม่ได้ แปลว่ายังไม่รู้ว่าจะตรวจอะไร จะใช้แบบอื่นก็ได้ ขอแค่ไฟล์เดียวกันเขียนแบบเดียวกัน
+</p>
+<details class="expander">
+  <summary>ตั้งชื่อเป็นภาษาไทยได้ไหม</summary>
+  <div class="expander-body">
+<p>
+  ผมลองแล้ว Python 3.13 กับ pytest 9.2 รับชื่ออย่าง <code>test_ครบกำหนดวันเสาร์ต้องเลื่อนเป็นวันจันทร์</code> ได้ แต่บน Windows ของผม บรรทัดสรุปออกมาเป็นรหัส <code>\u0e04...</code> ต้องตั้ง <code>PYTHONUTF8=1</code> ก่อนถึงอ่านออก ลองกับหน้าจอ CI ของทีมให้เห็นก่อนแล้วค่อยตัดสินใจ
+</p>
+<p>
+  บางเครื่องมือให้เขียนชื่อเป็นข้อความธรรมดาซ้อนกันเป็นชั้นได้ ในเล่มยก Jasmine ของ JavaScript ส่วน Cucumber กับ Spock มีคำว่า given, when, then ให้ในตัว แนวคิดเดียวกันนี้อยู่ใน <ReadsTerm t={TERMS.bdd} text="BDD" /> ที่ผู้เขียนอ้างถึงด้วย (p.242-243, p.245)
+</p>
+  </div>
+</details>
+<p>
+  เย็นนั้นพี่ตุ๊กได้คู่มือหนึ่งหน้า เกือบทั้งหน้าแปลมาจากรายชื่อเทสต์ เรื่องใหญ่ ๆ อย่าง "แบ่งจ่ายได้" พอแตกดูก็คือคำรับปากเล็ก ๆ หลายข้อรวมกัน
+</p>
+
+<h2>ถ้าทีมเราไม่ใช่ Google</h2>
+<p class="sg-where">ความเห็นของผม</p>
+<p>
+  <strong>เอามาใช้:</strong> ตั้งชื่อเป็นประโยค หนึ่งตัวต่อหนึ่งข้อ เริ่มกับเทสต์ที่จะเขียนพรุ่งนี้ บรรทัดเตรียมของจะซ้ำกันบ้าง ผู้เขียนก็ว่าคุ้ม (p.242)
+</p>
+<p>
+  <strong>ไม่ต้องเอามา:</strong> การไล่แก้ชื่อเก่าทั้งหมดในครั้งเดียว และเครื่องมือที่มีภาษา given/when/then ของตัวเอง ถ้าไม่มีใครนอกทีมพัฒนามาเปิดอ่านจริง มันจะเป็นอีกภาษาที่ต้องดูแล
+</p>
+<p>
+  ประโยคแบบนี้ส่งให้ AI เขียนเทสต์ต่อได้เลย ที่ผมยังไม่แน่ใจคือใครจะเช็กว่าเทสต์ที่ได้ตรงกับประโยค ถ้าชื่อว่าวันเสาร์ แต่ข้างในใช้วันพุธ มันก็เขียว
+</p>
+
+<h2>สัปดาห์นี้ลองทำ</h2>
+<p>
+  สั่งให้เครื่องมือเทสต์ของคุณโชว์แค่รายชื่อ แล้วส่งให้คนที่ไม่ได้เขียนโค้ดอ่านหนึ่งไฟล์ ถามเขาว่าระบบทำอะไร ข้อไหนเขาตอบไม่ได้ เริ่มเปลี่ยนที่ข้อนั้น
+</p>
+<p>
+  ฟังก์ชันที่รับปากข้อเดียวจริง ๆ เช่น แปลงองศาเป็นฟาเรนไฮต์ จะตั้งชื่อเทสต์ตามฟังก์ชันก็ไม่เสียหาย
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ฟังก์ชัน register() ของแอปฟิตเนสสร้างสมาชิก ส่งอีเมลต้อนรับ และให้สิทธิ์ทดลองเจ็ดวัน ควรมีเทสต์กี่ตัวเป็นอย่างน้อย',
+      choices: [
+        'หนึ่งตัว เพราะเป็นฟังก์ชันเดียวและสามอย่างนี้เกิดพร้อมกันทุกครั้งอยู่แล้ว',
+        'สองตัว สำเร็จกับไม่สำเร็จ',
+        'สามตัว ข้อละตัว',
+      ],
+      answer: 2,
+      why: 'วันที่อีเมลเสีย คุณอยากเห็นชื่อที่พูดถึงอีเมล และรู้ว่าสิทธิ์ทดลองยังดีอยู่ กรณีไม่สำเร็จค่อยเพิ่มเป็นข้อต่อไป',
+    },
+    {
+      q: 'ชื่อไหนช่วยคนที่เห็นมันแดงในแชตได้มากที่สุด',
+      choices: [
+        'test_coupon_expired_yesterday_should_be_refused',
+        'test_validate_coupon_returns_false_case_3_with_expired_date_and_refund',
+        'test_coupon_validation',
+      ],
+      answer: 0,
+      why: 'อ่านแล้วรู้ทั้งสถานการณ์และผลที่ควรได้ ชื่อที่สองยาวกว่า แต่ไม่รู้ว่า case 3 คืออะไร และมี and ที่ชวนสงสัยว่าเป็นสองเรื่อง',
+    },
+    {
+      q: 'เทสต์ของตู้ขายน้ำหยอดเหรียญ 5 บาท ตรวจว่ายังไม่ออก หยอดอีก 10 บาท ตรวจว่าน้ำออก เพื่อนบอกให้แยกเพราะมีตรวจสองครั้ง คุณว่าอย่างไร',
+      choices: [
+        'แยก เทสต์ที่ดีมีบรรทัดตรวจได้ครั้งเดียว',
+        'เก็บไว้ตัวเดียว เรื่องที่ตรวจคือน้ำออกตอนเงินครบพอดี',
+        'ลบการตรวจครั้งแรก แล้วเติมคอมเมนต์อธิบายไว้แทนว่าตอนนั้นน้ำต้องยังไม่ออก',
+      ],
+      answer: 1,
+      why: 'ถ้าไม่ตรวจตอน 5 บาท ตู้ที่ปล่อยน้ำทันทีทุกครั้งก็ผ่านได้ สองจุดนี้เป็นของคำรับปากข้อเดียวกัน',
+    },
+  ]}
+/>
+
+<style>
+  p code,:global(.quiz-list){overflow-wrap:anywhere;}
+  .sg-where{margin:-0.4rem 0 0.9rem;font-size:0.82rem;letter-spacing:0.02em;color:var(--rd-accent-text);font-family:var(--rd-heading-font);}
+  .sg-tone{margin-top:0.4rem;font-size:0.92rem;color:var(--rd-muted);}
+  .sg-quote{margin:1.3rem 0 0.8rem;padding:0.75rem 1rem 0.7rem 1.1rem;border-left:3px solid var(--rd-accent);border-radius:0 8px 8px 0;background:var(--rd-surface-2);}
+  .sg-quote p{margin:0;font-size:1rem;line-height:1.6;font-style:italic;color:var(--rd-strong);}
+  .sg-quote cite{display:block;margin-top:0.4rem;font-size:0.78rem;font-style:normal;color:var(--rd-accent-text);}
+  .sg-note{margin:1rem 0 1.2rem;padding:0.8rem 1rem;border:1px solid var(--rd-line);border-radius:6px;background:var(--rd-surface-2);color:var(--rd-ink);}
+  .sg-note p{margin:0.3rem 0;}
+  .sg-table-wrap{overflow-x:auto;margin:1rem 0 1.2rem;}
+  .sg-table{width:100%;border-collapse:collapse;font-size:0.92rem;}
+  .sg-table th,.sg-table td{padding:0.45rem 0.6rem;border-bottom:1px solid var(--rd-line);text-align:left;vertical-align:top;color:var(--rd-ink);}
+  .sg-table th{color:var(--rd-strong);background:var(--rd-surface-2);}
+  details.expander{background:var(--rd-surface-2);border-color:var(--rd-line);}
+</style>
