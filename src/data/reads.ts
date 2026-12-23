@@ -4,11 +4,11 @@
 // โครงไฟล์ (ดู docs/reads-plan.md):
 //   - ข้อมูลเล่มกับตอนทั้งหมดอยู่ที่ไฟล์นี้ไฟล์เดียว
 //   - เนื้อหาของตอนอยู่ที่ src/content-reads/<เล่ม>/<ตอน>.astro (ไม่มี layout ไม่มีหัวเรื่อง)
-//   - หน้าเว็บสร้างจาก route แบบไดนามิกสองไฟล์เท่านั้น
-//       src/pages/reads/[book]/index.astro      สารบัญของเล่ม
-//       src/pages/reads/[book]/[episode].astro  หน้าตอน (ห่อเนื้อหาด้วย ReadsLayout ให้เอง)
-//     getStaticPaths ของสองไฟล์นี้อ่านจาก visibleReadBooks / visibleReadEpisodes
-//     จึงเป็นจุดเดียวที่ตัดสินว่าหน้าไหนถูกสร้าง ไม่ต้องมีไฟล์หน้าแยกต่อเล่มหรือต่อตอน
+//   - หน้าเว็บสร้างจาก route แบบไดนามิก
+//       src/pages/reads/[book]/index.astro        สารบัญของทุกเล่ม (ไฟล์เดียว)
+//       src/pages/reads/<id เล่ม>/[episode].astro  หน้าตอน หนึ่งไฟล์ต่อเล่ม (เหตุผลอยู่ใน src/lib/readsContent.ts)
+//     getStaticPaths ของไฟล์เหล่านี้อ่านจาก visibleReadBooks / visibleReadEpisodes
+//     จึงเป็นจุดเดียวที่ตัดสินว่าหน้าไหนถูกสร้าง ไม่ต้องมีไฟล์หน้าแยกต่อตอน
 
 import { assertReadTheme, resolveReadTheme, type ReadTheme, type ReadThemeName } from './readsThemes';
 
