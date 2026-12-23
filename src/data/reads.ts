@@ -44,15 +44,18 @@ export interface ReadBook {
 }
 
 /**
- * หมวดบนชั้นหนังสือ เรียงตามลำดับในอาร์เรย์นี้ Lane A/B/C มาจาก reads-video/BOOK-QUEUE.md
- * (เล่มในหมวดเดียวกันอ่านต่อกันตามลำดับ ต่างหมวดอ่านคู่ขนานกันได้)
+ * หมวดบนชั้นหนังสือ เรียงตามลำดับในอาร์เรย์นี้ ทุกเล่มต้องมีหมวด และป้าย (tag) เป็นชื่อเรื่องสั้น ๆ ทุกหมวด
+ * ไม่ใช้ตัวอักษร Lane บนหน้าเว็บ ตัวอักษรนั้นใช้จัดคิวเขียนใน reads-video/BOOK-QUEUE.md เท่านั้น
+ * (A = use-llm, B = inside-llm, C = ai-at-work, E = craft, N = people)
  */
-export type ReadShelfId = 'lane-a' | 'lane-b' | 'lane-c' | 'systems';
+export type ReadShelfId = 'use-llm' | 'inside-llm' | 'ai-at-work' | 'systems' | 'craft' | 'people';
 export const READ_SHELVES: { id: ReadShelfId; tag: string; title: string; blurb: string }[] = [
-  { id: 'lane-a', tag: 'Lane A', title: 'ใช้ LLM ให้เป็นงาน', blurb: 'เริ่มจากเขียน prompt ให้ได้ผลแน่นอน แล้วต่อยอดเป็น agent ที่เรียกเครื่องมือเองได้' },
-  { id: 'lane-b', tag: 'Lane B', title: 'LLM จากข้างใน', blurb: 'เข้าใจก่อนว่า LLM คิดยังไง แล้วค่อยลงมือเขียนโมเดลเองทีละชิ้น' },
-  { id: 'lane-c', tag: 'Lane C', title: 'AI ในงานซอฟต์แวร์จริง', blurb: 'เอา AI มาช่วยสร้างระบบงานจริงตั้งแต่ต้นจนจบ' },
+  { id: 'use-llm', tag: 'ใช้ AI', title: 'ใช้ LLM ให้เป็นงาน', blurb: 'เริ่มจากเขียน prompt ให้ได้ผลแน่นอน แล้วต่อยอดเป็น agent ที่เรียกเครื่องมือเองได้' },
+  { id: 'inside-llm', tag: 'ข้างใน AI', title: 'LLM จากข้างใน', blurb: 'เข้าใจก่อนว่า LLM คิดยังไง แล้วค่อยลงมือเขียนโมเดลเองทีละชิ้น' },
+  { id: 'ai-at-work', tag: 'AI กับงาน', title: 'AI ในงานซอฟต์แวร์จริง', blurb: 'เอา AI มาช่วยสร้างระบบงานจริงตั้งแต่ต้นจนจบ' },
   { id: 'systems', tag: 'ระบบ', title: 'ระบบและสถาปัตยกรรม', blurb: 'เล่มสายระบบกระจายที่ไม่เกี่ยวกับ AI จากไมโครเซอร์วิส ไปแอคเตอร์ แล้วไปบิตคอยน์' },
+  { id: 'craft', tag: 'เขียนโค้ด', title: 'ฝีมือคนเขียนโค้ด', blurb: 'เริ่มจากสมองเราอ่านโค้ดยังไง แล้วไปต่อที่ออกแบบโค้ดยังไงให้คนอื่นอ่านและแก้ง่าย' },
+  { id: 'people', tag: 'คนและทีม', title: 'ทำงานกับคนและทีม', blurb: 'สำหรับคนสายเทคที่เริ่มต้องดูแลคนอื่น ไม่ใช่ดูแลแค่โค้ด' },
 ];
 
 export interface ReadVideo {
@@ -160,7 +163,7 @@ export const readBooks: ReadBook[] = [
   {
     id: 'financial-software-genai',
     kind: 'book',
-    shelf: 'lane-c',
+    shelf: 'ai-at-work',
     shelfOrder: 1,
     license: 'copyrighted',
     theme: 'cobalt',
@@ -173,7 +176,7 @@ export const readBooks: ReadBook[] = [
   {
     id: 'prompt-engineering-in-practice',
     kind: 'book',
-    shelf: 'lane-a',
+    shelf: 'use-llm',
     shelfOrder: 1,
     license: 'copyrighted',
     theme: 'notebook',
@@ -186,7 +189,7 @@ export const readBooks: ReadBook[] = [
   {
     id: 'how-llms-work',
     kind: 'book',
-    shelf: 'lane-b',
+    shelf: 'inside-llm',
     shelfOrder: 1,
     license: 'copyrighted',
     theme: 'signal',
@@ -199,7 +202,7 @@ export const readBooks: ReadBook[] = [
   {
     id: 'build-ai-agent',
     kind: 'book',
-    shelf: 'lane-a',
+    shelf: 'use-llm',
     shelfOrder: 2,
     license: 'copyrighted',
     theme: 'zine',
@@ -212,7 +215,7 @@ export const readBooks: ReadBook[] = [
   {
     id: 'build-llm-from-scratch',
     kind: 'book',
-    shelf: 'lane-b',
+    shelf: 'inside-llm',
     shelfOrder: 2,
     license: 'copyrighted',
     theme: 'swiss',
@@ -225,6 +228,8 @@ export const readBooks: ReadBook[] = [
   {
     id: 'managers-path',
     kind: 'book',
+    shelf: 'people',
+    shelfOrder: 1,
     license: 'copyrighted',
     theme: 'linen',
     title: 'เส้นทางของคนนำทีมสายเทค',
