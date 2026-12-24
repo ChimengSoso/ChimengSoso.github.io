@@ -2688,8 +2688,8 @@ splitChapter(pragmaticProgrammer, 5, [
     'ประตูสั่นครึ่งวินาทีทำให้รหัสออกมาสี่ชุด ดูสัญญาณทั้งแถวแทนทีละบรรทัด และเลือกว่าใครควรถูกเรียกเดี๋ยวนี้ ใครรอข้อความได้',
   ],
   [
-    'กดสองครั้งได้ 114%',
-    'รายงานที่ตัวเลขโตทุกครั้งที่กด แล้วเลขที่ถูกคือ 57 หรือ 80 ตามพัสดุชิ้นเดียวจากบรรทัดในตู้ไปจนเป็นตัวเลข และตู้ใบใหม่ที่เขียนข้อมูลคนละแบบ',
+    'กดสองครั้งได้ 109%',
+    'รายงานที่ตัวเลขโตทุกครั้งที่กด แล้วเลขที่ถูกคือ 55 หรือ 67 ตามพัสดุชิ้นเดียวจากบรรทัดในตู้ไปจนเป็นตัวเลข และตู้ใบใหม่ที่เขียนข้อมูลคนละแบบ',
   ],
   [
     'เปิดไม่ได้ เพราะอะไร',
@@ -2709,14 +2709,47 @@ splitChapter(pragmaticProgrammer, 5, [
   ],
 ]);
 written(pragmaticProgrammer, 'chapter-5-1/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
-written(pragmaticProgrammer, 'chapter-5-2/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-5-2/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
 written(pragmaticProgrammer, 'chapter-5-3/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
 written(pragmaticProgrammer, 'chapter-5-4/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
 written(pragmaticProgrammer, 'chapter-5-5/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
-written(pragmaticProgrammer, 'chapter-5-6/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-5-6/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
 written(pragmaticProgrammer, 'chapter-5-7/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
 written(pragmaticProgrammer, 'chapter-5-8/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
 written(pragmaticProgrammer, 'chapter-5-9/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
+
+splitChapter(pragmaticProgrammer, 6, [
+  [
+    'ไรเดอร์ยืนรออะไรอยู่',
+    'กดปุ่มเดียวรอ 6.3 วินาที ถามทีละคู่ว่าสลับกันแล้วอะไรเสีย เหลือรอจริง 0.2 วินาที',
+  ],
+  [
+    'เบอร์ใหม่ที่กลายเป็นเบอร์เก่า',
+    'ลูกบ้านแก้เบอร์แล้ว แปดวินาทีต่อมาเบอร์เก่ากลับมาเอง ทั้งที่โค้ดถูกทุกบรรทัดและมี lock อยู่',
+  ],
+  [
+    'นับถูกทุกเช้า ชี้ผิดช่อง',
+    'รายงานตีสามบอกจำนวนประตูค้างถูกทุกคืน แต่ชี้ผิดช่อง ของที่ใช้ร่วมกันไม่ได้อยู่ในโค้ด',
+  ],
+  [
+    'ฉบับไหนมาก่อน',
+    'ยกเลิกรหัสเพื่อนตอนที่เพื่อนยืนกดรหัสอยู่พอดี ให้ตู้มีคนทำงานหนึ่งตัวอ่านจดหมายทีละฉบับ แล้ว lock เก้าแห่งก็หายไป',
+  ],
+  [
+    'ข่าวที่มาก่อนเวลา',
+    'นิติบอกตั้งแต่วันพุธว่าห้องนี้ย้ายออก แต่ระบบลืมไปแล้วตอนวันพฤหัส เก็บข่าวไว้ก่อน แล้วลำดับก็เลิกสำคัญ',
+  ],
+  [
+    'ทุกส่วนบอกว่าปกติ',
+    'log ห้าที่บอกว่าปกติหมด แต่ลูกบ้านไม่ได้ข้อความ เลขสุ่มตัวเดียวที่ทุกส่วนส่งต่อ ทำให้รู้ว่าเรื่องนี้หยุดตรงไหน',
+  ],
+]);
+written(pragmaticProgrammer, 'chapter-6-1/', { dateISO: '2026-12-24', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-6-2/', { dateISO: '2026-12-24', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-6-3/', { dateISO: '2026-12-24', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-6-4/', { dateISO: '2026-12-24', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-6-5/', { dateISO: '2026-12-24', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-6-6/', { dateISO: '2026-12-24', readingMinutes: 6, videos: [] });
 
 const financialSoftwareGenai = chapterEpisodes('financial-software-genai', FINANCIAL_SOFTWARE_GENAI_CHAPTERS);
 // FIN-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)

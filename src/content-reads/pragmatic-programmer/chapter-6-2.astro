@@ -1,0 +1,340 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadsContentProps, ReadTerm } from '../../data/reads';
+
+// ตอนที่ 2 ของบทที่ 6 · Topic 34 Shared State Is Incorrect State ครึ่งแรก (ถึง Make the Resource Transactional) · กรณีแต่งเอง โค้ดของเราเอง รันจริงด้วย Python 3.13 (SCRATCH/pp7/run-notes/e2) เรื่อง semaphore ตรวจกับ docs.python.org
+
+const lost = `from threading import Thread
+from time import sleep
+
+table = {}
+
+def edit(starts, takes, field, value):
+    sleep(starts)
+    row = dict(table[533918])                # สำเนาทั้งแถว
+    sleep(takes)
+    row[field] = value
+    table[533918] = row                      # เซฟทั้งแถว
+
+def evening(photo_takes):
+    table[533918] = {"phone": "..07", "photo": "รอส่ง"}
+    photo = Thread(target=edit, args=(0, photo_takes, "photo", "ส่งแล้ว"))
+    page = Thread(target=edit, args=(0.02, 0.001, "phone", "..42"))
+    photo.start(), page.start()
+    photo.join(), page.join()
+    return table[533918]
+
+print("รูปไปเร็ว", evening(photo_takes=0.005))
+print("รูปไปช้า ", evening(photo_takes=0.06))`;
+
+const lostOut = `รูปไปเร็ว {'phone': '..42', 'photo': 'ส่งแล้ว'}
+รูปไปช้า  {'phone': '..07', 'photo': 'ส่งแล้ว'}`;
+
+const raised = `from threading import Lock
+
+def by_hand(lock, answer):
+    lock.acquire()
+    status = answer["status"]
+    lock.release()
+
+def with_block(lock, answer):
+    with lock:
+        status = answer["status"]
+
+for job in by_hand, with_block:
+    lock = Lock()
+    try:
+        job(lock, {"error": "busy"})         # คำตอบที่ไม่มี status
+    except KeyError:
+        pass
+    print(f"{job.__name__:10} งานถัดไปหยิบ lock ได้ไหม", lock.acquire(timeout=0.2))`;
+
+const raisedOut = `by_hand    งานถัดไปหยิบ lock ได้ไหม False
+with_block งานถัดไปหยิบ lock ได้ไหม True`;
+
+const oneField = `import sqlite3
+
+db = sqlite3.connect(":memory:", isolation_level=None)   # แต่ละคำสั่งมีผลทันที
+db.execute("CREATE TABLE parcel (no INTEGER PRIMARY KEY, phone, photo)")
+db.execute("INSERT INTO parcel VALUES (533918, '..07', 'รอส่ง')")
+
+def set_photo(no, value):
+    db.execute("UPDATE parcel SET photo = ? WHERE no = ?", (value, no))
+
+def set_phone(no, value):
+    db.execute("UPDATE parcel SET phone = ? WHERE no = ?", (value, no))
+
+print("18:20:05 งานรูปเริ่ม", *db.execute("SELECT * FROM parcel"))
+set_phone(533918, "..42")                    # 18:21:02 หน้าลูกบ้าน
+set_photo(533918, "ส่งแล้ว")                  # 18:21:10 งานรูปเสร็จ
+print("18:21:10 เหลือในตาราง", *db.execute("SELECT * FROM parcel"))`;
+
+const oneFieldOut = `18:20:05 งานรูปเริ่ม (533918, '..07', 'รอส่ง')
+18:21:10 เหลือในตาราง (533918, '..42', 'ส่งแล้ว')`;
+
+const shelf = `from threading import Lock, Thread
+from time import sleep
+
+class BoxFile:
+    def __init__(self):
+        self._saved, self._lock = {"door": "เปิด", "light": "ติด"}, Lock()
+    def set_field(self, field, value):       # ทางเดียวที่แก้ได้
+        with self._lock:
+            row = dict(self._saved)          # อ่านทั้งไฟล์
+            sleep(0.001)
+            row[field] = value
+            self._saved = row                # เขียนทับทั้งไฟล์
+
+lost = 0
+for _ in range(100):
+    box = BoxFile()
+    door = Thread(target=box.set_field, args=("door", "ปิด"))
+    light = Thread(target=box.set_field, args=("light", "ดับ"))
+    door.start(), light.start()
+    door.join(), light.join()
+    if box._saved != {"door": "ปิด", "light": "ดับ"}:
+        lost += 1
+print("หาย", lost, "ใน 100")`;
+
+const shelfOut = `หาย 0 ใน 100`;
+
+type Props = ReadsContentProps;
+
+const TERMS = {
+  shared: {
+    term: 'Shared state',
+    say: 'แชร์ สเตต',
+    meaning: 'ข้อมูลที่เปลี่ยนได้ และมีโค้ดมากกว่าหนึ่งส่วนเอื้อมถึงในเวลาเดียวกัน',
+  },
+  lock: {
+    term: 'Lock',
+    say: 'ล็อก',
+    meaning: 'ของที่ถือได้ทีละงาน งานที่มาทีหลังต้องหยุดรอจนกว่าจะคืน บางที่เรียก mutex ถ้าเป็น semaphore (เซมาฟอร์) อาจตั้งให้ถือพร้อมกันได้หลายงาน เล่มนี้ใช้คำว่า semaphore กับแบบที่ถือได้ทีละงาน',
+    root: 'คนละเรื่องกับแผงล็อกของประตูตู้',
+  },
+  atomic: {
+    term: 'Atomic',
+    say: 'อะตอมมิก',
+    meaning: 'ทำจบในจังหวะเดียว ไม่มีใครแทรกกลางได้',
+    root: 'มาจากภาษากรีก แปลว่าแบ่งไม่ได้',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+
+<div class="pp-table-wrap">
+<table class="pp-table">
+  <thead><tr><th>11 ส.ค.</th><th>ใครเซฟ</th><th>เบอร์ลงท้าย</th><th>รูป</th></tr></thead>
+  <tbody>
+    <tr><td>18:20:05</td><td>ไรเดอร์ฝากของ</td><td>07</td><td>รอส่ง</td></tr>
+    <tr><td>18:21:02</td><td>หน้าเว็บของลูกบ้าน</td><td><strong>42</strong></td><td>รอส่ง</td></tr>
+    <tr><td>18:21:10</td><td>งานเก็บรูป</td><td><strong>07</strong></td><td>ส่งแล้ว</td></tr>
+  </tbody>
+</table>
+</div>
+<p>
+  ประวัติของพัสดุ 533918 ที่ตู้ 104 ลูกบ้านได้อีเมลว่าของมาถึง เปิดหน้าเว็บดู เห็นว่ายังเป็นเบอร์เก่าที่เลิกใช้ไปแล้ว ก็แก้เดี๋ยวนั้น แปดวินาทีต่อมาเบอร์กลับไปเป็นเลขเดิม
+</p>
+<p>
+  ไม่มีใครกดย้อนกลับ วันศุกร์หนึ่งทุ่มข้อความเตือนว่ามีของค้างสามวันเลยไปถึงคนแปลกหน้าที่ถือเบอร์นั้นอยู่ตอนนี้ (ลูกบ้านคนนี้เลือกรับรหัสทางอีเมลอย่างเดียว คนแปลกหน้าเลยไม่เคยได้รหัส) วันจันทร์นิติส่งเรื่องมา ขิมเปิดประวัติดูก็เจอสามบรรทัดนี้
+</p>
+<p class="pp-tone">เหตุการณ์ โค้ด และภาพเป็นของผม โค้ดรันจริงด้วย Python 3.13 แนวคิดมาจาก Topic 34 ครึ่งแรก</p>
+
+<h2>โค้ดถูกทั้งสองฝั่ง</h2>
+<p class="pp-where">Topic 34 · Nonatomic Updates</p>
+<p>
+  หน้าเว็บโหลดแถวของพัสดุ แก้เบอร์ แล้วเซฟ งานเก็บรูปในเซิร์ฟเวอร์ก็โหลดแถวเดียวกัน รอส่วนรูปส่งรูปให้เสร็จ แก้คอลัมน์รูป แล้วเซฟ อ่านโค้ดทีละฝั่งไม่มีอะไรผิดเลย
+</p>
+<p>
+  ขิมเลยเอามารันพร้อมกัน ให้หน้าเว็บเริ่มช้ากว่านิดหน่อยเหมือนเย็นวันนั้น ในโค้ด <code>Thread(target=edit)</code> คือให้ <code>edit</code> ทำงานไปพร้อมกับอย่างอื่น <code>start</code> คือเริ่ม และ <code>join</code> คือรอจนมันเสร็จ
+</p>
+
+<CodeBlock lang="python" title="lost.py" code={lost} />
+<CodeBlock lang="text" title="ลองรันจริง" code={lostOut} />
+<p>
+  โค้ดชุดเดียวกัน ต่างกันแค่รูปใช้เวลาส่งนานเท่าไหร่ งานรูปไม่ได้ตั้งใจแตะเบอร์ มันเซฟทั้งแถวจากสำเนาที่หยิบมาตั้งแต่ต้น วันนั้นบริษัทรับฝากรูปตอบช้า ต้องส่งใหม่อีกสองรอบ สำเนาเลยอายุ 65 วินาที และในนั้นยังเป็นเบอร์เก่า
+</p>
+<ZoomableDiagram caption="ลูกบ้านแก้เบอร์ไปแล้ว แต่งานรูปยังถือเบอร์เก่า (วาดเอง)">
+  <svg viewBox="0 0 712 340" role="img" aria-label="งานรูปถือสำเนาแถวตั้งแต่ 18:20:05 ถึง 18:21:10 ลูกบ้านแก้เบอร์เป็น 42 ตอน 18:21:02 แล้วแปดวินาทีต่อมาถูกเขียนทับกลับเป็น 07">
+    <line x1="150" y1="46" x2="150" y2="252" style="stroke:var(--rd-line)" stroke-width="2" />
+    <line x1="526.2" y1="46" x2="526.2" y2="252" style="stroke:var(--rd-line)" stroke-width="2" />
+    <line x1="579" y1="46" x2="579" y2="252" style="stroke:var(--rd-line)" stroke-width="2" />
+    <text x="150" y="32" text-anchor="middle" font-size="16" style="fill:var(--rd-ink)">18:20:05</text>
+    <text x="520.2" y="32" text-anchor="end" font-size="16" style="fill:var(--rd-ink)">18:21:02</text>
+    <text x="575" y="32" text-anchor="start" font-size="16" style="fill:var(--rd-ink)">18:21:10</text>
+    <text x="30" y="92" text-anchor="start" font-size="18" font-weight="700" style="fill:var(--rd-strong)">งานรูป</text>
+    <rect x="150" y="66" width="429" height="40" rx="6" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="166" y="92" text-anchor="start" font-size="17" style="fill:var(--rd-strong)">ถือสำเนาที่เบอร์ลงท้าย 07</text>
+    <text x="30" y="162" text-anchor="start" font-size="18" font-weight="700" style="fill:var(--rd-strong)">ลูกบ้าน</text>
+    <circle cx="526.2" cy="156" r="10" style="fill:var(--rd-accent)" />
+    <text x="506.2" y="162" text-anchor="end" font-size="17" style="fill:var(--rd-strong)">แก้เบอร์เป็น 42</text>
+    <text x="30" y="232" text-anchor="start" font-size="18" font-weight="700" style="fill:var(--rd-strong)">ในตาราง</text>
+    <rect x="150" y="206" width="374.2" height="40" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="338.1" y="232" text-anchor="middle" font-size="18" font-weight="700" style="fill:var(--rd-strong)">07</text>
+    <rect x="526.2" y="206" width="52.8" height="40" rx="6" style="fill:var(--rd-accent);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <rect x="581" y="206" width="100" height="40" rx="6" style="fill:var(--rd-surface-2);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="631" y="232" text-anchor="middle" font-size="18" font-weight="700" style="fill:var(--rd-strong)">07</text>
+    <line x1="552.6" y1="250" x2="552.6" y2="270" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="552.6" y="290" text-anchor="middle" font-size="17" font-weight="700" style="fill:var(--rd-strong)">42 อยู่ได้แปดวินาที</text>
+  </svg>
+</ZoomableDiagram>
+<p>
+  ขิมค้นย้อนหลัง เจอแบบนี้สามแถวใน 11 วัน เดือนกรกฎาคมไม่มีเลย ตอนนั้นงานรูปจบภายในหกวินาทีก่อนไรเดอร์เดินไป พอขิมย้ายมันไปทำทีหลังเมื่อวันที่ 6 มันก็มีเวลาส่งใหม่ได้เป็นนาที แล้วนาทีนั้นก็ตรงกับตอนที่อีเมลชวนลูกบ้านเปิดหน้าเว็บพอดี
+</p>
+<blockquote class="pp-quote">
+  <p lang="en">Shared State Is Incorrect State</p>
+  <cite>Tip 57 · ข้อมูลที่หลายส่วนแก้ได้พร้อมกัน เชื่อไม่ได้</cite>
+</blockquote>
+
+<h2>ตรงนี้มี lock อยู่แล้วนะ</h2>
+<p class="pp-where">Topic 34 · Semaphores and Other Forms of Mutual Exclusion</p>
+<p>
+  แบงค์เปิดงานเก็บรูปให้ดู มี <ReadsTerm t={TERMS.lock} text="lock" /> ของพัสดุแต่ละชิ้นจริง ๆ เขียนด้วย <code>with</code> ตามที่ทีมใช้กันมาตั้งแต่พฤษภาคม ซึ่งออกจากบล็อกทางไหนก็คืน lock ให้เอง ต่อให้ออกเพราะ error มันเคยช่วยไว้แล้วด้วย มีเย็นหนึ่งบริษัทรูปตอบกลับมาแบบไม่มี <code>status</code> งานหยุดกลางคัน แต่ lock ถูกคืน
+</p>
+<CodeBlock lang="python" title="raised.py" code={raised} />
+<CodeBlock lang="text" title="ลองรันจริง" code={raisedOut} />
+<p>
+  ถ้าหยิบเองคืนเองแบบ <code>by_hand</code> บรรทัดคืนจะไม่มีวันได้ทำงาน งานถัดไปของพัสดุชิ้นนั้นก็รอไปตลอด (ในโค้ดผมให้รอแค่ 0.2 วินาที จะได้เห็นคำตอบ)
+</p>
+<p>
+  lock ตัวนี้เลยไม่ได้เสียตรงไหน แต่เบอร์ก็ยังหาย ขิมค้นคำว่า <code>save(</code> ทั้งเซิร์ฟเวอร์ เจอสามที่
+</p>
+<div class="pp-table-wrap">
+<table class="pp-table">
+  <thead><tr><th>ใครเซฟทั้งแถว</th><th>หยิบ lock ไหม</th></tr></thead>
+  <tbody>
+    <tr><td>งานเก็บรูป</td><td>หยิบ</td></tr>
+    <tr><td>หน้าเว็บของลูกบ้าน</td><td>ไม่</td></tr>
+    <tr><td>สคริปต์หกโมงเช้า จดว่าบอกลูกบ้านแล้วว่าของย้ายไปอยู่กับนิติ</td><td>ไม่</td></tr>
+  </tbody>
+</table>
+</div>
+<p>
+  lock กั้นได้แค่คนที่มาขอ หน้าเว็บเขียนไว้ก่อนมี lock สองปี ส่วนสคริปต์หกโมงเช้าแบงค์เขียนเองเมื่อปีที่แล้วและลืมไปแล้วว่ามี ผู้เขียนก็ไม่ไว้ใจข้อตกลงที่ทุกคนต้องจำเอง
+</p>
+<p>
+  ถึงหน้าเว็บจะมาขอก็ยังไม่พอ ตั้งแต่มี 200 ไซต์ เซิร์ฟเวอร์รันเป็นโปรแกรมสองตัว lock ของ Python อยู่ในตัวไหนก็กั้นได้แค่ตัวนั้น (ผมเติมเอง)
+</p>
+<p>
+  ในสามที่นี้ไม่มีตัวแปร global สักตัว แถวเดียวในฐานข้อมูลที่ทุกคนเอื้อมถึงก็เป็น <ReadsTerm t={TERMS.shared} text="shared state" /> ได้แล้ว
+</p>
+
+<h2>บอกแค่คอลัมน์ที่จะแก้</h2>
+<p class="pp-where">Topic 34 · Make the Resource Transactional</p>
+<p>
+  งานรูปอยากบอกแค่ว่าส่งรูปแล้ว ก็ให้มันพูดแค่นั้น ขิมเอา <code>save</code> ออกทั้งสามที่ แล้วให้ฐานข้อมูลแก้ทีละคอลัมน์ในคำสั่งเดียว (<code>?</code> ในคำสั่งคือที่ว่างของค่าที่ส่งตามไป)
+</p>
+<CodeBlock lang="python" title="one_field.py" code={oneField} />
+<CodeBlock lang="text" title="ลองรันจริง" code={oneFieldOut} />
+<p>
+  ตัวอย่างนี้เรียงคำสั่งตามเวลาของเย็นวันนั้น ไม่มี <code>Thread</code> เพราะไม่เหลือขั้นที่อ่านไปถือไว้ให้ใครแทรกแล้ว
+</p>
+<p>
+  งานรูปจะช้าอีกกี่นาทีก็ได้ เพราะไม่มีสำเนาเบอร์อยู่ในมือให้เขียนทับ ส่วนตัว <code>UPDATE</code> เองฐานข้อมูลทำจบในจังหวะเดียว ไม่มีใครแทรกกลางได้ (<ReadsTerm t={TERMS.atomic} text="atomic" />)
+</p>
+<p>
+  สคริปต์หกโมงเช้าก็ไม่ต้องรู้จักข้อตกลงอะไรแล้ว เหลือให้เรียกอยู่ทางเดียวและทางนั้นปลอดภัย ผู้เขียนก็แนะนำให้ที่เก็บข้อมูลเป็นคนกันการแก้ชนกันเอง
+</p>
+<p>
+  (สถานะช่องกับรหัสไม่เคยโดนเรื่องนี้ อยู่คนละตาราง และตั้งแต่พฤษภาคมมีโค้ดแก้ได้ที่เดียว)
+</p>
+
+<h2>แล้วถ้าไม่มีฐานข้อมูล</h2>
+<p class="pp-where">Topic 34 · Make the Resource Transactional</p>
+<p>
+  คอมในตู้ไม่มีฐานข้อมูล มีแค่ไฟล์ จะแก้ค่าเดียวก็ต้องอ่านทั้งไฟล์ แก้ แล้วเขียนทับ เนยเลยเปิดโค้ดที่เขียนไฟล์นั้นดู มี lock อยู่ข้างใน และไม่เคยมีค่าไหนหาย
+</p>
+<CodeBlock lang="python" title="box_file.py" code={shelf} />
+<CodeBlock lang="text" title="ลองรันจริง" code={shelfOut} />
+<p>
+  เนยอยากรู้ว่า lock ตัวนี้กันอะไรอยู่ เลยลบบรรทัด <code>with</code> แล้วขยับสี่บรรทัดใต้มันกลับมาทางซ้าย รันยี่สิบกว่าครั้ง หาย 99 หรือ 100 ใน 100 ทุกครั้ง (<code>sleep</code> คือเวลาเขียนไฟล์ ผมใส่ให้นานพอจะชนกันแทบทุกรอบ ของจริงนาน ๆ ถึงจะชนกันที)
+</p>
+<p>
+  ใส่กลับแล้วเหลือศูนย์ งานที่มาทีหลังต้องรอจนงานแรกเขียนเสร็จ ไฟล์ที่มันอ่านจึงมีค่าของงานแรกอยู่แล้ว ผู้เรียกไม่ต้องรู้ด้วยว่ามี lock
+</p>
+<p>
+  ไฟล์นี้เลยไม่ต้องแก้ แต่ตารางรหัสในตู้ไม่ได้เขียนแบบนี้ ทุกที่ที่แตะมันต้องหยิบ lock เอง เนยไม่สบายใจกับข้อนั้น อีกสองวันจะกลับมาพร้อมวิธีอื่น
+</p>
+
+<h2>พรุ่งนี้ลองทำ</h2>
+<p>
+  หาในโค้ดของคุณสักที่ที่โหลดทั้งแถว แก้คอลัมน์เดียว แล้วเซฟทั้งแถว จดว่าตั้งแต่โหลดถึงเซฟห่างกันได้นานสุดเท่าไหร่ ตัวเลขนั้นคือช่วงที่ของคนอื่นหายได้
+  ไฟล์ที่มีคนแก้อยู่คนเดียวไม่ต้องกังวลเรื่องนี้ (ผมเติมเอง)
+</p>
+
+<details class="expander">
+  <summary>ถ้าเจอชื่อ P กับ V</summary>
+  <div>
+<p>
+  <code>acquire</code> กับ <code>release</code> ใน <code>raised.py</code> มีชื่อเรียกแบบเก่าอีกคู่ ในตำราเก่า ๆ เขียนแค่ตัวอักษร P คือหยิบ V คือคืน คนตั้งคือ Edsger Dijkstra (เอดส์เคอร์ ไดก์สตรา) นักคอมพิวเตอร์ชาวดัตช์ ย่อมาจากคำดัตช์ แต่เป็นคำไหนแน่ยังเถียงกันอยู่
+</p>
+  </div>
+</details>
+
+<details class="expander">
+  <summary>โจทย์: พิพิธภัณฑ์สองประตู</summary>
+  <div>
+<p>
+  พิพิธภัณฑ์นับคนเข้าที่สองประตู แต่ละประตูอ่านยอดรวม บวกหนึ่ง แล้วเขียนกลับ ยอดตอนนี้ 118 มีคนเดินเข้าสองประตูในวินาทีเดียวกัน ยอดเป็นเท่าไหร่ได้บ้าง จะมีวันที่ยอดเกินจริงไหม แล้ว "บวกหนึ่ง" ควรอยู่ที่ไหน
+</p>
+<p>
+  ถ้าไม่ซ้อนกันได้ 120 ถ้าทั้งคู่อ่าน 118 ก่อน ต่างคนต่างเขียน 119 หายไปหนึ่งคน เรื่องนี้ทำให้ยอดขาดเท่านั้น ไม่ทำให้เกิน เพราะทั้งสองประตูมีแต่บวก
+</p>
+<p>
+  ให้ตัวเก็บยอดเป็นคนบวก เช่น <code>UPDATE count SET n = n + 1</code> ประตูบอกแค่ว่ามีคนเข้า ไม่ต้องรู้ว่ายอดเท่าไหร่ ถ้าอยากเห็นของเก่าพังในเทสต์ ให้หน่วงระหว่างอ่านกับเขียนแบบใน <code>lost.py</code>
+</p>
+  </div>
+</details>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ทีมหนึ่งบอกว่าปลอดภัย เพราะโปรแกรมไม่มีตัวแปร global เลย มีแค่ใบสั่งซื้อหนึ่งใบที่ส่งให้ thread พิมพ์ใบเสร็จกับ thread คิดส่วนลด ปลอดภัยไหม',
+      choices: [
+        'ปลอดภัย เพราะส่งเข้าฟังก์ชันตรง ๆ ไม่ได้หยิบจากที่กลาง',
+        'ปลอดภัยถ้าใบสั่งซื้อมีรายการไม่เยอะ',
+        'ไม่ สอง thread ถือใบเดียวกัน แก้แล้วเห็นถึงกัน',
+      ],
+      answer: 2,
+      why: 'ส่งเข้าฟังก์ชันไม่ได้แปลว่าได้คนละใบ ใบเสร็จอาจออกมาครึ่งใบเป็นราคาก่อนลด อีกครึ่งใบเป็นราคาหลังลด',
+    },
+    {
+      q: 'แอปจดบันทึก log มี error บรรทัดเดียวตอน 10:02 ตั้งแต่ 10:03 กดเซฟแล้วค้างทุกครั้ง ไม่มี error เพิ่ม สงสัยอะไรก่อน',
+      choices: [
+        'มีงานหยิบ lock ไปตอน 10:02 แล้วไม่ได้คืน',
+        'ดิสก์เต็ม ทำให้ทุกการเซฟหลังจากนั้นต้องรอพื้นที่ว่าง',
+        'คนใช้กดเซฟซ้ำบ่อยเกินไป',
+      ],
+      answer: 0,
+      why: 'ทุกคนที่มาทีหลังยืนรอเงียบ ๆ จึงไม่มี error สักบรรทัด ไปดูว่าบรรทัดที่พังอยู่ระหว่างหยิบกับคืนหรือเปล่า',
+    },
+    {
+      q: 'สองคนติดแท็กให้รูปเดียวกันในวินาทีเดียว วิธีไหนได้แท็กครบทั้งสองอัน',
+      choices: [
+        'โหลดรายการแท็ก เติมต่อท้าย แล้วเซฟทั้งรายการกลับไป',
+        'คำสั่งเดียว เพิ่มหนึ่งแท็ก',
+        'แบบแรก แต่เซฟสองครั้ง',
+      ],
+      answer: 1,
+      why: 'คำสั่งนี้ไม่ได้พูดถึงแท็กของคนอื่นเลย ส่วนการเซฟซ้ำก็แค่เขียนสำเนาเก่าทับอีกรอบ',
+    },
+  ]}
+/>
+
+<style>
+  .pp-where{margin:-0.4rem 0 0.9rem;font-size:0.82rem;letter-spacing:0.02em;color:var(--rd-accent-text);font-family:var(--rd-heading-font);}
+  .pp-tone{margin-top:0.4rem;font-size:0.92rem;color:var(--rd-muted);}
+  .pp-quote{margin:1.3rem 0 0.8rem;padding:0.75rem 1rem 0.7rem 1.1rem;border-left:3px solid var(--rd-accent);border-radius:0 10px 10px 0;background:var(--rd-surface-2);}
+  .pp-quote p{margin:0;font-size:1rem;line-height:1.6;font-style:italic;color:var(--rd-strong);}
+  .pp-quote cite{display:block;margin-top:0.4rem;font-size:0.78rem;font-style:normal;color:var(--rd-accent-text);}
+  .pp-note{margin:1rem 0 1.2rem;padding:0.8rem 1rem;border:1px solid var(--rd-line);border-radius:6px;background:var(--rd-surface-2);color:var(--rd-ink);}
+  .pp-note p{margin:0.3rem 0;}
+  .pp-table-wrap{overflow-x:auto;margin:1rem 0 1.2rem;}
+  .pp-table{width:100%;border-collapse:collapse;font-size:0.92rem;}
+  .pp-table th,.pp-table td{padding:0.45rem 0.6rem;border-bottom:1px solid var(--rd-line);text-align:left;vertical-align:top;color:var(--rd-ink);}
+  .pp-table th{color:var(--rd-strong);background:var(--rd-surface-2);}
+  details.expander{background:var(--rd-surface-2);border-color:var(--rd-line);}
+</style>
