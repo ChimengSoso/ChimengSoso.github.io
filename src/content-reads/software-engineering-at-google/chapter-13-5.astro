@@ -1,0 +1,308 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 5 ของบทที่ 13 "Test Doubles" · p.275-280 (Interaction Testing ทั้งหัวข้อ, Conclusion)
+// เขียนจาก digest ของบท เริ่มจากร้าน 31 ร้านที่ได้ข้อความสองครั้งในเช้าเดียว แล้วไล่ลบบรรทัดตรวจการเรียกเก้าบรรทัด
+// ตัวเลข: คิววันศุกร์ 52 ร้าน ล้มที่ร้านที่ 32 ส่งไปแล้ว 31 รอบสองส่งครบ 52 ร้าน 31 ร้านได้ซ้ำ
+// ผลรันจริง (ฉบับที่อยู่ในหน้านี้ seg-p1/tmp-E/ep5 · เรตเป็นก้อน per กับ rate และเปิดกล่องจับบั๊กเดียวกัน seg13/tmp/final/ep5): โค้ดเดิมเรียก send ให้ร้านแรก 2 ครั้ง แก้แล้ว 1 · แก้คำสามแบบ ชุดล็อกทั้งประโยคแดง 3 จาก 3 ทุกแบบ ชุดใหม่ 0 จาก 3 · ยอดผิด ชุดเก่าแดง 3 ชุดใหม่แดง 1 · จำเรตไว้ใช้ซ้ำ มีแค่ตัวที่นับการถามเรตที่แดง
+// ไฟล์ใบเสร็จเก่า (seg13/tmp/fix/ep5) สลับ Mailer ด้วย patch แล้วนับการส่ง ลบบรรทัดส่งทิ้งแล้วแดง
+
+const TERMS = {
+  sideEffect: {
+    term: 'Side effect',
+    say: 'ไซด์ เอฟเฟกต์',
+    meaning: 'ผลที่เกิดนอกฟังก์ชัน เรียก send() แล้วมือถือของร้านดัง เรียก rates.get() แล้วไม่มีอะไรเปลี่ยน',
+    root: 'แปลว่าผลข้างเคียง',
+  },
+  overspec: {
+    term: 'Overspecification',
+    say: 'โอเวอร์สเปซิฟิเคชัน',
+    meaning: 'เทสต์ล็อกไว้เกินเรื่องที่มันตรวจ เช่น เทสต์เรื่องยอดเงินที่แดงเพราะเปลี่ยนคำว่าเลยเป็นเกิน',
+  },
+  detector: {
+    term: 'Change-detector test',
+    say: 'เชนจ์ ดีเทกเตอร์ เทสต์',
+    meaning: 'เทสต์ที่บอกได้แค่ว่ามีคนแก้ไฟล์ อย่างสามตัวเมื่อกี้ แค่เปลี่ยนเลยเป็นเกินก็แดงครบ',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const job = `def remind(store, today, messenger):
+    sent = []
+    for bill in store.to_remind(today):
+        messenger.send(bill['phone'], f"บิล {bill['number']} เลยกำหนด {bill['late']} วัน")
+        sent.append(bill['number'])
+    store.mark_reminded(sent, today)          # จดทีเดียวตอนจบ`;
+
+const twice = `# two_bills() คือตารางที่มีบิลค้างสองใบของสองร้าน
+# ร้านแรกเบอร์ 0815550142 ร้านที่สองเบอร์ 0815550143
+def test_shop_is_reminded_once_even_after_a_crash():
+    store, messenger = two_bills(), Mock()
+    # ครั้งที่ 2 เน็ตหลุด ครั้งอื่นส่งได้
+    messenger.send.side_effect = [None, ConnectionError, None, None]
+    with pytest.raises(ConnectionError):
+        remind(store, TODAY, messenger)
+    remind(store, TODAY, messenger)
+    assert messenger.send.mock_calls.count(call('0815550142', ANY)) == 1`;
+
+const fixed = `         messenger.send(bill['phone'], f"บิล {bill['number']} เลยกำหนด {bill['late']} วัน")
+-        sent.append(bill['number'])
+-    store.mark_reminded(sent, today)          # จดทีเดียวตอนจบ
++        store.mark_reminded([bill['number']], today)`;
+
+const locked = `m.send.assert_called_once_with(
+    '0815550142', 'บิล INV-0042 ยอด 11,040.00 บาท เลยกำหนด 10 วัน')`;
+
+const loose = `A = {'number': 'INV-0042', 'phone': '0815550142', 'yen': 48000, 'late': 10}
+
+
+def run(bills):                               # รันงานกับ Mock แล้วคืน Mock ให้ตรวจ
+    rates, messenger = Mock(), Mock()
+    rates.get.return_value = {'per': 100, 'rate': '23'}
+    remind_yen(bills, rates, messenger)
+    return rates, messenger
+
+
+def sent(m):                                  # (เบอร์, ข้อความ) ที่ส่งไป
+    return m.send.call_args.args
+
+
+def test_amount():
+    _, m = run([A])
+    assert '11,040.00' in sent(m)[1]
+
+
+def test_phone():
+    _, m = run([A])
+    m.send.assert_called_once_with('0815550142', ANY)`;
+
+const forgot = `messenger.send('บิล INV-0042 เลยกำหนด 10 วัน')   # ลืมใส่เบอร์
+
+Mock()
+  ผ่าน
+create_autospec(SmsMessenger, instance=True)
+  TypeError: missing a required argument: 'text'
+Outbox()
+  TypeError: Outbox.send() missing 1 required
+  positional argument: 'text'`;
+
+const outbox = `class Outbox:
+    def __init__(self):
+        self.sent = {}
+
+    def send(self, phone, text):
+        self.sent.setdefault(phone, []).append(text)`;
+---
+<p>
+  สมมุติวันศุกร์ที่ 11 ธันวาคม เก้าโมงครึ่ง เจ้าของร้านซ่อมจักรยานโทรหาพี่ตุ๊ก "ทวงครั้งเดียวก็พอไหม" SMS ทวงหนี้เข้ามาสองครั้งในเช้าเดียว ข้อความเหมือนกันทุกตัวอักษร
+</p>
+<p>
+  เปาเปิดบันทึกของงานเตือนหนี้ คิวเช้านี้มี 52 ร้าน รอบเก้าโมงเน็ตหลุดตอนส่งร้านที่ 32 งานเลยล้ม เคนกดรันใหม่ตอนเก้าโมงยี่สิบ คราวนี้ครบทั้ง 52
+</p>
+<p class="sg-tone">คน เหตุการณ์ และตัวเลขของทีมผมแต่งเอง โค้ดกับผลมาจากการรันจริงบน Python 3.13 กับ pytest 9.2 ที่บอกว่าเป็นของเล่มหรือผู้เขียนมาจากบทที่ 13</p>
+
+<h2>31 ร้านได้สองครั้ง</h2>
+<p class="sg-where">บทที่ 13 · p.277</p>
+<CodeBlock lang="python" title="ลูปส่งของงานเตือนหนี้ (เขียนย่อเป็นฟังก์ชันเดียว)" code={job} />
+
+<ZoomableDiagram caption="งานล้มก่อนถึงบรรทัดที่จด รอบสองจึงเริ่มจากร้านแรก (วาดเอง)">
+  <svg viewBox="0 0 700 290" role="img" aria-label="แถบสามแถบ รอบเก้าโมง ส่งร้านที่หนึ่งถึงสามสิบเอ็ดแล้วล้ม รอบเก้าโมงยี่สิบแบบเดิม ส่งร้านที่หนึ่งถึงห้าสิบสอง สามสิบเอ็ดร้านแรกได้ซ้ำ แบบที่แก้แล้ว รอบสองเริ่มที่ร้านสามสิบสอง" font-family="Sarabun, sans-serif">
+    <text x="36" y="38" font-size="16" style="fill:var(--rd-ink)">รอบ 09:00 ส่งร้านที่ 1 ถึง 31 แล้วล้ม</text>
+    <rect x="36" y="48" width="374" height="30" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+    <line x1="410" y1="42" x2="410" y2="84" style="stroke:var(--rd-bad)" stroke-width="4" />
+    <text x="36" y="118" font-size="16" style="fill:var(--rd-ink)">รอบ 09:20 โค้ดเดิม ส่งร้านที่ 1 ถึง 52</text>
+    <rect x="36" y="128" width="374" height="30" style="fill:var(--rd-bad-soft);stroke:var(--rd-bad)" stroke-width="2" />
+    <text x="223" y="149" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">31 ร้านได้ซ้ำ</text>
+    <rect x="410" y="128" width="254" height="30" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="537" y="149" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">21 ร้าน</text>
+    <text x="36" y="198" font-size="16" style="fill:var(--rd-ink)">รอบสองถ้าจดทุกครั้งที่ส่ง เริ่มที่ร้าน 32</text>
+    <rect x="36" y="208" width="374" height="30" style="fill:none;stroke:var(--rd-line)" stroke-width="1.5" stroke-dasharray="5 5" />
+    <text x="223" y="229" text-anchor="middle" font-size="15" style="fill:var(--rd-muted)">ข้าม</text>
+    <rect x="410" y="208" width="254" height="30" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+    <text x="537" y="229" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">21 ร้าน</text>
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ทีมนี้ติดนิสัยจากบทที่ 12 ไปแล้วว่าให้ถามผลลัพธ์ อย่าถามว่าเรียกใคร (<a href="/reads/software-engineering-at-google/chapter-12-2/">ตอนที่ 2 ของบทที่ 12</a>) เปาลองถาม "บิลยังค้างอยู่ไหม" ยังค้าง "วันนี้เตือนแล้วหรือยัง" เตือนแล้ว ถูกทั้งสองข้อ จะส่งหนึ่งครั้งหรือสองครั้งก็ตอบแบบนี้
+</p>
+<p>เรื่องที่ร้านโกรธคือจำนวนครั้ง เทสต์ตัวนี้จึงต้องนับการเรียก</p>
+<CodeBlock lang="python" title="ตัวที่จับบั๊กได้ ให้ร้านที่สองส่งไม่สำเร็จในรอบแรก" code={twice} />
+<p>บรรทัดสุดท้ายนับว่ามีการเรียก <code>send</code> ด้วยเบอร์ของร้านแรกกี่ครั้ง <code>ANY</code> จาก <code>unittest.mock</code> แปลว่าช่องข้อความเป็นอะไรก็ได้ รันกับโค้ดเดิม แดง นับได้ 2 ครั้ง ย้ายการจดเข้าไปอยู่ใน loop แล้วเขียว</p>
+<CodeBlock lang="diff" title="ที่แก้" code={fixed} />
+<p>
+  ถ้าไฟดับหลังส่งแต่ก่อนจดพอดี ยังซ้ำได้หนึ่งร้าน เปาเขียนบอกไว้ในคอมเมนต์
+</p>
+
+<h2>แล้วอีกเก้าบรรทัดล่ะ</h2>
+<p class="sg-where">บทที่ 13 · p.277-278</p>
+<p>
+  ในไฟล์เทสต์เดิมมี <code>assert_called</code> อยู่แล้วเก้าบรรทัด หมิวลองลบบรรทัดที่ตรวจว่ามีการถามเรตเงินเยนออก แล้วทำโค้ดให้คิดเรตผิดไปร้อยเท่า ยังแดงอยู่ดี เทสต์ที่ดูยอดเงินในข้อความเป็นตัวจับได้ ถ้าถามเรตมาแล้วใช้ผิด ยอดก็ต้องเพี้ยน
+</p>
+<p>
+  เธอใส่บรรทัดนั้นกลับ แล้วลองอีกทาง ให้โค้ดจำเรตไว้ใช้ทั้งรอบ ไม่ต้องถามใหม่ทุกบิล ข้อความเหมือนเดิมทุกตัวอักษร ตัวที่แดงมีตัวเดียว คือตัวที่นับว่าถามเรตกี่ครั้ง สรุปว่าบรรทัดนี้ลบแล้วไม่เสียอะไร เก็บไว้ก็แดงเปล่า ๆ
+</p>
+<p>จากนั้นทั้งคู่ถามทีละบรรทัดว่า เรียกแล้วข้างนอกมีอะไรเปลี่ยนไหม</p>
+<div class="sg-table-wrap">
+  <table class="sg-table">
+    <thead><tr><th>ตรวจว่าเรียก</th><th>กี่บรรทัด</th><th>ข้างนอกเปลี่ยนไหม</th><th>ทำอะไร</th></tr></thead>
+    <tbody>
+      <tr><td>อ่านบิล ชื่อร้าน เรต วันที่</td><td>7</td><td>ไม่ แค่หยิบมา</td><td>ลบ</td></tr>
+      <tr><td><code>store.mark_reminded</code></td><td>1</td><td>เปลี่ยน แต่ถามตารางกลับได้</td><td>ถามตารางแทน</td></tr>
+      <tr><td><code>messenger.send</code></td><td>1</td><td>มือถือของร้านดัง</td><td>เก็บ</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>
+  การเปลี่ยนแปลงข้างนอกแบบนี้เรียกว่า <ReadsTerm t={TERMS.sideEffect} text="side effect" /> มีข้อสังเกตที่ใช้ได้เร็วด้วย ใน 7 บรรทัดที่ลบไป ทุกอันเป็นฟังก์ชันที่เทสต์เพิ่งสั่งคำตอบให้มันเอง ถ้าโค้ดไม่ถาม ก็ไม่ได้คำตอบไปใช้ ผลที่ออกมาจะฟ้องเอง ไม่ต้องตรวจซ้ำว่าถามหรือยัง พอเหลือบรรทัดเดียว คนเปิดไฟล์รู้เลยว่าเรื่องนี้สำคัญ
+</p>
+
+<h2>แก้คำเดียว แดงสามตัว</h2>
+<p class="sg-where">บทที่ 13 · p.276-277, p.279</p>
+<p>บ่ายนั้นพี่ตุ๊กขอเปลี่ยนคำในข้อความให้นุ่มลง เทสต์ของตัวข้อความอยู่อีกไฟล์หนึ่ง มีสามตัว เรื่องยอดเงิน จำนวนวัน และเบอร์ ทั้งสามตัวจบด้วยบรรทัดแบบนี้</p>
+<CodeBlock lang="python" title="ก่อนแก้" code={locked} />
+<p>
+  เปาแกล้งแก้ข้อความสี่แบบ เปลี่ยนคำหนึ่งคำ ต่อท้ายคำขออภัย ขึ้นต้นด้วยชื่อแอป และคิดยอดเงินผิด แดงสามตัวเท่ากันหมด มีแบบสุดท้ายแบบเดียวที่ร้านเดือดร้อน แต่ดูจากสีแล้วแยกไม่ออก
+</p>
+<p>
+  อาการนี้เรียกว่า <ReadsTerm t={TERMS.overspec} text="overspecification" /> ถ้าหนักเข้า คนใน Google บางคนมีชื่อล้อให้ว่า <ReadsTerm t={TERMS.detector} text="change-detector test" /> ทางแก้อยู่ที่บรรทัดสุดท้ายของแต่ละตัว ตัวเรื่องยอดเงินมองหาแค่ยอด ตัวเรื่องเบอร์ใส่ <code>ANY</code> ในช่องข้อความที่มันไม่สนใจ ส่วน <code>remind_yen()</code> คืองานที่แปลงยอดเยนเป็นบาทแล้วส่ง
+</p>
+<CodeBlock lang="python" title="หลังแก้ (ตัดมาสองตัว)" code={loose} />
+<p>แล้วลองสี่แบบเดิมอีกครั้ง</p>
+<div class="sg-table-wrap">
+  <table class="sg-table">
+    <thead><tr><th>ลองรันจริง</th><th>ล็อกทั้งประโยค</th><th>ล็อกเรื่องเดียว</th></tr></thead>
+    <tbody>
+      <tr><td>"เลยกำหนด" เป็น "เกินกำหนด"</td><td>แดง 3</td><td>แดง 0</td></tr>
+      <tr><td>ต่อท้ายว่าขออภัยหากชำระแล้ว</td><td>แดง 3</td><td>แดง 0</td></tr>
+      <tr><td>ขึ้นต้นด้วยชื่อแอป</td><td>แดง 3</td><td>แดง 0</td></tr>
+      <tr><td>คิดยอดเงินผิด</td><td>แดง 3</td><td>แดง 1 ตัวที่ชื่อเรื่องยอดเงิน</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>คราวนี้แถวล่างสุดแดงตัวเดียว และชื่อของมันบอกเลยว่าให้ไปดูยอดเงิน</p>
+
+<h2>กล่องขาออก</h2>
+<p class="sg-where">บทที่ 13 · p.275-276 · โค้ดของเราเอง</p>
+<p>หมิวสงสัยว่าบรรทัดที่เหลืออยู่เชื่อได้แค่ไหน เธอแกล้งเรียก <code>send</code> โดยลืมใส่เบอร์</p>
+<CodeBlock lang="text" title="ลองรันจริงกับของแทนสามแบบ" code={forgot} />
+<p>
+  <code>Mock()</code> รับหมดไม่ว่าจะเรียกแบบไหน เขียนง่ายจนต้องคอยห้ามตัวเอง <code>create_autospec</code> เทียบกับคลาสจริงให้ว่าใส่ครบช่องไหม ที่มันฟ้องว่าขาด <code>text</code> เพราะ Python เอาข้อความไปใส่ช่องเบอร์แล้ว ส่วน <code>Outbox</code> (แปลว่ากล่องขาออก) คือ <code>FakeMessenger</code> ของเปาที่ตัดเหลือแต่ที่เก็บข้อความ
+</p>
+<CodeBlock lang="python" title="outbox" code={outbox} />
+<p>
+  พอมีกล่องนี้ คำถามก็กลับมาเป็นแบบถามผลลัพธ์ได้ ในกล่องของร้านซ่อมจักรยานมีกี่ข้อความ ถ้าใส่เบอร์สลับช่องกับข้อความก็รู้ เพราะเปิดกล่องของร้านแล้วจะว่าง ลองกับอีกสองแบบแล้วผ่านทั้งคู่ เล่มก็อยากให้ถามผลลัพธ์ทุกครั้งที่ถามได้
+</p>
+
+<h2>ส่งแล้ว แปลว่าถึงไหม</h2>
+<p class="sg-where">บทที่ 13 · p.276-277, p.280</p>
+<p>
+  สี่โมงเย็น ร้านดอกไม้โทรมาบอกว่าไม่เคยได้ข้อความเลย เทสต์เขียวทุกตัว บันทึกของระบบจริงก็บอกว่าเรียก <code>send</code> ให้ร้านนี้แล้วหนึ่งครั้ง แต่ร้านเปลี่ยนเบอร์มาสามเดือนแล้ว
+</p>
+<blockquote class="sg-quote">
+  <p lang="en">it can't tell you that the system under test is working properly</p>
+  <cite>บทที่ 13 · p.276</cite>
+</blockquote>
+<p>
+  แปลว่า มันบอกไม่ได้ว่าระบบที่เราเทสต์ทำงานถูกต้อง ประโยคนี้พูดถึงการตรวจการเรียก เรารู้แค่ว่าได้ฝากไปแล้ว เบอร์เก่าต้องไปแก้ที่ข้อมูลร้าน เทสต์ตัวไหนก็ช่วยไม่ได้ แต่ถ้าวันหนึ่งฝากแล้วไม่ถึงสักร้าน เปาอยากรู้ก่อนร้าน เลยเพิ่มเทสต์ที่ส่งเข้าเบอร์ทดสอบคืนละครั้ง แล้วถามบริษัท SMS ว่าถึงหรือยัง (บทที่ 14 คุยต่อ)
+</p>
+<p>ก่อนกลับบ้าน เปาไล่ของแทนที่ทีมใช้ในสองสัปดาห์นี้มาวางเรียงกัน ถามจากบนลงล่าง ได้คำตอบแรกที่ใช่ก็หยุด</p>
+
+<ZoomableDiagram caption="ลำดับคำถามที่ทีมใช้เลือกว่าเทสต์ควรใช้อะไร (วาดเอง)">
+  <svg viewBox="0 0 700 352" role="img" aria-label="คำถามเรียงจากบนลงล่าง จำนวนครั้งคือเรื่องที่ตรวจไหม นับการเรียก SMS ห้ามซ้ำ อยากได้สถานการณ์ที่รอไม่ไหวไหม ใช้ stub วันหยุดไม่มีเรต ของจริงเร็วและนิ่งไหม ใช้ของจริง ตารางบิล ถ้าไม่ใช่สักข้อ ใช้ fake ตัวออกเลขบิล" font-family="Sarabun, sans-serif">
+    {([
+      ['จำนวนครั้งคือเรื่องที่ตรวจไหม', 'นับการเรียก', 'SMS ห้ามซ้ำ'],
+      ['อยากได้สถานการณ์ที่รอไม่ไหวไหม', 'ใช้ stub', 'วันหยุดไม่มีเรต'],
+      ['ของจริงเร็วและนิ่งไหม', 'ใช้ของจริง', 'ตารางบิล จำนวนเงิน'],
+      ['ไม่ใช่สักข้อ', 'ใช้ fake', 'ตัวออกเลขบิล'],
+    ] as const).map(([q, a, eg], i) => (
+      <g>
+        <rect x="34" y={24 + i * 72} width="282" height="50" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="175" y={55 + i * 72} text-anchor="middle" font-size="16" style="fill:var(--rd-ink)">{q}</text>
+        <text x="348" y={43 + i * 72} text-anchor="middle" font-size="14" style="fill:var(--rd-muted)">{i < 3 ? 'ใช่' : ''}</text>
+        <line x1="316" y1={50 + i * 72} x2="380" y2={50 + i * 72} style="stroke:var(--rd-good)" stroke-width="2.5" />
+        <rect x="380" y={24 + i * 72} width="286" height="50" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+        <text x="396" y={55 + i * 72} font-size="16" font-weight="700" style="fill:var(--rd-strong)">{a}</text>
+        <text x="652" y={55 + i * 72} text-anchor="end" font-size="15" style="fill:var(--rd-ink)">{eg}</text>
+        {i < 3 && <line x1="175" y1={74 + i * 72} x2="175" y2={96 + i * 72} style="stroke:var(--rd-line-strong)" stroke-width="2" />}
+        {i < 3 && <text x="186" y={90 + i * 72} font-size="14" style="fill:var(--rd-muted)">ไม่</text>}
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  บางวันสองช่องก็ใช้ได้ทั้งคู่ ในรูป SMS อยู่ช่องนับการเรียกตามเทสต์เมื่อเช้า แต่พอมีกล่องขาออกแล้ว เปิดกล่องดูก็จับบั๊กเดียวกันได้ เปาเลยย้ายเทสต์ตัวนั้นไปเปิดกล่อง เพราะเล่มว่าที่ Google การถามผลลัพธ์อยู่ได้นานกว่าเมื่อโค้ดโตขึ้น แต่ผู้เขียนเองก็ว่าเรื่องนี้มักไม่มีคำตอบเดียว ต้องชั่งเอาทีละครั้ง
+</p>
+<p>
+  ไฟล์ส่งใบเสร็จอายุห้าปีจาก<a href="/reads/software-engineering-at-google/chapter-13-1/">ตอนแรกของบทนี้</a>ไม่ลงช่องไหนเลย มันมีเทสต์ตัวเดียว สลับตัวส่งอีเมลเป็น <code>Mock()</code> แล้วนับว่าถูกเรียกหนึ่งครั้ง รู้ได้ไม่มาก แต่ถ้าใครเผลอลบบรรทัดส่งทิ้ง มันแดง (ลองรันแล้ว) เล่มก็ยอมให้ใช้แบบนี้ไปพลาง (p.277) เปาเขียนกำกับไว้ว่า วันที่ไฟล์นี้เปิดช่องให้เสียบ fake ได้ ให้เปลี่ยนเทสต์ตัวนี้ไปถามผลลัพธ์แทน
+</p>
+
+<h2>ถ้าทีมเราไม่ใช่ Google</h2>
+<p class="sg-where">ความเห็นของผม</p>
+<p>
+  <strong>เอามาใช้:</strong> คำถามเดียวว่าเรียกแล้วข้างนอกเปลี่ยนไหม กับกล่องขาออกสำหรับ SMS และอีเมล เรื่องนี้ไม่ขึ้นกับขนาดทีม
+</p>
+<p>
+  <strong>ไม่ต้องเอามา:</strong> แทบไม่มีอะไรต้องทิ้ง แต่ถ้าทีมยังไม่มีเทสต์ที่คุยกับระบบทดสอบของจริงเลยสักตัว ทำตัวนั้นก่อน
+</p>
+<p>
+  ให้ AI เขียนเทสต์จากโค้ดที่มีอยู่ มันเห็นแต่ว่าโค้ดเรียกใคร ไม่เห็นว่าเรารับปากอะไรกับร้าน เทสต์ที่ได้จึงมักเฝ้าโค้ด ไม่ได้เฝ้าร้าน อ่านก่อนรับทุกครั้ง
+</p>
+
+<h2>สัปดาห์นี้ลองทำ</h2>
+<p>
+  ค้น <code>assert_called</code> หรือ <code>verify(</code> ในหนึ่งไฟล์ แล้วถามทีละบรรทัดว่าเรียกแล้วข้างนอกเปลี่ยนไหม บรรทัดที่ตอบว่าไม่ ลองลบ แล้วทำโค้ดให้ผิดดูว่ายังมีตัวอื่นจับได้หรือเปล่า ถ้าไม่มีใครจับได้ แปลว่ายังขาดเทสต์ที่ถามผลลัพธ์ เขียนตัวนั้นก่อนค่อยลบ
+</p>
+<p>ถ้างานคือการลดจำนวนครั้งที่เรียก เช่น บริการที่คิดเงินต่อครั้ง การนับก็ตรงเรื่องแล้ว แม้จะเป็นแค่การอ่าน</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'เทสต์ระบบประตูอัตโนมัติตรวจสามการเรียก อ่านบัตรพนักงาน อ่านเวลา และสั่งปลดล็อก ควรเก็บบรรทัดไหน',
+      choices: [
+        'อ่านบัตรกับอ่านเวลา เพราะถ้าไม่อ่านก่อน จะปลดล็อกให้ผิดคน',
+        'ทั้งสาม',
+        'สั่งปลดล็อก',
+      ],
+      answer: 2,
+      why: 'ปลดล็อกแล้วประตูเปิดจริง ส่วนบัตรกับเวลาถ้าอ่านผิด ประตูจะเปิดให้ผิดคน เทสต์ที่ดูว่าใครเข้าได้จับเรื่องนี้อยู่แล้ว',
+    },
+    {
+      q: 'เทสต์ชื่อ "ใบเสร็จต้องมีเลขผู้เสียภาษี" เทียบทั้งใบเสร็จทุกตัวอักษร สัปดาห์นี้แดงเพราะเปลี่ยนเบอร์โทรบริษัท แก้เทสต์อย่างไร',
+      choices: [
+        'ตรวจแค่ว่ามีเลขผู้เสียภาษีอยู่ในใบเสร็จ',
+        'ใส่เบอร์ใหม่ลงในเทสต์ แล้วจดไว้ว่าเปลี่ยนเบอร์รอบหน้าต้องแก้ตรงนี้ด้วย',
+        'ลบเทสต์ทิ้ง',
+      ],
+      answer: 0,
+      why: 'ชื่อบอกอยู่แล้วว่าตรวจเรื่องเดียว ถ้าอยากเฝ้าเบอร์โทรด้วย ให้มีเทสต์ของเบอร์โทรต่างหากอีกตัว',
+    },
+    {
+      q: 'แอปโอนแต้มระหว่างเพื่อน เทสต์ตรวจว่า transfer(50) ถูกเรียกหนึ่งครั้ง ตารางแต้มเป็น SQLite ในหน่วยความจำ จะทำให้ดีขึ้นอย่างไร',
+      choices: [
+        'เพิ่มการตรวจว่าอ่านแต้มของทั้งสองคนก่อนโอน จะได้ครบทุกขั้นตอน',
+        'ถามแต้มของทั้งสองคนหลังโอน',
+        'ใช้ ANY แทน 50',
+      ],
+      answer: 1,
+      why: 'ตารางถามกลับได้และเร็ว ถ้าโอนออกแล้วลืมเข้าอีกฝั่ง การถามแต้มจะเห็น การนับว่าเรียกแล้วจะไม่เห็น',
+    },
+  ]}
+/>
+
+<style>
+  .sg-where{margin:-0.4rem 0 0.9rem;font-size:0.82rem;letter-spacing:0.02em;color:var(--rd-accent-text);font-family:var(--rd-heading-font);}
+  .sg-tone{margin-top:0.4rem;font-size:0.92rem;color:var(--rd-muted);}
+  .sg-quote{margin:1.3rem 0 0.8rem;padding:0.75rem 1rem 0.7rem 1.1rem;border-left:3px solid var(--rd-accent);border-radius:0 8px 8px 0;background:var(--rd-surface-2);}
+  .sg-quote p{margin:0;font-size:1rem;line-height:1.6;font-style:italic;color:var(--rd-strong);}
+  .sg-quote cite{display:block;margin-top:0.4rem;font-size:0.78rem;font-style:normal;color:var(--rd-accent-text);}
+  .sg-table-wrap{overflow-x:auto;margin:1rem 0 1.2rem;}
+  .sg-table{width:100%;border-collapse:collapse;font-size:0.92rem;}
+  .sg-table th,.sg-table td{padding:0.45rem 0.6rem;border-bottom:1px solid var(--rd-line);text-align:left;vertical-align:top;color:var(--rd-ink);}
+  .sg-table th{color:var(--rd-strong);background:var(--rd-surface-2);}
+</style>

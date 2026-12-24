@@ -1,0 +1,325 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 1 ของบทที่ 13 "Test Doubles" · p.257-264 (เปิดบท, Impact, Basic Concepts, Seams, Mocking Frameworks, Techniques โดยย่อ)
+// เขียนจาก digest ของบท เริ่มจากประวัติไฟล์ที่แก้ 9 ครั้งโดยไม่เคยรันนอกระบบจริง
+// ผลรันจริง: บิลจำลอง 214 ใบ จบก่อนถึงตัวส่ง 184 ถึง 30 ล้มที่ INV-0057 (ไม่มีเบอร์) · เทสต์สามตัว 0.16 วินาที (ไฟล์อยู่ที่ seg13/tmp/fix/ep1 กติกา 30 วันเรียกจาก Invoice.reminder() ของตอน 12-5)
+// ความยาว SMS: twilio.com/docs/glossary/what-is-ucs-2-character-encoding (เปิดอ่าน 24 ธ.ค. 2026) · ข้อความ 121 ตัวอักษร = 2 ท่อน
+
+const TERMS = {
+  injection: {
+    term: 'Dependency injection',
+    say: 'ดีเพนเดนซี อินเจกชัน',
+    meaning: 'ให้คนเรียกส่งของที่ต้องใช้เข้ามา remind() จึงไม่ต้องรู้ว่าวันนี้ได้ตัวส่ง SMS จริงหรือของแทน',
+    root: 'injection แปลว่าการฉีดเข้าไป',
+  },
+  seam: {
+    term: 'Seam',
+    say: 'ซีม',
+    meaning: 'จุดที่ถอดชิ้นหนึ่งออกแล้วใส่อีกชิ้นแทนได้ ของเปาคือช่อง messenger ในวงเล็บ',
+    root: 'แปลว่าตะเข็บ ตรงที่ผ้าสองชิ้นเย็บต่อกัน',
+  },
+  stub: {
+    term: 'Stub',
+    say: 'สตับ',
+    meaning: 'ของแทนที่ตอบตามที่เทสต์สั่งไว้ เช่น สั่งให้บอกว่าเบอร์นี้ถูกบล็อก',
+  },
+  fake: {
+    term: 'Fake',
+    say: 'เฟก',
+    meaning: 'ของแทนที่ทำงานได้จริงในแบบย่อ ตัวของเปาตรวจเบอร์และมีกล่องข้อความให้เปิดอ่าน แต่ไม่ได้ส่งออกไปไหน',
+    root: 'แปลว่าของปลอม',
+  },
+  framework: {
+    term: 'Mocking framework',
+    say: 'ม็อกกิง เฟรมเวิร์ก',
+    meaning: 'เครื่องมือที่สร้างของแทนให้ในบรรทัดเดียว ของ Python ติดมากับภาษาแล้ว ชื่อ unittest.mock ฝั่ง Java มี Mockito ฝั่ง C++ มี googlemock',
+  },
+  fidelity: {
+    term: 'Fidelity',
+    say: 'ฟิเดลิตี',
+    meaning: 'ของแทนทำตัวเหมือนของจริงแค่ไหน FakeMessenger เหมือนเรื่องการปฏิเสธเบอร์ ยังไม่เหมือนเรื่องการแบ่งท่อน',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const diff = `-def remind(bills, today):
+-    messenger = SmsMessenger()
++def remind(bills, today, messenger):
+     for bill in bills:
+         if bill.paid or bill.reminder(today) != 'ส่งข้อความ':
+             continue
+         messenger.send(bill.phone.replace('-', ''),
+                        f'บิล {bill.number} เลยกำหนด {bill.days_late(today)} วัน')`;
+
+const missing = `remind(bills, TODAY)
+TypeError: remind() missing 1 required positional argument: 'messenger'`;
+
+const silent = `class Silent:
+    def send(self, phone, text):
+        pass
+
+
+remind(bills, TODAY, Silent())`;
+
+const crash = `messenger.send(bill.phone.replace('-', ''),
+               ^^^^^^^^^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'replace'`;
+
+const after = `def remind(bills, today, messenger):
+    to_call = []
+    for bill in bills:
+        todo = bill.reminder(today)                 # None, 'ส่งข้อความ' หรือ 'โทร'
+        if bill.paid or todo is None:
+            continue
+        if todo == 'โทร' or bill.phone is None:
+            to_call.append(bill.number)
+            continue
+        try:
+            messenger.send(bill.phone.replace('-', ''),
+                           f'บิล {bill.number} เลยกำหนด {bill.days_late(today)} วัน')
+        except Blocked:                             # บริษัท SMS บอกว่าเบอร์นี้ถูกบล็อก
+            to_call.append(bill.number)
+    return to_call`;
+
+const three = `TODAY = date(2026, 11, 30)
+
+
+def bill(due, paid=False):                          # บิลเครดิต 30 วัน
+    return Invoice(due - timedelta(days=30), 30, 'INV-0042', '081-555-0142', paid)
+
+
+def test_paid_bill_gets_no_message():
+    messenger = Mock()
+    remind([bill(date(2026, 11, 20), paid=True)], TODAY, messenger)
+    messenger.send.assert_not_called()
+
+
+def test_blocked_number_goes_to_the_call_list():
+    messenger = Mock()
+    messenger.send.side_effect = Blocked
+    to_call = remind([bill(date(2026, 11, 20))], TODAY, messenger)
+    assert to_call == ['INV-0042']
+
+
+def test_shop_reads_how_late_the_bill_is():
+    messenger = FakeMessenger()
+    remind([bill(date(2026, 11, 20))], TODAY, messenger)
+    assert messenger.inbox['0815550142'] == ['บิล INV-0042 เลยกำหนด 10 วัน']`;
+
+const fake = `class FakeMessenger:
+    def __init__(self):
+        self.inbox = {}
+
+    def send(self, phone, text):
+        if not phone.isdigit():
+            raise ValueError(f'bad phone number: {phone}')
+        self.inbox.setdefault(phone, []).append(text)`;
+---
+<p>
+  สมมุติวันจันทร์ที่ 30 พฤศจิกายน เปาจากทีมออกบิลเปิดประวัติของไฟล์ <code>reminder.py</code> ไฟล์นี้ส่ง SMS เตือนร้านที่บิลเลยกำหนด ตั้งแต่สิงหาคมมีคนแก้ไปแล้ว 9 ครั้ง
+</p>
+<p>
+  เปาไล่ถามคนแก้ทีละคนว่าลองรันที่ไหนก่อนขึ้นระบบจริง คำตอบเหมือนกันทั้ง 9 ครั้ง ไม่ได้ลอง
+</p>
+<p class="sg-tone">คน เหตุการณ์ และตัวเลขของทีมผมแต่งเอง โค้ดกับผลมาจากการรันจริงบน Python 3.13 กับ pytest 9.2 ที่บอกว่าเป็นของเล่มหรือผู้เขียนมาจากบทที่ 13 ซึ่ง Andrew Trenk กับ Dillon Bly เขียน และ Tom Manshreck เป็นบรรณาธิการ</p>
+
+<h2>ทำไมไม่มีใครกดรัน</h2>
+<p class="sg-where">บทที่ 13 · p.257, p.260-261</p>
+<p>
+  ทุกคนมีเหตุผลเดียวกัน กดแล้วร้านจริงได้ข้อความจริง เรียกคืนไม่ได้ แถมเสียค่าส่งด้วย ที่ผ่านมาจึงใช้วิธีอ่านโค้ดให้ดีแล้วภาวนา ส่วนเทสต์ที่เปาเขียนเมื่อวันพฤหัสตรวจแค่กติกาว่าสายกี่วันต้องโทร ไม่ได้แตะตัวที่ส่ง
+</p>
+<p>ต้นกล้าชี้ที่บรรทัดแรกในฟังก์ชัน "กลางคืนต้องเป็นตัวส่งจริง แต่ที่โต๊ะเราอยากได้อย่างอื่น ตอนนี้เลือกไม่ได้ เพราะมันหยิบตัวส่ง SMS มาเอง" ทั้งสองคนย้ายบรรทัดนั้นขึ้นไปอยู่ในวงเล็บ</p>
+<CodeBlock lang="diff" title="reminder.py" code={diff} />
+<p>
+  <code>bill.reminder()</code> คือกติกา 30 วันที่เทสต์เมื่อวันพฤหัสเฝ้าอยู่ ไฟล์นี้เรียกมาใช้อย่างเดียว ส่วนโค้ดเดิมของงานกลางคืนที่เรียก <code>remind()</code> พังทันที
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={missing} />
+<p>
+  พังแบบนี้กลับดี ถ้ามันเงียบแล้วส่งต่อไปได้เอง จะไม่มีใครรู้ว่ายังมีที่ไหนเรียกแบบเก่าอยู่ เปาเติม <code>SmsMessenger()</code> ให้งานกลางคืน ช่องนี้รับอะไรก็ได้ที่มีคำสั่ง <code>send</code>
+</p>
+<p>
+  วิธีรับของจากคนเรียกแบบนี้มีชื่อว่า <ReadsTerm t={TERMS.injection} text="dependency injection" /> ส่วนช่องที่เพิ่งเปิด เล่มเรียกว่า <ReadsTerm t={TERMS.seam} text="seam" />
+</p>
+
+<h2>ของแทนที่ไม่ทำอะไรเลย</h2>
+<p class="sg-where">บทที่ 13 · p.260</p>
+<p>เปาเขียนของแทนที่ขี้เกียจที่สุดเท่าที่จะเขียนได้ แล้วก๊อปรายการบิลเมื่อวาน 214 ใบมารันที่โต๊ะ โดยปิดชื่อกับเบอร์จริงก่อน</p>
+<CodeBlock lang="python" title="ลองรันจริง (ใช้ 214 ใบที่ผมสุ่มแทนรายการของเปา)" code={silent} />
+<CodeBlock lang="text" title="ผล (ตัดเหลือช่วงท้าย)" code={crash} />
+<p>
+  ล้มตั้งแต่ครั้งแรก บิล INV-0057 เป็นของร้านเก่าที่ไม่เคยให้เบอร์โทรไว้ และเพิ่งเลยกำหนดวันนี้วันแรก ถ้าไม่ได้ลองก่อน งานคืนนี้จะหยุดกลางทาง ร้านที่อยู่ถัดไปไม่ได้ข้อความสักร้าน
+</p>
+<p>
+  ใน 214 ใบ มี 184 ใบที่จบก่อนถึงบรรทัดส่ง เพราะจ่ายแล้ว ยังไม่ครบกำหนด หรือสายเกิน 30 วันจนต้องโทร โค้ดส่วนนี้ลองได้เต็มที่แล้ว ทั้งที่ของแทนมีแค่คำว่า <code>pass</code>
+</p>
+<p>
+  เปาแก้ให้ <code>remind()</code> คืนรายชื่อบิลที่ต้องโทรหา ร้านที่ไม่มีเบอร์ไปอยู่ในนั้น ร้านที่ส่งแล้วบริษัท SMS ตอบว่าเบอร์ถูกบล็อกก็เหมือนกัน
+</p>
+<CodeBlock lang="python" title="remind() หลังแก้" code={after} />
+
+<h2>อยากรู้สามเรื่อง ใช้ของแทนสามแบบ</h2>
+<p class="sg-where">บทที่ 13 · p.262-264</p>
+<p>
+  อีก 30 ใบไปถึงบรรทัดส่ง ตรงนี้ <code>Silent</code> พิสูจน์อะไรไม่ได้เลย ข้อความจะผิดแค่ไหนมันก็เงียบเหมือนกัน เปาจดสิ่งที่อยากรู้ลงกระดาษ แล้วพบว่าแต่ละข้อต้องการของแทนที่เก่งไม่เท่ากัน
+</p>
+<div class="sg-table-wrap">
+  <table class="sg-table">
+    <thead><tr><th>อยากรู้ว่า</th><th>ของแทนต้อง</th><th>เรียกว่า</th></tr></thead>
+    <tbody>
+      <tr><td>ร้านที่จ่ายแล้วโดนทวงไหม</td><td>จำว่าใครเรียกมันบ้าง</td><td>interaction testing (เจอแล้วในบทที่ 12)</td></tr>
+      <tr><td>ถ้าเบอร์ถูกบล็อก ร้านนั้นไปอยู่ในรายชื่อโทรไหม</td><td>ตอบตามที่สั่ง ว่าบล็อก</td><td><ReadsTerm t={TERMS.stub} text="stub" /></td></tr>
+      <tr><td>ร้านเปิดมือถือมาจะอ่านเจออะไร</td><td>รับข้อความไว้จริง ๆ</td><td><ReadsTerm t={TERMS.fake} text="fake" /></td></tr>
+    </tbody>
+  </table>
+</div>
+<p>
+  ในเทสต์ข้างล่าง <code>Mock()</code> คือของแทนที่ Python สร้างให้ มันจำทุกครั้งที่ถูกเรียก ถ้าตั้ง <code>side_effect</code> เป็น error ไว้ พอถูกเรียกก็จะโยน error นั้นออกมา
+</p>
+<CodeBlock lang="python" title="test_reminder.py (ตัดส่วน import ออก)" code={three} />
+<p>
+  เทสต์ตัวกลางคือเรื่องที่รอให้เกิดเองไม่ไหว ทั้งปีอาจเจอเบอร์ถูกบล็อกสองครั้ง แต่ในเทสต์สั่งให้เกิดได้ทุกรอบ ทั้งสามตัวรันจบใน 0.16 วินาที และไม่มีโทรศัพท์เครื่องไหนดัง
+</p>
+
+<ZoomableDiagram caption="ช่องเดียวกัน เสียบได้สี่อย่าง แต่ละอย่างให้คำตอบไม่เท่ากัน (วาดเอง)">
+  <svg viewBox="0 0 700 372" role="img" aria-label="ด้านซ้ายคือ remind มีช่อง messenger อยู่ตรงกลาง ด้านขวามีสี่อย่างที่เสียบได้ SmsMessenger ส่งถึงร้านจริง ใช้ตอนงานกลางคืน Mock จำว่าใครเรียก Stub ตอบว่าบล็อก และ Fake เก็บข้อความไว้ให้อ่าน สามอย่างหลังใช้ในเทสต์" font-family="Sarabun, sans-serif">
+    <rect x="34" y="128" width="170" height="84" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="119" y="165" text-anchor="middle" font-size="17" font-weight="700" style="fill:var(--rd-strong)">remind()</text>
+    <text x="119" y="191" text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">โค้ดของเรา</text>
+    <rect x="250" y="146" width="116" height="48" rx="6" style="fill:none;stroke:var(--rd-accent)" stroke-width="2.5" stroke-dasharray="6 5" />
+    <text x="308" y="175" text-anchor="middle" font-size="15" style="fill:var(--rd-accent-text)">messenger</text>
+    <line x1="204" y1="170" x2="250" y2="170" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+    {([
+      ['SmsMessenger', 'ส่งถึงร้านจริง', 30, 'var(--rd-bad)', 'var(--rd-bad-soft)'],
+      ['Mock', 'จำว่าใครเรียก', 104, 'var(--rd-good)', 'var(--rd-good-soft)'],
+      ['Stub', 'ตอบว่า "บล็อก"', 178, 'var(--rd-good)', 'var(--rd-good-soft)'],
+      ['Fake', 'เก็บข้อความไว้ให้อ่าน', 252, 'var(--rd-good)', 'var(--rd-good-soft)'],
+    ] as const).map(([name, does, y, c, soft]) => (
+      <g>
+        <line x1="366" y1="170" x2="436" y2={y + 30} style="stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <rect x="436" y={y} width="230" height="60" rx="8" style={`fill:${soft};stroke:${c}`} stroke-width="2" />
+        <text x="551" y={y + 25} text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">{name}</text>
+        <text x="551" y={y + 48} text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{does}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>ตัวล่างสุดมีโค้ดแค่นี้</p>
+<CodeBlock lang="python" title="fake ของเปา" code={fake} />
+<p>
+  <code>Mock()</code> ใช้บรรทัดเดียว ตัวนี้เจ็ดบรรทัด และมันปฏิเสธเบอร์ที่มีขีดเหมือนบริษัท SMS ถ้าบริษัทเปลี่ยนกติกาเรื่องเบอร์ ก็ต้องมีคนมาแก้ตาม ถึงจะแพงกว่า ผู้เขียนก็ยังมองว่าถ้ามีให้ใช้ แบบนี้มักดีที่สุดในสามแบบ (ตอนที่ 3 ของบทนี้)
+</p>
+
+<h2>"mock ให้แล้วนะ"</h2>
+<p class="sg-where">บทที่ 13 · p.257, p.261-262, p.264</p>
+<p>
+  บ่ายสอง เปาพิมพ์ในแชตทีมว่า mock ตัวส่ง SMS ให้แล้วนะ ภายในสิบนาทีมีคนเข้าใจไปสามทาง จูนนึกว่าทดสอบส่งได้โดยไม่เสียเงิน หมิวนึกว่ามีเทสต์ที่นับจำนวนครั้งที่ส่ง ส่วนน้ำตาลนึกว่าเปาใช้ <code>Mock()</code>
+</p>
+<p>
+  ของน้ำตาลใกล้ความหมายในบทนี้ที่สุด mock คือของแทนที่ <ReadsTerm t={TERMS.framework} text="mocking framework" /> สร้างให้ แล้วเราเขียนในเทสต์ว่าอยากให้มันทำตัวอย่างไร แต่วงการใช้คำนี้กับของแทนทุกแบบ ผู้เขียนเลยเลี่ยง และใช้ test double (เจอแล้วในบทที่ 11) เป็นคำรวมแทน เปาแก้ข้อความใหม่ว่า "มี fake ของตัวส่ง SMS แล้ว เปิดอ่านข้อความใน inbox ได้"
+</p>
+<p>
+  เทสต์สองตัวแรกข้างบนใช้ <code>Mock()</code> ทั้งคู่ เครื่องมือตัวเดียวทำได้ทั้งจำและตอบ ง่ายจนใช้เพลิน แต่เล่มเตือนว่าใช้ผิดที่จะได้เทสต์ที่เปราะและจับบั๊กได้น้อย
+</p>
+
+<h2>ไฟล์เก่าอีกไฟล์ ประเมินไว้สองวัน</h2>
+<p class="sg-where">บทที่ 13 · p.258, p.261</p>
+<p>
+  <code>reminder.py</code> ใช้เวลาแก้สิบนาที ต้นกล้าได้ใจ ไปเปิดไฟล์ส่งใบเสร็จอายุห้าปี ในนั้นสร้างตัวส่งอีเมลเองอยู่สี่จุด แต่ละจุดซ้อนอยู่ในฟังก์ชันที่ไม่มีใครส่งอะไรให้ เคนประเมินว่าต้องใช้สองวัน
+</p>
+<blockquote class="sg-quote">
+  <p lang="en">Writing testable code requires an upfront investment.</p>
+  <cite>บทที่ 13 · p.261</cite>
+</blockquote>
+<p>แปลว่า โค้ดที่เทสต์ได้ต้องลงแรงไว้ก่อน ช่องในวงเล็บถ้าเปิดตั้งแต่วันแรกแทบไม่มีราคา</p>
+<p>
+  ต้นกล้าขอทางลัด Python มีคำสั่ง <code>patch</code> อยู่ใน <code>unittest.mock</code> ถ้าเขียน <code>patch('receipts.Mailer')</code> ตัวส่งอีเมลในไฟล์ <code>receipts.py</code> จะกลายเป็น <code>Mock()</code> ชั่วคราวระหว่างเทสต์ โค้ดไม่ต้องแก้เลย ผู้เขียนก็ว่าภาษาแบบนี้พึ่ง dependency injection น้อยลง
+</p>
+<p>
+  ผมเติมให้หนึ่งข้อ คำที่ใส่ใน <code>patch()</code> มีชื่อไฟล์อยู่ด้วย ใครย้ายโค้ดไปไฟล์อื่น เทสต์ก็แดงทั้งที่ใบเสร็จยังส่งถูก ต้นกล้ากับเคนตกลงใช้ทางลัดกับไฟล์เก่าไปก่อน ส่วนไฟล์ใหม่ให้รับจากข้างนอก
+</p>
+
+<h2>ข้อความจริงฉบับแรก</h2>
+<p class="sg-where">บทที่ 13 · p.258</p>
+<p>
+  ก่อนเลิกงาน เปาเพิ่มชื่อร้าน ยอดเงิน และเบอร์ติดต่อลงในข้อความ เทสต์เขียวหมด เคนลองส่งเข้ามือถือตัวเองหนึ่งครั้ง แล้วเดินมาบอกว่าค่าส่งขึ้นมาเป็นสองข้อความ
+</p>
+<p>
+  SMS ที่มีภาษาไทยใส่ได้ 70 ตัวอักษรต่อหนึ่งข้อความ ยาวกว่านั้นจะถูกแบ่งเป็นท่อน ท่อนละไม่เกิน 67 (<a href="https://www.twilio.com/docs/glossary/what-is-ucs-2-character-encoding" target="_blank" rel="noopener">เอกสารของ Twilio</a>) ของใหม่ยาว 121 จึงเป็นสองท่อน <code>FakeMessenger</code> ไม่รู้เรื่องนี้ มันเก็บทั้งก้อนลงกล่องเดียว
+</p>
+<p>
+  มือถือเคนเจอในครั้งเดียว เรื่องที่เทสต์เขียวทั้งชุดไม่เห็น ทีมเลยเก็บการส่งเข้าเครื่องเคนหนึ่งครั้งก่อนปล่อยของใหม่ไว้เป็นขั้นตอนประจำ (เทสต์ที่ใช้ของจริงอยู่ในบทที่ 14) ส่วนเปาตัดข้อความให้เหลือไม่ถึง 70 แล้วเขียนเทสต์คุมความยาวไว้
+</p>
+<p>
+  ต้นกล้าถามว่าต้องสอน <code>FakeMessenger</code> ให้แบ่งท่อนด้วยไหม เปาว่ายังไม่ต้อง เทสต์ที่ถามว่าร้านอ่านเจออะไรก็ยังใช้มันได้ดี เรื่องเหมือนของจริงแค่ไหนนี้เล่มเรียกว่า <ReadsTerm t={TERMS.fidelity} text="fidelity" /> ของแทนต้องเบากว่าของจริง จะเหมือนครบทุกเรื่องจึงมักเป็นไปไม่ได้
+</p>
+
+<h2>ถ้าทีมเราไม่ใช่ Google</h2>
+<p class="sg-where">ความเห็นของผม</p>
+<p>
+  <strong>เอามาใช้:</strong> ของที่แตะโลกข้างนอก เช่น นาฬิกา ข้อความ การจ่ายเงิน บริการของคนอื่น ให้รับเข้ามาทางวงเล็บ นับแล้วมักมีแค่สี่ห้าอย่าง
+</p>
+<p>
+  <strong>ไม่ต้องเอามา:</strong> framework ที่คอยส่งของพวกนี้ให้อัตโนมัติ อย่าง Guice กับ Dagger ที่เล่มพูดถึง (p.261) โปรเจกต์ Python ห้าคนส่งเองทางพารามิเตอร์ก็พอ และไม่ต้องเปิดช่องให้ทุกคลาส
+</p>
+<p>
+  AI เขียนของแทนให้เร็วมาก เร็วจนเทสต์ผ่านโดยไม่มีใครทักว่าโค้ดไม่มีช่องให้เสียบ ทีมคุณมีใครคอยดูตรงนี้ไหม
+</p>
+
+<h2>สัปดาห์นี้ลองทำ</h2>
+<p>
+  หาฟังก์ชันหนึ่งตัวที่ไม่มีใครกล้ารันที่โต๊ะ ย้ายของที่น่ากลัวออกไปเป็นพารามิเตอร์ เขียนของแทนที่มีแต่ <code>pass</code> แล้วรันกับข้อมูลที่หน้าตาเหมือนของเมื่อวาน ถ้าจะใช้ข้อมูลลูกค้าจริง ปิดชื่อกับเบอร์ก่อน
+</p>
+<p>สคริปต์ที่ใช้ครั้งเดียวแล้วทิ้ง ไม่ต้องเปิดช่องอะไรให้มัน</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'แอปฟาร์มสั่งเปิดวาล์วน้ำจากในฟังก์ชัน water_field() ที่สร้าง Valve() เอง อยากลองที่โต๊ะว่าวันฝนตกจะไม่รดน้ำ เริ่มตรงไหน',
+      choices: [
+        'เขียน Valve ตัวใหม่ที่จำลองแรงดันน้ำและเวลาเปิดปิดให้ใกล้ของจริงที่สุดก่อน',
+        'ให้ water_field() รับวาล์วจากคนเรียก',
+        'รอวันฝนตก แล้วดูที่ฟาร์ม',
+      ],
+      answer: 1,
+      why: 'ยังไม่มีที่ให้เสียบของแทน จะเขียนดีแค่ไหนก็ใช้ไม่ได้ พอมีช่องแล้ว เรื่องวันฝนตกใช้แค่วาล์วที่จำว่าถูกเปิดหรือเปล่า',
+    },
+    {
+      q: 'อยากรู้ว่าแอปทำอย่างไรเมื่อเครื่องพิมพ์ใบเสร็จบอกว่ากระดาษหมด ของแทนแบบไหนเบาที่สุดที่ใช้ได้',
+      choices: [
+        'stub ที่ตอบว่ากระดาษหมด',
+        'fake ที่นับกระดาษทีละแผ่นจนหมด แล้วเริ่มนับใหม่เมื่อเติม',
+        'ของแทนที่มีแต่ pass',
+      ],
+      answer: 0,
+      why: 'คำถามขอแค่สถานการณ์เดียว สั่งให้ตอบเลยก็พอ แบบ pass จะเงียบเหมือนพิมพ์สำเร็จ ส่วน fake ที่นับกระดาษได้คุ้มเมื่อมีเทสต์อื่นใช้ด้วย',
+    },
+    {
+      q: 'เทสต์ของระบบแจ้งเตือนเขียว 40 ตัว ใช้ของแทนทั้งหมด วันขึ้นระบบจริง อีเมลถูกปฏิเสธเพราะหัวข้อยาวเกิน ทีมควรทำอะไรต่อ',
+      choices: [
+        'เลิกใช้ของแทน แล้วส่งอีเมลจริงทั้ง 40 ตัวทุกครั้งที่รัน จะได้ไม่พลาดอีก',
+        'ถือว่าโชคร้าย ของแทนเหมือนของจริงไม่ได้อยู่แล้ว',
+        'สอนกติกาความยาวให้ของแทน และส่งจริงหนึ่งฉบับก่อนปล่อย',
+      ],
+      answer: 2,
+      why: 'ของแทนขาดไปหนึ่งเรื่องก็เติมหนึ่งเรื่อง ส่วนเรื่องที่ยังไม่มีใครรู้ว่าขาด มีแต่การเจอของจริงบ้างเท่านั้นที่จะบอก',
+    },
+  ]}
+/>
+
+<style>
+  .sg-where{margin:-0.4rem 0 0.9rem;font-size:0.82rem;letter-spacing:0.02em;color:var(--rd-accent-text);font-family:var(--rd-heading-font);}
+  .sg-tone{margin-top:0.4rem;font-size:0.92rem;color:var(--rd-muted);}
+  .sg-quote{margin:1.3rem 0 0.8rem;padding:0.75rem 1rem 0.7rem 1.1rem;border-left:3px solid var(--rd-accent);border-radius:0 8px 8px 0;background:var(--rd-surface-2);}
+  .sg-quote p{margin:0;font-size:1rem;line-height:1.6;font-style:italic;color:var(--rd-strong);}
+  .sg-quote cite{display:block;margin-top:0.4rem;font-size:0.78rem;font-style:normal;color:var(--rd-accent-text);}
+  .sg-table-wrap{overflow-x:auto;margin:1rem 0 1.2rem;}
+  .sg-table{width:100%;border-collapse:collapse;font-size:0.92rem;}
+  .sg-table th,.sg-table td{padding:0.45rem 0.6rem;border-bottom:1px solid var(--rd-line);text-align:left;vertical-align:top;color:var(--rd-ink);}
+  .sg-table th{color:var(--rd-strong);background:var(--rd-surface-2);}
+</style>
