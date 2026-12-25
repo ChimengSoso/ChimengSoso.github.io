@@ -1,0 +1,242 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 5 ของบทที่ 18 · p.373, p.385-386, p.393-396, p.398 (Making external dependencies deterministic, External dependencies, Automatic versus manual dependency management, The One-Version Rule, Transitive external dependencies, Caching build results using external dependencies, Security and reliability of external dependencies)
+// เขียนจาก digest ของบท เริ่มจากคอมมิตวันศุกร์ที่เคยเขียว · เวลาในเรื่อง: จันทร์ที่ 29 มีนาคม 2027
+// ผลรันจริง (seg18/tmp/ep5) pip 25.3 กับ package ที่ทำเอง ไม่ต่อเน็ต: ช่วงรุ่น 1.1.0 เป็น 1.2.0 · hash ไม่ตรง · ไฟล์หาย · ResolutionImpossible (seg18/tmp/ep5s: ตอนเช้าตัวพิมพ์รายงานรุ่นเก่าไม่พา billpdf มา จึงได้ 1.2.0 · ตอนบ่ายรุ่นใหม่พา billpdf มา)
+// thaibaht, billpdf, billmail แต่งขึ้น ห้ามบอกให้คนอ่านติดตั้งจากอินเทอร์เน็ต
+// แหล่งนอกเล่มที่เปิดเมื่อ 25 ธ.ค. 2026: bazel.build/external/overview, pip.pypa.io/en/stable/topics/secure-installs, docs.npmjs.com/cli/v11/commands/npm-ci
+
+const TERMS = {
+  external: {
+    term: 'External dependency',
+    say: 'เอกซ์เทอร์นัล ดีเพนเดนซี',
+    meaning: 'ของที่คนอื่นสร้างไว้แล้วเราโหลดมาใช้ มีเลขรุ่นของตัวเอง และเปลี่ยนได้โดยไม่ต้องบอกเรา',
+  },
+  lockfile: {
+    term: 'Lock file',
+    say: 'ล็อก ไฟล์',
+    meaning: 'ไฟล์ที่จดรุ่นและลายนิ้วมือของทุก package ที่ใช้จริง รวมตัวที่ package อื่นพามา ในเล่มเรียกไฟล์แบบนี้ว่า manifest',
+  },
+  mirror: {
+    term: 'Mirror',
+    say: 'มิเรอร์',
+    meaning: 'สำเนาของคลัง package บนเซิร์ฟเวอร์ของเราเอง build ขอจากที่นี่ที่เดียว',
+    root: 'กระจกเงา',
+  },
+  supply: {
+    term: 'Supply chain attack',
+    say: 'ซัพพลาย เชน แอตแท็ก',
+    meaning: 'โจมตีเราผ่านของที่เราหยิบมาใช้ เช่น สลับไฟล์ของ package บนเซิร์ฟเวอร์ที่เราไปโหลด',
+  },
+  artifactRepo: {
+    term: 'Artifact repository',
+    say: 'อาร์ติแฟกต์ รีโพสิทอรี',
+    meaning: 'คลังเก็บ package สำเร็จรูป เช่น PyPI ของ Python, npm ของ JavaScript, Maven Central ของ Java',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const range = `# วันศุกร์
+$ pip download --no-index --find-links shelf "thaibaht>=1,<2"
+Processing ...\\shelf\\thaibaht-1.1.0-py3-none-any.whl
+
+# วันจันทร์ คำสั่งเดิม มีไฟล์ 1.2.0 มาวางเพิ่มบนชั้น
+$ pip download --no-index --find-links shelf "thaibaht>=1,<2"
+Processing ...\\shelf\\thaibaht-1.2.0-py3-none-any.whl`;
+
+const pinned = `thaibaht==1.1.0 --hash=sha256:1704bebf6317bf0ab0c4517fafe7e703cc15e97b3cecd715081b030f1c07624b`;
+
+const gone = `ERROR: Could not find a version that satisfies the requirement
+thaibaht==1.1.0 (from versions: 1.2.0)`;
+
+const swapped = `ERROR: THESE PACKAGES DO NOT MATCH THE HASHES FROM THE REQUIREMENTS FILE.
+...
+        Expected sha256 1704bebf6317...
+             Got        d8c65dc8f0a3...`;
+
+const clash = `The conflict is caused by:
+    billmail 2.4.0 depends on thaibaht==1.2.0
+    billpdf 3.0.0 depends on thaibaht==1.1.0
+...
+ERROR: ResolutionImpossible`;
+---
+<p>
+  สมมุติเช้าวันจันทร์ที่ 29 มีนาคม build แรกของสัปดาห์แดง เทสต์ของใบเสร็จอยากได้ <code>1,070.00</code> แต่ได้ <code>1,070.00 THB</code>
+</p>
+<p>
+  คอมมิตล่าสุดคือของเย็นวันศุกร์ วันนั้นเขียว เสาร์อาทิตย์ไม่มีใครส่งอะไร โต้งหยิบคอมมิตวันศุกร์ตัวเดิมมารันใหม่ทั้งดุ้น ก็แดง
+</p>
+<p>โค้ดเดิมให้ผลใหม่ แปลว่ามีของอย่างอื่นเข้ามาใน build ด้วย โต้งเอารายชื่อ package ที่โหลดมาของสองวันมาเทียบกัน จาก 140 ตัว ต่างกันบรรทัดเดียว</p>
+<p class="sg-tone">คน เหตุการณ์ และจำนวน package ผมแต่งเอง <code>thaibaht</code>, <code>billpdf</code> และ <code>billmail</code> ก็แต่งขึ้น อย่าไปติดตั้งชื่อพวกนี้จากอินเทอร์เน็ต ผลของ pip มาจากการรันจริงกับไฟล์ที่ทำเองในเครื่อง ที่บอกว่าเป็นของเล่มหรือผู้เขียนมาจากบทที่ 18</p>
+
+<h2>ไม่มีใครเลือก แต่มันเปลี่ยน</h2>
+<p class="sg-where">บทที่ 18 · p.385, p.393-394, p.398</p>
+<CodeBlock lang="text" title="ลองรันจริง ตัดเหลือบรรทัดที่บอกรุ่น" code={range} />
+<p>
+  คำสั่งของสองวันเหมือนกันทุกตัวอักษร ที่ไม่เหมือนคือของบนชั้น คนทำ <code>thaibaht</code> ปล่อย 1.2.0 เมื่อคืนวันเสาร์ เลขที่ขยับแค่ตัวกลางเป็นคำสัญญาว่าของเดิมไม่พัง แต่คนสัญญาก็เข้าใจผิดได้ คงคิดว่าเติม THB แล้วอ่านง่ายขึ้น
+</p>
+<p>
+  โต้งถามว่าแล้วใครเป็นคนเลือกให้เราใช้ตัวใหม่ เคนไล่ประวัติของไฟล์รายชื่อ บรรทัดนี้ไม่มีใครแตะมาตั้งแต่ปีที่แล้ว มันเขียนว่า <code>thaibaht&gt;=1,&lt;2</code> อะไรก็ได้ตั้งแต่ 1 แต่ไม่ถึง 2 และ pip หยิบตัวใหม่ที่สุดที่เข้าเงื่อนไข เครื่องมือ build ที่ยอมให้เขียนเป็นช่วง ยังอาจต้องคอยถามคลังเรื่อย ๆ ว่ามีของใหม่กว่าหรือยัง
+</p>
+<p>เคนเปลี่ยนบรรทัดนั้นเป็นรุ่นเดียว</p>
+<blockquote class="sg-quote">
+  <p lang="en">Updating a dependency should be a conscious choice</p>
+  <cite>บทที่ 18 · p.385</cite>
+</blockquote>
+<p>
+  แปลว่า การอัปเดตของที่เราพึ่งควรเป็นสิ่งที่ตั้งใจเลือก ใครอยากได้ 1.2.0 ก็เปิดพูลรีเควสต์แก้เลข เทสต์จะแดงในพูลรีเควสต์นั้น ไม่ต้องมาแดงในเช้าวันจันทร์ของทุกคน คำว่า latest เลยไม่นับเป็นเลขรุ่น
+</p>
+<p>
+  ที่เคนได้แถมมาเป็นเรื่องของพี่ตุ๊ก เดือนก่อนเธอขอ<a href="/reads/software-engineering-at-google/chapter-16-1/">โปรแกรมของวันที่ลูกค้าจ่ายเงิน</a> เราหยิบโค้ดของวันนั้นกลับมาได้ แต่ถ้าบรรทัดนี้ยังเป็นช่วง package ที่มาด้วยก็เป็นของวันนี้
+</p>
+<p>
+  โต้งบอกว่าเช้านี้ยังโชคดีที่มันแดง เพราะ <ReadsTerm t={TERMS.external} text="external dependency" /> มีคนอื่นเป็นเจ้าของ เขาจะเปลี่ยนอะไรเมื่อไหร่เราไม่รู้ สมมุติรุ่นใหม่แค่ปัดเศษต่างไปหน่อยและไม่มีเทสต์ตัวไหนดูอยู่ ร้านค้าจะเจอก่อนเรา แล้วในประวัติของเราก็ไม่มีคอมมิตไหนให้ย้อนไปดู
+</p>
+<p>
+  เล่มไม่ได้ห้ามเขียนเป็นช่วงกับทุกคน โปรเจกต์เล็กที่อยากสบายก็ใช้ได้ แต่พอมีคนทำด้วยกันมากกว่าหนึ่งคน ผู้เขียนว่ามักจบไม่สวย (p.394)
+</p>
+
+<h2>ถ้าพรุ่งนี้โหลดไม่ได้</h2>
+<p class="sg-where">บทที่ 18 · p.386, p.396</p>
+<p>ต้นกล้าถามเล่น ๆ ว่าแล้วถ้าเขาลบ 1.1.0 ทิ้งล่ะ เคนเลยลองเอาไฟล์ออกจากชั้น</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={gone} />
+<p>
+  ปล่อยของไม่ได้จนกว่าคนอื่นจะเอาไฟล์กลับมา ต้องมีสำเนาของเราเอง ทางหนึ่งคือตั้งเซิร์ฟเวอร์เก็บ package ของเราไว้ เรียกว่า <ReadsTerm t={TERMS.mirror} text="mirror" /> จำเป็นแค่ไหน บทนี้พูดไว้สองแบบ p.396 บอกว่าดูตามขนาด เพราะต้องมีคนดูแล p.386 แนะให้ทุกโปรเจกต์ที่ไม่ใช่ของเล่นมีไว้
+</p>
+<p>
+  บริษัทเรามีนักพัฒนา 40 คน เคนตั้งวันนั้นเลย ใช้ไปครึ่งวัน แล้วปิดไม่ให้ build ไปโหลดจากที่อื่นอีก อีกทางคือก๊อป package เข้ารีโพสิทอรีไปเลย Google ทำแบบนี้กับทุกตัว เก็บไว้ในโฟลเดอร์ชื่อ <code>third_party</code>
+</p>
+
+<h2>ยังเป็นไฟล์เดิมหรือเปล่า</h2>
+<p class="sg-where">บทที่ 18 · p.385-386, p.396</p>
+<p>น้ำตาลถามข้อที่ยากกว่า ถ้าไฟล์ยังอยู่ เลข 1.1.0 เหมือนเดิม แต่ข้างในไม่ใช่ของเดิมล่ะคะ</p>
+<CodeBlock lang="text" title="requirements.txt บรรทัดที่ใช้ลอง" code={pinned} />
+<CodeBlock lang="text" title="ลองรันจริง หลังสลับเนื้อในไฟล์ 1.1.0 (ย่อ)" code={swapped} />
+<p>
+  pip หยุดแล้วบอกมาสองค่า ค่าที่ได้จริงมาจากไฟล์ที่เพิ่งโหลด ค่าที่คาดไว้มาจากท้ายบรรทัดใน <code>requirements.txt</code> เป็น SHA-256 แบบเดียวกับที่เราใช้เทียบแพ็กเกจกันเมื่อเกือบสองสัปดาห์ก่อน รหัสสั้น ๆ นี้แทนไฟล์ทั้งไฟล์ได้โดยไม่ต้องเก็บตัวไฟล์ไว้
+</p>
+<p>
+  ถ้ามีคนบุกยึดเซิร์ฟเวอร์ที่เราไปโหลดแล้วสลับไฟล์ (<ReadsTerm t={TERMS.supply} text="supply chain attack" />) โค้ดของเขาก็เข้ามาใน build ของเราทางนี้ไม่ได้ ราคาที่จ่ายคือบรรทัดที่ยาวขึ้น จะให้เครื่องมือเขียนรหัสพวกนี้ให้ก็ได้ ขอแค่ทุกการเปลี่ยนผ่านรีวิว
+</p>
+<p>
+  มีข้อจำกัดหนึ่งข้อที่ผมขอเติม ลายนิ้วมือบอกได้แค่ว่าเหมือนวันที่จดไหม ถ้า package มีของไม่ดีมาตั้งแต่วันนั้น มันก็ตรงทุกครั้ง
+</p>
+<p>คำถามของสองคนกับของโต้งตอนเช้า ตอบด้วยของคนละอย่าง</p>
+<ZoomableDiagram caption="สามคำถามของของที่มาจากข้างนอก กับสิ่งที่ตอบแต่ละข้อ (วาดเอง)">
+  <svg viewBox="0 0 700 258" role="img" aria-label="ใครเลือกรุ่น ตอบด้วยรุ่นเดียวตายตัว ยังโหลดได้ไหม ตอบด้วยสำเนาของเราเอง ใช่ไฟล์เดิมไหม ตอบด้วยลายนิ้วมือ" font-family="Sarabun, sans-serif">
+    {([
+      [24, 'ใครเลือกรุ่น', 'รุ่นเดียวตายตัว ==1.1.0'],
+      [88, 'ยังโหลดได้ไหม', 'mirror หรือก๊อปเข้ารีโพสิทอรี'],
+      [152, 'ใช่ไฟล์เดิมไหม', 'ลายนิ้วมือ sha256'],
+    ] as const).map(([y, ask, answer]) => (
+      <g>
+        <rect x="30" y={y} width="240" height="48" rx="8" style="fill:var(--rd-surface-3);stroke:var(--rd-line-strong)" stroke-width="1.5" />
+        <text x="150" y={y + 30} text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">{ask}</text>
+        <line x1="270" y1={y + 24} x2="330" y2={y + 24} style="stroke:var(--rd-line-strong)" stroke-width="2" />
+        <rect x="330" y={y} width="340" height="48" rx="8" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="2" />
+        <text x="500" y={y + 30} text-anchor="middle" font-size="16" style="fill:var(--rd-strong)">{answer}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<h2>สองตัวพาของคนละรุ่นมา</h2>
+<p class="sg-where">บทที่ 18 · p.373, p.394-395</p>
+<p>
+  บ่ายวันเดียวกัน น้ำตาลขยับตัวพิมพ์รายงานเป็นรุ่นใหม่ แล้วเพิ่ม <code>billmail</code> อีกหนึ่งบรรทัด build ก็ไม่ไปต่อ <code>billmail</code> ขอ <code>thaibaht</code> 1.2.0 แต่บรรทัดที่เคนแก้เมื่อเช้าบอก 1.1.0 น้ำตาลเลยลองเอาบรรทัดของเคนออกก่อน เผื่อจะผ่าน
+</p>
+<CodeBlock lang="text" title="ลองรันจริง เอาบรรทัด thaibaht ออกแล้ว (ย่อ)" code={clash} />
+<p>
+  ก็ยังไม่ผ่าน สองตัวนี้ต้องใช้ <code>thaibaht</code> คนละรุ่น pip ไม่ยอมเลือกให้ (เครื่องมือบางตัวหยิบมาให้หนึ่งรุ่น โดยที่เราไม่รู้ว่าได้ตัวไหน) น้ำตาลเลยใส่บรรทัดของเคนกลับ แล้วใช้ <code>billmail</code> รุ่นเก่ากว่าซึ่งรับ 1.1.0 ได้ ที่ Google ก็ต้องลงที่รุ่นเดียวเหมือนกัน เพราะกติกามีรุ่นเดียวจาก<a href="/reads/software-engineering-at-google/chapter-16-4/">บทที่ 16</a> ใช้กับของข้างนอกด้วย ถ้าปล่อยให้มีหลายรุ่น แค่เพิ่ม package หนึ่งตัวก็ต้องลุ้นว่าคนที่ใช้โค้ดของเราอยู่ถืออีกรุ่นไว้หรือเปล่า
+</p>
+<p>
+  น้ำตาลแปลกใจอยู่เรื่องหนึ่ง ในไฟล์ของเราไม่มีชื่อ <code>billpdf</code> เลย มันมากับตัวพิมพ์รายงานรุ่นใหม่ที่เพิ่งขยับ ไฟล์เมื่อเช้ามี 23 บรรทัด โหลดจริง 140 ตัว ที่เหลือมีตัวอื่นพามาทั้งนั้น ปล่อยให้ pip ตามไปหยิบจาก <ReadsTerm t={TERMS.artifactRepo} text="คลัง package" /> อย่าง PyPI ก็สบายดี ไม่มีใครอยากไล่หาเองทีละตัว แต่ใครจะจดรุ่นของ 117 ตัวที่เราไม่เคยขอ
+</p>
+<p>
+  ทางแก้คือให้เครื่องมือจดเอง เป็นไฟล์ที่เรียกว่า <ReadsTerm t={TERMS.lockfile} text="lock file" /> มีครบทุกตัวพร้อมลายนิ้วมือ เคนคอมมิตไฟล์แบบนี้เย็นนั้น รุ่นของทุกตัวจึงเลือกกันครั้งเดียวในที่เดียว ทุกคนได้ชุดเดียวกัน และเห็นของที่ถูกพามาด้วย วันไหนขยับรุ่นของตัวพิมพ์รายงาน ในพูลรีเควสต์จะเห็นว่า <code>billpdf</code> ขยับตาม ถ้า PDF ของบิลพังก็รู้ว่ามาจากไหน เล่มก็เตือนเรื่องนี้ไว้ อัปเดตตัวหนึ่ง แล้วไปพังในที่ที่ดูไม่เกี่ยวกันเลย (p.395)
+</p>
+<p>
+  Bazel ก็ทำคล้ายกันแล้ว <a href="https://bazel.build/external/overview" target="_blank" rel="noopener">เอกสาร</a>ที่ผมเปิดดูเมื่อธันวาคม 2026 ให้เขียนแค่ตัวที่ใช้ตรง ๆ ใน <code>MODULE.bazel</code> แล้วระบบไล่ที่เหลือให้ ตอนที่หนังสือออก รายชื่อทั้ง 140 ตัวแบบของเราต้องมีคนดูแลเอง
+</p>
+<p>
+  โฟลเดอร์ <code>lib</code> ที่มีคนก๊อปไฟล์มาวางไว้เฉย ๆ คือสิ่งที่ควรเลี่ยงที่สุด เคนยังเจออันหนึ่งในเครื่องทำรายงานเก่า มี 11 ไฟล์ ไม่มีใครบอกได้ว่ารุ่นไหน หรือยังใช้อยู่ไหม
+</p>
+
+<h2>กิ่งอยากทำ package ของเราเองบ้าง</h2>
+<p class="sg-where">บทที่ 18 · p.395-396</p>
+<p>
+  กิ่งจากทีมรายงานเสนอว่า ส่วนคิดภาษีสร้างนาน ทำเป็น package เก็บเข้าคลังเลยไหม ทีมอื่นจะได้โหลดของสำเร็จไป เคนถามกลับว่าอยากได้ package หรืออยากได้เวลาคืน กิ่งตอบทันทีว่าเวลา
+</p>
+<p>
+  ถ้าอย่างนั้นให้เครื่องหนึ่งสร้าง แล้วเครื่องอื่นหยิบผลไปใช้ก็พอ เล่มว่าเร็วเท่ากัน ที่ต่างคือวันที่ยอดผิดหนึ่งบาท ถ้าเป็น package หน้าบิลอาจถือส่วนคิดภาษีของวันที่ 3 รายงานถือของวันที่ 17 ส่วนโค้ดบนจอเป็นของวันนี้ จะหาบั๊กในโค้ดของวันไหน กิ่งให้เวลาเคนถึงวันศุกร์
+</p>
+
+<h2>ถ้าทีมเราไม่ใช่ Google</h2>
+<p class="sg-where">ความเห็นของผม ยกเว้นข้อที่มีเลขหน้า</p>
+<p>
+  <strong>เอามาใช้ตั้งแต่วันแรก:</strong> lock file ที่คอมมิตไว้ กับคำสั่งบน CI ที่ไม่ยอมแก้มัน เช่น <a href="https://docs.npmjs.com/cli/v11/commands/npm-ci" target="_blank" rel="noopener"><code>npm ci</code></a> หรือ pip กับ <a href="https://pip.pypa.io/en/stable/topics/secure-installs/" target="_blank" rel="noopener"><code>--require-hashes</code></a>
+</p>
+<p>
+  <strong>ต้องจ่ายคู่กัน:</strong> ของที่ตรึงไว้จะไม่ได้ตัวซ่อมช่องโหว่เอง นัดวันอัปเดตประจำ มีชื่อคนรับผิดชอบ และเปิดแจ้งเตือนช่องโหว่ไว้ ข้อนี้บทที่ 18 แทบไม่ได้พูดถึง
+</p>
+<p>
+  <strong>ไม่ต้องเอามา:</strong> รายชื่อ 140 ตัวที่คนแก้เอง ถึงจะมีเครื่องมือร่างใบแรกให้ก็ตาม ผู้เขียนว่าคุ้มเมื่อโค้ดกับคนโตขึ้นมาก และก็ยอมรับว่ายังไม่ใช่คำตอบที่สมบูรณ์ (p.395) การก๊อปทุก package เข้ารีโพสิทอรีก็เช่นกัน Google ทำได้เพราะสร้างระบบเก็บโค้ดมารับขนาดนั้นโดยเฉพาะ (p.396) ส่วน mirror ถ้าทีมคุณเล็กกว่า 40 คน ค่อยคิดเมื่อคลังข้างนอกล่มหนึ่งวันแล้วคุณปล่อยของไม่ได้
+</p>
+
+<h2>สัปดาห์นี้ลองทำ</h2>
+<p>
+  เปิดไฟล์รายชื่อ package นับบรรทัดที่เขียนเป็นช่วงหรือ latest (<code>^</code>, <code>~</code>, <code>&gt;=</code>) แล้วดูว่ามี lock file คอมมิตไว้หรือยัง ของแอปบิลเมื่อเช้าวันจันทร์มีสี่บรรทัด และยังไม่มี lock file
+</p>
+<p>ถ้าคุณเขียนไลบรารีให้คนอื่นใช้ รายการที่ประกาศให้เขาควรเป็นช่วง ไม่งั้นเขาจะชนกันแบบ <code>billpdf</code> กับ <code>billmail</code> ส่วน lock file ไว้ใช้กับเทสต์ของคุณเอง</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'เกมหนึ่งใช้ image (ไฟล์ตั้งต้นของ container) ชื่อ game-base:latest มา build เมื่อวานเปิดได้ วันนี้เปิดไม่ขึ้น ไม่มีใครแก้โค้ด ทำอะไรแล้วเรื่องนี้จะไม่กลับมาอีก',
+      choices: [
+        'รอให้เจ้าของ image แก้ แล้ว build ใหม่',
+        'ลบ image ในเครื่องแล้วโหลดใหม่ทุกครั้งก่อน build เพื่อให้แน่ใจว่าได้ตัวล่าสุด',
+        'ระบุรุ่นกับลายนิ้วมือของ image ลงในรีโพสิทอรี',
+      ],
+      answer: 2,
+      why: 'latest ชี้ไปที่ไหนก็ได้ในแต่ละวัน พอระบุตัวเดียวไว้ วันที่อยากเปลี่ยนจะมีคอมมิตให้ดูและถอยกลับได้ โหลดใหม่ทุกครั้งยิ่งทำให้เจอของที่เพิ่งเปลี่ยนเร็วขึ้น',
+    },
+    {
+      q: 'ทีมมีลายนิ้วมือของ package ครบทุกตัว วันหนึ่งคลังข้างนอกล่มทั้งวัน และเป็นวันปล่อยของ จะเกิดอะไรขึ้น',
+      choices: [
+        'build บนเครื่องที่สะอาดล้ม เพราะไม่มีไฟล์ให้โหลด',
+        'build ผ่าน เพราะลายนิ้วมือพอให้สร้างไฟล์กลับมาได้',
+        'build ผ่านแต่เตือน',
+      ],
+      answer: 0,
+      why: 'ลายนิ้วมือบอกได้ว่าไฟล์ที่ได้มาใช่ตัวเดิมไหม มันสร้างไฟล์ไม่ได้ เรื่องคลังล่มต้องมีสำเนาของเราเอง',
+    },
+    {
+      q: 'คลินิกตรึงทุก package ไว้เมื่อสองปีก่อนและไม่เคยแตะอีก build เขียวทุกวัน ความเสี่ยงที่มองไม่เห็นคือ',
+      choices: [
+        'ลายนิ้วมืออาจหมดอายุ ทำให้ build ล้มพร้อมกันทุกเครื่องในวันใดวันหนึ่ง',
+        'ช่องโหว่ที่มีคนซ่อมไปแล้วยังอยู่ในระบบ',
+        'ไม่มี เพราะผลเหมือนเดิมทุกวัน',
+      ],
+      answer: 1,
+      why: 'ตรึงไว้แปลว่าไม่มีอะไรเปลี่ยนเอง ทั้งเรื่องแย่และเรื่องดี ต้องมีวันประจำที่คนตั้งใจขยับรุ่น ยิ่งทิ้งนานยิ่งต้องขยับทีละมาก',
+    },
+  ]}
+/>
+
+<style>
+  .sg-where{margin:-0.4rem 0 0.9rem;font-size:0.82rem;letter-spacing:0.02em;color:var(--rd-accent-text);font-family:var(--rd-heading-font);}
+  .sg-tone{margin-top:0.4rem;font-size:0.92rem;color:var(--rd-muted);}
+  .sg-quote{margin:1.3rem 0 0.8rem;padding:0.75rem 1rem 0.7rem 1.1rem;border-left:3px solid var(--rd-accent);border-radius:0 8px 8px 0;background:var(--rd-surface-2);}
+  .sg-quote p{margin:0;font-size:1rem;line-height:1.6;font-style:italic;color:var(--rd-strong);}
+  .sg-quote cite{display:block;margin-top:0.4rem;font-size:0.78rem;font-style:normal;color:var(--rd-accent-text);}
+  .sg-table-wrap{overflow-x:auto;margin:1rem 0 1.2rem;}
+  .sg-table{width:100%;border-collapse:collapse;font-size:0.92rem;}
+  .sg-table th,.sg-table td{padding:0.45rem 0.6rem;border-bottom:1px solid var(--rd-line);text-align:left;vertical-align:top;color:var(--rd-ink);}
+  .sg-table th{color:var(--rd-strong);background:var(--rd-surface-2);}
+</style>

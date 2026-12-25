@@ -1,0 +1,264 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 4 ของบทที่ 18 · p.379, p.390-393 (Dealing with Modules and Dependencies, Using Fine-Grained Modules and the 1:1:1 Rule, Minimizing Module Visibility, Managing Dependencies, Internal dependencies)
+// เขียนจาก digest ของบท เริ่มจากการนับว่าใครใช้ money.py · เวลาในเรื่อง: พฤหัสที่ 25 มีนาคม 2027 ทำบัตรเสร็จ 31 จาก 40 งาน
+// ผลรันจริง (seg18/tmp/ep4): borrowed.py เจอ bill.py:5 · affected.py · (seg-p1/tmp-J18/four): แก้ report.py สี่แบบ test_total ผ่านทั้งสี่ bill.py ล้มสามด้วย AttributeError เดียวกัน พอ bill.py ขอ money เองก็ผ่านทั้งสี่
+// ผลรันจริง (seg18/tmp/size กับ ep3): แก้ help.txt แบบบัตรใบเดียวสร้างทั้งก้อน แบบสี่ใบสร้างสองใบ
+// 19 ไฟล์ใช้ money = 14 ขอเอง + 5 ผ่านไฟล์อื่น · แหล่งนอกเล่มที่เปิดเมื่อ 25 ธ.ค. 2026: pnpm.io/motivation, nodejs.org/api/packages.html
+
+const TERMS = {
+  strict: {
+    term: 'Strict transitive dependencies',
+    say: 'สตริกต์ ทรานซิทิฟ ดีเพนเดนซีส์',
+    meaning: 'กติกาว่าใช้อะไรต้องขอเอง bill.py เรียก money ก็ต้องเขียน import money จะอาศัยที่ report.py ขอไว้แล้วไม่ได้',
+  },
+  visibility: {
+    term: 'Visibility',
+    say: 'วิซิบิลิตี',
+    meaning: 'ใครเรียกใช้ชิ้นนี้ได้บ้าง เจ้าของชิ้นเป็นคนเขียนไว้ที่ชิ้นนั้นเอง',
+  },
+  module: {
+    term: 'Module',
+    say: 'โมดูล',
+    meaning: 'ในบทนี้คือชิ้นที่ระบบสร้างแยกได้หนึ่งชิ้น ตรงกับบัตรหนึ่งใบของเคน (ใน Bazel คือหนึ่ง target)',
+  },
+  fine: {
+    term: 'Fine-grained',
+    say: 'ไฟน์เกรนด์',
+    meaning: 'แบ่งเป็นชิ้นเล็ก ตรงข้ามกับ coarse-grained ที่แบ่งเป็นก้อนใหญ่',
+    root: 'grain คือเม็ด อย่างเม็ดทราย',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const files = `# money.py
+def baht(amount):
+    return f'{amount:,.2f} บาท'
+
+# report.py
+import money
+
+def total(bills):
+    return money.baht(sum(bills))
+
+# bill.py
+import report
+
+def line(amount):
+    return 'ยอด ' + report.money.baht(amount)`;
+
+const found = `$ python borrowed.py
+bill.py:5 ใช้ money ผ่าน report  เพิ่มบรรทัด: import money`;
+
+const broke = `AttributeError: module 'report' has no attribute 'money'`;
+
+const affected = `help.txt    -> test_help test_site
+footer.html -> test_site test_tax
+rates.csv   -> test_rates test_site test_tax`;
+
+const visible = `py_library(
+    name = "money",
+    srcs = ["money.py"],
+    visibility = ["//visibility:public"],
+)
+
+py_library(
+    name = "vat_rows",
+    srcs = ["vat_rows.py"],
+    visibility = ["//visibility:private"],
+)`;
+---
+<p>
+  สมมุติวันพฤหัสที่ 25 มีนาคม เคนทำบัตร "ได้อะไร ใช้อะไร" ให้งาน build ไปแล้ว 31 จาก 40 งาน ใบต่อไปต้องกรอกว่าใครใช้ <code>money.py</code> บ้าง ไฟล์คิดเงินที่ทั้งบริษัทเหลืออยู่ตัวเดียวตั้งแต่กลางเดือน
+</p>
+<p>
+  ค้นบรรทัดที่ <code>import</code> จาก <code>money</code> ได้ 14 ไฟล์ เคนกรอกครบแล้วลองให้เครื่องช่วยอ่านโค้ดอีกรอบ มันนับได้ 19
+</p>
+<p class="sg-tone">คน เหตุการณ์ และจำนวนไฟล์ผมแต่งเอง โค้ดเป็นตัวอย่างย่อที่รันจริงบน Python 3.13 ส่วนไฟล์ BUILD ในตอนนี้ไม่ได้รัน ที่บอกว่าเป็นของเล่มหรือผู้เขียนมาจากบทที่ 18</p>
+
+<h2>ห้าไฟล์ที่ไม่เคยขอ</h2>
+<p class="sg-where">บทที่ 18 · p.392-393</p>
+<p>ห้าไฟล์ที่เกินมาหน้าตาเหมือนกันหมด ย่อให้เหลือสามไฟล์สั้น ๆ</p>
+<CodeBlock lang="python" title="ใครเรียกใคร" code={files} />
+<p>
+  <code>bill.py</code> คิดเงินด้วย <code>report.money.baht</code> มันเรียก <code>money</code> โดยเดินผ่าน <code>report</code> ใน Python ทำได้ เพราะ <code>report.py</code> ดึง <code>money</code> มาไว้กับตัวแล้ว และผลก็ถูกทุกบาท
+</p>
+<p>
+  ห้องว่างของ<a href="/reads/software-engineering-at-google/chapter-18-3/">ตอนที่แล้ว</a>จับเรื่องนี้ไม่ได้ <code>report.py</code> ต้องใช้ <code>money.py</code> จริง ไฟล์นั้นจึงถูกก๊อปเข้าห้องอยู่แล้ว ใครอยู่ในห้องเดียวกันก็หยิบได้ เคนเลยเขียนตัวตรวจสั้น ๆ หาคนที่เดินผ่านไฟล์อื่นไปหยิบ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={found} />
+<p>
+  กติกาว่าใช้อะไรต้องขอเองมีชื่อว่า <ReadsTerm t={TERMS.strict} text="strict transitive dependencies" /> Bazel เปิดไว้เป็นค่าตั้งต้นสำหรับ Java ใครผิดก็หยุด พร้อมพิมพ์คำสั่งที่ใช้เติมให้ คล้าย "เพิ่มบรรทัด: import money" ที่ตัวตรวจของเคนพิมพ์
+</p>
+<p>
+  โต้งถามว่ามันก็ทำงานถูกอยู่ จะไปแก้ทำไม เคนไม่เถียง ขอเวลาสิบนาทีลองกับสามไฟล์นี้
+</p>
+
+<h2>แก้ถูกสี่แบบ หน้าบิลล้มสามแบบ</h2>
+<p class="sg-where">บทที่ 18 · p.393</p>
+<p>เคนแก้ <code>report.py</code> ทีละแบบ เป็นเรื่องที่ใครก็อาจทำในวันธรรมดา แล้วรันสองอย่างหลังแก้ทุกครั้ง คือเทสต์ของ <code>report.py</code> เอง กับ <code>bill.py</code></p>
+<div class="sg-table-wrap">
+  <table class="sg-table">
+    <thead><tr><th>แก้ <code>report.py</code> แบบไหน</th><th>เทสต์ของมันเอง</th><th><code>bill.py</code></th></tr></thead>
+    <tbody>
+      <tr><td>เขียน <code>from money import baht</code> แทน</td><td>ผ่าน</td><td>ล้ม</td></tr>
+      <tr><td>ตั้งชื่อย่อ <code>import money as m</code></td><td>ผ่าน</td><td>ล้ม</td></tr>
+      <tr><td>ปัดยอดรวมเป็นสองตำแหน่งก่อนพิมพ์</td><td>ผ่าน</td><td>ผ่าน</td></tr>
+      <tr><td>ย้าย <code>import</code> เข้าไปในฟังก์ชัน</td><td>ผ่าน</td><td>ล้ม</td></tr>
+    </tbody>
+  </table>
+</div>
+<CodeBlock lang="text" title="ลองรันจริง สามแบบที่ล้มได้ข้อความเดียวกัน" code={broke} />
+<p>
+  <code>money.py</code> ยังอยู่ดี ที่หายไปคือทางเดินผ่าน คนที่แก้เปิด <code>report.py</code> อ่านทั้งไฟล์ก็ไม่เจอว่ามีใครอาศัยอยู่ และเทสต์ของตัวเองก็เขียว คนที่จะรู้ก่อนคือคนเปิดหน้าบิล
+</p>
+<p>
+  คนที่ต้องแก้จึงเป็นเจ้าของห้าไฟล์ เติม <code>import money</code> ของตัวเองแล้วเรียกตรง ๆ เสร็จก่อนเที่ยง เคนรันสี่แบบเดิมซ้ำ คราวนี้ผ่านหมด ต่อจากนี้ตัวตรวจจะรันกับทุกพูลรีเควสต์
+</p>
+<p>
+  เราเจอตอนมีห้าไฟล์ ถือว่าโชคดี Google เคยยอมให้อาศัยกันได้อยู่หลายปี พอจะมาบังคับทีหลังก็มีเป็นล้านชิ้นแล้ว ไล่เติมชื่อกันอีกหลายปี
+</p>
+<p>
+  ในสคริปต์ 600 บรรทัดก็มีญาติของเรื่องนี้ งานส่งฉลากเคยหยิบไฟล์ที่มาจากงานก่อนหน้าสองทอด ใครแก้งานตรงกลาง มันก็พังได้เหมือนกัน (p.379)
+</p>
+<p>
+  ฝั่ง JavaScript เจอกันบ่อยกว่า npm วาง package ของ package ไว้ชั้นเดียวกันเกือบหมด โค้ดเราจึงเรียกตัวที่ไม่เคยขอได้ <a href="https://pnpm.io/motivation" target="_blank" rel="noopener">pnpm</a> วางเฉพาะตัวที่ขอไว้ชั้นบนสุด ตัวที่แอบใช้อยู่จะล้มให้เห็น (ผมเปิดเอกสารดูเมื่อธันวาคม 2026)
+</p>
+
+<h2>ให้ใครเรียกได้บ้าง</h2>
+<p class="sg-where">บทที่ 18 · p.392-393</p>
+<p>
+  ขอเองเป็นหน้าที่ของคนใช้ อีกครึ่งเป็นของเจ้าของ กิ่งที่นำทีมรายงานเพิ่งรู้วันนี้ว่า <code>report.py</code> ของทีมยื่น <code>money</code> ให้คนนอกมาตลอด โดยไม่มีใครตั้งใจ
+</p>
+<blockquote class="sg-quote">
+  <p lang="en">a target's dependencies became part of its public contract</p>
+  <cite>บทที่ 18 · p.393</cite>
+</blockquote>
+<p>
+  แปลว่า ของที่ชิ้นหนึ่งใช้อยู่ข้างใน กลายเป็นส่วนหนึ่งของสิ่งที่สัญญาไว้กับคนข้างนอกไปแล้ว กฎของไฮรัมจากบทที่ 1 ก็เตือนเรื่องเดียวกัน (การโยงนี้เป็นของผม) ถ้าคนนอกเรียกได้น้อยลง สัญญาแบบไม่รู้ตัวก็น้อยลง เคนกับกิ่งนั่งไล่สามไฟล์
+</p>
+<div class="sg-table-wrap">
+  <table class="sg-table">
+    <thead><tr><th>ชิ้น</th><th>ใครเรียกได้</th><th>เพราะ</th></tr></thead>
+    <tbody>
+      <tr><td><code>report.py</code></td><td>ทีมออกบิลกับทีมรายงาน</td><td>กิ่งอยากให้มาคุยก่อนใช้</td></tr>
+      <tr><td><code>vat_rows.py</code></td><td>ไฟล์ในโฟลเดอร์เดียวกัน</td><td>ไส้ในของรายงาน เปลี่ยนทุกเดือน</td></tr>
+      <tr><td><code>money.py</code></td><td>ทุกคน</td><td>ตั้งใจให้ใช้ทั้งบริษัท</td></tr>
+    </tbody>
+  </table>
+</div>
+<CodeBlock lang="python" title="ถ้าเขียนเป็นไฟล์ BUILD ของ Bazel (ไม่ได้รัน)" code={visible} />
+<p>
+  เรียกว่า <ReadsTerm t={TERMS.visibility} text="visibility" /> หลักของเล่มคือเปิดให้แคบที่สุดเท่าที่งานยังเดินได้ ส่วนใหญ่ในหนึ่งโฟลเดอร์มีชิ้นเดียวที่คนนอกเห็น แบบ <code>money</code> ในตัวอย่าง (หลายชิ้นอยู่ในไฟล์ BUILD เดียวกันได้ เจอบ่อยในภาษาที่ไม่ได้ผูกโฟลเดอร์กับ package แน่นนัก) ตอนนี้การใช้ของหนึ่งชิ้นจึงต้องผ่านสองฝั่ง คนใช้ขอ และเจ้าของยอม
+</p>
+<p>
+  รู้ครบว่าใครใช้อะไรแล้ว กิ่งก็กล้าตัด <code>import</code> ที่เลิกใช้ออกไปสี่บรรทัด ของเกินพวกนี้ดูไม่มีพิษภัย แต่ build ต้องเตรียมให้ทุกครั้ง เล่มว่าที่ Google ตอนที่ยังไม่มีใครกล้าตัด มันพอกจนทุกคนช้าลง และพอบังคับให้ขอเองแล้ว การไล่ตัดก็ยังเป็นงานแยกอีกก้อน (p.393)
+</p>
+<p>
+  สังเกตว่าในตารางไม่มีช่องเลขรุ่น ของในรีโพสิทอรีเดียวกันสร้างจากคอมมิตเดียวกันเสมอ ไม่มีคำถามว่าใช้รุ่นไหน ของที่มาจากข้างนอกเป็นอีกเรื่องหนึ่ง และวันจันทร์มันจะมาหาเราเอง
+</p>
+
+<h2>แล้วชิ้นหนึ่งควรใหญ่แค่ไหน</h2>
+<p class="sg-where">บทที่ 18 · p.390-391</p>
+<p>
+  หมิวเห็นบัตรเพิ่มขึ้นทุกวันก็ถามว่า รวบเป็นใบเดียวไม่ได้หรือ เคนลองให้ดูกับหน้าเอกสารภาษี เขียนบัตร <code>site.html</code> ใบเดียวที่ใช้ไฟล์ทั้งสี่ แล้วแก้ <code>help.txt</code>
+</p>
+<ZoomableDiagram caption="แก้ help.txt ไฟล์เดียว กล่องสีคือส่วนที่ต้องทำใหม่ ผลจากการรันจริง (วาดเอง)">
+  <svg viewBox="0 0 700 262" role="img" aria-label="ซ้าย บัตรใบเดียว ต้องทำใหม่ทั้ง rates tax help site ขวา บัตรสี่ใบ ทำใหม่แค่ help กับ site" font-family="Sarabun, sans-serif">
+    <text x="180" y="36" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">บัตรใบเดียว</text>
+    <text x="520" y="36" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">บัตรสี่ใบ</text>
+    <rect x="30" y="56" width="300" height="160" rx="12" style="fill:var(--rd-accent-soft);stroke:var(--rd-accent)" stroke-width="3" />
+    {([
+      [46, 74, 'rates', 1], [190, 74, 'tax', 1], [46, 146, 'help', 1], [190, 146, 'site', 1],
+      [386, 74, 'rates', 0], [530, 74, 'tax', 0], [386, 146, 'help', 1], [530, 146, 'site', 1],
+    ] as const).map(([x, y, name, on], i) => (
+      <g>
+        <rect x={x} y={y} width="124" height="52" rx="8" style={i < 4 ? 'fill:none;stroke:var(--rd-line-strong)' : on ? 'fill:var(--rd-accent-soft);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-3);stroke:var(--rd-line)'} stroke-width={i >= 4 && on ? 3 : 1.5} />
+        <text x={x + 62} y={y + 32} text-anchor="middle" font-size="16" style="fill:var(--rd-strong)">{name}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+<p>
+  ใบเดียวกรอกง่ายกว่าแน่ แต่แก้อะไรก็ต้องทำทั้งก้อน ที่หมิวยอมคือเรื่องเทสต์ เคนเติมเทสต์สี่ตัวลงในบัตร แล้วไล่ลูกศรย้อนขึ้นไปว่าไฟล์ที่แก้ไปถึงเทสต์ตัวไหนได้
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={affected} />
+<p>
+  บัตรเล็กพอ ระบบก็รู้ว่าเทสต์ไหนไม่มีทางแดงเพราะเรา แก้ <code>help.txt</code> ที่โต๊ะตัวเอง หมิวรันแค่ <code>test_help</code> กับ <code>test_site</code> ก็พอ ส่วนก่อนรวมทีมยังรันครบทุกตัวเหมือนเดิม อีกข้อที่เคนแถมให้คือ ก้อนเดียวแบ่งให้แปดคอร์ช่วยกันทำไม่ได้
+</p>
+<p>
+  แล้วแบ่งไฟล์ละใบไปเลยดีไหม ทุกครั้งที่ไฟล์หนึ่งเริ่มเรียกอีกไฟล์ ต้องมีคนมาแก้บัตร ของเรา 40 ใบเคนยังแก้มือไหว ที่ Google มีโปรแกรมคอยแก้ให้ หลายตัวเปิดให้คนนอกใช้ด้วย ทีมขนาดกลางทีมเดียวที่นั่นจึงดูแลได้หลายร้อย <ReadsTerm t={TERMS.module} text="module" />
+</p>
+<p>
+  เขาชอบ<ReadsTerm t={TERMS.fine} text="ชิ้นเล็ก" /> เล็กกว่าที่คนใช้เครื่องมือแบบ task มักแบ่ง ภาษาอย่าง Java มีหลักที่จำง่าย หนึ่งโฟลเดอร์ หนึ่ง package หนึ่งชิ้น คนทำ Pants เรียกว่ากฎ 1:1:1
+</p>
+
+<h2>ถ้าทีมเราไม่ใช่ Google</h2>
+<p class="sg-where">ความเห็นของผม ยกเว้นข้อที่มีเลขหน้า</p>
+<p>
+  <strong>เอามาใช้:</strong> "ใช้อะไร ขอเอง" ทั้งกับไฟล์ในบ้านและ package จากข้างนอก กับทางเข้าเดียวต่อหนึ่งโฟลเดอร์ ถ้าเขียน package ให้ Node ช่อง <a href="https://nodejs.org/api/packages.html" target="_blank" rel="noopener"><code>exports</code></a> ทำเรื่องนี้ได้ ชื่อที่ไม่ได้อยู่ในช่องจะเรียกจากข้างนอกไม่ได้
+</p>
+<p>
+  ผู้เขียนก็ว่าคุ้ม ขอเองเสียแรงครั้งเดียว ถึงรายชื่อจะยาวขึ้นหน่อย ส่วนของที่แอบใช้สร้างเรื่องได้เรื่อย ๆ ตราบที่มันยังอยู่ (p.393)
+</p>
+<p>
+  <strong>ไม่ต้องเอามา:</strong> กฎ 1:1:1 กับชิ้นเล็กเป็นร้อย ถ้ายังไม่มีเครื่องมือคอยแก้รายชื่อให้ แยกชิ้นเมื่อเทสต์ของมันเริ่มช้า หรือเมื่อสองทีมต้องรอกันเพราะมัน
+</p>
+
+<h2>สัปดาห์นี้ลองทำ</h2>
+<p>
+  เลือกไฟล์กลางหนึ่งไฟล์ที่คนใช้เยอะ หาว่ามีใครเรียกมันโดยเดินผ่านไฟล์อื่นไหม (ใน Python มองหาชื่อที่มีจุดสองชั้น แบบ <code>report.money.baht</code>) แล้วเติม <code>import</code> ให้เขาหนึ่งบรรทัด และเปลี่ยนให้เรียกตรง ๆ
+</p>
+<p>ถ้าโค้ดทั้งหมดมีคนดูแลคนเดียว พังแล้วเจอเองในห้านาที ยังไม่ต้องมีกติกานี้</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'หอพักให้ห้อง 5 ใช้ไวไฟของห้อง 4 มาสองปีโดยไม่มีใครบอกเจ้าของห้อง 4 เดือนนี้ห้อง 4 ยกเลิกเน็ต ห้อง 5 ทำงานส่งไม่ทัน แก้อย่างไรไม่ให้เกิดอีก',
+      choices: [
+        'ให้ห้อง 5 ขอเน็ตในชื่อตัวเอง',
+        'ห้ามห้อง 4 ยกเลิกจนกว่าจะแจ้งทุกห้องล่วงหน้าหนึ่งเดือน',
+        'ให้ห้อง 4 ติดป้ายบอกว่าใครใช้อยู่',
+      ],
+      answer: 0,
+      why: 'ห้อง 4 ไม่เคยรู้ว่ามีคนพึ่งอยู่ จะให้แจ้งใครก็ไม่รู้ พอห้อง 5 ขอเอง ห้อง 4 จะเปลี่ยนอะไรก็ได้โดยไม่กระทบใคร',
+    },
+    {
+      q: 'ทีมเปิดให้ทั้งบริษัทเรียกได้ทุกฟังก์ชันในไลบรารีของตัวเอง เพราะ "เผื่อมีคนอยากใช้" หนึ่งปีต่อมาอยากเปลี่ยนชื่อฟังก์ชันข้างในตัวหนึ่ง สิ่งที่น่าจะเจอคือ',
+      choices: [
+        'เปลี่ยนได้เลย เพราะเป็นของข้างใน',
+        'ต้องหาก่อนว่ามีทีมไหนเรียกมันอยู่บ้าง แล้วค่อยเจรจา',
+        'ต้องออกเลขรุ่นใหม่ให้ไลบรารีทุกครั้งที่แก้ แม้จะอยู่ในรีโพสิทอรีเดียวกันก็ตาม',
+      ],
+      answer: 1,
+      why: 'พอเปิดแล้วก็มีคนใช้ ถ้าวันแรกเปิดแค่สองฟังก์ชันที่ตั้งใจ วันนี้คงเปลี่ยนที่เหลือได้โดยไม่ต้องถามใคร',
+    },
+    {
+      q: 'แอปหนึ่งเป็นชิ้นเดียว 900 ไฟล์ แก้ไฟล์ไหนก็รันเทสต์ทั้งหมด 25 นาที จะเริ่มแบ่งตรงไหนก่อน',
+      choices: [
+        'แบ่งทุกไฟล์เป็นชิ้นของตัวเองในสัปดาห์เดียว จะได้ข้ามเทสต์ได้มากที่สุด',
+        'แบ่งตามตัวอักษรของชื่อไฟล์',
+        'แยกส่วนที่แก้บ่อยและเรียกคนอื่นน้อยออกมาก่อน',
+      ],
+      answer: 2,
+      why: 'ส่วนที่แก้บ่อยได้ประโยชน์ทุกวัน และถ้าลูกศรเข้าออกน้อย รายชื่อก็สั้น ดูแลไหว แบ่ง 900 ชิ้นทีเดียวต้องมีคนกรอกและแก้รายชื่อทั้ง 900',
+    },
+  ]}
+/>
+
+<style>
+  .sg-where{margin:-0.4rem 0 0.9rem;font-size:0.82rem;letter-spacing:0.02em;color:var(--rd-accent-text);font-family:var(--rd-heading-font);}
+  .sg-tone{margin-top:0.4rem;font-size:0.92rem;color:var(--rd-muted);}
+  .sg-quote{margin:1.3rem 0 0.8rem;padding:0.75rem 1rem 0.7rem 1.1rem;border-left:3px solid var(--rd-accent);border-radius:0 8px 8px 0;background:var(--rd-surface-2);}
+  .sg-quote p{margin:0;font-size:1rem;line-height:1.6;font-style:italic;color:var(--rd-strong);}
+  .sg-quote cite{display:block;margin-top:0.4rem;font-size:0.78rem;font-style:normal;color:var(--rd-accent-text);}
+  .sg-table-wrap{overflow-x:auto;margin:1rem 0 1.2rem;}
+  .sg-table{width:100%;border-collapse:collapse;font-size:0.92rem;}
+  .sg-table th,.sg-table td{padding:0.45rem 0.6rem;border-bottom:1px solid var(--rd-line);text-align:left;vertical-align:top;color:var(--rd-ink);}
+  .sg-table th{color:var(--rd-strong);background:var(--rd-surface-2);}
+</style>
