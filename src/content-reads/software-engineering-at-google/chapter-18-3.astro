@@ -1,0 +1,269 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 3 ของบทที่ 18 · p.371, p.380-385, p.397 (Artifact-Based Build Systems, A functional perspective, Getting concrete with Bazel, Extending the build system, Isolating the environment)
+// เขียนจาก digest ของบท เริ่มจากบัตรสี่ใบที่ห้ามเขียนวิธีทำ · เวลาในเรื่อง: จันทร์ที่ 22 มีนาคม 2027
+// ผลรันจริง (seg18/tmp/ep3/mini.py 52 บรรทัด, scenario.sh): สร้าง 4 / 0 / help+site / tax+site / 0 (แก้กลับ) / rates อย่างเดียว / FileNotFoundError
+// ผลรันจริง (seg18/tmp/fix/room): สองงานแอบเขียน version.txt ทั้งคู่ เสร็จแล้วไม่มีไฟล์นี้เหลือ
+// ข้อจำกัดของตัวอย่าง: ห้องว่างเป็นแค่โฟลเดอร์ชั่วคราว ไม่ใช่ sandbox จริง · ลายนิ้วมือคลุมโค้ดของฟังก์ชันนั้น ไม่คลุมฟังก์ชันที่มันเรียกต่อ
+// แหล่งนอกเล่มที่เปิดเมื่อ 25 ธ.ค. 2026: bazel.build/docs/sandboxing
+
+const TERMS = {
+  artifact: {
+    term: 'Artifact',
+    say: 'อาร์ติแฟกต์',
+    meaning: 'ของที่ได้ออกมาจากการ build เช่น tax.html หรือไลบรารีหนึ่งตัว ระบบแบบ artifact-based ให้เราบอกว่าอยากได้ชิ้นไหนและใช้อะไรบ้าง',
+    root: 'ละติน arte factum ทำขึ้นด้วยฝีมือ',
+  },
+  declarative: {
+    term: 'Declarative',
+    say: 'ดีแคลราทีฟ',
+    meaning: 'บอกว่าอยากได้อะไร ไม่บอกทีละขั้นว่าทำอย่างไร เหมือนบัตรของเคน',
+    root: 'declare คือประกาศ คู่กับ imperative (อิมเพอราทีฟ) ที่สั่งทีละขั้น',
+  },
+  sandbox: {
+    term: 'Sandbox',
+    say: 'แซนด์บ็อกซ์',
+    meaning: 'ที่ปิดซึ่งงานหนึ่งงานเห็นเฉพาะของที่ขอไว้ และทำเลอะได้แค่ข้างใน',
+    root: 'กระบะทรายให้เด็กเล่น',
+  },
+  functional: {
+    term: 'Functional programming',
+    say: 'ฟังก์ชันนัล โปรแกรมมิง',
+    meaning: 'เขียนโปรแกรมเป็นฟังก์ชันที่ใส่ค่าเดิมต้องได้คำตอบเดิม ไม่แอบไปแตะอะไรข้างนอก จะคำนวณตอนไหนปล่อยให้คอมไพเลอร์จัดการ ภาษาที่สร้างจากความคิดนี้ทั้งภาษาก็มี เช่น Haskell',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const cards = `# ได้อะไร: (ใช้อะไร, วิธีทำ)
+CARDS = {
+    'site.html':  (['tax.html', 'help.html'], steps.make_site),
+    'tax.html':   (['tax.tpl', 'rates.json', 'footer.html'], steps.make_tax),
+    'rates.json': (['rates.csv'], steps.make_rates),
+    'help.html':  (['help.txt'], steps.make_help),
+}`;
+
+const key = `def key(output, uses, step):
+    mark = hashlib.sha256(output.encode() + inspect.getsource(step).encode())
+    for name in uses:
+        mark.update(name.encode() + Path(name).read_bytes())
+    return mark.hexdigest()`;
+
+const runs = `# ครั้งแรก
+สร้าง     rates.json tax.html help.html site.html
+ใช้ของเดิม  -
+# สั่งซ้ำ ไม่ได้แก้อะไร
+สร้าง     -
+ใช้ของเดิม  rates.json tax.html help.html site.html
+# แก้ help.txt
+สร้าง     help.html site.html
+ใช้ของเดิม  rates.json tax.html
+# แก้เบอร์ใน footer.html
+สร้าง     tax.html site.html
+ใช้ของเดิม  rates.json help.html
+# แก้เบอร์กลับเป็นอย่างเดิม
+สร้าง     -
+ใช้ของเดิม  rates.json tax.html help.html site.html
+# เติมช่องว่างหนึ่งช่องใน rates.csv
+สร้าง     rates.json
+ใช้ของเดิม  tax.html help.html site.html`;
+
+const missing = `# ลบ footer.html ออกจากบัตรของ tax.html ไฟล์ยังอยู่ในโฟลเดอร์
+FileNotFoundError: [Errno 2] No such file or directory: 'footer.html'`;
+
+const rooms = `$ python mini.py pack.html
+สร้าง     web.html mobile.html pack.html
+ใช้ของเดิม  -
+$ ls
+cards.py  mini.py  mobile.html  pack.html  steps.py  web.html`;
+---
+<p>
+  สมมุติวันจันทร์ที่ 22 มีนาคม เคนลบกระดานแล้วแปะบัตรสี่ใบ แต่ละใบมีสองบรรทัด "ได้อะไร" กับ "ใช้อะไร" โต้งหยิบปากกาจะเติมบรรทัดที่สาม "ทำอย่างไร" เคนดึงปากกาคืน
+</p>
+<ul>
+  <li><code>rates.json</code> ใช้ <code>rates.csv</code></li>
+  <li><code>tax.html</code> ใช้ <code>tax.tpl</code>, <code>rates.json</code>, <code>footer.html</code></li>
+  <li><code>help.html</code> ใช้ <code>help.txt</code></li>
+  <li><code>site.html</code> ใช้ <code>tax.html</code>, <code>help.html</code></li>
+</ul>
+<p>แล้วเคนก็ถามว่า ถ้าพี่ตุ๊กส่งข้อความวิธีใช้มาใหม่ ต้องทำบัตรใบไหนอีกครั้ง ลองตอบดูก่อนก็ได้ครับ</p>
+<p class="sg-tone">คนกับเหตุการณ์ผมแต่งเอง โปรแกรมเป็นของเล่น 52 บรรทัดที่เขียนเองและรันจริงบน Python 3.13 ไม่ได้รัน Bazel ที่บอกว่าเป็นของเล่มหรือผู้เขียนมาจากบทที่ 18</p>
+
+<h2>ตอบได้จากบัตรอย่างเดียว</h2>
+<p class="sg-where">บทที่ 18 · p.380, p.382-383</p>
+<p>
+  <code>help.txt</code> อยู่บนบัตรใบเดียวคือ <code>help.html</code> และ <code>help.html</code> อยู่บนบัตร <code>site.html</code> คำตอบคือสองใบ โต้งตอบได้โดยไม่ต้องรู้เลยว่าแต่ละหน้าสร้างด้วยคำสั่งอะไร
+</p>
+<ZoomableDiagram caption="แก้ไฟล์คนละไฟล์ ต้องสร้างใหม่คนละชิ้น กล่องสีคือชิ้นที่ต้องสร้างใหม่ (วาดเอง)">
+  <svg viewBox="0 0 700 290" role="img" aria-label="ภาพซ้าย แก้ help.txt ต้องสร้าง help กับ site ภาพกลาง แก้ footer.html ต้องสร้าง tax กับ site ภาพขวา เติมช่องว่างใน rates.csv สร้างแค่ rates" font-family="Sarabun, sans-serif">
+    {([
+      [24, 'แก้ help.txt', [1, 0, 1, 0]],
+      [252, 'แก้ footer.html', [1, 1, 0, 0]],
+      [480, 'เว้นวรรคใน rates.csv', [0, 0, 0, 1]],
+    ] as const).map(([x, title, on]) => (
+      <g>
+        <text x={x + 98} y="36" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">{title}</text>
+        <line x1={x + 98} y1="96" x2={x + 46} y2="130" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+        <line x1={x + 98} y1="96" x2={x + 150} y2="130" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+        <line x1={x + 46} y1="170" x2={x + 46} y2="204" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+        {([[52, 56, 'site'], [0, 130, 'tax'], [104, 130, 'help'], [0, 204, 'rates']] as const).map(([dx, y, name], i) => (
+          <g>
+            <rect x={x + dx} y={y} width="92" height="40" rx="7" style={on[i] ? 'fill:var(--rd-accent-soft);stroke:var(--rd-accent)' : 'fill:var(--rd-surface-3);stroke:var(--rd-line)'} stroke-width={on[i] ? 3 : 1.5} />
+            <text x={x + dx + 46} y={y + 26} text-anchor="middle" font-size="16" style="fill:var(--rd-strong)">{name}</text>
+          </g>
+        ))}
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+<p>ภาพขวาสุดแปลกกว่าเพื่อน เดี๋ยวกลับมาดู ให้ Python ตอบคำถามเดียวกันก่อน</p>
+<CodeBlock lang="python" title="cards.py" code={cards} />
+<p>
+  วิธีทำอยู่ในไฟล์ <code>steps.py</code> เขียนไว้ที่เดียว คนเขียนบัตรแค่ชี้ชื่อ ส่วนตัว build ตัดสินด้วยฟังก์ชันนี้
+</p>
+<CodeBlock lang="python" title="mini.py ส่วนที่คำนวณลายนิ้วมือ" code={key} />
+<p>
+  มันเอาชื่อของที่จะได้ โค้ดของวิธีทำ และเนื้อในของทุกไฟล์บนบัตร มาย่อรวมเป็นลายนิ้วมือเดียว แล้วเปิดดูใน cache ว่าเคยสร้างของที่มีลายนิ้วมือนี้หรือยัง เวลาของไฟล์ไม่เกี่ยวอีกแล้ว ผลของบัตรหนึ่งใบขึ้นกับของพวกนี้เท่านั้น ถ้าทุกอย่างเหมือนเดิม ของที่เก็บไว้ก็ยังถูกอยู่
+</p>
+<CodeBlock lang="text" title="ลองรันจริงต่อกันหกครั้ง" code={runs} />
+<p>
+  ดูลำดับในบรรทัดแรก ไม่มีใครเขียนไว้ที่ไหนเลย <code>mini.py</code> เริ่มจากใบที่เราสั่ง ไล่ลงไปจนเจอใบที่ไม่ต้องรอใคร แล้วสร้างย้อนขึ้นมา Bazel ซึ่งเป็นระบบ build แบบบัตรตัวจริงก็ไล่แบบนี้
+</p>
+<p>
+  สั่งซ้ำแล้วไม่ต้องสร้างอะไร ผู้เขียนว่ากับ Bazel กรณีแบบนี้จบในไม่ถึงวินาที แก้เบอร์กลับก็ไม่ต้องสร้าง เพราะของเดิมยังเก็บอยู่ ส่วนช่องว่างใน <code>rates.csv</code> ทำให้ต้องสร้าง <code>rates.json</code> แต่ผลออกมาเท่าเดิมทุกตัวอักษร ชั้นบนจึงไม่มีอะไรเปลี่ยนให้เห็น งานหยุดแค่นั้น (ข้อหลังนี้ผมสังเกตจากของเล่น เล่มไม่ได้พูดถึง)
+</p>
+
+<h2>ห้องที่มีแค่ของที่ขอ</h2>
+<p class="sg-where">บทที่ 18 · p.382-385</p>
+<p>
+  โต้งถามคำถามที่เคนรออยู่ ถ้าลืมเขียน <code>footer.html</code> บนบัตรล่ะ ก็กลับไปเป็นเรื่องเบอร์โทรอีกไม่ใช่หรือ
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={missing} />
+<p>
+  คราวนี้ล้มตั้งแต่ครั้งแรก ก่อนลงมือทำแต่ละใบ <code>mini.py</code> เปิดโฟลเดอร์ว่างชั่วคราว ก๊อปเฉพาะไฟล์บนบัตรเข้าไป แล้วให้งานทำในนั้น ลืมขอก็ไม่มีให้
+</p>
+<p>
+  ห้องของเล่นนี้มีรู โปรแกรมที่ตั้งใจจะเปิดไฟล์นอกห้องหรือต่ออินเทอร์เน็ตก็ยังทำได้ ของจริงเรียกว่า <ReadsTerm t={TERMS.sandbox} text="sandbox" /> ให้ระบบปฏิบัติการเป็นคนปิด รวมถึงปิดเครือข่ายได้ด้วย ในเล่มยกตัวอย่าง LXC ซึ่งเป็นระบบ container บน Linux ส่วน<a href="https://bazel.build/docs/sandboxing" target="_blank" rel="noopener">เอกสารของ Bazel</a> ที่ผมเปิดเมื่อธันวาคม 2026 เขียนว่าใช้ namespace (กลไกของ Linux ที่ให้โปรแกรมเห็นแค่ส่วนที่เราเปิดให้) มีของ macOS และไม่ได้พูดถึง Windows เลย
+</p>
+<p>
+  อีกรูที่ห้องไหนก็ปิดไม่ได้คือนาฬิกา งานที่เขียนเวลาลงไปในผลก็ยังได้ผลไม่ซ้ำ เล่มว่าเจอน้อยในทางปฏิบัติ
+</p>
+<p>
+  โต้งยังติดใจ <code>version.txt</code> ที่หน้าเว็บสองฉบับแย่งกันเขียนใน<a href="/reads/software-engineering-at-google/chapter-18-2/">ตอนที่แล้ว</a> เขาเอาสองงานนั้นมาทำเป็นบัตรอีกชุดหนึ่ง แล้วปล่อยให้มันแอบเขียนไฟล์นี้ทั้งคู่เหมือนเดิม
+</p>
+<CodeBlock lang="text" title="ลองรันจริง (จัดบรรทัดใหม่)" code={rooms} />
+<p>
+  ไม่มี <code>version.txt</code> เหลืออยู่เลย <code>mini.py</code> หยิบออกจากห้องแค่ชิ้นที่บัตรบอกว่าจะได้ นอกนั้นหายไปกับห้อง ใครอยากได้ไฟล์นี้ต้องมีบัตรให้มันหนึ่งใบ แย่งกันเขียนก็ไม่ได้อีก
+</p>
+<p>
+  ถ้าไม่ต้องแย่งกัน ก็ทำพร้อมกันได้ ทุกวันนี้เครื่องของเคนมีแปดคอร์ ใช้จริงคอร์เดียว พอทำบัตรครบทั้ง 40 งานเมื่อไหร่จะเปิดให้ใช้หมด ผู้เขียนว่าบนเครื่องหลายคอร์เร็วขึ้นได้ราวสิบเท่า โดยไม่ได้แนบผลวัดมา
+</p>
+
+<h2>บัตรพวกนี้มีชื่อจริง</h2>
+<p class="sg-where">บทที่ 18 · p.371, p.380-384</p>
+<p>
+  Blaze คือระบบ build ที่ Google ใช้ข้างใน Bazel (เบเซิล) คือรุ่นที่เปิดให้คนนอกใช้ตั้งแต่ปี 2015 คนที่ออกจาก Google ไปก็ไปทำตัวคล้ายกันชื่อ Buck กับ Pants ทั้งหมดนี้เป็นแบบ <ReadsTerm t={TERMS.artifact} text="artifact" />-based เทียบกับของเล่นของเราได้เกือบตรงตัว
+</p>
+<div class="sg-table-wrap">
+  <table class="sg-table">
+    <thead><tr><th>ของเรา</th><th>ใน Bazel</th></tr></thead>
+    <tbody>
+      <tr><td>บัตรหนึ่งใบ มีชื่อ ไฟล์ และของที่ต้องใช้</td><td>target</td></tr>
+      <tr><td>ฟังก์ชันใน <code>steps.py</code></td><td>rule คือวิธีทำของหนึ่งชนิด</td></tr>
+      <tr><td>การเข้าห้องหนึ่งครั้ง</td><td>action ขั้นที่เล็กที่สุด ทำอะไรก็ได้ถ้าใช้แค่ของที่บอกไว้</td></tr>
+      <tr><td><code>cards.py</code></td><td>ไฟล์ชื่อ BUILD มีได้ทุกโฟลเดอร์ บัตรในนั้นชี้ข้ามโฟลเดอร์ หรือชี้ package จากข้างนอกได้</td></tr>
+      <tr><td>โฟลเดอร์รากของโค้ดทั้งก้อน</td><td>workspace</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>
+  น้ำตาลดูแถวที่สองแล้วถามว่า ต้องเขียน <code>steps.py</code> เองทุกโปรเจกต์เลยไหมคะ กับ Bazel ส่วนใหญ่ไม่ต้อง ภาษาที่ใช้กันทั่วไปมีคนเขียน rule ไว้ให้หยิบแล้ว ตรงนี้แหละที่ต่างจากสคริปต์ 600 บรรทัด คนสั่งงาน<ReadsTerm t={TERMS.declarative} text="บอกแค่ว่าอยากได้อะไร" /> ส่วนวิธีทำเป็นของระบบ ระบบจึงรู้ว่างานแต่ละชนิดทำอะไรได้บ้าง
+</p>
+<p>
+  หกรอบที่รันไปข้างบน ใส่ไฟล์ชุดเดิมก็ได้หน้าเดิมทุกครั้ง เหมือนฟังก์ชันในวิชาเลข เป็นแบบนี้ได้เพราะ build มีแต่การแปลงไฟล์ชุดหนึ่งเป็นอีกชุด คนเขียนโปรแกรมมีชื่อเรียกความคิดนี้ว่า <ReadsTerm t={TERMS.functional} text="functional programming" /> (p.381)
+</p>
+
+<h2>ทำได้น้อยลง แล้วเร็วขึ้น</h2>
+<p class="sg-where">บทที่ 18 · p.383-384, p.397</p>
+<p>
+  หมิวไม่ค่อยชอบ เธอมีงานหนึ่งที่แก้ไฟล์ของงานอื่นหลังสร้างเสร็จ เขียนง่ายดี พอเป็นบัตรแล้วทำไม่ได้ ต้องแยกเป็นอีกชิ้นหนึ่งที่มีชื่อของตัวเอง ใช่ว่าทุกเรื่องจะเขียนเป็น "ของเข้า ของออก" ได้ง่าย (p.381) วิธีทำแบบของเธอก็ยังไม่มีใน <code>steps.py</code> เคนเลยเขียนเพิ่มให้หนึ่งครั้ง ต่อไปใครมีงานแบบเดียวกันก็แค่ชี้ชื่อ ใน Bazel ก็เพิ่ม rule ของตัวเองแบบนี้ได้ ผู้เขียนเล่าว่าคนที่ Google ไม่ถือสาเรื่องโดนจำกัด เขาอยากเอาเวลาไปเขียนแอปมากกว่า
+</p>
+<p>
+  หมิวเสียทางลัดไปหนึ่งทาง สิ่งที่จะได้คืนมาเมื่อทำบัตรครบคือคำว่า "ใช้ของเดิม" บนจอเชื่อได้ ผู้เขียนพูดถึง Bazel ไว้หนักแน่นว่าสร้างใหม่เท่าที่จำเป็น และรับประกันว่าไม่มีของค้าง จะเอาเร็วหรือเอาถูกจึงไม่ต้องเลือก คนที่นั่นแทบไม่เคยต้องสั่ง <code>clean</code> หมิวขอดูตัวเลขของทีมเราหลังเปิดใช้จริงก่อนค่อยตัดสิน
+</p>
+<blockquote class="sg-quote">
+  <p lang="en">limiting engineers' power and flexibility can improve their productivity</p>
+  <cite>บทที่ 18 · p.397</cite>
+</blockquote>
+<p>
+  แปลว่า จำกัดสิ่งที่วิศวกรทำได้ อาจทำให้เขาทำงานได้มากขึ้น เรื่องนี้ Google เองก็แปลกใจ ของหมิวลองคิดง่าย ๆ งานแปลก ๆ แบบนั้นปีหนึ่งเขียนไม่กี่ครั้ง ส่วน build สั่งกันวันละหลายรอบ (การเทียบนี้เป็นของผม)
+</p>
+
+<h2>ถ้าทีมเราไม่ใช่ Google</h2>
+<p class="sg-where">ความเห็นของผม</p>
+<p>
+  <strong>เอามาใช้:</strong> ความคิดเรื่องบัตร กับเครื่องมือที่มีอยู่ ให้ทุกงานบอกของเข้ากับของออก และให้เครื่อง CI build ในที่สะอาดซึ่งมีแค่โค้ดจากรีโพสิทอรี ของที่อยู่แค่ในเครื่องใครคนหนึ่งจะโผล่ที่นั่น แต่ไฟล์ในรีโพสิทอรีที่ลืมบอกอย่าง <code>footer.html</code> จะไม่โผล่ เพราะมันอยู่ตรงนั้นด้วย ต้องใช้ตัวจดไฟล์แบบใน<a href="/reads/software-engineering-at-google/chapter-18-1/">ตอนที่ 1</a> ช่วย
+</p>
+<p>
+  ปิดเครือข่ายระหว่าง build ได้ก็ดีเรื่องความปลอดภัยด้วย โค้ดแปลกปลอมที่ติดมากับ package จะส่งรหัสผ่านของคุณออกไปไม่ได้
+</p>
+<p>
+  <strong>ไม่ต้องเอามา:</strong> Bazel ถ้ายังไม่มีหลายภาษาในรีโพสิทอรีเดียวและ build ที่ช้าจนเจ็บ ส่วนของเล่น 52 บรรทัดนี้มีไว้ให้เข้าใจ อย่าเอาไปใช้จริง คุณจะกลับไปมีสคริปต์ที่มีคนซ่อมอยู่คนเดียว
+</p>
+
+<h2>สัปดาห์นี้ลองทำ</h2>
+<p>
+  เขียนบัตรให้ของสามชิ้นแรกที่โปรเจกต์คุณสร้าง มีแค่ "ได้อะไร" กับ "ใช้อะไร" แล้วแก้ไฟล์หนึ่งไฟล์ เดาว่าต้องสร้างกี่ชิ้น จากนั้นดูว่าเครื่องมือของคุณสร้างกี่ชิ้น
+</p>
+<p>ถ้าโปรเจกต์มีของออกชิ้นเดียว บัตรใบเดียวก็ไม่ช่วยอะไร ข้ามไปได้</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'ครัวหนึ่งใช้บัตรแบบนี้ "แกงเขียวหวาน ใช้ พริกแกง กะทิ ไก่" "พริกแกง ใช้ พริก ตะไคร้" "ข้าวหน้าไก่ ใช้ ไก่ ข้าว" วันนี้เปลี่ยนเจ้าที่ส่งตะไคร้ ต้องทำอะไรใหม่',
+      choices: [
+        'ทั้งสามอย่าง เพราะอยู่ครัวเดียวกัน',
+        'แกงเขียวหวานอย่างเดียว เพราะเป็นจานที่ลูกค้าได้กิน',
+        'พริกแกงกับแกงเขียวหวาน',
+      ],
+      answer: 2,
+      why: 'ตะไคร้อยู่บนบัตรพริกแกง และพริกแกงอยู่บนบัตรแกงเขียวหวาน ข้าวหน้าไก่ไม่มีทางไปถึงตะไคร้ ใช้ของเดิมได้',
+    },
+    {
+      q: 'งานสร้างรายงานอ่านอัตราแลกเปลี่ยนจากเว็บธนาคารระหว่าง build พอย้ายเข้า sandbox ที่ปิดเครือข่าย งานล้ม ควรทำอย่างไร',
+      choices: [
+        'ดึงอัตรามาเก็บเป็นไฟล์ก่อน แล้วเขียนไฟล์นั้นลงในรายการของที่ต้องใช้',
+        'ยกเว้นงานนี้ให้ต่อเครือข่ายได้ เพราะเว็บธนาคารเชื่อถือได้',
+        'เลิกใช้ sandbox กับทุกงาน',
+      ],
+      answer: 0,
+      why: 'พอเป็นไฟล์ ระบบก็เห็นว่าอัตราเปลี่ยนเมื่อไหร่ และสร้างรายงานของวันก่อนซ้ำได้ ถ้ายกเว้นให้ รายงานจะเปลี่ยนโดยที่ของบนบัตรไม่เปลี่ยน',
+    },
+    {
+      q: 'เพื่อนแก้แค่คอมเมนต์ในไฟล์ที่เอาไป compile ระบบสร้างไลบรารีตัวนั้นใหม่ แต่โปรแกรมที่ใช้มันขึ้นว่าใช้ของเดิม เพื่อนกลัวว่าระบบพลาด คุณตอบว่า',
+      choices: [
+        'น่าจะพลาด สั่งลบทุกอย่างแล้วสร้างใหม่ให้หมดจะปลอดภัยกว่า',
+        'ไลบรารีที่ได้ออกมาอาจเหมือนเดิมทุกไบต์ ชั้นบนจึงไม่ต้องทำอะไร',
+        'ระบบไม่นับไฟล์ที่มีคอมเมนต์',
+      ],
+      answer: 1,
+      why: 'ระบบดูเนื้อในของสิ่งที่โปรแกรมใช้ ซึ่งคือตัวไลบรารี คอมเมนต์มักหายไปตอน compile อยู่แล้ว เทียบลายนิ้วมือของไลบรารีก่อนกับหลังก็รู้',
+    },
+  ]}
+/>
+
+<style>
+  .sg-where{margin:-0.4rem 0 0.9rem;font-size:0.82rem;letter-spacing:0.02em;color:var(--rd-accent-text);font-family:var(--rd-heading-font);}
+  .sg-tone{margin-top:0.4rem;font-size:0.92rem;color:var(--rd-muted);}
+  .sg-quote{margin:1.3rem 0 0.8rem;padding:0.75rem 1rem 0.7rem 1.1rem;border-left:3px solid var(--rd-accent);border-radius:0 8px 8px 0;background:var(--rd-surface-2);}
+  .sg-quote p{margin:0;font-size:1rem;line-height:1.6;font-style:italic;color:var(--rd-strong);}
+  .sg-quote cite{display:block;margin-top:0.4rem;font-size:0.78rem;font-style:normal;color:var(--rd-accent-text);}
+  .sg-table-wrap{overflow-x:auto;margin:1rem 0 1.2rem;}
+  .sg-table{width:100%;border-collapse:collapse;font-size:0.92rem;}
+  .sg-table th,.sg-table td{padding:0.45rem 0.6rem;border-bottom:1px solid var(--rd-line);text-align:left;vertical-align:top;color:var(--rd-ink);}
+  .sg-table th{color:var(--rd-strong);background:var(--rd-surface-2);}
+</style>

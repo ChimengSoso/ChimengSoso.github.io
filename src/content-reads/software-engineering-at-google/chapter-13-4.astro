@@ -1,0 +1,294 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 4 ของบทที่ 13 "Test Doubles" · p.272-275 (Stubbing, The Dangers of Overusing Stubbing, When Is Stubbing Appropriate?)
+// เขียนจาก digest ของบท เริ่มจากบิลเงินเยนที่แพงไปร้อยเท่าทั้งที่เทสต์เขียว แล้วไล่หาว่าคำตอบใน stub แต่ละอันมาจากไหน
+// ตัวเลข: 48,000 เยน x 23.15 / 100 = 11,112.00 บาท · ลืมหาร 100 = 1,111,200.00 (อัตราสมมุติ)
+// ผลรันจริง (ฉบับที่อยู่ในหน้านี้ seg-p1/tmp-E/ep4): เปลี่ยนวิธีเซฟข้างใน ชุด stub สี่ตัวแดง 2 จาก 3 ชุด stub ตัวเดียวแดง 0 จาก 3 · บิลสองใบในชุด stub ได้เลข 42 ทั้งคู่
+
+const TERMS = {
+  inline: {
+    term: 'Inline',
+    say: 'อินไลน์',
+    meaning: 'เขียนไว้ตรงนั้นเลย คำตอบว่าวันนี้ไม่มีเรตอยู่ในตัวเทสต์ ไม่ต้องไปเปิดอีกไฟล์',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const own = `def to_baht(amount, answer):
+    return Decimal(amount) * Decimal(answer['rate'])
+
+
+def test_yen_bill():
+    rates = Mock()
+    rates.get.return_value = {'rate': '0.2315'}
+    assert to_baht('48000', rates.get('JPY')) == Decimal('11112.00')`;
+
+const copied = `class FakeRates:
+    ANSWERS = {'JPY': {'currency': 'JPY', 'per': 100, 'rate': '23.15'},   # ก๊อปจากคำตอบจริง 8 ธ.ค. 2026
+               'USD': {'currency': 'USD', 'per': 1, 'rate': '32.40'}}
+
+    def get(self, currency):
+        return self.ANSWERS[currency]
+
+
+assert to_baht('48000', FakeRates().get('JPY')) == Decimal('11112.00')
+    AssertionError: assert Decimal('1111200.00') == Decimal('11112.00')`;
+
+const holiday = `def test_no_bill_when_there_is_no_rate():
+    rates = Mock()
+    rates.get.side_effect = NoRateToday
+    assert bills_after_closing([('48000', 'JPY')], rates) == []`;
+
+const month = `def close_month(store, rates, numbers, clock):
+    month = f'{clock.today():%Y-%m}'
+    for order in store.open_orders():
+        try:
+            answer = rates.get(order['currency'])
+        except NoRateToday:
+            continue                              # ค้างไว้ก่อน
+        baht = str(to_baht(order['amount'], answer))
+        number = numbers.next(month)
+        store.save_bill(order['id'], number, baht)`;
+
+const four = `def test_yen_order_is_billed_in_baht():
+    store, rates, numbers, clock = Mock(), Mock(), Mock(), Mock()
+    clock.today.return_value = date(2026, 12, 8)
+    store.open_orders.return_value = [{'id': 1, 'amount': '48000', 'currency': 'JPY'}]
+    rates.get.return_value = {'per': 100, 'rate': '23.15'}
+    numbers.next.return_value = 42
+    close_month(store, rates, numbers, clock)
+    store.save_bill.assert_called_once_with(1, 42, '11112.00')`;
+
+const one = `def bills_after_closing(orders, rates):
+    store = Store()                                       # SQLite จริง ในหน่วยความจำ
+    for amount, currency in orders:
+        store.add_order(amount, currency)
+    close_month(store, rates, FakeNumbers(), Day())       # Day() ตอบ 8 ธันวาคมเสมอ
+    return store.bills()
+
+
+def test_yen_order_is_billed_in_baht():
+    rates = Mock()
+    rates.get.return_value = {'currency': 'JPY', 'per': 100, 'rate': '23.15'}
+    assert bills_after_closing([('48000', 'JPY')], rates) == [(1, '11112.00')]`;
+
+const pair = `def test_two_orders_make_two_bills():
+    store, rates, numbers, clock = Mock(), Mock(), Mock(), Mock()
+    clock.today.return_value = date(2026, 12, 8)
+    store.open_orders.return_value = [
+        {'id': 1, 'amount': '100', 'currency': 'JPY'},
+        {'id': 2, 'amount': '200', 'currency': 'JPY'}]
+    rates.get.return_value = {'per': 100, 'rate': '23.15'}
+    numbers.next.return_value = 42
+    close_month(store, rates, numbers, clock)
+    assert store.save_bill.call_count == 2
+    print(store.save_bill.mock_calls)             # น้ำตาลเติมบรรทัดนี้`;
+
+const same = `[call(1, 42, '23.15'), call(2, 42, '46.30')]
+1 passed`;
+
+const change = `     month = f'{clock.today():%Y-%m}'
++    bills = []
+     for order in store.open_orders():
+         ...
+-        store.save_bill(order['id'], number, baht)
++        bills.append((order['id'], number, baht))
++    store.save_bills(bills)`;
+---
+<p>
+  สมมุติเช้าวันอังคารที่ 8 ธันวาคม พี่ตุ๊กหัวหน้าฝ่ายบริการบัญชีเดินมาพร้อมบิลหนึ่งใบ ร้านขายผ้าทอส่งของไปญี่ปุ่น ยอด 48,000 เยน ระบบแปลงเป็นเงินไทยให้ว่า 1,111,200 บาท
+</p>
+<p>
+  "ผ้าสามผืนเองนะ" พี่ตุ๊กว่า ที่ถูกคือ 11,112 บาท เกินไปร้อยเท่าพอดี หมิวจากทีมออกบิลเปิดเทสต์ เขียวทุกตัว รวมทั้งตัวที่ชื่อว่าบิลเงินเยน
+</p>
+<p class="sg-tone">คน เหตุการณ์ และอัตราแลกเปลี่ยนผมแต่งเอง โค้ดกับผลมาจากการรันจริงบน Python 3.13 กับ pytest 9.2 ที่บอกว่าเป็นของเล่มหรือผู้เขียนมาจากบทที่ 13</p>
+
+<h2>บรรทัดที่ผิดอยู่ในเทสต์</h2>
+<p class="sg-where">บทที่ 13 · p.272-273</p>
+<p>เทสต์ตัวนั้นใช้ stub ของแทนที่ตอบตามที่เราสั่ง แทนบริการอัตราแลกเปลี่ยน</p>
+<CodeBlock lang="python" title="ลองรันจริง เขียว" code={own} />
+<p>
+  หมิวถามบริการจริงดูหนึ่งครั้ง มันตอบว่า 23.15 ต่อ 100 เยน คนเขียนเทสต์เคยเห็นเรตเงินเยนจากที่ไหนสักแห่ง เลยเขียน 0.2315 ต่อหนึ่งเยนลงไป เลขไม่ผิด แต่บริการนี้ไม่ได้ตอบแบบนั้น แล้วโค้ดก็เขียนตามเทสต์
+</p>
+<p>เธอก๊อปคำตอบจริงมาทั้งก้อน ใส่ไว้ใน fake ตัวเล็ก ๆ แล้วถามคำถามเดิม</p>
+<CodeBlock lang="python" title="ลองรันจริง แดงแล้ว" code={copied} />
+<p>
+  คำตอบใน stub คือความเชื่อของเราเรื่องระบบคนอื่น เขียนผิดก็ไม่มีอะไรมาทัก หมิวแก้โค้ดให้หารด้วย <code>per</code> แล้วลบเทสต์เก่าทิ้ง
+</p>
+
+<h2>คำตอบทั้งเก้าอันมาจากไหน</h2>
+<p class="sg-where">บทที่ 13 · p.273, p.275 · ตัวเลขของทีมเรา</p>
+<p>
+  น้ำตาลถามว่ามีแบบนี้อีกกี่อัน หมิวค้นคำว่า <code>return_value</code> กับ <code>side_effect</code> ในไฟล์เทสต์ส่วนที่คุยกับบริการข้างนอก เจอเก้าอัน เธอถามคนเขียนทีละอันว่าก๊อปจากของจริงหรือนึกเอาเอง
+</p>
+<p>
+  ได้ก๊อปมาสาม นึกเองหก น้ำตาลอ่านหกอันนั้นแล้วบอกว่าไม่ได้น่ากลัวเท่ากัน สี่อันพูดว่า "สมมุติว่าเกิดเรื่องนี้" เช่น เบอร์ถูกบล็อก หรือบริการไม่ตอบ อีกสองอันพูดว่า "ของจริงเป็นแบบนี้" คือเรตเงินเยน กับสถานะของ SMS ที่เขียนไว้ว่า ok ทั้งที่ของจริงตอบว่า queued
+</p>
+
+<ZoomableDiagram caption="คำตอบใน stub เก้าอันของทีม แยกตามที่มาและสิ่งที่มันพูด (วาดเอง)">
+  <svg viewBox="0 0 700 330" role="img" aria-label="ตารางสองคูณสอง แถวบนคือสมมุติว่าเกิดเรื่องนี้ ก๊อปมาศูนย์ นึกเองสี่ ใช้ได้ แถวล่างคือของจริงเป็นแบบนี้ ก๊อปมาสาม ใช้ได้ นึกเองสอง ต้องไปถามของจริง" font-family="Sarabun, sans-serif">
+    <text x="330" y="40" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ก๊อปจากของจริง</text>
+    <text x="554" y="40" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">นึกเอาเอง</text>
+    {([
+      ['สมมุติว่า', 'เกิดเรื่องนี้', 0, 4, '', 'ใช้ได้', 1],
+      ['ของจริง', 'เป็นแบบนี้', 3, 2, 'ใช้ได้', 'ไปถามของจริงก่อน', 0],
+    ] as const).map(([l1, l2, a, b, va, vb, ok], r) => (
+      <g>
+        <text x="34" y={106 + r * 112} font-size="16" style="fill:var(--rd-ink)">{l1}</text>
+        <text x="34" y={128 + r * 112} font-size="16" style="fill:var(--rd-ink)">{l2}</text>
+        <rect x="226" y={60 + r * 112} width="208" height="100" rx="8" style={a ? 'fill:var(--rd-good-soft);stroke:var(--rd-good)' : 'fill:none;stroke:var(--rd-line)'} stroke-width="2" />
+        <text x="330" y={108 + r * 112} text-anchor="middle" font-size="17" font-weight="700" style="fill:var(--rd-strong)">{a} อัน</text>
+        <text x="330" y={138 + r * 112} text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{va}</text>
+        <rect x="450" y={60 + r * 112} width="208" height="100" rx="8" style={ok ? 'fill:var(--rd-good-soft);stroke:var(--rd-good)' : 'fill:var(--rd-bad-soft);stroke:var(--rd-bad)'} stroke-width={ok ? 2 : 3.5} />
+        <text x="554" y={108 + r * 112} text-anchor="middle" font-size="17" font-weight="700" style="fill:var(--rd-strong)">{b} อัน</text>
+        <text x="554" y={138 + r * 112} text-anchor="middle" font-size="15" style="fill:var(--rd-ink)">{vb}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  ช่องขวาล่างคือช่องที่หมิวแก้ก่อนกลับบ้าน เรตต่อกี่เยนกับคำว่า queued เป็นเรื่องที่บริการของคนอื่นรับปากไว้ เรื่องแบบนี้เล่มว่าไม่ควรใช้ stub ให้ของจริงตอบ หรือใช้ fake ที่มีคนเช็กให้ (<a href="/reads/software-engineering-at-google/chapter-13-3/">ตอนที่แล้ว</a>)
+</p>
+
+<h2>วันพฤหัสนี้ไม่มีเรต</h2>
+<p class="sg-where">บทที่ 13 · p.275</p>
+<p>
+  ในช่องขวาบนมีเทสต์ตัวหนึ่งที่น้ำตาลอ่านรอบเดียวก็เล่าต่อได้ โดยไม่ได้เปิดโค้ดจริงเลย ทีมตกลงกันไว้ว่าวันไหนไม่มีเรต ออเดอร์เงินเยนให้ค้างไว้ก่อน ยังไม่ออกบิล
+</p>
+<CodeBlock lang="python" title="ลองรันจริง" code={holiday} />
+<p>
+  <code>NoRateToday</code> คือ error ที่ตัวถามเรตโยนออกมาเมื่อวันนั้นไม่มีเรต ส่วน <code>bills_after_closing()</code> เป็นตัวช่วยที่ลองปิดเดือนแล้วคืนรายการบิลที่ออก (โค้ดอยู่ในหัวข้อถัดไป)
+</p>
+<p>
+  สั่งว่าไม่มีเรต แล้วต้องไม่มีบิล สองบรรทัดนี้ต่อกันตรง ๆ เล่มใช้ตรงนี้เป็นเกณฑ์ คำตอบที่สั่งไว้ต้องเกี่ยวโดยตรงกับสิ่งที่ตรวจตอนท้าย และเพราะเขียนแบบ <ReadsTerm t={TERMS.inline} text="inline" /> คนอ่านจึงเห็นทั้งคู่พร้อมกัน
+</p>
+<p>
+  น้ำตาลถามว่าทำไมไม่ลองกับบริการจริง หมิวเปิดปฏิทินให้ดู วันหยุดคือพฤหัสที่ 10 ธันวาคม วันนี้เพิ่งวันอังคาร จะขอให้บริการหยุดให้ดูสักนาทีก็ไม่ได้ วันที่รอไม่ไหวแบบนี้เป็นงานถนัดของ stub
+</p>
+
+<h2>สี่ตัวพร้อมกันในเทสต์เดียว</h2>
+<p class="sg-where">บทที่ 13 · p.273-275</p>
+<p>
+  หมิวเอาเกณฑ์นี้ไปวัดกับเทสต์ของการปิดเดือน ซึ่งอยู่อีกไฟล์ โค้ดที่ถูกเทสต์คือ <code>close_month()</code> หยิบออเดอร์ที่ค้าง ถามเรต ขอเลขบิล แล้วบันทึก
+</p>
+<CodeBlock lang="python" title="month.py" code={month} />
+<p>เทสต์เดิมใช้ <code>Mock()</code> แทนครบทั้งสี่อย่าง คำตอบเรื่องเรตหมิวเพิ่งแก้ให้ตรงกับของจริงเมื่อเช้า</p>
+<CodeBlock lang="python" title="ฉบับ stub สี่ตัว" code={four} />
+<p>เทสต์อีกตัวในชุดนี้ปิดเดือนที่มีสองออเดอร์ 100 เยนกับ 200 เยน น้ำตาลขอให้พิมพ์ดูว่าบันทึกอะไรลงไป</p>
+<CodeBlock lang="python" title="เทสต์สองออเดอร์" code={pair} />
+<CodeBlock lang="text" title="ลองรันจริง (ออเดอร์ เลขบิล ยอดเป็นบาท)" code={same} />
+<p>
+  บิลสองใบได้เลข 42 ทั้งคู่ และเทสต์เขียว stub ไม่จำว่าเพิ่งแจก 42 ไป ถามกี่ครั้งก็ตอบเดิม เรื่องเลขซ้ำจึงไม่มีทางโผล่ในชุดนี้
+</p>
+<p>
+  กลับไปที่เกณฑ์ เรตเกี่ยวกับ 11,112 แน่ ๆ แล้ววันที่ล่ะ แล้วเลข 42 ล่ะ ต้องย้อนไปไล่ <code>close_month()</code> ถึงจะตอบได้ว่าวันที่มีไว้ขอเลข และเลขมีไว้บันทึก ไม่มีอันไหนเกี่ยวกับยอดเงินเลย
+</p>
+<p>
+  หมิวเขียนอีกฉบับ ใช้ตารางจริงกับตัวออกเลขปลอมของเคน ในตัวเทสต์เหลือ stub แค่เรต ส่วนวันที่ตรึงไว้ในตัวช่วย
+</p>
+<CodeBlock lang="python" title="ฉบับ stub ตัวเดียว" code={one} />
+<p>
+  สองออเดอร์เดิมในฉบับนี้ได้เลข 1 กับ 2 เพราะ <code>FakeNumbers</code> นับจริง ไม่มีบรรทัดไหนในเทสต์บอกเลขมัน ส่วนเทสต์เงินเยนอ่านสองบรรทัดก็ถึงเรื่องเงินเยนเลย
+</p>
+<p>ทั้งสองฉบับมีเทสต์สามตัว คือเงินเยน สองออเดอร์ และวันไม่มีเรต เขียวหมด แล้วต้นกล้าก็แก้ข้างในให้บันทึกบิลทีเดียวทั้งก้อน จะได้เร็วขึ้น บิลที่ได้เหมือนเดิมทุกใบ</p>
+<CodeBlock lang="diff" title="ที่เปลี่ยนใน close_month()" code={change} />
+<div class="sg-table-wrap">
+  <table class="sg-table">
+    <thead><tr><th>ลองรันจริง</th><th>stub สี่ตัว</th><th>stub ตัวเดียว</th></tr></thead>
+    <tbody>
+      <tr><td>หลังเปลี่ยนวิธีบันทึก</td><td>แดง 2 จาก 3</td><td>แดง 0 จาก 3</td></tr>
+      <tr><td>บรรทัดเตรียมของในเทสต์บิลเงินเยน</td><td>5</td><td>2 (ที่เหลืออยู่ในตัวช่วย ใช้ร่วมกันสามตัว)</td></tr>
+      <tr><td>บรรทัดตรวจถามอะไร</td><td><code>save_bill</code> ถูกเรียกหรือยัง</td><td>มีบิลอะไรในตาราง</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>
+  ชุดซ้ายถามได้แค่ว่าเรียกหรือยัง เพราะตารางบิลก็เป็น <code>Mock()</code> ไม่มีบิลให้เปิดดู
+</p>
+<blockquote class="sg-quote">
+  <p lang="en">Stubbing leaks implementation details of your code into your test.</p>
+  <cite>บทที่ 13 · p.273</cite>
+</blockquote>
+<p>
+  แปลว่า stub ทำให้เรื่องข้างในของโค้ดรั่วไปอยู่ในเทสต์ สองตัวที่แดงรู้ว่าต้องมีคนเรียก <code>save_bill</code> พอเปลี่ยนชื่อเรียกก็ต้องตามแก้ ทั้งที่บิลไม่ผิด
+</p>
+<p>
+  คนที่เขียนฉบับแรกคือหมิวเมื่อสองสัปดาห์ก่อน เธอบอกว่าตอนนั้นใช้เวลาแค่ห้านาที วันนี้คนที่ต้องมานั่งไล่ก็คือเธอเอง
+</p>
+<p>
+  ถ้าเจอเทสต์ที่ต้องสั่งไว้เยอะขนาดนี้อีก ให้ถามด้วยว่าโค้ดทำหลายเรื่องไปหรือเปล่า อย่างน้อยการแปลงเงินก็แยกเป็น <code>to_baht()</code> อยู่ก่อนแล้ว เทสต์เรื่องเรตจึงไม่ต้องปิดเดือนก็ได้
+</p>
+<p>
+  ถ้ายอมให้เทสต์ช้าลงได้ อีกทางคือเปิดเซิร์ฟเวอร์ไว้ใช้เฉพาะเทสต์อย่างที่จูนทำกับ PostgreSQL คำตอบจะมาจากของจริง ไม่ต้องเดาเลย (บทที่ 14)
+</p>
+
+<h2>ถ้าทีมเราไม่ใช่ Google</h2>
+<p class="sg-where">ความเห็นของผม</p>
+<p>
+  <strong>เอามาใช้:</strong> stub สำหรับเรื่องผิดปกติของบริการข้างนอก เทสต์ละหนึ่งหรือสองตัว ถ้าคำตอบเป็นข้อเท็จจริง ให้ก๊อปของจริงมาวางแล้วเขียนวันที่กำกับ
+</p>
+<p>
+  <strong>ไม่ต้องเอามา:</strong> การห้าม stub ทีมเล็กที่ยังไม่มี fake คงใช้มากกว่าที่เล่มอยากเห็น ถ้าเป็นแบบนั้น ขอให้มีเทสต์อย่างน้อยหนึ่งตัวที่ถามระบบทดสอบของบริการจริง แล้วรันทุกวัน
+</p>
+<p>
+  ถ้าให้เครื่องมืออัดคำตอบจริงไว้แล้วเล่นซ้ำ เรื่องหารร้อยจะไม่เกิด แต่วันที่บริการเปลี่ยนรูปแบบ ใครจะมาอัดใหม่
+</p>
+
+<h2>สัปดาห์นี้ลองทำ</h2>
+<p>
+  ค้น <code>return_value</code> หรือ <code>thenReturn</code> (ฝั่ง Java) ในเทสต์ของคุณ เลือกมาห้าอัน อันไหนพูดว่า "ของจริงเป็นแบบนี้" ให้เรียกบริการจริงหนึ่งครั้งแล้ววางเทียบกัน
+</p>
+<p>ถ้าโปรเจกต์มีของจริงที่เร็วอยู่ในเครื่องแล้ว ข้ามเรื่องนี้ไปใช้ของจริงได้เลย</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'แอปสั่งอาหารมี stub สามอัน อันไหนควรไปเทียบกับของจริงก่อน',
+      choices: [
+        'บริการแผนที่ตอบว่าระยะทาง 3.2 โดยไม่มีใครจำได้ว่าหน่วยอะไร',
+        'ร้านปิดกะทันหันหลังลูกค้าจ่ายเงินแล้ว ซึ่งยังไม่เคยเกิดขึ้นจริงสักครั้ง',
+        'บัตรของลูกค้าหมดเวลาตอบ',
+      ],
+      answer: 0,
+      why: 'สองข้อหลังเป็นสถานการณ์ที่เราอยากลอง นึกเองได้ ส่วน 3.2 พูดแทนบริการแผนที่ ถ้าที่จริงเป็นเมตร ค่าส่งจะผิดไปพันเท่า',
+    },
+    {
+      q: 'เทสต์ชื่อ "สต็อกหมดต้องขึ้นป้ายขายหมด" สั่ง stub ไว้ห้าอย่าง สต็อก ราคา รูปสินค้า โปรโมชัน และภาษา อันไหนควรอยู่ต่อ',
+      choices: [
+        'ทั้งห้า เพราะหน้าสินค้าต้องใช้ครบถึงจะแสดงผลได้',
+        'สต็อก',
+        'ไม่ควรเหลือสักอัน',
+      ],
+      answer: 1,
+      why: 'ป้ายขายหมดมาจากสต็อกศูนย์ อีกสี่อย่างแค่ทำให้หน้าไม่ล้ม ใช้ของจริงหรือค่าตั้งต้นแทนได้ คนอ่านจะเห็นเหตุกับผลทันที',
+    },
+    {
+      q: 'เทสต์ระบบจองที่นั่งใช้ stub ที่ตอบว่าที่นั่ง A1 ว่างเสมอ ข้อไหนที่เทสต์ชุดนี้ไม่มีวันจับได้',
+      choices: [
+        'จองสำเร็จแล้วไม่ขึ้นข้อความขอบคุณ',
+        'ราคาที่นั่ง A1 ผิด',
+        'คนสองคนจอง A1 ติดกันแล้วได้ทั้งคู่',
+      ],
+      answer: 2,
+      why: 'stub ไม่จำการจองครั้งแรก ถามครั้งที่สองก็ยังว่าง ต้องใช้ของที่จำได้ เช่น ตารางจริงหรือ fake',
+    },
+  ]}
+/>
+
+<style>
+  .sg-where{margin:-0.4rem 0 0.9rem;font-size:0.82rem;letter-spacing:0.02em;color:var(--rd-accent-text);font-family:var(--rd-heading-font);}
+  .sg-tone{margin-top:0.4rem;font-size:0.92rem;color:var(--rd-muted);}
+  .sg-quote{margin:1.3rem 0 0.8rem;padding:0.75rem 1rem 0.7rem 1.1rem;border-left:3px solid var(--rd-accent);border-radius:0 8px 8px 0;background:var(--rd-surface-2);}
+  .sg-quote p{margin:0;font-size:1rem;line-height:1.6;font-style:italic;color:var(--rd-strong);}
+  .sg-quote cite{display:block;margin-top:0.4rem;font-size:0.78rem;font-style:normal;color:var(--rd-accent-text);}
+  .sg-table-wrap{overflow-x:auto;margin:1rem 0 1.2rem;}
+  .sg-table{width:100%;border-collapse:collapse;font-size:0.92rem;}
+  .sg-table th,.sg-table td{padding:0.45rem 0.6rem;border-bottom:1px solid var(--rd-line);text-align:left;vertical-align:top;color:var(--rd-ink);}
+  .sg-table th{color:var(--rd-strong);background:var(--rd-surface-2);}
+</style>

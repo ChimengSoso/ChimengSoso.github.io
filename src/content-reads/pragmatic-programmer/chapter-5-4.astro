@@ -1,0 +1,396 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadsContentProps, ReadTerm } from '../../data/reads';
+
+// ตอนที่ 4 ของบทที่ 5 · Topic 29 Juggling the Real World ครึ่งหลัง (Observer, Publish/Subscribe, Reactive Programming and Streams) รวมแบบฝึกหัด 20 · กรณีแต่งเอง โค้ดของเราเอง รันจริงด้วย Python 3.13 (SCRATCH/pp6/run-notes/e4) เรื่อง ReactiveX ตรวจกับ reactivex.io
+
+const fourOut = `3.10 ปิด  ขอรหัส
+3.18 เปิด ยกเลิกรหัส
+3.31 ปิด  ขอรหัส
+3.44 เปิด ยกเลิกรหัส
+3.52 ปิด  ขอรหัส
+3.60 เปิด ยกเลิกรหัส
+3.71 ปิด  ขอรหัส`;
+
+const settled = `def settled(signals, quiet=0.5):
+    last = {}                    # ช่อง -> สัญญาณล่าสุดที่ยังไม่แน่ใจ
+    for at, box, kind in signals:
+        for waiting, (since, what) in list(last.items()):
+            if at - since >= quiet:
+                yield at, waiting, what
+                del last[waiting]
+        if kind != "tick":
+            last[box] = at, kind
+
+def with_ticks(signals, clock, end, every=0.5):
+    for signal in [*signals, (end, None, "tick")]:
+        while clock < signal[0]:
+            yield clock, None, "tick"
+            clock += every
+        yield signal
+
+if __name__ == "__main__":
+    from door_trace import TRACE
+    print("ไม่มี tick", *settled(TRACE))
+    print("มี tick   ", *settled(with_ticks(TRACE, clock=3.0, end=57)))
+    two = [*TRACE[:7], (3.90, "A4", "ปิด")]
+    print("สองช่อง   ", *settled(with_ticks(two, clock=3.0, end=5)))`;
+
+const settledOut = `ไม่มี tick (41.02, 'A3', 'ปิด') (55.4, 'A3', 'เปิด')
+มี tick    (4.5, 'A3', 'ปิด') (42.0, 'A3', 'เปิด') (56.0, 'A3', 'ปิด')
+สองช่อง    (4.5, 'A3', 'ปิด') (4.5, 'A4', 'ปิด')`;
+
+const live = `from queue import Empty, Queue
+from threading import Thread
+from time import monotonic, sleep
+from door_trace import TRACE
+from settled import settled
+
+def live(inbox, every=0.5):              # แถวที่ไม่มีวันจบ
+    while True:
+        try:
+            yield inbox.get(timeout=every)
+        except Empty:                    # เงียบมาครึ่งวินาที
+            yield monotonic(), None, "tick"
+
+def door(inbox):                         # เล่นเจ็ดสัญญาณแรกตามจังหวะเดิม
+    before = TRACE[0][0]
+    for at, box, kind in TRACE[:7]:
+        sleep(at - before)
+        before = at
+        inbox.put((monotonic(), box, kind))
+
+inbox, start = Queue(), monotonic()
+Thread(target=door, args=[inbox]).start()
+at, box, kind = next(settled(live(inbox)))
+print(f"{box} {kind} รู้หลังสัญญาณแรก {at - start:.1f} วินาที")`;
+
+const liveOut = `A3 ปิด รู้หลังสัญญาณแรก 1.1 วินาที`;
+
+const closed = `def sign(box):   raise OSError("ติดต่อป้ายไม่ได้")
+def lamp(box):   print("ดับไฟช่อง", box)
+def screen(box): print("จอขึ้นว่า ขอบคุณ")
+
+def door_closed(box):
+    sign(box)                    # บรรทัดที่เพิ่มเมื่อเช้า
+    lamp(box)
+    screen(box)
+
+door_closed("A3")`;
+
+const closedOut = `...
+OSError: ติดต่อป้ายไม่ได้`;
+
+const channel = `from queue import Queue
+
+readers = {}                     # ชื่อช่องทาง -> กล่องรับของคนอ่านแต่ละคน
+
+def read_from(channel, who):
+    readers.setdefault(channel, {})[who] = Queue()
+    return readers[channel][who]
+
+def publish(channel, message):
+    for box in readers.get(channel, {}).values():
+        box.put(message)`;
+
+const sign = `from pubsub import publish, read_from
+
+inbox = read_from("ของรอ", "ป้าย")
+publish("ของรอ", 2)
+publish("ของรอ", 3)              # ป้ายยังไม่ได้เสียบปลั๊ก
+while not inbox.empty():
+    print("เสียบปลั๊กแล้ว ป้ายขึ้น", inbox.get())
+
+publish("จำนวนของรอ", 4)          # ขิมเปลี่ยนชื่อช่องทาง
+print("ข้อความใหม่ถึงป้าย", inbox.qsize(), "ข้อความ")`;
+
+const signOut = `เสียบปลั๊กแล้ว ป้ายขึ้น 2
+เสียบปลั๊กแล้ว ป้ายขึ้น 3
+ข้อความใหม่ถึงป้าย 0 ข้อความ`;
+
+const reactions = `from time import perf_counter, sleep
+from pubsub import publish, read_from
+
+def lamp(box):   print("  ดับไฟช่อง", box)
+def broken(box): raise OSError("เสียงบี๊บเสีย")
+def screen(box): sleep(0.3); print("  จอขึ้นว่า ขอบคุณ")
+
+reactions = [lamp, broken, screen]
+
+def door_closed(box):
+    for react in reactions:
+        try:
+            react(box)
+        except Exception as error:
+            print("  พลาด:", error)
+
+start = perf_counter()
+door_closed("A3")
+print(f"เรียกตามรายชื่อ ประตูรอ {perf_counter() - start:.1f} วินาที")
+read_from("ของรอ", "ป้าย")
+start = perf_counter()
+publish("ของรอ", 3)
+print(f"ฝากช่องทางไว้  ประตูรอ {perf_counter() - start:.1f} วินาที")`;
+
+const reactionsOut = `  ดับไฟช่อง A3
+  พลาด: เสียงบี๊บเสีย
+  จอขึ้นว่า ขอบคุณ
+เรียกตามรายชื่อ ประตูรอ 0.3 วินาที
+ฝากช่องทางไว้  ประตูรอ 0.0 วินาที`;
+
+type Props = ReadsContentProps;
+
+const TERMS = {
+  stream: {
+    term: 'Stream',
+    say: 'สตรีม',
+    meaning: 'เหตุการณ์ที่ทยอยเข้ามาเป็นแถวเดียว โดยยังไม่รู้ว่าแถวจะจบเมื่อไหร่',
+    root: 'แปลว่าลำธาร',
+  },
+  pubsub: {
+    term: 'Publish/subscribe',
+    say: 'พับลิช ซับสไครบ์',
+    meaning: 'การส่งข้อความผ่านช่องทางกลาง โดยคนส่งไม่รู้ว่าใครรับอยู่บ้าง เรียกสั้น ๆ ว่า pubsub',
+    root: 'publish ตีพิมพ์ subscribe บอกรับเป็นสมาชิก',
+  },
+  observer: {
+    term: 'Observer',
+    say: 'ออบเซิร์ฟเวอร์',
+    meaning: 'ฟังก์ชันที่มีชื่ออยู่ในรายการของต้นเรื่อง และถูกเรียกตรง ๆ เมื่อเกิดเรื่อง',
+    root: 'แปลว่าผู้เฝ้าดู',
+  },
+  reactive: {
+    term: 'Reactive',
+    say: 'รีแอ็กทีฟ',
+    meaning: 'ค่าหนึ่งเปลี่ยน ค่าที่ขึ้นกับมันก็เปลี่ยนตามเอง โดยไม่ต้องมีใครสั่งให้คำนวณใหม่',
+  },
+} satisfies Record<string, ReadTerm>;
+---
+
+<p>
+  เย็นวันพุธที่ 24 มิถุนายน เนยเอากล่องใบเดียวใส่ช่อง A3 ของตู้รุ่นสองที่ออฟฟิศ ปิดประตูหนึ่งที แล้วเดินไปหยิบกระเป๋า มือถือของทีมดังครั้งหนึ่ง แล้วก็ดังอีก ครึ่งนาทีได้ SMS สี่ฉบับ รหัสสี่ชุดไม่ซ้ำกันเลย
+</p>
+<p>
+  ตู้ใบนี้เพิ่งได้ตารางแปดแถวจากตอนที่แล้วมาใช้ ขิมป้อนสัญญาณจากประตูลงตารางทีละบรรทัด ดูว่ามันสั่งอะไรไปบ้าง
+</p>
+<CodeBlock lang="text" title="ลองรันจริง · วินาทีหลัง 17:42 / สัญญาณ / งานที่ตารางสั่ง" code={fourOut} />
+<p class="pp-tone">เหตุการณ์ โค้ด และภาพเป็นของผม โค้ดรันจริงด้วย Python 3.13 แนวคิดมาจาก Topic 29 ครึ่งหลัง</p>
+
+<h2>ปิดสี่ครั้งใน 0.61 วินาที</h2>
+<p class="pp-where">Topic 29 · Reactive Programming, Streams, and Events</p>
+<p>
+  ไม่มีใครมือเร็วขนาดนั้น ประตูใบใหม่หนัก ปิดแล้วมันสั่นกระทบตัวตรวจอยู่ครึ่งวินาที ใบที่ออฟฟิศส่งทุกอย่างที่ตัวตรวจบอกเข้าตาราง ทั้งตอนปิดและตอนที่ประตูเผยอออก ตารางทำถูกทุกบรรทัด ปิดแล้วมีของก็ขอรหัส เปิดก็ยกเลิก เซิร์ฟเวอร์เก็บไว้แค่รหัสล่าสุด สามชุดแรกจึงใช้ไม่ได้แล้วตั้งแต่ก่อนเนยหยิบมือถือขึ้นมาดู
+</p>
+<p>
+  บรรทัดเกินของช่อง B2 เมื่อวันจันทร์ก็มาจากเรื่องนี้ โปรแกรมที่ตู้ของลุงชัยไม่จดตอนตัวตรวจบอกว่าประตูเผยอ เลยเห็นแค่ปิดสองครั้งติดกัน และแฟลกแบบเก่าขอรหัสแค่ครั้งแรก ลูกบ้านจึงไม่ได้ข้อความซ้ำ
+</p>
+<p>
+  อ่านบรรทัด 3.31 บรรทัดเดียว ไม่มีทางรู้ว่าคนปิดหรือประตูสั่น ต้องดูเพื่อนบ้านของมันด้วย เนยเลยให้โค้ดดูสัญญาณทั้งแถว แล้วปล่อยผ่านเฉพาะตัวที่ตามมาด้วยความเงียบครึ่งวินาที
+</p>
+<p>
+  ในโค้ด <code>last</code> จำสัญญาณล่าสุดของแต่ละช่องไว้ก่อน พอเงียบครบก็ส่งออกไปด้วย <code>yield</code> (ยีลด์) คำสั่งนี้ส่งคำตอบออกไปหนึ่งตัว แล้ววนดูแถวต่อจากจุดเดิม ไม่ต้องรอให้แถวหมดก่อนอย่าง <code>return</code>
+</p>
+<CodeBlock lang="python" title="settled.py" code={settled} />
+<CodeBlock lang="text" title="ลองรันจริง · (เวลาที่รู้, ช่อง, สัญญาณ)" code={settledOut} />
+<p>
+  ดูบรรทัดแรกก่อน ประตูนิ่งตั้งแต่ 3.71 แต่โค้ดเพิ่งตอบตอน 41.02 ตอนที่มีคนมาเปิดอีกรอบ เพราะไม่มีใครบอกมันว่าเวลาผ่านไปแล้ว ส่วนการปิดครั้งสุดท้ายหายไปเลย
+</p>
+<p>
+  บรรทัดที่สองมี "tick" แทรกทุกครึ่งวินาที เวลาก็เลยกลายเป็นสัญญาณอีกแบบที่ไหลมาในแถวเดียวกัน เงียบครบครึ่งวินาทีตอน 4.21 tick ถัดไปมาตอน 4.5 ก็ได้คำตอบตอนนั้น
+</p>
+<p>
+  บรรทัดสุดท้ายมีคนปิดช่อง A4 ไล่เลี่ยกัน รอบแรกเนยจำสัญญาณล่าสุดไว้ตัวเดียวทั้งตู้ A4 มาทับ A3 หายไปเลย จึงต้องจำแยกทีละช่อง
+</p>
+<ZoomableDiagram caption="รอให้เงียบครบครึ่งวินาทีก่อน แล้วค่อยตอบครั้งเดียว (วาดเอง)">
+  <svg viewBox="0 0 700 276" role="img" aria-label="เส้นเวลา 3.0 ถึง 5.0 วินาที มีสัญญาณเจ็ดจุดติดกันตั้งแต่ 3.10 ถึง 3.71 จากนั้นเงียบครึ่งวินาที แล้วได้คำตอบเดียวที่ 4.5 ว่าปิดแล้ว">
+    <defs><marker id="pp54a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--rd-line-strong)" /></marker></defs>
+    <rect x="263" y="62" width="150" height="96" rx="0" style="fill:var(--rd-surface-3);stroke:none" stroke-width="0" />
+    <text x="338" y="50" text-anchor="middle" font-size="17" style="fill:var(--rd-strong)">เงียบครึ่งวินาที</text>
+    <line x1="50" y1="110" x2="650" y2="110" style="stroke:var(--rd-line-strong)" stroke-width="3" />
+    <line x1="50" y1="158" x2="50" y2="168" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="50" y="190" text-anchor="middle" font-size="17" style="fill:var(--rd-ink)">3.0</text>
+    <line x1="200" y1="158" x2="200" y2="168" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="200" y="190" text-anchor="middle" font-size="17" style="fill:var(--rd-ink)">3.5</text>
+    <line x1="350" y1="158" x2="350" y2="168" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="350" y="190" text-anchor="middle" font-size="17" style="fill:var(--rd-ink)">4.0</text>
+    <line x1="500" y1="158" x2="500" y2="168" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="500" y="190" text-anchor="middle" font-size="17" style="fill:var(--rd-ink)">4.5</text>
+    <line x1="650" y1="158" x2="650" y2="168" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+    <text x="650" y="190" text-anchor="middle" font-size="17" style="fill:var(--rd-ink)">5.0</text>
+    <line x1="50" y1="158" x2="650" y2="158" style="stroke:var(--rd-line-strong)" stroke-width="2" />
+    <circle cx="80" cy="110" r="9" style="fill:var(--rd-strong)" stroke-width="2.5" />
+    <circle cx="104" cy="110" r="9" style="fill:var(--rd-surface-2);stroke:var(--rd-strong)" stroke-width="2.5" />
+    <circle cx="143" cy="110" r="9" style="fill:var(--rd-strong)" stroke-width="2.5" />
+    <circle cx="182" cy="110" r="9" style="fill:var(--rd-surface-2);stroke:var(--rd-strong)" stroke-width="2.5" />
+    <circle cx="206" cy="110" r="9" style="fill:var(--rd-strong)" stroke-width="2.5" />
+    <circle cx="230" cy="110" r="9" style="fill:var(--rd-surface-2);stroke:var(--rd-strong)" stroke-width="2.5" />
+    <circle cx="263" cy="110" r="9" style="fill:var(--rd-strong)" stroke-width="2.5" />
+    <circle cx="500" cy="110" r="14" style="fill:var(--rd-accent)" />
+    <text x="500" y="84" text-anchor="middle" font-size="18" font-weight="700" style="fill:var(--rd-strong)">ปิดแล้ว</text>
+    <text x="171.5" y="84" text-anchor="middle" font-size="17" style="fill:var(--rd-strong)">สี่ปิด สามเปิด</text>
+    <text x="350" y="222" text-anchor="middle" font-size="17" style="fill:var(--rd-ink)">วินาทีหลัง 17:42</text>
+  </svg>
+</ZoomableDiagram>
+<p>
+  ที่ลองไปเป็นแถวที่เก็บครบแล้ว ประตูจริงยังส่งมาเรื่อย ๆ ไม่มีวันจบ ต้องเปลี่ยนตัวที่ใส่ tick แต่ <code>settled</code> ใช้ของเดิมทุกตัวอักษร (โค้ดอยู่ในกล่องท้ายตอน) แถวที่ไหลมาแบบนี้เรียกว่า <ReadsTerm t={TERMS.stream} text="stream" />
+</p>
+<blockquote class="pp-quote">
+  <p lang="en">Streams let us treat events as if they were a collection of data.</p>
+  <cite>Topic 29 · stream ทำให้เราใช้เหตุการณ์ได้เหมือนรายการข้อมูล</cite>
+</blockquote>
+
+<h2>ป้ายถูกถอดปลั๊ก ไฟในช่องไม่ดับ</h2>
+<p class="pp-where">Topic 29 · Publish/Subscribe</p>
+<p>
+  เช้าวันพฤหัส ขิมต่อป้าย "มีของรอ" ตัวทดลองเข้ากับใบใหม่ที่ออฟฟิศ เติมบรรทัดเดียวในโค้ดตอนประตูปิด บ่ายนั้นมีคนถอดปลั๊กป้ายไปชาร์จมือถือ
+</p>
+<CodeBlock lang="python" title="closed.py" code={closed} />
+<CodeBlock lang="text" title="ลองรันจริง · ตัดมาบรรทัดท้าย" code={closedOut} />
+<p>
+  ไม่มี "ดับไฟช่อง" ไม่มี "ขอบคุณ" ป้ายที่ไม่มีใครมองทำให้ไฟในช่องติดค้าง
+</p>
+<p>
+  ป้ายไม่ต้องรู้เรื่องเดี๋ยวนี้ ช้าไปหนึ่งนาทีก็ไม่มีใครเดือดร้อน ตู้มีคิวข้อความไว้คุยกับเซิร์ฟเวอร์ตั้งแต่รุ่นแรก แบงค์บอกให้ใช้ของเดิมนั่นแหละ ป้ายเป็นอีกเครื่องก็ต่อเข้าคิวนั้นได้ ข้างล่างเป็นแบบย่อที่ผมเขียนให้อยู่ในโปรแกรมเดียว จะได้เห็นข้างใน งานจริงใช้ของที่มีอยู่แล้วดีกว่า ผู้เขียนก็แนะนำแบบนั้น
+</p>
+<CodeBlock lang="python" title="pubsub.py" code={channel} />
+<p>
+  โค้ดประตูหย่อนตัวเลขลงช่องทางชื่อ "ของรอ" แล้วไปทำอย่างอื่นต่อ ป้ายไปหยิบเองเมื่อพร้อม แบบนี้เรียกว่า <ReadsTerm t={TERMS.pubsub} text="publish/subscribe" />
+</p>
+<CodeBlock lang="python" title="sign.py" code={sign} />
+<CodeBlock lang="text" title="ลองรันจริง" code={signOut} />
+<p>
+  บ่ายวันเดียวกันขิมเปลี่ยนชื่อช่องทางให้อ่านง่ายขึ้น เทสต์เขียวหมด ป้ายค้างที่เลข 3 ไปทั้งบ่าย ไม่มี error เพราะส่งข้อความไปหาช่องทางที่ไม่มีคนฟังก็ไม่ผิดอะไร ขิมค้นคำว่า "ป้าย" ในไฟล์ของประตู ได้ 0 บรรทัด
+  ตั้งแต่นั้นชื่อช่องทางกับรายชื่อคนอ่านอยู่ในไฟล์เดียวกัน ใครจะเปลี่ยนชื่อก็เห็นก่อน
+</p>
+<p>
+  เช้าวันศุกร์เนยอยากได้จอนับเล็ก ๆ บนโต๊ะตัวเองบ้าง เติมชื่อในไฟล์นั้นหนึ่งบรรทัดก็เสร็จ ไฟล์ของประตูไม่ได้เปิดเลย
+</p>
+
+<h2>ไฟกับจอรอไม่ได้</h2>
+<p class="pp-where">Topic 29 · The Observer Pattern</p>
+<p>
+  ไฟต้องดับทันที จอต้องขอบคุณทันที และทั้งคู่อยู่ในโปรแกรมเดียวกับประตู เรียกกันตรง ๆ ไปเลย แต่คราวนี้คนหนึ่งพังต้องไม่พาคนถัดไปพังด้วย
+</p>
+<CodeBlock lang="python" title="reactions.py" code={reactions} />
+<CodeBlock lang="text" title="ลองรันจริง" code={reactionsOut} />
+<p>
+  เสียงบี๊บเสีย จอก็ยังขึ้น รายชื่อแบบนี้ชื่อ <ReadsTerm t={TERMS.observer} text="observer" />
+</p>
+<p>
+  ดูสองบรรทัดล่าง จอใช้เวลา 0.3 วินาที ประตูก็รอ 0.3 วินาทีไปด้วย ไฟกับจอรับได้ แต่ถ้าเอาป้ายที่ต้องคุยข้ามเครื่องมาไว้ในรายชื่อนี้ คนที่ยืนอยู่หน้าตู้ก็ต้องรอป้าย
+</p>
+<p>
+  ลองครบแล้ว เนยเอากล่องใบเดิมใส่ช่อง A3 อีกครั้ง คราวนี้มือถือดังครั้งเดียว
+</p>
+
+<h2>พรุ่งนี้ลองทำ</h2>
+<p>
+  เขียนสามอย่างที่เกิดขึ้นในระบบของคุณโดยไม่มีใครสั่ง ของผมมี สัญญาของคอนโดหมดวันที่ 30 มิถุนายน นิติเปลี่ยนกะตอนหนึ่งทุ่ม และช่องที่จองไว้ครบ 15 นาที แล้วเขียนข้าง ๆ ว่าใครควรได้รู้ ตอนนี้รู้ทางไหน
+</p>
+<p>
+  ถ้าสองอย่างต้องสำเร็จด้วยกันหรือล้มด้วยกัน อย่างตัดเงินกับบันทึกยอด อย่าแยกไปไว้คนละฝั่งของช่องทาง (ผมเติมเอง)
+</p>
+
+<details class="expander">
+  <summary>โจทย์: สี่เรื่อง ใช้อะไรดี</summary>
+  <div>
+<p>
+  แต่ละข้อควรใช้อะไร ตารางสถานะ ช่องทาง ดูสัญญาณทั้งแถว หรือไม่ใช่สักอย่างในนี้ (แนวโจทย์มาจาก Exercise 20 ในเล่ม ทั้งสี่เรื่องเป็นของผม)
+</p>
+<ol>
+  <li>เตาเผาเซรามิกร้อนขึ้น คงอุณหภูมิ แล้วเย็นลง เปิดฝาได้เฉพาะตอนเย็นแล้ว</li>
+  <li>เรือข้ามฟากงดออกเพราะพายุ ท่าเรือกับหน้าขายตั๋วต้องรู้ เดือนหน้าจะมีอีกบริษัทมาขอรู้ด้วย ยังไม่รู้ว่าใคร</li>
+  <li>เครื่องนับก้าวในยิม ตัวตรวจสั่นจนนับเกิน</li>
+  <li>ใบสั่งดอกไม้บนหน้าเว็บ แก้จำนวนกุหลาบเมื่อไหร่ ราคารวมต้องเปลี่ยนตามทันที</li>
+</ol>
+<p>
+  ของผม ข้อ 1 เป็นตารางสถานะ คำว่า "เปิดฝา" แปลไม่เหมือนกันในแต่ละช่วง ข้อ 2 เป็นช่องทาง เพราะมีคนที่ยังไม่รู้จัก ข้อ 3 ดูทั้งแถว
+</p>
+<p>
+  ข้อ 4 ผมจะใช้เครื่องมือแบบ <ReadsTerm t={TERMS.reactive} text="reactive" /> บอกมันครั้งเดียวว่าราคารวมคิดจากอะไร ที่เหลือมันคิดใหม่ให้เอง ป้ายของเรายังไม่ใช่แบบนี้ มันรอให้ตู้ส่งตัวเลขมา
+</p>
+<p>
+  อีกข้อที่ผมตอบได้สองแบบ "คนพิมพ์หยุดแล้วค่อยค้น" จะดูทั้งแถวแบบ <code>settled</code> ก็ได้ หรือใช้ตารางที่มี "กำลังพิมพ์" กับ "หยุดแล้ว" แล้วมี tick เป็นเหตุการณ์ก็ได้ แบบแรกสั้นกว่า แบบหลังเติมสถานะใหม่ง่ายกว่า
+</p>
+  </div>
+</details>
+
+<details class="expander">
+  <summary>ประตูจริงที่แถวยังไม่จบ</summary>
+  <div>
+<p>
+  <code>with_ticks</code> ใช้กับประตูจริงไม่ได้ เพราะต้องได้สัญญาณครบทั้งแถวก่อนถึงจะเริ่ม ตัวนี้รอสัญญาณถัดไปไม่เกินครึ่งวินาที ถ้าไม่มีอะไรมา ก็ส่ง tick แทน
+</p>
+<CodeBlock lang="python" title="live.py" code={live} />
+<CodeBlock lang="text" title="ลองรันจริง" code={liveOut} />
+<p>
+  สัญญาณเจ็ดตัวใช้เวลา 0.6 วินาที บวกความเงียบอีก 0.5 ได้ 1.1 พอดี
+</p>
+  </div>
+</details>
+
+<details class="expander">
+  <summary>ไลบรารีสำหรับ stream</summary>
+  <div>
+<p>
+  <a href="https://reactivex.io/intro.html" target="_blank" rel="noopener noreferrer">ReactiveX</a> ที่ผู้เขียนใช้ในเล่ม มีทั้งใน JavaScript, Java, Swift และอีกหลายภาษา มีตัวกรองแบบ <code>settled</code> และตัวรวมหลายแถวมาให้แล้ว
+</p>
+<p>
+  สัญญาณของสองตู้ก็รวมเป็นแถวเดียวได้ ใครมาถึงก่อนอยู่ก่อน แต่ต้องเขียนเลขตู้ไว้หน้าชื่อช่องด้วย ไม่อย่างนั้น A3 ของสองตู้จะกลายเป็นช่องเดียวกัน
+</p>
+  </div>
+</details>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'กดปุ่มออกอากาศของสถานีวิทยุแล้ว โปรแกรมเปิดไฟ ON AIR เปิดไมค์ และเขียนรายการเพลงส่งสำนักงานลิขสิทธิ์ เรียงกันในรายชื่อเดียว ตัวสุดท้ายช้ามาก อะไรควรย้ายไปช่องทาง',
+      choices: [
+        'ทั้งสามอย่าง จะได้เป็นแบบเดียวกันหมดและดูแลง่าย',
+        'ไฟ ON AIR',
+        'รายการเพลงอย่างเดียว',
+      ],
+      answer: 2,
+      why: 'ไฟกับไมค์ต้องมาเดี๋ยวนี้และอยู่ในห้องเดียวกัน รายการเพลงส่งช้าไปหลายนาทีก็ได้ และไม่ควรถ่วงการออกอากาศ',
+    },
+    {
+      q: 'ตาชั่งผลไม้พิมพ์ราคาทุกครั้งที่เข็มขยับ ลูกค้าได้สติกเกอร์ห้าใบต่อส้มหนึ่งถุง แก้ยังไง',
+      choices: [
+        'รอจนเลขนิ่งติดกันหลายครั้งก่อนค่อยพิมพ์',
+        'พิมพ์เฉพาะใบแรก เพราะเป็นเลขที่ตาชั่งอ่านได้ก่อนใครและเร็วที่สุด',
+        'เปลี่ยนม้วนสติกเกอร์',
+      ],
+      answer: 0,
+      why: 'เลขแรกมักเป็นตอนที่ถุงเพิ่งแตะตาชั่ง ต้องดูหลายเลขติดกันถึงจะรู้ว่านิ่งแล้ว',
+    },
+    {
+      q: 'ห้องสมุดส่งข้อความ "วันนี้ปิดเร็ว" ลงช่องทางมาสองปี คนรับรายหนึ่งเสียไปตั้งแต่เดือนที่แล้วโดยไม่มีใครรู้ ขาดอะไรไป',
+      choices: [
+        'การส่งซ้ำทุกชั่วโมง เผื่อคนรับรายไหนพลาดข้อความแรกไปจะได้เจออีกที',
+        'รายชื่อว่าใครควรได้รับ',
+        'ข้อความที่ยาวกว่านี้',
+      ],
+      answer: 1,
+      why: 'ฝั่งส่งมองไม่เห็นว่าใครฟังอยู่ ถ้าไม่จดไว้ที่ไหนเลย ก็ไม่มีใครถามได้ว่าใครหายไป',
+    },
+  ]}
+/>
+
+<style>
+  .pp-where{margin:-0.4rem 0 0.9rem;font-size:0.82rem;letter-spacing:0.02em;color:var(--rd-accent-text);font-family:var(--rd-heading-font);}
+  .pp-tone{margin-top:0.4rem;font-size:0.92rem;color:var(--rd-muted);}
+  .pp-quote{margin:1.3rem 0 0.8rem;padding:0.75rem 1rem 0.7rem 1.1rem;border-left:3px solid var(--rd-accent);border-radius:0 10px 10px 0;background:var(--rd-surface-2);}
+  .pp-quote p{margin:0;font-size:1rem;line-height:1.6;font-style:italic;color:var(--rd-strong);}
+  .pp-quote cite{display:block;margin-top:0.4rem;font-size:0.78rem;font-style:normal;color:var(--rd-accent-text);}
+  .pp-note{margin:1rem 0 1.2rem;padding:0.8rem 1rem;border:1px solid var(--rd-line);border-radius:6px;background:var(--rd-surface-2);color:var(--rd-ink);}
+  .pp-note p{margin:0.3rem 0;}
+  .pp-table-wrap{overflow-x:auto;margin:1rem 0 1.2rem;}
+  .pp-table{width:100%;border-collapse:collapse;font-size:0.92rem;}
+  .pp-table th,.pp-table td{padding:0.45rem 0.6rem;border-bottom:1px solid var(--rd-line);text-align:left;vertical-align:top;color:var(--rd-ink);}
+  .pp-table th{color:var(--rd-strong);background:var(--rd-surface-2);}
+  details.expander{background:var(--rd-surface-2);border-color:var(--rd-line);}
+</style>

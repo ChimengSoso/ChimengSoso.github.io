@@ -13,4 +13,14 @@ export default defineConfig({
   integrations: [
     sitemap({ filter: (page) => !page.includes('/divine-lore') && !page.includes('/cp/') && !page.includes('/reads/') }),
   ],
+  vite: {
+    server: {
+      watch: {
+        // Astro dev อ่านไฟล์หน้าเว็บทุกไฟล์ใหม่ทุกครั้งที่มีไฟล์ใดก็ได้เพิ่มหรือหายไปในโปรเจกต์
+        // `astro build --outDir <นอกโปรเจกต์>` วางไฟล์ชั่วคราวเป็นพันไฟล์ใน .astro/ ถ้า dev server เปิดอยู่จะล้มด้วย
+        // "EMFILE: too many open files" จึงไม่ต้องเฝ้าโฟลเดอร์ที่ไม่ใช่ต้นทางของหน้าเว็บ
+        ignored: ['**/.astro/**', '**/dist/**', '**/docs/**', '**/media-out/**', '**/.reads-src/**'],
+      },
+    },
+  },
 });

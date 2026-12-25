@@ -1,0 +1,341 @@
+---
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+// ตอนที่ 3 ของบทที่ 13 "Test Doubles" · p.269-272 (Faking ทั้งหัวข้อ)
+// เขียนจาก digest ของบท เริ่มจากบิลสองใบที่ได้เลขเดียวกันทั้งที่เทสต์เขียว แล้วถามคำถามเดียวกันกับตัวจริงและตัวปลอม
+// กติกาตัวออกเลขกลาง: ในเดือนเดียวกันเลขเดินต่อกัน ขึ้นเดือนใหม่เริ่ม 1 เลขที่ยกเลิกแล้วไม่ออกซ้ำ เลขที่ไม่เคยออกยกเลิกไม่ได้
+// ผลรันจริง (seg13/tmp/ep3 ฉบับที่อยู่ในหน้านี้ seg-p1/tmp-E/ep3): fake แรก แดง 2 จาก 4 ตัวจริงเขียว 4 · แก้แล้วเขียวครบ 8 · เทสต์บิลสองเดือน เดิมเขียว พอใช้ fake ใหม่แดง
+// กติกามกราคม (seg13/tmp/fix/ep3/january.py) แดงฝั่ง fake ฝั่งเดียว แก้สองบรรทัดแล้วเขียว · fake หลังเซิร์ฟเวอร์ในเครื่อง ค่ากลาง 1.2-1.7 ms ต่อเลข (time_server.py)
+// "ตัวจริง" ในการรันคือคลาสที่เก็บลงไฟล์ SQLite ค่ากลางต่อเลข 8-11 ms ส่วน fake ราว 0.006 ms
+
+const TERMS = {
+  contractTest: {
+    term: 'Contract test',
+    say: 'คอนแทร็กต์ เทสต์',
+    meaning: 'เทสต์ชุดเดียวที่รันสองรอบ รอบหนึ่งกับตัวออกเลขจริง อีกรอบกับตัวปลอม นอกเล่มนี้บางคนใช้คำนี้กับการตรวจข้อตกลงระหว่างสองบริการ',
+  },
+  failFast: {
+    term: 'Fail fast',
+    say: 'เฟล ฟาสต์',
+    meaning: 'เจอเรื่องที่ทำไม่ได้แล้วหยุดพร้อมบอกเหตุทันที ไม่ปล่อยให้เดินต่อด้วยคำตอบมั่ว ๆ',
+  },
+  wrapper: {
+    term: 'Wrapper',
+    say: 'แรปเปอร์',
+    meaning: 'คลาสของเราที่หุ้มบริการของคนอื่นไว้ โค้ดที่เหลือคุยกับคลาสนี้ ไม่คุยกับบริษัท SMS ตรง ๆ',
+    root: 'wrap แปลว่าห่อ',
+  },
+  client: {
+    term: 'Client library',
+    say: 'ไคลเอนต์ ไลบรารี',
+    meaning: 'โค้ดสำเร็จที่ใช้เรียกบริการหนึ่งจากภาษาหนึ่ง เช่น ตัวเรียกบริการออกเลขสำหรับ Python กับสำหรับ Kotlin เป็นคนละตัว',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const bill = `def bill_number(numbers, month):
+    return f'INV-{numbers.next(month):04}'
+
+
+def test_two_months_never_share_a_number():
+    numbers = FakeNumbers()
+    assert bill_number(numbers, '2026-11') != bill_number(numbers, '2026-12')`;
+
+const first = `class FakeNumbers:                    # ฉบับสิบนาที
+    def __init__(self):
+        self.used = set()
+
+    def next(self, month):
+        n = 1
+        while n in self.used:
+            n += 1
+        self.used.add(n)
+        return n
+
+    def cancel(self, month, n):
+        self.used.remove(n)`;
+
+const four = `@pytest.fixture(params=['real', 'fake'])
+def numbers(request, tmp_path):
+    if request.param == 'real':
+        real = Numbers(tmp_path / 'numbers.db')
+        yield real
+        real.db.close()
+    else:
+        yield FakeNumbers()
+
+
+def test_numbers_run_on_within_a_month(numbers):
+    assert [numbers.next('2026-11'), numbers.next('2026-11')] == [1, 2]
+
+
+def test_new_month_starts_at_one(numbers):
+    numbers.next('2026-11')
+    assert numbers.next('2026-12') == 1
+
+
+def test_cancelled_number_is_never_given_again(numbers):
+    first = numbers.next('2026-11')
+    numbers.cancel('2026-11', first)
+    assert numbers.next('2026-11') == 2
+
+
+def test_number_never_issued_cannot_be_cancelled(numbers):
+    with pytest.raises(KeyError):
+        numbers.cancel('2026-11', 7)`;
+
+const realOne = `class Numbers:
+    def __init__(self, path):
+        self.db = sqlite3.connect(path)
+        self.db.execute('CREATE TABLE IF NOT EXISTS used '
+                        '(month TEXT, n INT, cancelled INT)')
+
+    def next(self, month):
+        last, = self.db.execute('SELECT max(n) FROM used WHERE month = ?',
+                                (month,)).fetchone()
+        n = (last or 0) + 1
+        self.db.execute('INSERT INTO used VALUES (?, ?, 0)', (month, n))
+        self.db.commit()
+        return n
+
+    def cancel(self, month, n):
+        done = self.db.execute('UPDATE used SET cancelled = 1 '
+                               'WHERE month = ? AND n = ?', (month, n))
+        self.db.commit()
+        if not done.rowcount:
+            raise KeyError(f'{month} #{n} was never issued')`;
+
+const second = `class FakeNumbers:
+    def __init__(self):
+        self.last = {}                          # เดือน -> เลขล่าสุด
+
+    def next(self, month):
+        self.last[month] = self.last.get(month, 0) + 1
+        return self.last[month]
+
+    def cancel(self, month, n):
+        if n > self.last.get(month, 0):
+            raise KeyError(f'{month} #{n} was never issued')
+
+    def reserve_block(self, month, size):
+        raise NotImplementedError('fake ไม่รองรับการจองเลขเป็นชุด ใช้ตัวจริง')`;
+
+const block = `numbers.reserve_block('2026-12', 50)
+NotImplementedError: fake ไม่รองรับการจองเลขเป็นชุด ใช้ตัวจริง`;
+
+const january = `def test_each_branch_starts_at_one(numbers):
+    numbers.next('2027-01', '01')
+    assert numbers.next('2027-01', '02') == 1
+
+FAILED test_each_branch_starts_at_one[fake]
+    TypeError: FakeNumbers.next() takes 2 positional arguments but 3 were given
+1 failed, 1 passed`;
+
+const red = `FAILED test_two_months_never_share_a_number
+    AssertionError: assert 'INV-0001' != 'INV-0001'`;
+---
+<p>
+  สมมุติวันอังคารที่ 1 ธันวาคม พี่ตุ๊กหัวหน้าฝ่ายบริการบัญชีส่งรูปบิลมาสองใบ คนละร้าน ใบหนึ่งออกเดือนพฤศจิกายน อีกใบออกเช้านี้ เลขที่ INV-0001 เหมือนกันทั้งคู่ ทั้งที่เลขบิลของแอปต้องไม่ซ้ำกันเลยสักใบ
+</p>
+<p>
+  ต้นกล้าเปิดเทสต์ดูแล้วยิ่งงง มีเทสต์ตัวหนึ่งถามเรื่องนี้ตรง ๆ ว่าบิลของสองเดือนต้องไม่ใช้เลขซ้ำกัน และมันเขียวมาตลอด
+</p>
+<p class="sg-tone">คนและเหตุการณ์ผมแต่งเอง โค้ดกับผลมาจากการรันจริงบน Python 3.13 กับ pytest 9.2 ที่บอกว่าเป็นของเล่มหรือผู้เขียนมาจากบทที่ 13</p>
+
+<h2>ถามถูก แต่ถามผิดคน</h2>
+<p class="sg-where">บทที่ 13 · p.269, p.271</p>
+<p>
+  ตั้งแต่กลางพฤศจิกายน เลขบิลของร้านที่สมัครใหม่มาจากตัวออกเลขกลางที่เคนเพิ่งเปิดใช้ มันอยู่บนเซิร์ฟเวอร์ โค้ดของเราขอเลขทีละตัวแล้วเอาไปต่อท้ายคำว่า INV
+</p>
+<CodeBlock lang="python" title="โค้ดออกเลขบิล กับเทสต์ที่เขียว" code={bill} />
+<p>
+  ในเทสต์ต่อเซิร์ฟเวอร์ทุกครั้งไม่ไหว เลยใช้ <code>FakeNumbers</code> ที่ต้นกล้าเขียนไว้เองในสิบนาที เลือกมาถูกทางแล้ว เวลาใช้ของจริงไม่ได้ เล่มให้มองหา fake ก่อนของแทนแบบอื่น
+</p>
+<CodeBlock lang="python" title="fake ฉบับแรก" code={first} />
+<p>
+  ตัวจริงเริ่มนับ 1 ใหม่ทุกต้นเดือน ฉบับสิบนาทีรับ <code>month</code> มาแล้วไม่ได้ใช้ มันนับต่อเป็น 2 ไปเรื่อย ๆ เทสต์เห็นเลขไม่ซ้ำก็เขียว โค้ดของเราผิดที่ลืมใส่เดือนลงในเลขบิล แต่ fake ที่ควรทำให้เทสต์แดงกลับปล่อยผ่าน
+</p>
+
+<h2>ถามสองคนด้วยคำถามเดียวกัน</h2>
+<p class="sg-where">บทที่ 13 · p.272</p>
+<p>
+  วันพฤหัส ต้นกล้านั่งกับเคน ให้เคนพูดกติกาของตัวออกเลขมาทีละข้อ ได้สี่ข้อ เขียนเป็นเทสต์สี่ตัว แล้วให้ pytest รันแต่ละตัวสองรอบ รอบหนึ่งกับตัวจริง รอบหนึ่งกับ fake (ผมรันกับคลาสที่เก็บเลขลงไฟล์ SQLite แทนเซิร์ฟเวอร์ของเคน)
+</p>
+<CodeBlock lang="python" title="สี่คำถาม (ตัดส่วน import ออก)" code={four} />
+<p>
+  <code>params</code> บนหัวคือบรรทัดที่ทำให้เทสต์ทุกตัวรันสองรอบ ส่วน <code>tmp_path</code> คือโฟลเดอร์ชั่วคราวที่ pytest เตรียมให้
+</p>
+<details class="expander">
+  <summary>ตัวจริงที่ผมใช้รัน</summary>
+  <div class="expander-body">
+<CodeBlock lang="python" title="numbers_real.py" code={realOne} />
+  </div>
+</details>
+
+<ZoomableDiagram caption="ผลรันจริงของ fake ฉบับแรก (วาดเอง)">
+  <svg viewBox="0 0 700 340" role="img" aria-label="ตารางสี่แถวสองคอลัมน์ ตัวจริงเขียวทั้งสี่ ฉบับสิบนาทีเขียวข้อเลขเดินต่อกัน แดงข้อขึ้นเดือนใหม่เริ่มหนึ่ง แดงข้อเลขที่ยกเลิกไม่ออกซ้ำ เขียวข้อเลขที่ไม่เคยออกยกเลิกไม่ได้" font-family="Sarabun, sans-serif">
+    <text x="460" y="42" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">ตัวจริง</text>
+    <text x="596" y="42" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--rd-strong)">fake</text>
+    {([
+      ['ในเดือนเดียวกัน เลขเดินต่อกัน', 1],
+      ['ขึ้นเดือนใหม่ เริ่มที่ 1', 0],
+      ['เลขที่ยกเลิกแล้ว ไม่ออกซ้ำ', 0],
+      ['เลขที่ไม่เคยออก ยกเลิกไม่ได้', 1],
+    ] as const).map(([rule, ok], r) => (
+      <g>
+        <text x="36" y={90 + r * 60} font-size="16" style="fill:var(--rd-ink)">{rule}</text>
+        <rect x="400" y={60 + r * 60} width="120" height="48" rx="6" style="fill:var(--rd-good-soft);stroke:var(--rd-good)" stroke-width="1.5" />
+        <text x="460" y={90 + r * 60} text-anchor="middle" font-size="16" style="fill:var(--rd-ink)">เขียว</text>
+        <rect x="536" y={60 + r * 60} width="120" height="48" rx="6" style={`fill:${ok ? 'var(--rd-good-soft)' : 'var(--rd-bad-soft)'};stroke:${ok ? 'var(--rd-good)' : 'var(--rd-bad)'}`} stroke-width={ok ? 1.5 : 3} />
+        <text x="596" y={90 + r * 60} text-anchor="middle" font-size="16" style="fill:var(--rd-ink)">{ok ? 'เขียว' : 'แดง'}</text>
+      </g>
+    ))}
+  </svg>
+</ZoomableDiagram>
+
+<p>
+  แถวที่สองคือบิลสองใบของพี่ตุ๊ก แถวที่สามยังไม่มีใครเจอ ถ้าวันหนึ่งโค้ดเราเผลอคิดว่าเลขที่ยกเลิกแล้วเอากลับมาใช้ได้ ก็จะเขียวแบบเดียวกันอีก
+</p>
+<p>
+  เทสต์ที่ใช้เทียบสองฝั่งแบบนี้เรียกว่า <ReadsTerm t={TERMS.contractTest} text="contract test" /> เล่มสรุปเรื่องนี้ไว้ประโยคเดียว
+</p>
+<blockquote class="sg-quote">
+  <p lang="en">A fake must have its own tests</p>
+  <cite>บทที่ 13 · p.272</cite>
+</blockquote>
+<p>แปลว่า fake ต้องมีเทสต์ของตัวมันเอง ต้นกล้าเขียน fake ใหม่จนเขียวครบทั้งแปดช่อง</p>
+<CodeBlock lang="python" title="fake ฉบับที่สอง" code={second} />
+<p>แล้วกลับไปรันเทสต์บิลสองเดือนตัวเดิม ไม่ได้แก้อะไรในเทสต์เลย</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={red} />
+<p>แดงเหมือนที่พี่ตุ๊กเห็นพอดี คราวนี้แก้โค้ดได้แล้ว เลขบิลใหม่มีปีกับเดือนอยู่ด้วย ใบที่ซ้ำไปแล้ว พี่ตุ๊กไล่ยกเลิกและออกให้ใหม่</p>
+
+<h2>เหมือนแค่ไหนถึงพอ</h2>
+<p class="sg-where">บทที่ 13 · p.269, p.271</p>
+<p>บ่ายวันเดียวกัน หมิวยืม fake ใหม่ไปเทสต์งานย้ายข้อมูลร้านเก่า ซึ่งจองเลขทีเดียวห้าสิบใบ</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={block} />
+<p>
+  อ่านบรรทัดเดียวก็รู้ว่าเทสต์ตัวนี้ต้องใช้ตัวจริง เธอเปลี่ยนตามแล้วไปต่อ ต้นกล้าเล่าว่าเกือบปล่อยให้มันคืน <code>None</code> เงียบ ๆ ถ้าเป็นแบบนั้นหมิวคงนั่งหาเลขห้าสิบตัวทั้งบ่าย หยุดพร้อมบอกเหตุอย่างนี้เรียกว่า <ReadsTerm t={TERMS.failFast} text="fail fast" /> ส่วนที่ไม่เขียนให้ครบ เพราะงานย้ายข้อมูลมีปีละครั้ง
+</p>
+<p>แล้วความต่างแบบไหนยอมได้อีก ต้นกล้าไล่ที่เหลือ ถามทีละข้อว่าโค้ดที่ถูกเทสต์จะจับได้ไหมว่ากำลังคุยกับ fake ถ้าจับไม่ได้ก็ไม่ต้องทำให้เหมือน</p>
+<div class="sg-table-wrap">
+  <table class="sg-table">
+    <thead><tr><th>ถ้าต่างกันตรงนี้</th><th>ยอมไหม</th></tr></thead>
+    <tbody>
+      <tr><td>ยกเลิกเลขที่ไม่เคยออกแล้วเงียบ</td><td>ไม่ยอม ตัวจริงปฏิเสธ fake ก็ต้องปฏิเสธ</td></tr>
+      <tr><td>ข้อความตอนยกเลิกไม่ได้ เขียนคนละแบบ</td><td>ยอม ไม่เคยมีใครรับปากเรื่องคำ</td></tr>
+      <tr><td>ปิดโปรแกรมแล้วเลขหาย</td><td>ยอม เทสต์แต่ละตัวเริ่มใหม่อยู่แล้ว</td></tr>
+      <tr><td>ตัวจริงใช้ราว 10 มิลลิวินาทีต่อเลข fake แทบไม่ใช้เวลา</td><td>ยอม เราทำ fake เพราะอยากได้ข้อนี้</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>
+  เส้นแบ่งอยู่ที่กติกาสี่ข้อของเคน เรื่องที่ตัวออกเลขรับปากไว้ต้องเหมือน นอกนั้นต่างได้ ถ้าไม่มีเทสต์ตัวไหนมองเห็น
+</p>
+
+<h2>เดือนหน้ากติกาเปลี่ยน ใครจะรู้</h2>
+<p class="sg-where">บทที่ 13 · p.270, p.272</p>
+<p>
+  จูนได้ยินเข้าก็บอกว่ากำลังจะทำ fake ของสมุดบิลอยู่พอดี ส่วนเปาจะทำของตัวออกใบเสร็จ ต้นกล้าวาดให้ดูว่าใครเรียกใคร ทั้งสองอย่างขอเลขจากที่เดียวกัน พอมี <code>FakeNumbers</code> แล้ว สมุดบิลกับใบเสร็จใช้โค้ดจริงได้หมด ปลอมแค่ชิ้นเดียวที่ต่อเซิร์ฟเวอร์จริง ๆ
+</p>
+<p>
+  นับดูมีเทสต์จะใช้มัน 60 ตัวในสามทีม เย็นนั้น fake กับเทสต์สี่ตัวจึงย้ายไปอยู่ในโฟลเดอร์ของเคน เคนบอกตรง ๆ ว่าถ้ามีแค่สองสามตัวคงไม่รับ รอบที่ต้องต่อเซิร์ฟเวอร์รันคืนละครั้งที่ฝั่งเคนฝั่งเดียว คนอื่นไม่ต้องรอ
+</p>
+<p>
+  ก่อนกลับ เคนลองของที่กำลังทำอยู่ มกราคมนี้เลขจะเริ่มนับแยกตามสาขา โดยเลขบิลมีรหัสสาขาเพิ่มเข้าไปกันซ้ำ เคนเลยเขียนคำถามข้อที่ห้า แล้วรันกับทั้งสองฝั่งเหมือนเดิม
+</p>
+<CodeBlock lang="text" title="ลองรันจริง" code={january} />
+<p>
+  ตัวจริงเขียว fake แดง แก้สองบรรทัดก็ตามทัน ถ้า fake ยังอยู่กับต้นกล้า กว่าจะรู้ก็คงมีพี่ตุ๊กถือบิลมาอีกรอบ งานตามแก้แบบนี้จะมีทุกครั้งที่ของจริงเปลี่ยน เล่มจึงให้เจ้าของของจริงเป็นคนเขียนและดูแล fake
+</p>
+<details class="expander">
+  <summary>แอปมือถือเขียนคนละภาษา</summary>
+  <div class="expander-body">
+<p>
+  แอปมือถือเขียนด้วย Kotlin จะเรียก <code>FakeNumbers</code> ของ Python ตรง ๆ ไม่ได้ เทสต์ของแอปจึงคุยผ่าน <ReadsTerm t={TERMS.client} text="client library" /> ของ Kotlin ไปหาเซิร์ฟเวอร์เล็ก ๆ ในเครื่องที่มี fake ตัวเดียวกันอยู่ข้างใน ช้ากว่าเรียกตรง ๆ ราว 1.4 มิลลิวินาทีต่อเลข (วัดเอง) ไม่มีใครรู้สึก แลกมาแล้วกติกาต้นเดือนเขียนอยู่ที่เดียว ไม่ต้องมีฉบับ Kotlin ให้คอยแก้ตาม วิธีนี้มาจากเล่ม (p.270)
+</p>
+  </div>
+</details>
+<h2>ตัวไหนไม่ต้องมี fake</h2>
+<p class="sg-where">บทที่ 13 · p.270, p.272</p>
+<p>
+  ต้นกล้าคึก อยากทำ fake ให้ตัวสร้าง PDF อีกตัว ของจริงรันบนเครื่องได้ เสียแค่ช้า มีเทสต์ใช้อยู่ห้าตัว รวมแล้วรอบละสองวินาที เขากะว่าต้องเขียนสามวัน แล้วก็ปิดไฟล์นั้นไป ช้าแค่นี้ใช้ของจริงต่อได้ หรือถ้าเทสต์อยากได้แค่คำตอบเดียวก็ใช้ stub (ตอนหน้า)
+</p>
+<p>
+  อีกตัวคือบริการ SMS ซึ่งไม่ใช่ของเรา เปาค้นโค้ดดูว่าเราสั่งอะไรมันบ้าง เจอแค่สองคำสั่ง คือส่งกับถามสถานะ จากที่บริษัทเปิดให้สี่สิบกว่า <code>FakeMessenger</code> จากวันจันทร์มีแต่ส่ง เติมถามสถานะอีกหนึ่งคำสั่งก็พอ และเพื่อให้ใช้ได้ทั้งแอป เจ็ดจุดที่เรียกบริการนี้ต้องผ่าน <code>SmsMessenger</code> คลาสเดียวกันหมด คลาสแบบนี้เรียกว่า <ReadsTerm t={TERMS.wrapper} text="wrapper" />
+</p>
+<p>
+  วันศุกร์เปาอีเมลหาฝ่ายซัพพอร์ตของบริษัท SMS แนบ fake ตัวนี้ไปให้ดู เผื่อเขามีตัวที่ดีกว่าอยู่แล้ว บางทีมใน Google ก็ยก fake ที่เขียนเองให้เจ้าของแบบนี้ ซัพพอร์ตตอบว่าไม่เคยมีลูกค้าขอ ถ้าขอมาก่อนจะช่วยดูให้ เล่มก็แนะให้ถามเจ้าของก่อนลงมือ เปาจดไว้ใช้คราวหน้า
+</p>
+<p>
+  ส่วนเทสต์ 60 ตัวที่ใช้เลขบิล ถ้าไม่มี <code>FakeNumbers</code> ก็ต้องเลือกระหว่างรอเซิร์ฟเวอร์ทุกรอบ กับสั่งคำตอบใส่ไว้เองโดยไม่มีใครเช็ก ตอนนี้ไม่ต้องรอ และยังเชื่อได้ เพราะคำถามชุดของเคนรันทุกคืน เล่มมองต่อไปว่าถ้าทั้งบริษัทมี fake ดี ๆ หลายตัว งานจะเร็วขึ้นทุกทีม
+</p>
+
+<h2>ถ้าทีมเราไม่ใช่ Google</h2>
+<p class="sg-where">ความเห็นของผม</p>
+<p>
+  <strong>เอามาใช้:</strong> wrapper หนึ่งคลาสกับ fake เล็ก ๆ หนึ่งตัว ต่อหนึ่งบริการที่เทสต์หลายตัวต้องใช้ แล้วรันคำถามชุดเดียวกันกับของจริงคืนละครั้งหรือก่อนปล่อยของ
+</p>
+<p>
+  <strong>ไม่ต้องเอามา:</strong> การรอให้เจ้าของทำให้ บริษัทข้างนอกส่วนใหญ่คงไม่ทำ ลองหาโหมดทดสอบในเอกสารของเขาก่อน
+</p>
+<p>
+  AI เขียน fake ให้ได้เร็วมาก แล้วใครจะรู้ว่ามันลืมเรื่องต้นเดือน ถ้าไม่มีสี่คำถามของเคน
+</p>
+
+<h2>สัปดาห์นี้ลองทำ</h2>
+<p>
+  หา fake ที่ทีมเขียนเองหนึ่งตัว จดเรื่องที่ตัวจริงรับปากไว้สามข้อ แล้วรันถามทั้งสองฝั่ง ข้อไหนตอบไม่ตรงกัน ไปดูว่ามีเทสต์กี่ตัวที่เขียวเพราะข้อนั้น
+</p>
+<p>ถ้าสิ่งที่อยากวัดคือความเร็วหรือหน่วยความจำ fake ช่วยไม่ได้เลย ต้องวัดกับตัวจริง</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'fake ของระบบคลังสินค้าต่างจากตัวจริงอยู่สามข้อ ข้อไหนต้องแก้ก่อนให้ทีมอื่นใช้',
+      choices: [
+        'ตัวจริงใช้ 80 มิลลิวินาที fake ตอบทันที',
+        'ตัวจริงพิมพ์ใบเบิกเป็น PDF แต่ fake เก็บไว้แค่รายการของ และเขียนบอกไว้บนหัวไฟล์แล้ว',
+        'เบิกเกินของที่มี ตัวจริงไม่ให้ แต่ fake ปล่อยให้ติดลบ',
+      ],
+      answer: 2,
+      why: 'หน้าเบิกของที่ลืมเช็กจำนวนจะเขียวกับ fake แล้วไปล้มกับตัวจริง อีกสองข้อ เทสต์เรื่องการเบิกมองไม่เห็น',
+    },
+    {
+      q: 'fake ของระบบสมาชิกเคยผ่านทุกข้อเมื่อมีนาคม ตอนนี้ธันวาคม ทีมสมาชิกแก้ของจริงไปแล้วหกรอบ คุณอยากรู้ว่ายังเชื่อ fake ได้ไหม ทางไหนถูกที่สุด',
+      choices: [
+        'รันคำถามชุดเดิมกับทั้งสองฝั่งอีกครั้ง',
+        'อ่านประวัติการแก้ทั้งหกรอบ แล้วเทียบกับโค้ดของ fake ทีละบรรทัดจนครบ',
+        'เชื่อได้ เพราะเทสต์ที่ใช้มันยังเขียวอยู่',
+      ],
+      answer: 0,
+      why: 'เทสต์ที่ใช้ fake จะเขียวต่อไปแม้ของจริงเปลี่ยนไปแล้ว ส่วนคำถามชุดเดิมบอกได้ในไม่กี่วินาทีว่าข้อไหนไม่ตรง',
+    },
+    {
+      q: 'แอปจองสนามมีห้าคลาสที่อ่านพยากรณ์อากาศจากบริการเดียวกัน ทีมมีเวลาเขียน fake ตัวเดียว เขียนของอะไร',
+      choices: [
+        'คลาสที่มีเทสต์มากที่สุดในห้าคลาส แล้วอีกสี่คลาสให้ใช้ mock ไปก่อน',
+        'คลาสที่หุ้มบริการพยากรณ์อากาศ',
+        'หน้าจอจองสนาม',
+      ],
+      answer: 1,
+      why: 'ปลอมที่จุดเดียวซึ่งต่อออกข้างนอก ทั้งห้าคลาสก็ใช้โค้ดจริงได้หมด',
+    },
+  ]}
+/>
+
+<style>
+  .sg-where{margin:-0.4rem 0 0.9rem;font-size:0.82rem;letter-spacing:0.02em;color:var(--rd-accent-text);font-family:var(--rd-heading-font);}
+  .sg-tone{margin-top:0.4rem;font-size:0.92rem;color:var(--rd-muted);}
+  .sg-quote{margin:1.3rem 0 0.8rem;padding:0.75rem 1rem 0.7rem 1.1rem;border-left:3px solid var(--rd-accent);border-radius:0 8px 8px 0;background:var(--rd-surface-2);}
+  .sg-quote p{margin:0;font-size:1rem;line-height:1.6;font-style:italic;color:var(--rd-strong);}
+  .sg-quote cite{display:block;margin-top:0.4rem;font-size:0.78rem;font-style:normal;color:var(--rd-accent-text);}
+  .sg-table-wrap{overflow-x:auto;margin:1rem 0 1.2rem;}
+  .sg-table{width:100%;border-collapse:collapse;font-size:0.92rem;}
+  .sg-table th,.sg-table td{padding:0.45rem 0.6rem;border-bottom:1px solid var(--rd-line);text-align:left;vertical-align:top;color:var(--rd-ink);}
+  .sg-table th{color:var(--rd-strong);background:var(--rd-surface-2);}
+  details.expander{background:var(--rd-surface-2);border-color:var(--rd-line);}
+</style>

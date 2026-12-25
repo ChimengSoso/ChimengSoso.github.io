@@ -1,0 +1,297 @@
+---
+import CodeBlock from '../../components/CodeBlock.astro';
+import Quiz from '../../components/Quiz.astro';
+import ZoomableDiagram from '../../components/ZoomableDiagram.astro';
+import ReadsTerm from '../../components/ReadsTerm.astro';
+import type { ReadTerm } from '../../data/reads';
+
+
+// ตอนที่ 34 ของ Understanding Distributed Systems · บทที่ 12 Section 12.2 (p.113-116)
+// กรณีของร้าน โค้ด และภาพเป็นของเราเอง รันจริงบน Python 3.13 กับ SQLite 3.50 (run-notes/fish.py, levels.py) ไม่ได้รัน rqlite กับ PostgreSQL จริง
+// แหล่งที่เปิดอ่าน: Berenson และคณะ 1995 "A Critique of ANSI SQL Isolation Levels" · PostgreSQL (Transaction Isolation) · MySQL 8.4 (Consistent Nonlocking Reads) · SQLite (Isolation) · เอกสาร rqlite · Jepsen (serializability, strong serializability, MySQL 8.0.34)
+
+const TERMS = {
+  isolation: {
+    term: 'Isolation level',
+    say: 'ไอโซเลชัน เลเวล',
+    meaning: 'ระดับที่บอกว่าฐานข้อมูลกันงานที่ทำพร้อมกันออกจากกันแค่ไหน',
+    root: 'isolation แปลว่าแยกให้อยู่ตามลำพัง',
+  },
+  phantom: {
+    term: 'Phantom read',
+    say: 'แฟนทอม รีด',
+    meaning: 'ระหว่างที่เราใช้ของกลุ่มหนึ่งที่ตรงเงื่อนไข มีคนเพิ่ม แก้ หรือลบของในกลุ่มนั้น',
+    root: 'phantom แปลว่าผี แถวที่เมื่อกี้ไม่มี อยู่ ๆ ก็โผล่',
+  },
+  fuzzy: {
+    term: 'Fuzzy read',
+    say: 'ฟัซซี รีด',
+    meaning: 'อ่านของชิ้นเดิมสองครั้งใน transaction เดียว ได้ค่าไม่เหมือนกัน บางที่เรียก non-repeatable read',
+  },
+  dirtyRead: {
+    term: 'Dirty read',
+    say: 'เดอร์ตี รีด',
+    meaning: 'อ่านเจอของที่คนอื่นเขียนไว้แต่ยังไม่ COMMIT',
+  },
+  dirtyWrite: {
+    term: 'Dirty write',
+    say: 'เดอร์ตี ไรต์',
+    meaning: 'เขียนทับของที่คนอื่นเขียนไว้แต่ยังไม่ COMMIT',
+  },
+  lost: {
+    term: 'Lost update',
+    say: 'ลอสต์ อัปเดต',
+    meaning: 'สองคนอ่านค่าเดียวกัน คำนวณ แล้วเขียนกลับ การแก้ของคนหนึ่งหายไป',
+  },
+  serializable: {
+    term: 'Serializable',
+    say: 'ซีเรียลไลซะเบิล',
+    meaning: 'ผลออกมาเหมือนทำทีละคน ในลำดับใดลำดับหนึ่ง',
+    root: 'serial แปลว่าเรียงต่อกันทีละอย่าง',
+  },
+  strict: {
+    term: 'Strict serializability',
+    say: 'สตริกต์ ซีเรียลไลซะบิลิตี',
+    meaning: 'serializable ที่ลำดับต้องตรงกับเวลาจริงด้วย งานที่จบก่อนอีกงานเริ่ม ต้องอยู่ก่อน',
+  },
+} satisfies Record<string, ReadTerm>;
+
+const firstCode = `def look_then_write(db, key, day, item):
+    v = {"key": key, "day": day, "item": item}
+    [[sold]], [[most]] = ask(db, (SOLD, v), (MOST, v))
+    yield                                                  # คำขอของคนอื่นแทรกได้ตรงนี้
+    if sold >= most:
+        return "ปลาหมดแล้ว"
+    ask(db, ("INSERT INTO orders (day, item, key) VALUES (:day, :item, :key)", v))
+    return "รับแล้ว"`;
+const orderCode = `ORDER = f"""INSERT INTO orders (day, item, key) SELECT :day, :item, :key
+WHERE ({SOLD}) < ({MOST})
+  AND NOT EXISTS (SELECT 1 FROM closed WHERE day = :day)
+  AND NOT EXISTS (SELECT 1 FROM requests WHERE key = :key)"""`;
+const oneOut = `ดูกับจดคำสั่งเดียว  A -> รับแล้ว เลขที่ 45 รอบ 2027-02-25
+                    B -> ปลานึ่งหมดแล้ว
+กดซ้ำ               A -> รับแล้ว เลขที่ 45 รอบ 2027-02-25 · ขายไป 45
+หลังปิดรอบ          A -> รับแล้ว เลขที่ 45 รอบ 2027-02-25 · C -> ปิดรอบแล้ว`;
+---
+<div class="ud-chat">
+  <p><strong>ทับทิม 10:41</strong> ปลานึ่งมี 45 ชิ้น ใบสั่ง 46 ใบ ใครไม่ได้กิน</p>
+  <p><strong>ใบเตย 10:42</strong> เป็นไปไม่ได้ เช็กก่อนจดทุกใบ</p>
+</div>
+<p>
+  วันพฤหัสที่ 25 ตลาดมีปลาแค่ 45 ชิ้น ร้านเลยจำกัดจำนวนเป็นครั้งแรก ใบเตยเพิ่มโค้ดให้นับก่อนว่าขายไปกี่ชิ้น ครบ 45 ก็ตอบว่าหมด พอเปิด log ดู ใบที่ 45 กับ 46 เข้ามาตอน 10:26 ห่างกันไม่ถึงหนึ่งในสิบวินาที
+</p>
+<p class="ud-tone">เรื่องปลาสมมุติขึ้น โค้ดรันจริงกับ SQLite ไฟล์เดียว ตารางระดับมาจากฐานข้อมูลจำลองที่ผมเขียนเอง ยี่ห้อจริงต่างไปได้ ตรงที่ต่างบอกไว้</p>
+
+<h2>เช็กแล้วจริง ทั้งสองใบ</h2>
+<p class="ud-where">p.113</p>
+<CodeBlock lang="python" title="fish.py รุ่นแรก · SOLD นับที่ขายไป MOST คือที่มีให้ขาย · ตรง yield คำขอของคนอื่นแทรกได้" code={firstCode} />
+<ZoomableDiagram caption="ทั้งคู่เห็น 44 ก่อนที่ใครจะทันจด (วาดเอง)">
+  <svg viewBox="0 0 700 254" style="display:block;margin:0 auto;max-width:840px" role="img" aria-label="สองแถวตามเวลา ลูกค้า A นับได้ 44 แล้วจดเป็นชิ้นที่ 45 ลูกค้า B นับได้ 44 ก่อน A จด แล้วจดเป็นชิ้นที่ 46" font-family="Sarabun, sans-serif">
+    <text x="30" y="80" font-size="17" font-weight="700" style="fill:var(--rd-strong)">A</text>
+    <text x="30" y="160" font-size="17" font-weight="700" style="fill:var(--rd-strong)">B</text>
+    {([[70, 46, 'นับได้ 44', 0], [220, 126, 'นับได้ 44', 0], [370, 46, 'จด ชิ้นที่ 45', 1], [530, 126, 'จด ชิ้นที่ 46', 2]] as const).map(([x, y, label, k]) => (
+      <g>
+        <rect x={x} y={y} width="140" height="54" rx="8" stroke-width="2" style={`fill:var(--rd-surface-3);stroke:var(--rd-${k === 0 ? 'line-strong' : k === 1 ? 'good' : 'bad'})`} />
+        <text x={x + 70} y={y + 33} text-anchor="middle" font-size="17" style={`fill:var(--rd-${k === 2 ? 'bad' : 'ink'})`}>{label}</text>
+      </g>
+    ))}
+    <text x="350" y="204" text-anchor="middle" font-size="15" style="fill:var(--rd-muted)">เวลาเดินไปทางขวา</text>
+  </svg>
+</ZoomableDiagram>
+<p>
+  โปรแกรมรับออเดอร์ตัวเดียวก็พลาดได้ ระหว่างรอฐานข้อมูลตอบ มันหันไปรับลูกค้าคนอื่น ลูกค้าสองคน คนละสองคำขอ สลับกันได้หกแบบ ในหกแบบนั้นขายเกินสี่แบบ
+</p>
+<p>
+  rqlite ทำคำขอเขียนทีละใบอยู่แล้ว แต่คำว่า "ทีละใบ" คุ้มครองแค่ภายในใบ การนับอยู่ใบหนึ่ง การจดอยู่อีกใบ ช่องตรงกลางเลยเปิดโล่ง จะให้แน่ก็ต้องกันไว้ตั้งแต่นับจนจดเสร็จ ให้ทั้งร้านทำได้ทีละคน ฐานข้อมูลที่มีงานเข้ามาพร้อมกันมากไม่อยากทำแบบนั้น เพราะงานส่วนใหญ่ไม่ได้แตะของชิ้นเดียวกัน
+</p>
+
+<h2>ถามกับจดในคำสั่งเดียว</h2>
+<p class="ud-where">วิธีของร้าน</p>
+<p>
+  ใบเตยย้ายคำถามเข้าไปอยู่ในคำสั่งที่จด
+</p>
+<CodeBlock lang="python" title="fish.py · {SOLD} กับ {MOST} คือคำสั่งนับสองตัวเดิม · closed คือตารางปิดรอบของตอน 8-1" code={orderCode} />
+<p>
+  ปลายังเหลือก็ได้หนึ่งแถว ไม่เหลือก็ได้ศูนย์แถวโดยไม่มี error คำสั่งถัดไปในคำขอเดียวกันจดคำตอบคู่กับ key เฉพาะเมื่อมีแถวใหม่ (จำนวนที่ครัวทำไหวของแต่ละเมนูอยู่ในตาราง <code>limits</code>)
+</p>
+<CodeBlock lang="text" title="fish.py · ลองรันจริง · ขายไปแล้ว 44" code={oneOut} />
+<p>
+  คำขอที่ B ส่งมาจะเข้าก่อนหรือหลังก็ได้ มีคนได้ชิ้นสุดท้ายคนเดียว อีกคนรู้ทันทีว่าหมด และ A กดซ้ำก็ยังได้คำตอบเดิม
+</p>
+
+<h2>ถ้าครอบด้วย BEGIN กับ COMMIT ล่ะ</h2>
+<p class="ud-where">p.113-114</p>
+<p>
+  วิธีข้างบนพึ่งข้อที่ rqlite เขียนทีละใบ ฐานข้อมูลที่ให้หลายคนเขียนพร้อมกันอย่าง PostgreSQL ตามค่าเริ่มต้นแล้ว คำสั่งเดียวแบบนี้ก็ยังเกินได้ สองคำสั่งที่รันซ้อนกันไม่เห็นแถวที่อีกฝ่ายยังไม่ COMMIT นับได้ 44 ทั้งคู่ แล้วต่างคนต่างเพิ่มแถวใหม่ (ผมสรุปจากเอกสาร PostgreSQL หัวข้อ 13.2.1 ยังไม่ได้รัน)
+</p>
+<p>
+  ที่นั่นใบเตยจะเปิด transaction ค้างไว้ นับ แล้วค่อยจดก็ได้ แต่จะกันคนอื่นได้แค่ไหนขึ้นกับการตั้งค่าที่ชื่อ <ReadsTerm t={TERMS.isolation} text="isolation level" /> ผมเขียนฐานข้อมูลเล็ก ๆ ที่กันด้วยล็อก คือใครแตะแถวไหนก็จองแถวนั้นไว้ คนอื่นต้องรอ ระดับยิ่งสูงยิ่งจองมากและนาน ตามนิยามในเปเปอร์ปี 1995 แล้วเล่นหกเหตุการณ์ของครัวซ้ำในทุกระดับ ทุกเหตุการณ์อยู่ใน transaction ครบแล้ว
+</p>
+<table class="ud-table">
+  <thead>
+    <tr><th>เกิดอะไร</th><th>read uncom&shy;mitted</th><th>read com&shy;mitted</th><th>repeat&shy;able read</th><th>serial&shy;izable</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>สองคนนับได้ 44 แล้วจดคนละแถว เป็น 46</td><td>เกิด</td><td>เกิด</td><td>เกิด</td><td>กันได้</td></tr>
+    <tr><td>นับกล่องปลาสองรอบ ได้ 3 แล้ว 4</td><td>เกิด</td><td>เกิด</td><td>เกิด</td><td>กันได้</td></tr>
+    <tr><td>ขายสองกล่อง ยอดในแถวเดียวขึ้นหนึ่ง</td><td>เกิด</td><td>เกิด</td><td>กันได้</td><td>กันได้</td></tr>
+    <tr><td>อ่านโควตาสองรอบ ได้ 45 แล้ว 30</td><td>เกิด</td><td>เกิด</td><td>กันได้</td><td>กันได้</td></tr>
+    <tr><td>อ่านโควตาได้ 450 ที่คนพิมพ์ผิดแล้วกดยกเลิก</td><td>เกิด</td><td>กันได้</td><td>กันได้</td><td>กันได้</td></tr>
+    <tr><td>สองคนแก้เมนูพรุ่งนี้พร้อมกัน ได้จานของคนหนึ่ง แต่ได้ซอสของอีกคน</td><td>กันได้</td><td>กันได้</td><td>กันได้</td><td>กันได้</td></tr>
+  </tbody>
+</table>
+<p>
+  แถวสองชื่อ <ReadsTerm t={TERMS.phantom} text="phantom read" /> แถวแรกเป็นเรื่องเดียวกันในมุมของคนเขียน มีของใหม่เข้ามาในกลุ่มที่เพิ่งนับ ล็อกแถวที่มีอยู่ครบทั้ง 44 แถวก็ไม่ช่วย เพราะแถวที่มีปัญหายังไม่เกิด
+</p>
+<p>
+  แถวสามคือ <ReadsTerm t={TERMS.lost} text="lost update" /> เล่มไม่ได้เอ่ยถึง ผมเติมไว้เพราะเจอบ่อย อ่าน 44 ทั้งคู่ บวกหนึ่ง เขียน 45 ทั้งคู่ แถวสี่คือ <ReadsTerm t={TERMS.fuzzy} text="fuzzy read" />
+</p>
+<p>
+  แถวห้าคือ <ReadsTerm t={TERMS.dirtyRead} text="dirty read" /> เลข 450 ไม่เคยมีผลจริงสักวินาที แต่มีคนเอาไปใช้แล้ว แถวสุดท้ายคือ <ReadsTerm t={TERMS.dirtyWrite} text="dirty write" /> คนหนึ่งตั้งใจให้เป็นไก่ทอดกับซอสพริก อีกคนตั้งใจให้เป็นปลานึ่งกับซีฟู้ด จานกับซอสอยู่คนละแถว พอเขียนสลับกันก็เหลือปลานึ่งกับซอสพริก ซึ่งไม่ใช่เมนูของใครเลย ระดับต่ำสุดก็ยังกันให้ ต้องปิดการล็อกทั้งหมดถึงจะเห็นแบบนี้
+</p>
+<p>
+  แต่ละระดับบอกด้วยชื่อว่ากันอะไรให้ คนเขียนโค้ดเลยถามได้ว่า "ที่นี่ phantom เกิดได้ไหม" แทนที่จะไล่คิดทุกจังหวะที่สองคนอาจชนกัน
+</p>
+
+<h2>ของคุณตั้งไว้ระดับไหน</h2>
+<p class="ud-where">p.114-115 · ค่าของ MySQL กับ SQLite ผมเติมจากเอกสาร</p>
+<p>
+  PostgreSQL ให้ read committed ถ้าไม่ได้สั่งอย่างอื่น แปลว่าครอบ <code>BEGIN</code> แล้วก็ยังขายปลา 46 ชิ้นได้ MySQL (InnoDB) ให้ repeatable read ส่วน SQLite ได้ serializable เพราะให้เขียนทีละคน
+</p>
+<blockquote class="ud-quote">
+  <p lang="en">the data store will silently make that decision for us</p>
+  <cite>Roberto Vitillo · p.115 · ท่อนหนึ่งของประโยค ถ้าเราไม่เลือก ที่เก็บข้อมูลจะเลือกให้เงียบ ๆ</cite>
+</blockquote>
+<p>
+  ชื่อเดียวกันก็ไม่ได้แปลว่าเหมือนกันทุกยี่ห้อ repeatable read ของ PostgreSQL กันแถวสองให้ด้วย แต่แถวแรกยังเกิดได้ ที่ต้องระวังคือ repeatable read ของ MySQL แถวสามยังเกิดได้ ถ้าอ่านยอดมาบวกเองแล้วเขียนกลับ เว็บ Jepsen (เจปเซน) ทดสอบกับรุ่น 8.0.34 แล้วเจอ และเจอหลายเจ้าที่ของจริงไม่ตรงกับชื่อ อาการกับระดับจริง ๆ ก็มีมากกว่าในตารางนี้
+</p>
+<p>
+  ไม่แน่ใจให้เริ่มจากระดับที่เข้มสุดที่มี งานที่ทนของคลาดได้ เช่น นับคนดูเมนู ค่อยลดลงมาอย่างตั้งใจ และจำเรื่องของใบเตยไว้ด้วย ถ้าการดูกับการจดอยู่คนละ transaction ตั้งระดับไหนก็ไม่ช่วย
+</p>
+
+<h2>serializable ต้องจ่ายอะไร</h2>
+<p class="ud-where">p.114-115</p>
+<p>
+  แถวแรกในช่อง serializable ไม่ได้จบราบรื่น A กับ B ต่างนับแล้วต่างถือล็อกจากการนับไว้ จะจดได้ต้องรอให้อีกคนปล่อยก่อน เลยรอกันไปมา B ถูกยกเลิก เริ่มนับใหม่ได้ 45 แล้วตอบลูกค้าว่าหมด โค้ดที่ใช้ระดับนี้ต้องพร้อมทำใหม่<strong>ทั้ง transaction</strong> ตั้งแต่การอ่าน ถ้าส่งแค่คำสั่งจดซ้ำก็กลับไปขายเกินเหมือนเดิม ลืมข้อนี้กันบ่อย (ผมเติมเอง)
+</p>
+<p>
+  ที่ต้องยกเลิกเพราะหาลำดับมารองรับไม่ได้ <ReadsTerm t={TERMS.serializable} text="serializable" /> สัญญาว่าผลต้องเหมือนมีใครสักคนทำก่อน แล้วอีกคนค่อยเริ่ม คนที่มาทีหลังต้องเห็นชิ้นที่คนแรกเพิ่งซื้อ คือนับได้ 45 ไม่ว่าคนนั้นจะเป็น A หรือ B ไม่มีลำดับไหนที่ทั้งคู่นับได้ 44 การกันแบบนี้ทำให้มีทั้งการรอและการทำใหม่ ระดับยิ่งสูงเลยมักยิ่งช้า ช้าแค่ไหนต้องวัดกับงานของตัวเอง
+</p>
+<p>
+  สัญญานี้ไม่ได้บอกว่าลำดับไหน A ได้คำตอบไปแล้วตอน 10:26 เจ๊หงส์เปิดดูยอดตอน 10:27 ถ้าฐานข้อมูลตอบด้วยภาพก่อน A สั่ง ก็ยังนับว่าถูก เพราะเหมือนเจ๊หงส์เปิดดูก่อน
+</p>
+<p>
+  ถ้ารับไม่ได้ ต้องขอแบบที่ลำดับตรงกับเวลาจริง ใครเริ่มหลังงานที่จบแล้วต้องเห็นผลของมัน คำสัญญาเดียวกับ linearizability ในตอน 10-3 แต่คลุมทั้ง transaction ชื่อ <ReadsTerm t={TERMS.strict} text="strict serializability" />
+</p>
+
+<h2>ตั้งชื่อให้อาการ</h2>
+<p>
+  สี่เหตุการณ์นี้คือแถวไหนในตาราง และระดับต่ำสุดในตารางที่กันได้คือระดับไหน: (ก) ระบบลาเห็นว่าโควตาเป็น 12 วัน ทั้งที่ฝ่ายบุคคลกดยกเลิกการแก้ไป (ข) สองคนกดถูกใจพร้อมกัน ตัวเลขขึ้นหนึ่ง (ค) รายงานนับงานค้าง หัวกระดาษได้ 80 ท้ายกระดาษได้ 81 (ง) สองทีมเช็กว่าห้องว่าง แล้วจองเวลาเดียวกันคนละแถว
+</p>
+<details class="expander">
+  <summary>เฉลย</summary>
+  <p>
+    (ก) dirty read กันได้ตั้งแต่ read committed (ข) lost update ในตารางนี้กันได้ตั้งแต่ repeatable read หรือไม่ต้องยกระดับเลยก็ได้ ถ้าให้ฐานข้อมูลบวกเองในคำสั่งเดียว (ค) phantom ต้อง serializable (ง) แถวแรก serializable เหมือนกัน หรือรวมการเช็กกับการจองเป็นคำสั่งเดียวแบบร้าน ถ้าฐานข้อมูลให้เขียนได้ทีละคน
+  </p>
+</details>
+<p>
+  งานจริงของวันนี้คือหาว่าฐานข้อมูลของทีมตั้งไว้ระดับไหน ใน PostgreSQL ถามด้วย <code>SHOW transaction_isolation</code>
+</p>
+
+<h2>ลองตอบดู</h2>
+<Quiz
+  questions={[
+    {
+      q: 'โค้ดอ่านจำนวนที่เหลือใน transaction หนึ่ง แล้วไปตัดของในอีก transaction ตั้งเป็น serializable แล้วยังขายเกิน เพราะอะไร',
+      choices: [
+        'serializable กันได้แค่การอ่าน',
+        'ต้องใช้ strict serializability',
+        'ระหว่างสอง transaction ไม่มีอะไรกันอยู่',
+      ],
+      answer: 2,
+      why: 'ระดับคุ้มครองภายใน transaction เดียว ลำดับ "A อ่าน B อ่าน A ตัด B ตัด" เป็นลำดับที่ถูกต้องของสี่ transaction',
+    },
+    {
+      q: 'ฐานข้อมูลตอบว่า could not serialize access แอปควรทำอะไร',
+      choices: [
+        'เริ่มทั้ง transaction ใหม่ รวมการอ่าน',
+        'ส่งคำสั่งสุดท้ายซ้ำ',
+        'แจ้งผู้ดูแลว่าข้อมูลเสีย แล้วหยุดรับงาน',
+      ],
+      answer: 0,
+      why: 'ค่าที่อ่านไว้ใช้ต่อไม่ได้แล้ว นี่เป็นการทำงานปกติของระดับที่เข้ม แอปต้องเตรียมไว้',
+    },
+    {
+      q: 'สองคนจดคนละแถว ล็อกทุกแถวที่นับไว้แล้ว ทำไมยังเกินได้',
+      choices: [
+        'การล็อกหมดอายุก่อน COMMIT',
+        'แถวใหม่ยังไม่มีให้ล็อกตอนที่นับ',
+        'เพราะ transaction ทำงานช้ากว่าปกติเมื่อมีการล็อกหลายแถวพร้อมกัน',
+      ],
+      answer: 1,
+      why: 'ต้องล็อกทั้งเงื่อนไข เช่น "กล่องปลาของวันนี้" ซึ่งรวมแถวที่ยังไม่เกิด ระดับ serializable ในการจำลองทำแบบนี้',
+    },
+  ]}
+/>
+
+<style>
+  .ud-where{
+    margin:-0.4rem 0 0.9rem;
+    font-size:0.82rem;
+    letter-spacing:0.02em;
+    color:var(--rd-accent-text);
+    font-family:var(--rd-heading-font);
+  }
+  .ud-tone{
+    margin-top:0.4rem;
+    font-size:0.92rem;
+    color:var(--rd-muted);
+  }
+  .ud-quote{
+    margin:1.2rem 0;
+    padding:0.8rem 1.1rem;
+    border-left:3px solid var(--rd-accent);
+    background:var(--rd-surface-2);
+  }
+  .ud-quote p{
+    margin:0 0 0.4rem;
+    font-style:italic;
+    color:var(--rd-strong);
+  }
+  .ud-quote cite{
+    font-size:0.82rem;
+    font-style:normal;
+    color:var(--rd-muted);
+  }
+  .ud-table{
+    width:100%;
+    margin:1rem 0 1.3rem;
+    border-collapse:collapse;
+    font-size:0.94rem;
+  }
+  .ud-table th,
+  .ud-table td{
+    padding:0.5rem 0.6rem;
+    border-bottom:1px solid var(--rd-line);
+    text-align:left;
+    vertical-align:top;
+  }
+  .ud-table th{
+    color:var(--rd-accent-text);
+    font-weight:600;
+  }
+  .ud-chat{
+    margin:0 0 1.2rem;
+    padding:0.7rem 1rem;
+    border:1px solid var(--rd-line);
+    border-radius:10px;
+    background:var(--rd-surface-2);
+  }
+  .ud-chat p{
+    margin:0.35rem 0;
+  }
+  .ud-chat strong{
+    color:var(--rd-accent-text);
+    margin-right:0.35rem;
+  }
+</style>

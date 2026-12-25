@@ -35,7 +35,7 @@
 
 - `src/data/reads.ts`, `src/data/readsThemes.ts`, `src/lib/readsContent.ts`
 - `src/layouts/ReadsLayout.astro` (ห่อ `DivineLoreLayout`, CSS ของตัวเอง) และ `src/components/ReadsTheme.astro`
-- หน้า: `src/pages/reads/index.astro` (ชั้นหนังสือ) กับ dynamic route `src/pages/reads/[book]/index.astro` และ `[book]/[episode].astro` ไม่มีไฟล์หน้าต่อเล่ม
+- หน้า: `src/pages/reads/index.astro` (ชั้นหนังสือ) `src/pages/reads/[book]/index.astro` (สารบัญทุกเล่ม) และ `src/pages/reads/<id เล่ม>/[episode].astro` (หน้าตอน หนึ่งไฟล์ต่อเล่ม)
 - เนื้อหา: `src/content-reads/<เล่ม>/<ตอน>.astro` ตามแม่แบบ `docs/reads-episode-template.astro.txt`
 - `src/components/EpisodeVideo.astro`, `src/components/Quiz.astro`, `src/pages/og/reads/[...slug].png.ts`
 - แก้ของเดิมแล้ว: branch OG ใน `DivineLoreLayout`, sitemap ใน `astro.config.mjs`, ประตูบานที่สามใน `src/pages/divine-lore/index.astro`, `privacy.astro` (YouTube ทั้ง TH/EN), `.gitignore` (`public/reads-video/`), หัวข้อ "Adding a reads episode" ใน `CLAUDE.md`
@@ -93,7 +93,7 @@
 
 ## 8.5 สิ่งที่สร้างจริงแล้ว (2026-11-28, demo) · ส่วนนี้ชนะข้อ 3-4 ถ้าขัดกัน
 
-- **เพิ่มตอนใหม่ = แตะ 2 จุด**: entry ใน `src/data/reads.ts` + ไฟล์เนื้อหา `src/content-reads/<เล่ม>/<ตอน>.astro` (ไม่มีไฟล์หน้าต่อเล่ม/ต่อตอน) หน้า hub และหน้าตอนสร้างจาก dynamic route `src/pages/reads/[book]/index.astro` และ `[book]/[episode].astro` ส่วนรูปแบบไฟล์เนื้อหาดูได้ที่ `docs/reads-episode-template.astro.txt`
+- **เพิ่มตอนใหม่ = แตะ 2 จุด**: entry ใน `src/data/reads.ts` + ไฟล์เนื้อหา `src/content-reads/<เล่ม>/<ตอน>.astro` (ไม่มีไฟล์หน้าต่อตอน) สารบัญสร้างจาก `src/pages/reads/[book]/index.astro` ส่วนหน้าตอนมี route หนึ่งไฟล์ต่อเล่ม `src/pages/reads/<id เล่ม>/[episode].astro` เล่มใหม่ต้องเพิ่มไฟล์นี้ด้วย (ตั้งแต่ 2026-12-23) ส่วนรูปแบบไฟล์เนื้อหาดูได้ที่ `docs/reads-episode-template.astro.txt`
 - `src/lib/readsContent.ts` เช็กข้อมูลกับไฟล์เนื้อหาทั้งสองทาง ถ้าไม่ตรงกัน build จะไม่ผ่าน
 - **CI (`GITHUB_ACTIONS=true`)**: ตัดเล่มที่เป็น `demo: true` กับตอนที่เป็น `draft: true` ออก และตัดวิดีโอที่ยังไม่มี `youtubeId` ออกจากตอนที่เหลือ ตอนนั้นจึงขึ้นเว็บเป็นบทความที่ป้ายบอกว่า "ยังไม่มีคลิป" (ก่อน 2026-12-20 build จะไม่ผ่าน) ส่วน build ในเครื่องไม่ตัดอะไรออกและใช้ไฟล์ local
 - เล่มสาธิต `quiet-engine` กับ `tiny-bridges` ลบทิ้งแล้วเมื่อ 2026-12-03 หลังมีเล่มจริงสามเล่ม (field `demo` ยังอยู่ ใช้ได้ถ้าต้องการเล่มทดสอบอีก)
