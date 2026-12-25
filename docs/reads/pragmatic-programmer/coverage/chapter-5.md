@@ -15,7 +15,7 @@ Written 2026-12-23, changed after the panel on 2026-12-24. The writer never open
 | 6 middle variables do not shorten it | h2 "วันพฤหัส..." last paragraph | taught |
 | 7 Tell, Don't Ask (Tip 45) | h2 "ถามช่อง" (run), quiz 2 | taught |
 | 8 where to stop | h2 "สองจุดเหมือนกัน" (nine methods written and removed) | taught |
-| 9 Law of Demeter, and what the authors now reject | exp "แบงค์ไปเอาเลขหนึ่งจุดมาจากไหน" | expander |
+| 9 Law of Demeter, and what the authors now reject | exp "แบงค์ไปเอาเลขหนึ่งจุดมาจากไหน" (the name only; its origin, its rules and what the authors reject are skipped) | brief |
 | 10 one dot | h2 "สองจุดเหมือนกัน", same exp | taught |
 | 11 exception for the standard library; outside parts are unstable | h2 "สองจุดเหมือนกัน", first two paragraphs | taught |
 | 12 a row of functions is another matter | 5-5 h2 "ใบใหม่เขียนอีกแบบ" | taught there |
@@ -25,7 +25,7 @@ Written 2026-12-23, changed after the panel on 2026-12-24. The writer never open
 |---|---|---|
 | 1 global data as an unseen parameter | h2 "วงเล็บว่าง" + figure (run) | taught |
 | 2 being sure that all users were found | h2 "27 บรรทัด" | taught |
-| 3 felt first in the tests | opening (run), quiz 1, exp exercise | taught |
+| 3 felt first in the tests | opening (run), quiz 1, exp exercise; h2 "พรุ่งนี้ลองทำ" (how to choose the order with `unittest`, ours) | taught |
 | 4 felt when a piece is carried away | h2 "ป้ายที่ลานจอดรถ" | taught |
 | 5 reuse is not the goal, asking about it helps | same h2, one credited sentence after the failed start | brief |
 | 6 singleton changes the name only | h2 "ห่อเป็น class แล้วยังได้ผลเดิม" (run), quiz 2 | taught |
@@ -55,8 +55,8 @@ Written 2026-12-23, changed after the panel on 2026-12-24. The writer never open
 | Idea | Where | Status |
 |---|---|---|
 | 1 observer, little code | h2 "ไฟกับจอรอไม่ได้" (run) | taught |
-| 2 its costs: must know the source, calls run in line | h2 "ไฟกับจอรอไม่ได้" (0.3 s, run; เนย's second reader without opening the door's file), quiz 1 | taught |
-| 3, 4 a named channel; readers added without touching the source | h2 "ป้ายถูกถอดปลั๊ก..." (run); the second reader on Friday in h2 "ไฟกับจอรอไม่ได้" | taught |
+| 2 its costs: must know the source, calls run in line | h2 "ไฟกับจอรอไม่ได้" (0.3 s, run), quiz 1 | taught |
+| 3, 4 a named channel; readers added without touching the source | h2 "ป้ายถูกถอดปลั๊ก..." (run); เนย's second reader on Friday, last paragraph of the same h2 | taught |
 | 5 use what the platform already offers | same h2 | brief |
 | 6 nobody sees who listens | same h2 (renamed channel, run), quiz 3 | taught |
 | 7, 13 the tools combine; which one when | exp "สี่เรื่อง ใช้อะไรดี" | taught |
@@ -105,9 +105,9 @@ Written 2026-12-23, changed after the panel on 2026-12-24. The writer never open
 | Idea | Where | Status |
 |---|---|---|
 | 1 stop using it; the milder end | h2 "ของที่ติดมาด้วย", last paragraph (both ends in one credited sentence); Tip 51 as quote | brief |
-| 2 two origins | exp "สืบทอดเพราะอะไร" (no years) | expander |
+| 2 two origins | the two languages are left out on purpose | skipped |
 | 3 two reasons to inherit | h2 "ของที่ติดมาด้วย" (80 lines saved), h2 "ตู้แช่..." (kinds); exp | taught |
-| 4 the child is tied to the parent | h2 "ไม่มีใครแตะไฟล์นี้" | taught |
+| 4 the child is tied to the parent | h2 "ไม่มีใครแตะไฟล์นี้"; h2 "พรุ่งนี้ลองทำ" (a test that compares names, ours) | taught |
 | 5 a change of the parent reaches those who only use the child | same h2 (run, figure) | taught |
 | 6 a private field can clash too | quiz 1 | taught |
 | 7 a layer for each small difference | h2 "ตู้แช่ที่ตั้งกลางแจ้ง", quiz 3, exp exercise | taught |
@@ -122,13 +122,13 @@ Written 2026-12-23, changed after the panel on 2026-12-24. The writer never open
 | 1 ask what you wanted from the parent | h2 "ต่างกันแค่กลอน" (help me), h2 "กลอนที่ไม่มีสาย" (accept me); h2 "พรุ่งนี้ลองทำ" (who calls each name) | taught |
 | 2 a promise without code | h2 "กลอนที่ไม่มีสาย" | taught |
 | 3 many classes keep it, one class may keep several | h2 "กลอนที่ไม่มีสาย" (run with the fake lock; the technician's page uses the other method), figure, quiz 1 | taught |
-| 4 delegation (Tip 53) | h2 "ต่างกันแค่กลอน" (run), quiz 2 | taught |
+| 4 delegation (Tip 53) | h2 "ต่างกันแค่กลอน" (run; three options as three parts, answers the eight kinds of 5-7), quiz 2 | taught |
 | 5 outsiders see only what was chosen | same h2, printed names (run) | taught |
 | 6 should the class know the service at all | same h2: only the technician's page asks for `restart` | brief |
 | 7 mixins; classes without source | h2 "จดบันทึกเหมือนกันสองที่" (run; the maker's package that cannot be edited) | taught |
 | 5-7 idea 9, several parents | same h2 (run of the clash) | taught |
-| 8 a set of checks for each situation | quiz 3, from the damage side | brief |
-| 9 frameworks that want a parent | h2 "พรุ่งนี้ลองทำ", marked as ours | brief |
+| 8 a set of checks for each situation | h2 "จดบันทึกเหมือนกันสองที่" (last paragraph: a check of its own for the cabinet and for the desk), quiz 3 | brief |
+| 9 frameworks that want a parent | h2 "พรุ่งนี้ลองทำ" (the complaint credited, the way round it ours) | brief |
 | Choose by what you mean | h2 "จดบันทึกเหมือนกันสองที่", last sentence | brief |
 | 10 Challenge | h2 "พรุ่งนี้ลองทำ", our own form; exp "จดหมายข่าว" with our own task (run) | taught |
 

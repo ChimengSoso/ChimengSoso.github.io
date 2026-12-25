@@ -16,9 +16,9 @@ Written 2026-12-23. The writer never opened the book: every claim comes from `SC
 | 2, 3 precondition, postcondition, it must end | postcondition and "must end" (the loose cable): h2 "สามบรรทัดเหนือฟังก์ชัน"; precondition: h2 "ถ้าลุงชัยพิมพ์ A9" | taught |
 | 4 one side failing releases the other | h2 "ถ้าลุงชัยพิมพ์ A9" (run: without the check A9 opens B1) | taught |
 | 5 broken contract = bug, reaction agreed before | h2 "สัญญาหลวมไปก็จับอะไรไม่ได้" (run) | taught |
-| 6 not for what people type | h2 "ถ้าลุงชัยพิมพ์ A9", quiz 2 | taught |
+| 6 not for what people type | h2 "ถ้าลุงชัยพิมพ์ A9" | taught |
 | 7 who runs the check | h2 "สัญญาหลวมไปก็จับอะไรไม่ได้" | taught |
-| 8 Bertrand Meyer, Eiffel; a program does what it claims, no less | h2 "สามบรรทัดเหนือฟังก์ชัน", term box; the promise that says too little in h2 "สัญญาหลวมไปก็จับอะไรไม่ได้" | brief |
+| 8 Bertrand Meyer, Eiffel; a program does what it claims, no less | h2 "สามบรรทัดเหนือฟังก์ชัน", term box; the promise that says too little in h2 "สัญญาหลวมไปก็จับอะไรไม่ได้" + quiz 2 | brief |
 | 9 lazy code | h2 "ถ้าลุงชัยพิมพ์ A9" | brief |
 | 10 write first, above all what is not promised; coincidence | h2 "สามบรรทัดเหนือฟังก์ชัน", "สองช่องที่ลองก่อน", quiz 3 | taught |
 | 11 comments and tests are enough to begin | h2 "พรุ่งนี้ลองทำ" | brief |
@@ -58,8 +58,8 @@ Written 2026-12-23. The writer never opened the book: every claim comes from `SC
 | 1, 2 "of course" becomes a check (Tip 39) | opening table, h2 "สี่ประโยค สี่คำตอบ", quiz 1 | taught |
 | 3 not for what will happen | same h2, "พรุ่งนี้ลองทำ" | taught |
 | 4 a failed check may be caught; the handler must not use the broken data | h2 "คำเดียวว่า AssertionError" (run) | taught |
-| 5 side effects, Heisenbug | h2 "โปรแกรมเดียวกัน สองคำตอบ" (run, with the side remark on loops), quiz 2 | taught |
-| 6 leave them on | opening and row 3 of the table (real riders), h2 "-O ในบรรทัดเปิดเครื่อง" (the same 200 commands with and without `-O`) | taught |
+| 5 side effects, Heisenbug | h2 "โปรแกรมเดียวกัน สองคำตอบ" (run), quiz 2; the side remark on loops is skipped | taught |
+| 6 leave them on | opening and row 3 of the table (real riders), h2 "-O ในบรรทัดเปิดเครื่อง" (the same 200 commands with and without `-O`; `PYTHONOPTIMIZE` does the same, ours) | taught |
 | 7 two lines of defence | same h2 (run of 200 commands) + figure | taught |
 | 8 switch off only the slow one | quiz 3 | taught |
 | 9 report the data around it | h2 "คำเดียวว่า AssertionError" | taught |
@@ -87,10 +87,10 @@ Written 2026-12-23. The writer never opened the book: every claim comes from `SC
 | 4 one module per structure | h2 "พัสดุ 214 แถวที่ไม่มีใครลบ" (`cabinet_site.py`) | brief |
 | 5 count taking and returning | h2 "ช่องนี้เป็นของใคร" (run) + figure | taught |
 | 6 check when the number is known | h2 "นับตอนตีสาม", quiz 1 | taught |
-| 7 leak tools | exp "ห้องซ้อมที่จบไปแล้ว" (tracemalloc) | expander |
+| 7 leak tools | exp "สายชาร์จที่ร้านให้ยืม" (tracemalloc) | expander |
 | 8 balance over time | h2 "พัสดุ 214 แถวที่ไม่มีใครลบ", quiz 3 | taught |
 | 9 no guarantee; Challenge: contracts for ownership | h2 "พรุ่งนี้ลองทำ"; exp "เขียนข้อตกลงให้การคืน" | taught |
-| Exercises 17, 18 | exp with our own task (a rehearsal room) | expander |
+| Exercises 17, 18 | the authors' two questions are not retold; exp with our own task on the same subject, what is still out after giving back (a log of lent chargers) | expander |
 
 ## 4-7 · Topic 27 Don't Outrun Your Headlights
 | Idea | Where | Status |
@@ -99,7 +99,7 @@ Written 2026-12-23. The writer never opened the book: every claim comes from `SC
 | 2 feedback comes from outside | h2 "บ่ายวันอังคาร สองคำตอบ" (tests, the real cabinet, ลุงชัย; the REPL is used on Wednesday to read the old file), quiz 1 | taught |
 | 3, 4, 5 fortune-telling, its signs, how far to design | h2 "เผื่อตู้ยี่ห้ออื่น" | taught |
 | 6 easy to replace (idea of Tip 43) | same h2, quiz 2 | taught |
-| 7 black swans; slow change goes unseen | h2 "รายการความเสี่ยงของเดือนมกราคม" (two traces, 29 March and 16 April; both claims are given as Taleb's) | taught |
+| 7 black swans; slow change goes unseen | h2 "รายการความเสี่ยงของเดือนมกราคม" (two traces, 29 March and 16 April; the rare events as Taleb's, the unseen slow change as the authors') | taught |
 | 8 the third option nobody listed | exp "ชื่อของ Topic นี้" | expander |
 | 9 tomorrow is mostly like today | h2 "รายการความเสี่ยงของเดือนมกราคม" (one of the five came and the plan worked) | brief |
 

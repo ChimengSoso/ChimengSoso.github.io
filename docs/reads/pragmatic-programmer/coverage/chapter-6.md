@@ -13,14 +13,14 @@ Written 2026-12-24. The writer never opened the book: every claim comes from `SC
 | 5 outside services called in a row | opening table | taught |
 | 6 required order against habit | same h2, the two pairs | taught |
 | 7 other levels than code | exp exercise (installing a cabinet) | taught |
-| 8 activity diagram, how it is read | h2 "รอสี่อย่างในเวลาของอย่างเดียว" (name), exp exercise (reading rule) | brief |
+| 8 activity diagram, how it is read | h2 "รอสี่อย่างในเวลาของอย่างเดียว" (what a line means, on our own button), exp exercise | taught |
 | 9 many steps do not depend on each other | h2 "สลับกันแล้วอะไรเสีย" (three of five pairs) | taught |
 | 10 could overlap is not should | h2 "ทำพร้อมกันได้ แล้วควรไหม" | taught |
 | 11 concurrency and parallelism | h2 2 and h2 3 (two runs), term boxes | taught |
 | 12 arrangement against hardware | h2 "งานที่ไม่ได้รอใคร" | taught |
 | 13 waiting is the chance | h2 2 (run), and which of the six the rider needs | taught |
 | 14 independent pieces | h2 "งานที่ไม่ได้รอใคร" (run), quiz 2 | taught |
-| 15 a piece that waits for another | quiz 3 (one branch needs another's total) | quiz |
+| 15 a piece that waits for another | exp exercise (the column of jobs that must be finished first) | taught |
 | 16 both in one system | h2 "งานที่ไม่ได้รอใคร", half a sentence before the listing | brief |
 | 17 the world does not queue | h2 2, first paragraph | taught |
 | 18 finding is the easy half | h2 4 (one morning, two days) | taught |
@@ -76,9 +76,9 @@ Written 2026-12-24. The writer never opened the book: every claim comes from `SC
 | 9 knows others only by address | h2 "รันสองรอบ ไม่เหมือนกัน" | taught |
 | 10 same code on one or several machines | h2 "จดหมายที่สะกดผิด", after the run | brief |
 | 11 order of results varies | h2 "รันสองรอบ ไม่เหมือนกัน" (two runs) | taught |
-| 12 started by others as needed | same h2 (names from the site's file); exp exercise (one per appointment) | brief |
+| 12 started by others as needed | same h2 (names from the site's file); exp exercise (one worker started per appointment, ends with it) | taught |
 | 13 meaning of "process" here | term box | brief |
-| 14 Erlang | h2 "จดหมายที่สะกดผิด", last paragraph (restarting included) | brief |
+| 14 Erlang | h2 "จดหมายที่สะกดผิด", last paragraph; exp "เปลี่ยนโปรแกรมโดยไม่ปิดตู้" | brief |
 | 15 supervision; changing code while running | same h2 (run); exp "เปลี่ยนโปรแกรมโดยไม่ปิดตู้" | taught |
 | 16 libraries exist in most languages | h2 "รันสองรอบ ไม่เหมือนกัน", first paragraph | brief |
 | Challenges 1 and 2 | two exp exercises | our own tasks |

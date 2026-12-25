@@ -42,7 +42,7 @@ Status: 9 episodes. Updated 23 Dec after the panel: long passages are now one cr
 | 5 foreseeable risk without a fallback | same h2 (contingency plan) | taught |
 | 6 honesty about failure and limits | h2 "บอกตรง ๆ แล้วได้อะไร" | taught |
 | 7 rehearse the bad news | h2 "วันพุธเย็น สองข้อความ" | taught |
-| 8 bring options (Tip 4, not named); two kinds used, prototype named, the rest left out | same h2 + quiz 2 | taught |
+| 8 bring options (Tip 4, not named); two kinds used; the prototype is taught in 2-8 | same h2 + quiz 2 | taught |
 | 9 asking for help is responsible | same h2, last paragraph | brief |
 | 10 "I don't know" plus a promise (challenge 2) | h2 "บอกตรง ๆ...", encryption reply | taught |
 | 11 team trust, meta-analysis | same h2 | taught |
@@ -57,13 +57,13 @@ Status: 9 episodes. Updated 23 Dec after the panel: long passages are now one cr
 ## 1-3 · Topic 3 Software Entropy
 | Idea | Where | Status |
 |---|---|---|
-| 1 psychology and culture first | h2 "คนที่ 31 เห็นอะไรก่อนกดข้าม" | taught |
+| 1 psychology and culture first | h2 "คนที่ 31 เห็นอะไรก่อนกดข้าม" (the same people act differently in two months) | brief |
 | 2 small visible neglect as a message (Tip 5) | same h2, table, figure + quiz 1 | taught |
 | 3 the inner voice | same h2 | taught |
 | 4 cared-for code invites care | same h2 | taught |
 | 5 design, decision, code, management | h2 "ของแตกที่ไม่ได้อยู่ในโค้ด" | taught |
 | 6 repair at once (Tip 5) or contain; our caution on fake data | h2 "ซ่อมไม่ทัน ก็กั้นไว้ให้เห็น", ratchet.py + quiz 2 | taught |
-| 7 neglect speeds decay most | same h2, last paragraph | brief |
+| 7 neglect speeds decay most | same h2, last paragraph (the graph of skipped tests; not stated as a rule) | brief |
 | 8 hopelessness spreads | h2 1 | brief |
 | 9 no new damage in an emergency | h2 "คืนที่ต้องรีบจริง ๆ" + quiz 3 | taught |
 | 10 "no time to clean" rejected (40 minutes against 2.5 hours) | same h2, last paragraph | brief |
@@ -116,7 +116,7 @@ Status: 9 episodes. Updated 23 Dec after the panel: long passages are now one cr
 | 7 early learning is hard to judge; our note on hindsight (the book's example language is left out on purpose) | same h2 | brief |
 | 8 review the mix | same h2 | taught |
 | 9 ways to learn: three named (nontechnical book, a language a year, a group outside); technical books in exp 2, courses only in our h2 1 case; other environments and staying current are left out on purpose, the text says the book has more | h2 "แถวที่ยังว่าง จะใส่อะไรดี" | partly |
-| 10 move on once comfortable | same h2, last line | brief |
+| 10 move on once comfortable | same h2, one clause | brief |
 | 11 ideas cross over | h2 "วันทบทวน" (Go to Python) | taught |
 | 12 an unanswered question; the network of people | h2 "คำถามที่ตอบไม่ได้" + quiz 3 | taught |
 | 13 plan the time, reading for idle minutes | h2 1, last paragraph | brief |
@@ -125,7 +125,7 @@ Status: 9 episodes. Updated 23 Dec after the panel: long passages are now one cr
 ## 1-7 · Topic 6 Critical Thinking
 | Idea | Where | Status |
 |---|---|---|
-| 1 accurate, not bent by hype (Tip 10) | h2 "จริงที่ไหน และจริงเมื่อไหร่" | taught |
+| 1 accurate, not bent by hype (Tip 10) | h2 "จริงที่ไหน และจริงเมื่อไหร่"; hype in h2 "คนพูดได้อะไร" | taught |
 | 2 context of a claim | same h2, table of four runs | taught |
 | 3 when it holds, second-order | same h2 + quiz 3 | taught |
 | 4 who gains; a gain does not make it false | h2 "คนพูดได้อะไร" + quiz 2 | taught |
@@ -146,7 +146,7 @@ Status: 9 episodes. Updated 23 Dec after the panel: long passages are now one cr
 | 5 settle what you want to say | same h2 (อยากให้เกิดอะไร) | taught |
 | 6 choose the moment | same h2 (ตอนไหน) + quiz 2 | taught |
 | 7 choose the style | same h2 (แบบไหน) | brief |
-| 8 you are half of the exchange | h2 "คำถามที่ไม่มีใครตอบ" (say it needs three pages) | brief |
+| 8 you are half of the exchange | not stated; h2 "คำถามที่ไม่มีใครตอบ" only shows a short reply that promises the long one | left out |
 | 9 listen first | h2 "ให้ลุงชัยอ่านก่อน" | taught |
 | 10 early drafts | same h2 | taught |
 | 11 always answer | h2 "คำถามที่ไม่มีใครตอบ" + quiz 3 | taught |

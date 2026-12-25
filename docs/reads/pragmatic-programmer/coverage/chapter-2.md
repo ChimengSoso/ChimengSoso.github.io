@@ -13,7 +13,7 @@ Written 2026-12-23. The writer never opened the book: every claim comes from `SC
 | 5 hidden assumption: you can guess the change | h2 "คำขอไหนจะมาจริง", h2 "แล้วถ้าเดาไม่ออก" | taught |
 | 6 fallback: replaceable code | h2 "แล้วถ้าเดาไม่ออก" + quiz 2 | taught |
 | 7 fallback: note the guess, marker in the source, compare later | same h2 (code marker + three-line work log) + exp (three-column note, filled example) | taught |
-| 8 about a week of asking; whole system; editor reminder | h2 "พรุ่งนี้ลองทำ" (PR form) + quiz 3; the editor reminder in exp | taught |
+| 8 about a week of asking; whole system; editor reminder | h2 "พรุ่งนี้ลองทำ" (PR form, asked as a number of files) + quiz 3; the editor reminder is left out | taught |
 | 9 languages and paradigms help and hurt; offset it | h2 "คำขอไหนจะมาจริง", last paragraph | brief |
 | 10 chapter frame: DRY, orthogonality, reversibility | paragraph before the quiz | brief |
 | Challenges: principles, paradigms | exp; idea 9 | taught |
@@ -27,7 +27,7 @@ Written 2026-12-23. The writer never opened the book: every claim comes from `SC
 | 5 DRY defined (Tip 15) | h2 "ระบบเดียวตอบสามอย่าง" + figure | taught |
 | 6 copies depend on memory and end in contradiction | same h2 (run) + quiz 3 | taught |
 | 7 DRY Is More Than Code | h2 1 | taught (the authors' self-criticism of the first edition is in the DRY term box) |
-| 8 the test: one change, several places and formats | h2 1, bold question | taught |
+| 8 the test: one change, several places and formats | h2 1, bold phrase (count from the thing that changed) | taught |
 | 9 Duplication in Code: forms, one removal shows the next, existing function | 2-3 h2 "สามคนเขียนวันสิ้นเดือน" (month_end reused, the month names found next) | brief |
 | 10 related values can be separate intents | h2 "เลข 7 สองตัวที่ไม่ควรรวมกัน" (350 and 400) | taught |
 | 11 Not All Code Duplication Is Knowledge Duplication | same h2 + quiz 2 + exp | taught |
@@ -53,14 +53,14 @@ Written 2026-12-23. The writer never opened the book: every claim comes from `SC
 | Section / idea | Where | Status |
 |---|---|---|
 | 1 A Nonorthogonal System: no local fix | h2 "ซ่อมตรงนี้ ไปโผล่ตรงโน้น" + quiz 1 | taught (the helicopter example is not named) |
-| 2 What Is Orthogonality, geometry, UI and database | h2 "ขยับทีละปุ่ม ดูว่าอะไรขยับตาม" + term box | taught |
+| 2 What Is Orthogonality, geometry (the UI and database pair is not named) | h2 "ขยับทีละปุ่ม ดูว่าอะไรขยับตาม" + term box | taught |
 | 3 seldom taught directly | same h2 | brief |
 | 4 self-contained parts, cohesion | h2 "ลองถามด้วยเรื่องใหญ่" | taught |
 | 5 one requirement, how many modules; new UI | same h2 + quiz 2; a second kind of client in 2-6 h2 "ควรแยกเครื่องไหม คำตอบคือยัง" | taught |
 | 6 do not rely on what you do not control | h2 "ปุ่มที่เราไม่ได้เป็นคนกด" + quiz 3 | taught |
 | 7 Testing: a unit test that drags the system in | h2 "ให้มีอะไรเตือนก่อนจะพันกันอีก" | taught |
 | 8 files per bug fix, monthly trend | same h2 + exp | taught |
-| 9 Gain Productivity: local change; combinations M x N; reuse | h2 "ฟังก์ชันเดียว..." (both gains named as the authors' belief); 2-5 h2 "เขียนห้า ได้หก" | taught |
+| 9 Gain Productivity: local change; combinations M x N; reuse | h2 "ฟังก์ชันเดียว..." (speed named as the authors' belief); 2-5 h2 "เขียนห้า ได้หก" | taught |
 | 10 Reduce Risk: replace a bad part; easier tests; vendor in a small area | h2 "ลองถามด้วยเรื่องใหญ่"; 2-5 h2 "ยกกฎออกมาไว้คนเดียว"; 2-6 figure | brief |
 | 11 module tests in the build | h2 "ให้มีอะไรเตือน..." | brief |
 | 12 DRY and orthogonality together | h2 "ฟังก์ชันเดียวที่มีคนอ่านสองพวก" + figure | taught |
@@ -71,7 +71,7 @@ Written 2026-12-23. The writer never opened the book: every claim comes from `SC
 |---|---|---|
 | 1 independence is lost bit by bit; watch the wider application | h2 "พรุ่งนี้ลองทำ" | brief |
 | 2 shy code; ask the object | h2 "ขอให้ทำ อย่าเอื้อมไปทำเอง" + quiz 2 | taught |
-| 3 global data, context passed in, singletons, read-only globals | h2 "ของที่ทุกคนเอื้อมถึง" | taught |
+| 3 global data, context passed in, singletons, one fixed global value | h2 "ของที่ทุกคนเอื้อมถึง" | taught |
 | 4 similar functions, Strategy | h2 "เขียนห้า ได้หก" (run) + quiz 3 | taught |
 | 5 keep criticising your own code | h2 "พรุ่งนี้ลองทำ" (one clause); refactoring in 2-4 | brief |
 | 6 modules and layers | figure and the paragraph under it | taught |
@@ -90,17 +90,17 @@ Written 2026-12-23. The writer never opened the book: every claim comes from `SC
 | 1 decisions narrow the options | h2 "เตรียมทุกเรื่องไม่ไหว", under the figure | brief |
 | 2 the cost of undoing is the problem | h2 "เดือนแรก 12,000 แถว วันนี้ 96,000" | taught |
 | 3 causes of a change of mind | opening (a safety hole of our own); a price rise in h2 "เตรียมทุกเรื่องไม่ไหว" | brief (buyout, hiring and a standard from above are not mentioned) |
-| 4 there is more than one way | h2 "เตรียมทุกเรื่องไม่ไหว" | brief (the comfort of one answer is left out) |
+| 4 there is more than one way | h2 "เดือนแรก 12,000 แถว วันนี้ 96,000" (nobody mentioned keeping only the photo name) | brief (the comfort of one answer is left out) |
 | 5 two halves of the mistake (Tip 18) | h2 "เดือนแรก 12,000 แถว..." (what the first pull request lacks) | taught |
-| 6 fewer irreversible decisions; DRY, decoupling, configuration | h2 "ปิดลิงก์เก่าก่อน แล้วทำทางกลับ" + quiz 2 | taught |
+| 6 fewer irreversible decisions; configuration (DRY and decoupling only through the case) | h2 "ปิดลิงก์เก่าก่อน แล้วทำทางกลับ" + quiz 2 | taught |
 | 7 hide vendor calls behind your own layer | h2 "โค้ดห่อไว้แล้ว แต่ลิงก์ไม่ผ่านโค้ด" (run) | taught |
 | 8 another kind of client, server mostly alone | h2 "ควรแยกเครื่องไหม คำตอบคือยัง" | brief |
 | 9 Flexible Architecture: code alone is not enough | same h2 | taught |
-| 10 recommended architectures keep changing | h2 "เตรียมทุกเรื่องไม่ไหว", last paragraph | brief |
+| 10 recommended architectures keep changing | h2 "เตรียมทุกเรื่องไม่ไหว", last paragraph (cannot be guessed; the history is left out) | brief |
 | 11 components even on one server | same h2 | taught |
 | 12 do not follow fashion (Tip 19, in Thai only) | same h2, last paragraph | brief |
 | 13 use good turns, survive bad ones | h2 "ปิดลิงก์เก่าก่อน แล้วทำทางกลับ", last paragraph | brief |
-| 14 Challenge: how many futures | h2 "เตรียมทุกเรื่องไม่ไหว" + figure + exp + quiz 3 | taught |
+| 14 Challenge: how many futures | h2 "เตรียมทุกเรื่องไม่ไหว" (its two questions credited, the four-box figure ours) + exp + quiz 3 | taught |
 
 # Chapter 2, second half (Topics 12-15)
 
@@ -118,10 +118,10 @@ Written 2026-12-23 from `SCRATCH/pp3/digest.md`; the writer never opened the boo
 | 7 quick, visible, repeatable | h2 "SMS ออกไปก่อนตู้จะรู้" (same try run twice, output shown); not named as qualities | brief |
 | 8 an empty project that runs | h2 "พรุ่งนี้ลองทำ" | brief |
 | 10 real code, kept, lacks features only | h2 "เส้นเดียว ผ่านครบทุกส่วน" (second press of the code refused) + quiz 2 | taught |
-| 11, 12 every layer grows a little; small additions | h2 "วันศุกร์ คนอื่นได้กด" (cancelling); "a system is never finished" is not said | brief |
+| 11, 12 every layer grows a little; small additions | h2 "วันศุกร์ คนอื่นได้กด" (cancelling; growth of every layer is not said); "a system is never finished" is not said | brief |
 | 13 users: early sight, told it is early, commitment | h2 "วันศุกร์ คนอื่นได้กด" | taught |
 | 14 developers: joints already exist | h2 "วันศุกร์ คนอื่นได้กด", last paragraph | taught |
-| 15 joining daily, faults found faster | quiz 1 | brief |
+| 15 joining daily, faults found faster | h2 "SMS ออกไปก่อนตู้จะรู้", last paragraph (look first at what was just changed) + quiz 1 | brief |
 | 16, 17 something to show; count finished cases | h2 "วันศุกร์..." | taught |
 | 18, 19, 20 misses are normal and cheap; evidence | h2 "SMS ออกไปก่อนตู้จะรู้" | taught |
 
@@ -137,7 +137,7 @@ Written 2026-12-23 from `SCRATCH/pp3/digest.md`; the writer never opened the boo
 | 9, 10 what may be left out | h2 1, table column, exp, quiz 3 (style and comments not named) | brief |
 | 11 left-out details are a loan | h2 "สามอย่าง..." + quiz 1 | taught |
 | 12 when a detail cannot be given up it is a tracer | h2 "สามอย่างในสองสัปดาห์..." (what the SMS script would need in order to stay) | taught |
-| 13 another language than the project | h2 "คำตอบอยู่ที่เครื่องที่แปด" (the script is bash, the server Python; the reason is not discussed) | brief |
+| 13 another language than the project | h2 "คำตอบอยู่ที่เครื่องที่แปด" (the script is bash, the server Python; reason: quicker, and nobody will read it again) | brief |
 | 14 screen tools | exp (still picture on the real screen) | expander |
 | 15 joining existing pieces | h2 "คำตอบอยู่ที่เครื่องที่แปด" | brief |
 | 16, 17 architecture without modules; duties, cooperation, coupling | h2 "ตู้ที่ทำจากกระดาษ" (duplication and interfaces not named) | taught |
@@ -203,5 +203,5 @@ Written 2026-12-23 from `SCRATCH/pp3/digest.md`; the writer never opened the boo
 | 8 vague start; exceptions | h2 "เลขที่ดูมั่นใจ..." (run); exceptions near the end, before the quiz | taught |
 | 9 correct after each round | same two h2 + exp + quiz 2 | taught |
 | 10 managers want one number | h2 "คอนโดต้องการวันที่ไปทำไม" | taught |
-| 11, 12 record and find out why | h2 "สมุดที่บอกว่าเราพลาดแบบไหน" + quiz 3 (estimates get better) | taught |
+| 11, 12 record and find out why | h2 "สมุดที่บอกว่าเราพลาดแบบไหน" + quiz 3 (that estimates improve is not claimed) | taught |
 | 13 Challenge: log, 50% | same h2 | taught |

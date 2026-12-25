@@ -2506,15 +2506,15 @@ splitChapter(pragmaticProgrammer, 1, [
   ],
 ]);
 // ยังไม่มีวิดีโอ เวลาอ่านนับจากตัวอักษรไทยในเนื้อหา (รวม quiz ไม่รวมภาพ) หาร 1050
-written(pragmaticProgrammer, 'chapter-1-1/', { dateISO: '2026-12-23', readingMinutes: 6, videos: [] });
-written(pragmaticProgrammer, 'chapter-1-2/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
-written(pragmaticProgrammer, 'chapter-1-3/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
-written(pragmaticProgrammer, 'chapter-1-4/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
-written(pragmaticProgrammer, 'chapter-1-5/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
-written(pragmaticProgrammer, 'chapter-1-6/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
-written(pragmaticProgrammer, 'chapter-1-7/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
-written(pragmaticProgrammer, 'chapter-1-8/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
-written(pragmaticProgrammer, 'chapter-1-9/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
+written(pragmaticProgrammer, 'chapter-1-1/', { dateISO: '2026-12-23', readingMinutes: 7, videos: [] });
+written(pragmaticProgrammer, 'chapter-1-2/', { dateISO: '2026-12-23', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-1-3/', { dateISO: '2026-12-23', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-1-4/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-1-5/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-1-6/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-1-7/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-1-8/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-1-9/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
 // บทที่ 2 ครึ่งแรก (ส่วนเปิดบท + Topics 8-11) หกตอน: 2-1 Topic 8, 2-2 กับ 2-3 Topic 9, 2-4 กับ 2-5 Topic 10, 2-6 Topic 11 · ครึ่งหลังอีกหกตอน: 2-7 กับ 2-8 Topics 12-13, 2-9 กับ 2-10 Topic 14, 2-11 กับ 2-12 Topic 15
 splitChapter(pragmaticProgrammer, 2, [
   [
@@ -2566,18 +2566,18 @@ splitChapter(pragmaticProgrammer, 2, [
     'ตอบว่ากี่วันเสร็จให้ซื่อตรงและยังใช้วางแผนได้ พูดเป็นช่วง คิดใหม่ทุกศุกร์ และจดไว้ว่าพลาดเพราะอะไร',
   ],
 ]);
-written(pragmaticProgrammer, 'chapter-2-1/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
-written(pragmaticProgrammer, 'chapter-2-2/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
-written(pragmaticProgrammer, 'chapter-2-3/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
-written(pragmaticProgrammer, 'chapter-2-4/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
-written(pragmaticProgrammer, 'chapter-2-5/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
-written(pragmaticProgrammer, 'chapter-2-6/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
-written(pragmaticProgrammer, 'chapter-2-7/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
-written(pragmaticProgrammer, 'chapter-2-8/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
-written(pragmaticProgrammer, 'chapter-2-9/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
-written(pragmaticProgrammer, 'chapter-2-10/', { dateISO: '2026-12-23', readingMinutes: 3, videos: [] });
-written(pragmaticProgrammer, 'chapter-2-11/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
-written(pragmaticProgrammer, 'chapter-2-12/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
+written(pragmaticProgrammer, 'chapter-2-1/', { dateISO: '2026-12-23', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-2-2/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-2-3/', { dateISO: '2026-12-23', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-2-4/', { dateISO: '2026-12-23', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-2-5/', { dateISO: '2026-12-23', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-2-6/', { dateISO: '2026-12-23', readingMinutes: 7, videos: [] });
+written(pragmaticProgrammer, 'chapter-2-7/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-2-8/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-2-9/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-2-10/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
+written(pragmaticProgrammer, 'chapter-2-11/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-2-12/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
 // บทที่ 3 (ส่วนเปิดบท + Topics 16-22) สิบตอน: 3-1 Topic 16, 3-2 Topic 17, 3-3 Topic 18, 3-4 กับ 3-5 Topic 19, 3-6 ถึง 3-8 Topic 20, 3-9 Topic 21, 3-10 Topic 22
 splitChapter(pragmaticProgrammer, 3, [
   [
@@ -2627,10 +2627,10 @@ written(pragmaticProgrammer, 'chapter-3-3/', { dateISO: '2026-12-23', readingMin
 written(pragmaticProgrammer, 'chapter-3-4/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
 written(pragmaticProgrammer, 'chapter-3-5/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
 written(pragmaticProgrammer, 'chapter-3-6/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
-written(pragmaticProgrammer, 'chapter-3-7/', { dateISO: '2026-12-23', readingMinutes: 6, videos: [] });
-written(pragmaticProgrammer, 'chapter-3-8/', { dateISO: '2026-12-23', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-3-7/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-3-8/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
 written(pragmaticProgrammer, 'chapter-3-9/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
-written(pragmaticProgrammer, 'chapter-3-10/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-3-10/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
 // บทที่ 4 (ส่วนเปิดบท + Topics 23-27) เจ็ดตอน: 4-1 กับ 4-2 Topic 23, 4-3 Topic 24, 4-4 Topic 25, 4-5 กับ 4-6 Topic 26, 4-7 Topic 27
 splitChapter(pragmaticProgrammer, 4, [
   [
@@ -2662,8 +2662,8 @@ splitChapter(pragmaticProgrammer, 4, [
     'แผนหนึ่งรู้ผลเร็วกว่าอีกแผนสิบวัน ก้าวควรใหญ่แค่ไหน เผื่ออนาคตได้ไกลเท่าไหร่ และเรื่องที่ไม่มีใครเขียนไว้ในรายการความเสี่ยง',
   ],
 ]);
-written(pragmaticProgrammer, 'chapter-4-1/', { dateISO: '2026-12-23', readingMinutes: 6, videos: [] });
-written(pragmaticProgrammer, 'chapter-4-2/', { dateISO: '2026-12-23', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-4-1/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-4-2/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
 written(pragmaticProgrammer, 'chapter-4-3/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
 written(pragmaticProgrammer, 'chapter-4-4/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
 written(pragmaticProgrammer, 'chapter-4-5/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
@@ -2714,8 +2714,8 @@ written(pragmaticProgrammer, 'chapter-5-3/', { dateISO: '2026-12-23', readingMin
 written(pragmaticProgrammer, 'chapter-5-4/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
 written(pragmaticProgrammer, 'chapter-5-5/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
 written(pragmaticProgrammer, 'chapter-5-6/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
-written(pragmaticProgrammer, 'chapter-5-7/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
-written(pragmaticProgrammer, 'chapter-5-8/', { dateISO: '2026-12-23', readingMinutes: 4, videos: [] });
+written(pragmaticProgrammer, 'chapter-5-7/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-5-8/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
 written(pragmaticProgrammer, 'chapter-5-9/', { dateISO: '2026-12-23', readingMinutes: 5, videos: [] });
 
 splitChapter(pragmaticProgrammer, 6, [
@@ -2750,6 +2750,185 @@ written(pragmaticProgrammer, 'chapter-6-3/', { dateISO: '2026-12-24', readingMin
 written(pragmaticProgrammer, 'chapter-6-4/', { dateISO: '2026-12-24', readingMinutes: 6, videos: [] });
 written(pragmaticProgrammer, 'chapter-6-5/', { dateISO: '2026-12-24', readingMinutes: 5, videos: [] });
 written(pragmaticProgrammer, 'chapter-6-6/', { dateISO: '2026-12-24', readingMinutes: 6, videos: [] });
+
+splitChapter(pragmaticProgrammer, 7, [
+  [
+    'การ์ดที่เลื่อนมาหกวัน',
+    'งานยากเสร็จหมด เหลือใบที่ใช้เวลาแค่ 30 นาทีไม่ยอมขยับ พอเขียนต่อให้จบว่าไม่อยากแตะเพราะอะไร ก็เจอว่ามีคนใช้หน้านั้นอยู่',
+  ],
+  [
+    'หกสิบนาทีที่ห้ามเก็บ',
+    'ไฟล์เก่าที่ไม่มีใครกล้าแตะ จดแค่ห้าบรรทัดที่แปลกก็เห็นเหตุผลข้างใน แล้วลองเขียนใหม่หนึ่งชั่วโมงโดยสัญญาว่าจะลบทิ้ง',
+  ],
+  [
+    'ไซต์ 257 ไม่มีข่าวเลย',
+    'โค้ดบรรทัดเดียวใช้ได้มาห้าปีกับทุกไซต์ แล้วคอนโดเลข 257 ก็เปิดหน้าเว็บมาเจอหน้าว่าง ที่ผ่านมามันถูกเพราะอะไร',
+  ],
+  [
+    'ไซต์ 118 ดวงไม่ดี',
+    'เสียห้ารอบในเดือนเดียวจนเกือบได้ตู้ใบใหม่ ลองจำลองให้ทุกตู้เหมือนกันหมดก่อน แล้วค่อยอ่านรายการซ่อมทีละแถว',
+  ],
+  [
+    'ลูปที่มองไม่เห็น',
+    'ฟังก์ชันมี for ตัวเดียว แต่ของเพิ่มเท่าตัวงานเพิ่มสี่เท่า กะไว้ก่อนรันว่ารายงานทั้งสัปดาห์จะรอนานแค่ไหน',
+  ],
+  [
+    'เดาไว้ก่อน แล้วค่อยจับเวลา',
+    'เร็วขึ้นหกเท่า แต่ไม่มีใครรู้สึก เวลาของรายงานหมดไปกับบรรทัดที่ไม่มีใครพูดถึง',
+  ],
+  [
+    'สิบสอง commit ของหน้าเดียว',
+    'เติมช่องเดียวว่าคนใช้เห็นอะไรต่างไปไหม แล้วจะเห็นว่าสามอันที่มีเรื่องตามมาเหมือนกันตรงไหน',
+  ],
+  [
+    'ยี่สิบเอ็ดจากยี่สิบสี่',
+    'จดคำตอบเก่าไว้ก่อนแก้ ย้ายบรรทัดเดียวก็รู้ในหนึ่งนาทีว่าอะไรเปลี่ยน แล้วสามคำตอบที่ไม่ตรงก็บอกมากกว่าที่คิด',
+  ],
+  [
+    'กระดาษสองแผ่นจากของหกชิ้น',
+    'ก่อนเปิดไฟล์โค้ด สองคนเขียนผลที่ควรได้ลงกระดาษคนละแผ่น แล้วไม่ตรงกัน เทสต์ช่วยไปแล้วครึ่งทางโดยยังไม่ได้รัน',
+  ],
+  [
+    'เขียว 31 ตัว นิติยังไม่ได้อ่านสักบรรทัด',
+    'สองวันได้เทสต์มาเพียบ พอส่งใบขี้เหร่ให้คนใช้จริงดูใบเดียว 22 ตัวกลายเป็นเรื่องของบรรทัดที่โดนขีดทิ้ง',
+  ],
+  [
+    'สองตัวเขียว ต่อกันแล้วได้เดือนสิงหาคม',
+    'ฟังก์ชันสองตัวผ่านเทสต์ทั้งคู่ เอามาต่อกันแล้ววันที่ผิดไปสองเดือน เทสต์ที่ใช้ข้อมูลแถวเดียวไม่มีวันเห็น',
+  ],
+  [
+    'อ่านได้ 0 จาก 5 บรรทัด ไม่มีอะไรค้าง',
+    'ตู้บอกว่าเปิดแล้วแต่ประตูไม่ขยับ บรรทัดที่ควรเล่าเรื่องนี้โปรแกรมอ่านไม่ออก ส่วนเทสต์ที่ควรเตือนก็แดงมาเจ็ดวันแล้ว',
+  ],
+  [
+    'สามแบบนี้ใครพิมพ์',
+    'เทสต์เบอร์โทรเขียวครบ เพราะคนเขียนโค้ดเป็นคนพิมพ์เองทุกแบบ เลยให้เครื่องพิมพ์แทนร้อยครั้ง แล้วเจอตั้งแต่ครั้งที่ 5',
+  ],
+  [
+    'เจ็ดเหตุการณ์ที่อ่านไม่ออก เหลือสอง',
+    'เครื่องสุ่มเจอเรื่องที่ขิมตอบไว้ว่า ได้ แล้วมันไม่ได้ ตัดออกทีละบรรทัดจนเหลือเรื่องที่เกิดหน้าตู้ในวินาทีเดียว',
+  ],
+  [
+    'สามคน สามรายการ ไม่มีใครมีครบ',
+    'ระบบนี้มีทางเข้าออกกี่ทาง ถามทีละคนได้หกบ้างห้าบ้าง รวมกันได้สิบเอ็ด และหนึ่งในนั้นเปิดทิ้งไว้ตั้งแต่เดือนมกราคม',
+  ],
+  [
+    'ถ้าเครื่องของขิมหายวันนี้',
+    'รายงานที่แค่นับจำนวนพัสดุ มีสิทธิ์ลบพัสดุทั้งระบบมาแปดเดือน พี่อ้อกับขิมไล่ว่าถ้าเครื่องหาย คนอื่นจะทำอะไรได้บ้าง',
+  ],
+  [
+    'หกเช้า ห่างกันเท่าเดิม',
+    'รหัสสี่หลักดูเป็นเลขมั่วดี จนขิมเอารหัสหกวันมาลบกัน แล้วหน้าล็อกอินของนิติก็มีกฎที่แค่ดูเหมือนปลอดภัยอยู่เหมือนกัน',
+  ],
+  [
+    'True อะไร',
+    'บรรทัดเดียวในรีวิว สองคนตอบไม่เหมือนกันและถูกทั้งคู่ ส่วนฟังก์ชันถัดไปคิดชื่อครึ่งชั่วโมงก็ไม่ออก',
+  ],
+  [
+    'รายชื่อว่าง ทั้งที่ของค้างตั้งแต่ศุกร์',
+    'ฟังก์ชันชื่อ hours_in_box นับถูกทุกบรรทัด แต่ไม่ได้นับชั่วโมงที่ของอยู่ในช่องมาตั้งแต่วันที่ 1 แล้ว',
+  ],
+]);
+written(pragmaticProgrammer, 'chapter-7-1/', { dateISO: '2026-12-24', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-7-2/', { dateISO: '2026-12-24', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-7-3/', { dateISO: '2026-12-24', readingMinutes: 4, videos: [] });
+written(pragmaticProgrammer, 'chapter-7-4/', { dateISO: '2026-12-24', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-7-5/', { dateISO: '2026-12-24', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-7-6/', { dateISO: '2026-12-24', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-7-7/', { dateISO: '2026-12-24', readingMinutes: 4, videos: [] });
+written(pragmaticProgrammer, 'chapter-7-8/', { dateISO: '2026-12-24', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-7-9/', { dateISO: '2026-12-25', readingMinutes: 4, videos: [] });
+written(pragmaticProgrammer, 'chapter-7-10/', { dateISO: '2026-12-25', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-7-11/', { dateISO: '2026-12-25', readingMinutes: 4, videos: [] });
+written(pragmaticProgrammer, 'chapter-7-12/', { dateISO: '2026-12-25', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-7-13/', { dateISO: '2026-12-25', readingMinutes: 4, videos: [] });
+written(pragmaticProgrammer, 'chapter-7-14/', { dateISO: '2026-12-25', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-7-15/', { dateISO: '2026-12-25', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-7-16/', { dateISO: '2026-12-25', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-7-17/', { dateISO: '2026-12-25', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-7-18/', { dateISO: '2026-12-25', readingMinutes: 4, videos: [] });
+written(pragmaticProgrammer, 'chapter-7-19/', { dateISO: '2026-12-25', readingMinutes: 5, videos: [] });
+
+splitChapter(pragmaticProgrammer, 8, [
+  [
+    'แบบเดียวกับคอนโดไหน',
+    'คำขอมีประโยคเดียว สามคนเติมที่เหลือให้โดยไม่ลังเล และเติมไม่ตรงกันสักคน แล้วเลขที่ไม่มีใครถามถึงก็รออยู่ท้ายบรรทัดมาตั้งแต่เช้า',
+  ],
+  [
+    'สองชิ้นที่ไม่มีลายเซ็น',
+    'ครึ่งวันที่ฟรอนต์ของตึก ของออกไปโดยไม่เซ็นครั้งเดียวทั้งเช้า และเป็นครั้งที่เราไปยืนถามพอดี ส่วนกรรไกรเล่มหนึ่งบอกเรื่องที่ไม่มีใครพูดออกมา',
+  ],
+  [
+    'พิมพ์เลข 3 ถูก แล้วของโดนเก็บก่อนตึกเปิด',
+    'ตึกเขียนมาว่าสามวันทำการ เราเก็บเลขไว้แล้วทำคำหล่น อีเมลฉบับเดียวมีทั้งกฎที่เปลี่ยนได้ กฎที่ห้ามแตะ และวิธีทำที่คนอื่นคิดมาให้',
+  ],
+  [
+    'ผู้รับ 9 คน 17 คน หรือ 7',
+    'สามคนนับจากกระดาษใบเดียวกัน ได้สามเลข และไม่มีใครนับผิด คำเดียวที่ใช้มาทั้งปีหมายถึงคนสามกลุ่ม แล้วการ์ดสิบเอ็ดใบก็มาแย่งที่กันแปดที่',
+  ],
+  [
+    'ชั้น B1 ไม่มีสัญญาณ',
+    'ลองซิมห้าที่ ได้ศูนย์ห้าแถว ไซต์นี้เกือบถูกยกเลิก จนมีคนถามว่าแต่ละคำว่าไม่ได้มาจากไหน แล้วพบว่าข้อหนึ่งเราเขียนเอง',
+  ],
+  [
+    'ช่อง B4 ว่างอยู่ฝั่งเดียว',
+    'ตู้กับเซิร์ฟเวอร์อ่านเหตุการณ์หกบรรทัดเดียวกัน แล้วตอบไม่ตรงกัน กฎที่หายไปอยู่ในหัวคนคนเดียวมาสี่เดือน จนมีคนมานั่งถามทีละบรรทัด',
+  ],
+  [
+    'สิบหกเช้าที่ไม่ได้ขยับแผน',
+    'แผนของตึกเปลี่ยนหกครั้งในเดือนเดียว ไม่มีครั้งไหนมาจากประชุมเช้า แล้วงานสองสัปดาห์ก็เหลือครึ่งวัน เพราะมีคนโทรไปถามว่าสี่โมงเย็นมีอะไร',
+  ],
+]);
+written(pragmaticProgrammer, 'chapter-8-1/', { dateISO: '2026-12-25', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-8-2/', { dateISO: '2026-12-25', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-8-3/', { dateISO: '2026-12-25', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-8-4/', { dateISO: '2026-12-25', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-8-5/', { dateISO: '2026-12-25', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-8-6/', { dateISO: '2026-12-25', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-8-7/', { dateISO: '2026-12-25', readingMinutes: 6, videos: [] });
+
+splitChapter(pragmaticProgrammer, 9, [
+  [
+    'เก้าชั่วโมงที่กินเวลาสิบสองวัน',
+    'ปุ่มเล็ก ๆ หนึ่งปุ่มผ่านมือสามคน ไม่มีใครช้าสักคน แต่มีสามวันที่ไม่มีใครถือมันเลย แล้วชิ้นถัดไปก็เสร็จในบ่ายเดียว โดยใช้ชั่วโมงมากกว่าเดิม',
+  ],
+  [
+    'ถามสามที่ ได้สามเลข',
+    'คนนอกถามเรื่องเดียวกันสามทาง ป้ายว่าสาม แชตว่าเจ็ด โทรศัพท์ว่าสิบสี่ ถูกทั้งสามเลข และทีมรู้เรื่องนี้มาตั้งแต่สิงหาคม แค่จดไว้ในหน้าที่ชื่อว่า ว่าง ๆ ค่อยทำ',
+  ],
+  [
+    'สามใบที่เหมือนกันเก้าช่อง',
+    'ใบเหตุขัดข้องกรอกครบทุกช่อง ส่งตรงเวลาทุกครั้ง แล้วเรื่องเดิมก็กลับมาอีก จนมีคนถามว่าฟอร์มนี้ใครเป็นคนคิด และคิดไว้ให้ใคร',
+  ],
+  [
+    'เจ็ดคำถามในวันหยุดของแบงค์',
+    'ไม่มีอะไรพัง แค่คนที่ทำเป็นคนเดียวอยู่ที่ทะเล คำตอบสามคำอ่านได้สองแบบ แล้วไฟล์ที่ทำสำเร็จก็ขึ้นจอเป็นสี่เหลี่ยมเปล่าทุกตัว',
+  ],
+  [
+    'ห้าในยี่สิบหก',
+    'บั๊กของทั้งปีมี 26 แถว ห้าแถวเคยเจอแล้ว และทุกแถวที่กลับมามีเทสต์เขียวเฝ้าอยู่ แล้วบ่ายวันศุกร์ประตูที่ควรเปิดสองนาทีก็ดังแก๊กทีเดียว',
+  ],
+  [
+    'บิลติดลบหนึ่งร้อยห้าสิบบาท',
+    'ส่วนลดสองตัวมีเทสต์คนละข้อ เขียวทั้งคู่ แค่ไม่เคยเจอกันในบิลใบเดียว แล้วพอลบเครื่องหมายเท่ากับออกจากโค้ดที่ทุกคนไว้ใจ เทสต์ก็ยังเขียวเหมือนเดิม',
+  ],
+  [
+    'งานเสร็จตามใบขอ แต่ฟรอนต์ลุกยี่สิบสามรอบ',
+    'ตึกขอมาสิบเอ็ดข้อ เสร็จสิบ ถอนไปหนึ่ง แต่คนที่ฟรอนต์ยังต้องลุกลงไปชั้นใต้ดิน ช่วงเที่ยงหนักที่สุด',
+  ],
+  [
+    'ชื่อที่ไม่ได้อยู่บนจอ',
+    'จอในล็อบบี้ใช้งานได้ ไม่มีบั๊ก อ่านง่าย แล้วใครก็อ่านได้ว่าใครไม่อยู่ที่โต๊ะ ตอนสุดท้ายของเล่ม ว่าด้วยงานที่เราลงชื่อไว้',
+  ],
+]);
+written(pragmaticProgrammer, 'chapter-9-1/', { dateISO: '2026-12-25', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-9-2/', { dateISO: '2026-12-25', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-9-3/', { dateISO: '2026-12-25', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-9-4/', { dateISO: '2026-12-25', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-9-5/', { dateISO: '2026-12-25', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-9-6/', { dateISO: '2026-12-25', readingMinutes: 5, videos: [] });
+written(pragmaticProgrammer, 'chapter-9-7/', { dateISO: '2026-12-25', readingMinutes: 6, videos: [] });
+written(pragmaticProgrammer, 'chapter-9-8/', { dateISO: '2026-12-25', readingMinutes: 6, videos: [] });
 
 const financialSoftwareGenai = chapterEpisodes('financial-software-genai', FINANCIAL_SOFTWARE_GENAI_CHAPTERS);
 // FIN-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
