@@ -7,6 +7,11 @@ import sitemap from '@astrojs/sitemap';
 // GitHub Pages เสิร์ฟ directory index ได้เองตามปกติ ไม่ต้องบังคับ flat .html
 export default defineConfig({
   site: 'https://chimengsoso.github.io',
+  // Short links Chi puts in CodeMeng posts and clips: change the target here and every old post follows.
+  // Each key becomes a small page that forwards at once. Never delete or rename a key already published.
+  redirects: {
+    '/donate': 'https://forms.gle/HCiLi5exTwKrqPuB8',
+  },
   // divine-lore (and the /cp/ problem vault and /reads/ bookshelf it is the only door to) are hidden
   // easter-egg pages, unlocked in-app -- keep them out of the sitemap so they
   // aren't discoverable by crawling /sitemap-0.xml.
