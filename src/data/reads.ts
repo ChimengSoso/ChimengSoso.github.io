@@ -1810,7 +1810,7 @@ splitChapter(grokkingBitcoin, 3, [
 written(grokkingBitcoin, 'chapter-3-1/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-3-1-1.mp4', youtubeId: 'Lp_7XFZUw_8', unchecked: true }] });
 written(grokkingBitcoin, 'chapter-3-2/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-3-2-1.mp4', youtubeId: 'wPFxnVS_wb8', unchecked: true }] });
 written(grokkingBitcoin, 'chapter-3-3/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-3-3-1.mp4', youtubeId: 'knhqkXBU1DU', unchecked: true }] });
-written(grokkingBitcoin, 'chapter-3-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-3-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-3-4-1.mp4', unchecked: true }] });
 // บทที่ 4 (Section 4.1-4.11) แตกหกตอน: 4.1 แอปวอลเล็ต, 4.2 สำรองด้วยรหัสผ่าน, 4.3-4.4 HD wallet กับ xprv, 4.5 mnemonic sentence, 4.6-4.7 xpub กับ hardened, 4.8-4.11 คณิตของ public key และสรุป
 splitChapter(grokkingBitcoin, 4, [
   [
@@ -1838,12 +1838,12 @@ splitChapter(grokkingBitcoin, 4, [
     'public key คือจุดบนเส้นโค้ง y² = x³ + 7 บวกจุด คูณสอง ทำไมย้อนกลับไม่ได้ ทำไม xpub ใช้ได้ ทำไม public key ยาว 33 ไบต์ และ release 4.0',
   ],
 ]);
-written(grokkingBitcoin, 'chapter-4-1/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-4-2/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-4-3/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-4-4/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-4-5/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-4-6/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-4-1/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-4-1-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-4-2/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-4-2-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-4-3/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-4-3-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-4-4/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-4-4-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-4-5/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-4-5-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-4-6/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-4-6-1.mp4', unchecked: true }] });
 // บทที่ 5 (Section 5.1-5.11) แตกห้าตอน: 5.1-5.2.1 สร้างธุรกรรม, 5.2.2-5.2.4 ยืนยันกับตรวจ, 5.3-5.4 Script, 5.5 multisig กับ p2sh, 5.6-5.11 coinbase สิ่งที่ยังต้องไว้ใจ Lisa และสรุป
 splitChapter(grokkingBitcoin, 5, [
   [
@@ -1867,11 +1867,11 @@ splitChapter(grokkingBitcoin, 5, [
     'version, sequence number, lock time เงินใหม่เกิดจาก coinbase เท่านั้น transaction graph ย้ายจากรุ่น 4.0 ยังไง Lisa ยังกั๊กและลบธุรกรรมได้ และ release 5.0',
   ],
 ]);
-written(grokkingBitcoin, 'chapter-5-1/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-5-2/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-5-3/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-5-4/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(grokkingBitcoin, 'chapter-5-5/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(grokkingBitcoin, 'chapter-5-1/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-5-1-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-5-2/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-5-2-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-5-3/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-5-3-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-5-4/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-5-4-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-5-5/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-5-5-1.mp4', unchecked: true }] });
 // บทที่ 6 (Section 6.1-6.9) แตกเจ็ดตอน: 6.1-6.2 บล็อกกับหัวบล็อก, 6.2.1 Lisa สร้างบล็อก, 6.2.2-6.2.3 ลบแล้วโดนจับ, 6.3-6.3.1 วอลเล็ตแบบเบากับ bloom filter, ช่วงยากของ 6.3.1 กับ 6.4, 6.5 merkle tree, 6.6-6.9 ความปลอดภัยและสรุป
 splitChapter(grokkingBitcoin, 6, [
   [
@@ -1903,13 +1903,13 @@ splitChapter(grokkingBitcoin, 6, [
     'สิ่งที่วอลเล็ตแบบเบาตรวจเองไม่ได้ ร้านกับ Lisa ร่วมกันหลอก John ต่อ full node หลายตัวหรือรันเอง Lisa ยังเซ็นเซอร์ได้ และ release 6.0',
   ],
 ]);
-written(grokkingBitcoin, 'chapter-6-1/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
-written(grokkingBitcoin, 'chapter-6-2/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
-written(grokkingBitcoin, 'chapter-6-3/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
-written(grokkingBitcoin, 'chapter-6-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-6-5/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-6-6/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-6-7/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-6-1/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-6-1-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-6-2/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-6-2-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-6-3/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-6-3-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-6-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-6-4-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-6-5/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-6-5-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-6-6/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-6-6-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-6-7/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-6-7-1.mp4', unchecked: true }] });
 
 // บทที่ 7 (Section 7.1-7.10) แตกหกตอน: 7.1 โคลน Lisa กับเลขนำโชค, 7.2-7.3.1 proof of work กับ nonce, 7.3.2-7.4 ข้อดี chain ที่แข็งแรงที่สุด และ hashrate, 7.5 ปรับความยาก, 7.6 double spend, 7.7-7.10 ค่าธรรมเนียมและสรุป
 splitChapter(grokkingBitcoin, 7, [
@@ -1938,12 +1938,12 @@ splitChapter(grokkingBitcoin, 7, [
     'บล็อกใหญ่แพ้การแข่ง John จ่ายค่าธรรมเนียมให้นักขุด คิดเป็นต่อไบต์ ขนาดบล็อกจำกัดจนเกิดตลาดค่าธรรมเนียม เมื่อ subsidy เหลือศูนย์ และ release 7.0',
   ],
 ]);
-written(grokkingBitcoin, 'chapter-7-1/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(grokkingBitcoin, 'chapter-7-2/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-7-3/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-7-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-7-5/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(grokkingBitcoin, 'chapter-7-6/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(grokkingBitcoin, 'chapter-7-1/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-7-1-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-7-2/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-7-2-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-7-3/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-7-3-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-7-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-7-4-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-7-5/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-7-5-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-7-6/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-7-6-1.mp4', unchecked: true }] });
 // บทที่ 8 (Section 8.1-8.11) แตกห้าตอน: 8.1-8.3 เลิกโฟลเดอร์กลาง, 8.4-8.4.3 ส่งธุรกรรม, 8.4.4-8.5.1 ส่งบล็อกและบอกวอลเล็ต, 8.6-8.7.2 node ใหม่เริ่มและหาเพื่อน, 8.7.3-8.11 sync รัน node เองและสรุป
 splitChapter(grokkingBitcoin, 8, [
   [
@@ -1967,11 +1967,11 @@ splitChapter(grokkingBitcoin, 8, [
     'โหลด header ก่อนแล้วโหลดบล็อกจากหลาย peer พร้อมกัน ข้ามการตรวจลายเซ็นบล็อกเก่า ขั้นตอนติดตั้ง Bitcoin Core ตามเล่ม และ release สุดท้ายของเหรียญคุกกี้',
   ],
 ]);
-written(grokkingBitcoin, 'chapter-8-1/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-8-2/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-8-3/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-8-4/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(grokkingBitcoin, 'chapter-8-5/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(grokkingBitcoin, 'chapter-8-1/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-8-1-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-8-2/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-8-2-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-8-3/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-8-3-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-8-4/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-8-4-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-8-5/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-8-5-1.mp4', unchecked: true }] });
 
 splitChapter(grokkingBitcoin, 9, [
   [
@@ -1995,11 +1995,11 @@ splitChapter(grokkingBitcoin, 9, [
     'first-seen policy ทำไมการส่งธุรกรรมแทนถึงไม่ผ่าน opt-in RBF กับ child pays for parent ช่วยยังไง ลายเซ็นเลือกครอบส่วนไหนของธุรกรรมได้ และทวนทั้งบท',
   ],
 ]);
-written(grokkingBitcoin, 'chapter-9-1/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-9-2/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-9-3/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-9-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-9-5/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(grokkingBitcoin, 'chapter-9-1/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-9-1-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-9-2/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-9-2-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-9-3/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-9-3-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-9-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-9-4-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-9-5/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-9-5-1.mp4', unchecked: true }] });
 
 splitChapter(grokkingBitcoin, 10, [
   [
@@ -2031,13 +2031,13 @@ splitChapter(grokkingBitcoin, 10, [
     'ทำไมบล็อกจำกัดที่ 1,000,000 ไบต์และ 20,000 signature operation segwit ขยายทั้งสองอย่างโดยไม่ต้อง hard fork ด้วยการนับ witness แบบลดราคา แล้วทวนทั้งบท',
   ],
 ]);
-written(grokkingBitcoin, 'chapter-10-1/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
-written(grokkingBitcoin, 'chapter-10-2/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
-written(grokkingBitcoin, 'chapter-10-3/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
-written(grokkingBitcoin, 'chapter-10-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-10-5/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
-written(grokkingBitcoin, 'chapter-10-6/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-10-7/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
+written(grokkingBitcoin, 'chapter-10-1/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-10-1-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-10-2/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-10-2-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-10-3/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-10-3-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-10-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-10-4-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-10-5/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-10-5-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-10-6/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-10-6-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-10-7/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-10-7-1.mp4', unchecked: true }] });
 
 // บทที่ 11 (Section 11.1-11.6) แตกห้าตอน: 11.1-11.1.1 fork คืออะไร, 11.1.2-11.1.4 hard fork กับ soft fork, 11.2-11.3.2 replay และการอัปเกรดยุคแรก, 11.3.3-11.3.5 BIP9 กับ segwit, 11.3.6-11.6 user-activated soft fork และปิดเล่ม
 splitChapter(grokkingBitcoin, 11, [
@@ -2062,11 +2062,11 @@ splitChapter(grokkingBitcoin, 11, [
     'ผู้ใช้ 99% ไม่รับบล็อกใหญ่ นักขุดที่ดื้อได้รางวัลที่ไม่มีใครรับ จนต้องย้ายมาฝั่งผู้ใช้ ทวนทั้งบท และปิดเล่มว่าตารางคุกกี้ของ Lisa กลายเป็นอะไร',
   ],
 ]);
-written(grokkingBitcoin, 'chapter-11-1/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(grokkingBitcoin, 'chapter-11-2/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [] });
-written(grokkingBitcoin, 'chapter-11-3/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-11-4/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [] });
-written(grokkingBitcoin, 'chapter-11-5/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(grokkingBitcoin, 'chapter-11-1/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-11-1-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-11-2/', { dateISO: '2026-12-03', readingMinutes: 3, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-11-2-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-11-3/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-11-3-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-11-4/', { dateISO: '2026-12-03', readingMinutes: 4, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-11-4-1.mp4', unchecked: true }] });
+written(grokkingBitcoin, 'chapter-11-5/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/grokking-bitcoin/chapter-11-5-1.mp4', unchecked: true }] });
 
 const sweAtGoogle = chapterEpisodes('software-engineering-at-google', SWE_AT_GOOGLE_CHAPTERS);
 // SEG-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
@@ -3320,8 +3320,8 @@ splitChapter(akkaInAction, 6, [
   ],
 ]);
 written(akkaInAction, 'chapter-6-1/', { dateISO: '2026-12-02', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-6-1.mp4', unchecked: true }] });
-written(akkaInAction, 'chapter-6-2/', { dateISO: '2026-12-02', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-6-3/', { dateISO: '2026-12-02', readingMinutes: 8, videos: [] });
+written(akkaInAction, 'chapter-6-2/', { dateISO: '2026-12-02', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-6-2.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-6-3/', { dateISO: '2026-12-02', readingMinutes: 8, videos: [{ local: 'reads-video/akka-in-action/chapter-6-3.mp4', unchecked: true }] });
 
 // บทที่ 7 (p.126-137) แตกสองตอน: เปิดบท-7.1.4 ถึงรูป 7.3 (ไฟล์ HOCON กิ่ง แทนค่า ชั้น fallback), ท้าย 7.1.4-Summary (เลือกไฟล์ ActorSystem include lifting เทสต์)
 // โค้ดทุกตอนรันจริงบน Akka 2.6.20 และ Pekko 1.7.1 บรรทัดหนึ่งของ Listing 7.1 ไม่ผ่านทั้งสองฝั่ง (ดู ch07-run.md)
@@ -3335,8 +3335,8 @@ splitChapter(akkaInAction, 7, [
     'เลือกไฟล์เองแล้วไฟล์เดิมหายไปไหน ส่ง config ให้ ActorSystem รวมไฟล์ด้วย include ยกกิ่งขึ้นมาทับด้วย lifting และบรรทัดใน Listing 7.1 ที่ทับทั้งกิ่งจนเทสต์ไม่ผ่าน',
   ],
 ]);
-written(akkaInAction, 'chapter-7-1/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-7-2/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-7-1/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-7-1.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-7-2/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-7-2.mp4', unchecked: true }] });
 
 // บทที่ 8 (p.138-170) แตกห้าตอน: เปิดบท-8.2.3 ตั้งคลัสเตอร์, รูป 8.7-8.2.6 วงจรชีวิตของโหนด, 8.3-8.3.1 HTTP กับ subscriptions, 8.4 แอปนับคำ, 8.5-Summary โหนดตาย serialization เทสต์
 // รันจริงหลาย JVM บนเครื่องเดียวทั้ง Akka 2.6.20 และ Pekko 1.7.1 (พอร์ต 28xxx) ดู ch08-run.md
@@ -3362,11 +3362,11 @@ splitChapter(akkaInAction, 8, [
     'ฆ่า aggregator ทั้งหมดแล้วดู lag โตและหาย โหนดใหม่เข้ามาแบบ WeaklyUp ข้อความข้าม JVM ต้องแปลงเป็นไบต์ และเทสต์ logic โดยไม่ต้องมีคลัสเตอร์',
   ],
 ]);
-written(akkaInAction, 'chapter-8-1/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
-written(akkaInAction, 'chapter-8-2/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-8-3/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-8-4/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-8-5/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-8-1/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/akka-in-action/chapter-8-1.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-8-2/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-8-2.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-8-3/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-8-3.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-8-4/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-8-4.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-8-5/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-8-5.mp4', unchecked: true }] });
 
 // บทที่ 9 (p.171-191) แตกสี่ตอน: เปิดบท-9.1.3 entity shard region coordinator, 9.1.4-9.1.6 ย้าย shard พัก จำ, 9.2-9.2.3 persistence, 9.3-Summary ล้ม ฟื้น snapshot tag schema ตัวอย่างประกอบ
 // รันจริงบน Akka 2.6.20 และ Pekko 1.7.1 ด้วย journal ในหน่วยความจำของ test kit (ไม่ได้รัน Postgres ของเล่ม) ดู ch09-run.md
@@ -3388,10 +3388,10 @@ splitChapter(akkaInAction, 9, [
     'persist ล้มแล้วรีสตาร์ตแบบถอยรอ สัญญาณตอนฟื้นเสร็จ snapshot ที่ย่นเวลาฟื้น tag ให้คนอ่าน journal อ่าน event เก่าด้วยคลาสใหม่ และตัวอย่างที่ประกอบทุกอย่างเข้าด้วยกัน',
   ],
 ]);
-written(akkaInAction, 'chapter-9-1/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-9-2/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-9-3/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-9-4/', { dateISO: '2026-12-03', readingMinutes: 9, videos: [] });
+written(akkaInAction, 'chapter-9-1/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-9-1.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-9-2/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-9-2.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-9-3/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-9-3.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-9-4/', { dateISO: '2026-12-03', readingMinutes: 9, videos: [{ local: 'reads-video/akka-in-action/chapter-9-4.mp4', unchecked: true }] });
 
 // บทที่ 10 (p.192-216) แตกสี่ตอน: เปิดบท-10.1.8 Akka Streams, 10.2-10.2.1 Persistence Query, 10.3-10.3.3 + 10.4 โหนดเดียว projection, ท้าย 10.3.3-10.3.6 + 10.4 โหนดที่สอง + Summary ShardedDaemonProcess
 // รันจริงบน Akka 2.6.20 และ Pekko 1.7.1 กับ Postgres ใน Docker (akka-persistence-jdbc 5.0.4 / akka-projection 1.2.5, pekko-persistence-jdbc 1.4.0 / pekko-projection 1.1.0) ดู ch10-run.md
@@ -3413,10 +3413,10 @@ splitChapter(akkaInAction, 10, [
     'ต่างจาก sharding ตรงไหน LoggerBehavior สามตัวที่ย้ายช้าเกินนาทีเพราะไม่มีข้อความหยุด ห่อ projection ด้วย ProjectionBehavior main ของแอป และโหนดที่สองรับ projection ไป',
   ],
 ]);
-written(akkaInAction, 'chapter-10-1/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-10-2/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-10-3/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-10-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(akkaInAction, 'chapter-10-1/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-10-1.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-10-2/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-10-2.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-10-3/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-10-3.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-10-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-10-4.mp4', unchecked: true }] });
 
 // บทที่ 11 (p.217-237) แตกสามตอน: เปิดบท-11.1.4 เซิร์ฟเวอร์ route directive, 11.1.5-11.1.6 marshalling และ port HTTP ของตู้, 11.2-Summary gRPC
 // รันจริงบน Akka 2.6.20 + akka-http 10.2.9 + sbt-akka-grpc 2.1.6 และ Pekko 1.7.1 + pekko-http 1.1.0 + pekko-grpc 1.1.1 ด้วย curl และ grpcurl ดู ch11-run.md
@@ -3434,9 +3434,9 @@ splitChapter(akkaInAction, 11, [
     'Protocol Buffers กับ HTTP/2 การเรียกสี่แบบ ไฟล์ที่ plugin สร้างจริง สวิตช์ HTTP/2 ที่ต้องเปิดเองฝั่ง Akka reflection กับ grpcurl และแปลงชนิดของแอคเตอร์เป็นชนิดของ .proto',
   ],
 ]);
-written(akkaInAction, 'chapter-11-1/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-11-2/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(akkaInAction, 'chapter-11-3/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
+written(akkaInAction, 'chapter-11-1/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-11-1.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-11-2/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-11-2.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-11-3/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/akka-in-action/chapter-11-3.mp4', unchecked: true }] });
 
 // บทที่ 12 (p.238-263) แตกสี่ตอน: เปิดบท-12.1.2 wallet และ market, 12.1.3 ครึ่งแรก protocol สถานะ การเปิด bet, 12.1.3 ครึ่งหลัง เช็กราคา เช็กเงิน ตัดสินผล, 12.2-Summary port ของ market
 // รันจริงบน Akka 2.6.20 + sbt-akka-grpc 2.1.6 และ Pekko 1.7.1 + pekko-grpc 1.1.1 ด้วย journal ในหน่วยความจำของ persistence test kit และ grpcurl ดู ch12-run.md
@@ -3458,10 +3458,10 @@ splitChapter(akkaInAction, 12, [
     'ไฟล์ .proto ของ market กับ stream ของ Update service ที่แปลงชนิดไปมา ask ข้างนอกกับข้างในแอคเตอร์ เซิร์ฟเวอร์และ main ของแอป และเรียกจริงด้วย client กับ grpcurl',
   ],
 ]);
-written(akkaInAction, 'chapter-12-1/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-12-2/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-12-3/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-12-4/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
+written(akkaInAction, 'chapter-12-1/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-12-1.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-12-2/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-12-2.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-12-3/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-12-3.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-12-4/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-12-4.mp4', unchecked: true }] });
 
 // บทที่ 13 (p.264-283) แตกสี่ตอน: เปิดบท-13.1.2 Bootstrap บนเครื่องเดียว, 13.2-13.2.5 Kubernetes (ยังไม่ได้รัน รอเครื่อง GPU), 13.3-13.3.2 Split Brain Resolver, 13.4-Summary cluster singleton
 // รันจริงหลาย JVM บนเครื่องเดียวทั้ง Akka 2.6.20 + akka-management 1.1.4 และ Pekko 1.7.1 + pekko-management 1.2.1 (พอร์ต 33xxx) ดู ch13-run.md
@@ -3483,10 +3483,10 @@ splitChapter(akkaInAction, 13, [
     'singleton ใช้ทำอะไรและแลกกับอะไร สร้างด้วย ClusterSingleton กับ SingletonActor ฆ่าโหนดที่มันอยู่แล้วดูช่วงที่หายไป สถานะที่ไม่ตามมา และโหนดที่เก่าที่สุดคือโหนดที่เข้าคลัสเตอร์ก่อน',
   ],
 ]);
-written(akkaInAction, 'chapter-13-1/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-13-2/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
-written(akkaInAction, 'chapter-13-3/', { dateISO: '2026-12-03', readingMinutes: 9, videos: [] });
-written(akkaInAction, 'chapter-13-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(akkaInAction, 'chapter-13-1/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-13-1.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-13-2/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/akka-in-action/chapter-13-2.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-13-3/', { dateISO: '2026-12-03', readingMinutes: 9, videos: [{ local: 'reads-video/akka-in-action/chapter-13-3.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-13-4/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-13-4.mp4', unchecked: true }] });
 
 // บทที่ 14 (p.284-305) แตกห้าตอน: เปิดบท-14.1.2 plainSource กับศัพท์ของ Kafka, 14.1.3-14.1.4 auto-commit กับ committable source, 14.2 เขียนลง Kafka, 14.3 effectively-once, 14.4-Summary CSV
 // รันจริงกับ Kafka 3.7.0 เครื่องเดียวใน Docker บน Akka 2.6.20 + akka-stream-kafka 3.0.1 + alpakka-csv 4.0.0 และ Pekko 1.7.1 + pekko-connectors 1.1.0 (ฝั่ง Akka จากสามรอบที่รันไม่ครบ) ดู ch14-run.md
@@ -3512,11 +3512,11 @@ splitChapter(akkaInAction, 14, [
     'ByteString กับ lineScanner การรอ Future ในเทสต์ เรียกช่องด้วยชื่อคอลัมน์ อ่านไฟล์ กรองตามอายุ แล้วเขียนกลับเป็นไฟล์ที่จบบรรทัดด้วย CRLF',
   ],
 ]);
-written(akkaInAction, 'chapter-14-1/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-14-2/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-14-3/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(akkaInAction, 'chapter-14-4/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [] });
-written(akkaInAction, 'chapter-14-5/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
+written(akkaInAction, 'chapter-14-1/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-14-1.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-14-2/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-14-2.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-14-3/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-14-3.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-14-4/', { dateISO: '2026-12-03', readingMinutes: 6, videos: [{ local: 'reads-video/akka-in-action/chapter-14-4.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-14-5/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-14-5.mp4', unchecked: true }] });
 
 // บทที่ 15 (p.306-324) แตกสามตอน: เปิดบท-15.1.1 projection ลงฐานข้อมูลกับ gRPC, 15.1.2-15.1.3 projection ลง Kafka กับ Main, 15.2-Summary ค่าตั้งสองชุดกับการ deploy (15.3.2 Kubernetes ยังไม่ได้รัน รอเครื่อง GPU)
 // รันจริงกับ Postgres 18.6 และ Kafka 3.7.0 ใน Docker บน Akka 2.6.20 + akka-projection 1.2.5 + akka-stream-kafka 3.0.1 และ Pekko 1.7.1 + pekko-projection 1.1.0 + pekko-connectors-kafka 1.1.0 ดู ch15-run.md
@@ -3534,9 +3534,9 @@ splitChapter(akkaInAction, 15, [
     'local.conf กับ application.conf ต่างกันตรงไหน seed node บนเครื่องเดียวกับ Bootstrap บน Kubernetes management ที่ฟังทั้งเครือข่าย รันบนเครื่องเรา และขั้นตอนขึ้น Kubernetes ด้วย Strimzi กับพอร์ต 2552 ที่ไม่ตรงกับ 25520',
   ],
 ]);
-written(akkaInAction, 'chapter-15-1/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-15-2/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
-written(akkaInAction, 'chapter-15-3/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [] });
+written(akkaInAction, 'chapter-15-1/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-15-1.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-15-2/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-15-2.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-15-3/', { dateISO: '2026-12-03', readingMinutes: 7, videos: [{ local: 'reads-video/akka-in-action/chapter-15-3.mp4', unchecked: true }] });
 
 // บทที่ 16 (p.325-349 บทสุดท้ายของเล่ม) แตกสี่ตอน: เปิดบท-16.1.2 map, mapAsync, mapAsyncUnordered, 16.1.2 ช่วงบริการภายนอก HTTP กับฐานข้อมูล + 16.2 แอคเตอร์, 16.3-16.3.3 exception, 16.3.4 + 16.4 + Summary RestartSource กับ Source.queue
 // รันจริงบน Akka 2.6.20 + akka-http 10.2.9 + sbt-akka-grpc 2.1.6 และ Pekko 1.7.1 + pekko-http 1.1.0 + pekko-grpc 1.1.1 ไม่ใช้ Docker (H2 แทน Postgres) ดู ch16-run.md
@@ -3558,10 +3558,10 @@ splitChapter(akkaInAction, 16, [
     'บริการ gRPC แบบ server streaming ที่ดับกลางทางแล้ว stream ต่อเองด้วย backoff 1, 2, 3 วินาที client.follow() ที่ไม่ใช่ Source และ queue ที่เติมของเข้า stream ทีหลังกับ dropHead และ dropNew',
   ],
 ]);
-written(akkaInAction, 'chapter-16-1/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
-written(akkaInAction, 'chapter-16-2/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [] });
-written(akkaInAction, 'chapter-16-3/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [] });
-written(akkaInAction, 'chapter-16-4/', { dateISO: '2026-12-03', readingMinutes: 9, videos: [] });
+written(akkaInAction, 'chapter-16-1/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/akka-in-action/chapter-16-1.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-16-2/', { dateISO: '2026-12-03', readingMinutes: 8, videos: [{ local: 'reads-video/akka-in-action/chapter-16-2.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-16-3/', { dateISO: '2026-12-03', readingMinutes: 5, videos: [{ local: 'reads-video/akka-in-action/chapter-16-3.mp4', unchecked: true }] });
+written(akkaInAction, 'chapter-16-4/', { dateISO: '2026-12-03', readingMinutes: 9, videos: [{ local: 'reads-video/akka-in-action/chapter-16-4.mp4', unchecked: true }] });
 
 const pragmaticProgrammer = chapterEpisodes('pragmatic-programmer', PRAGMATIC_PROGRAMMER_CHAPTERS);
 // PP-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
@@ -4107,9 +4107,9 @@ splitChapter(financialSoftwareGenai, 3, [
 ]);
 written(financialSoftwareGenai, 'chapter-3-1/', { dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-3-1-1.mp4', unchecked: true }] });
 written(financialSoftwareGenai, 'chapter-3-2/', { dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-3-2-1.mp4', unchecked: true }] });
-written(financialSoftwareGenai, 'chapter-3-3/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
-written(financialSoftwareGenai, 'chapter-3-4/', { dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
-written(financialSoftwareGenai, 'chapter-3-5/', { dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-3-3/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/financial-software-genai/chapter-3-3-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-3-4/', { dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-3-4-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-3-5/', { dateISO: '2026-12-06', readingMinutes: 5, videos: [{ local: 'reads-video/financial-software-genai/chapter-3-5-1.mp4', unchecked: true }] });
 // บทที่ 4 แตกห้าตอน: 4.1 = ต้นบทถึง 4.2 p.94-97 (API คือสัญญา, ห้า endpoint), 4.2 = 4.3-4.3.3 p.97-104 (FastAPI, เทสต์, BDD, POST 201),
 // 4.3 = 4.4-4.6.5 p.104-114 (Docker, Swagger, Redoc, WSO2), 4.4 = 4.7-4.8 p.114-120 (Postman, Locust), 4.5 = 4.9-Summary p.121-126 (/api/v1, Pydantic, ตรวจข้อมูล)
 // รันจริงบน Windows 11, Python 3.13.9, FastAPI 0.165.2, Pydantic 2.14.4, Locust 2.48.0, Docker Compose v5.3.1 Postman ไม่ได้ลง (ใช้ Python + httpx แทน) WSO2 4.7.0 เปิดขึ้นแต่ไม่ได้ล็อกอิน
@@ -4135,11 +4135,11 @@ splitChapter(financialSoftwareGenai, 4, [
     'prefix ที่ย้ายทุก endpoint ด้วยบรรทัดเดียว model AchFile ที่ทำ container ล้มด้วย ModuleNotFoundError pattern ที่ตอบ 400 พร้อมรายละเอียด และ 500 เมื่อไม่มี handler',
   ],
 ]);
-written(financialSoftwareGenai, 'chapter-4-1/', { dateISO: '2026-12-06', readingMinutes: 4, videos: [] });
-written(financialSoftwareGenai, 'chapter-4-2/', { dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-4-3/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [] });
-written(financialSoftwareGenai, 'chapter-4-4/', { dateISO: '2026-12-06', readingMinutes: 6, videos: [] });
-written(financialSoftwareGenai, 'chapter-4-5/', { dateISO: '2026-12-06', readingMinutes: 5, videos: [] });
+written(financialSoftwareGenai, 'chapter-4-1/', { dateISO: '2026-12-06', readingMinutes: 4, videos: [{ local: 'reads-video/financial-software-genai/chapter-4-1-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-4-2/', { dateISO: '2026-12-06', readingMinutes: 5, videos: [{ local: 'reads-video/financial-software-genai/chapter-4-2-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-4-3/', { dateISO: '2026-12-06', readingMinutes: 7, videos: [{ local: 'reads-video/financial-software-genai/chapter-4-3-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-4-4/', { dateISO: '2026-12-06', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-4-4-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-4-5/', { dateISO: '2026-12-06', readingMinutes: 5, videos: [{ local: 'reads-video/financial-software-genai/chapter-4-5-1.mp4', unchecked: true }] });
 // บทที่ 5 แตกห้าตอน: 5.1 = ต้นบทถึง 5.1 p.127-132 (flat file, key, แบบร่างแรก, ORM), 5.2 = 5.2-5.2.1 p.132-138 (ELT, ach_files, localhost, fixture),
 // 5.3 = 5.3-5.5 p.138-147 (CHAR/VARCHAR, file header, exception, ล้างทุกตาราง), 5.4 = 5.6-5.8 p.147-156 (อัปโหลด, foreign key, MD5, Pydantic), 5.5 = 5.9-Summary p.156-162 (ตารางดิบแยกชนิด, view)
 // รันจริงบน Windows 11, Python 3.12.2, FastAPI 0.165.2, Pydantic 2.14.4, psycopg 3.3.9 กับ PostgreSQL 19.0 ใน Docker ไฟล์ตัวอย่าง 7 บรรทัดของเรา (เล่ม 41) ตารางดิบหกตัวกับ view ช่วงกลางเป็นของเราประกอบจากรูป 5.6
@@ -4165,11 +4165,11 @@ splitChapter(financialSoftwareGenai, 5, [
     'แบบร่างแรกที่ลบ batch แล้วบรรทัดดิบค้าง สี่ทางเลือก ตารางดิบที่โยงกันตามชั้นของไฟล์ view ที่ต่อไฟล์กลับครบ 7 บรรทัด ABC ที่ไม่ได้บังคับ และล้างตารางก่อนเทสต์',
   ],
 ]);
-written(financialSoftwareGenai, 'chapter-5-1/', { dateISO: '2026-12-07', readingMinutes: 4, videos: [] });
-written(financialSoftwareGenai, 'chapter-5-2/', { dateISO: '2026-12-07', readingMinutes: 6, videos: [] });
-written(financialSoftwareGenai, 'chapter-5-3/', { dateISO: '2026-12-07', readingMinutes: 7, videos: [] });
-written(financialSoftwareGenai, 'chapter-5-4/', { dateISO: '2026-12-07', readingMinutes: 7, videos: [] });
-written(financialSoftwareGenai, 'chapter-5-5/', { dateISO: '2026-12-07', readingMinutes: 7, videos: [] });
+written(financialSoftwareGenai, 'chapter-5-1/', { dateISO: '2026-12-07', readingMinutes: 4, videos: [{ local: 'reads-video/financial-software-genai/chapter-5-1-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-5-2/', { dateISO: '2026-12-07', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-5-2-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-5-3/', { dateISO: '2026-12-07', readingMinutes: 7, videos: [{ local: 'reads-video/financial-software-genai/chapter-5-3-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-5-4/', { dateISO: '2026-12-07', readingMinutes: 7, videos: [{ local: 'reads-video/financial-software-genai/chapter-5-4-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-5-5/', { dateISO: '2026-12-07', readingMinutes: 7, videos: [{ local: 'reads-video/financial-software-genai/chapter-5-5-1.mp4', unchecked: true }] });
 // บทที่ 6 แตกห้าตอน: 6.1 = ต้นบทถึง 6.3 p.163-170 (Next.js, React, หน้า /uploads, Jest, getByRole, แถบเมนู), 6.2 = 6.4 p.170-175 (ตารางไฟล์, formatCurrency),
 // 6.3 = 6.5 p.175-181 (WireMock, mapping, reset, axios, NEXT_PUBLIC_API_URL, CORS, $NaN), 6.4 = 6.6 p.181-186 (templating, [id], params ที่เป็น Promise), 6.5 = 6.7-Summary p.186-193 (scatterplot, tooltip, tick, สี, Docker)
 // รันจริงบน Windows 11, Node 22, Next.js 16.5, React 19, MUI 9.6 (เล่ม 5), recharts 3.11 (เล่ม 2), WireMock 3.13.2 ใน Docker แม่แบบ dashboard กับ AppShell และข้อมูล batch ส่วนใหญ่เป็นของเรา
@@ -4195,11 +4195,11 @@ splitChapter(financialSoftwareGenai, 6, [
     'scatterplot ที่รับข้อมูลเป็น Readonly, tooltip กับ tick ที่ทำเอง, recharts 3 ที่เปลี่ยนชนิด, สีจากชื่อบริษัทที่คอนทราสต์ต่ำ และ URL ที่ฝังตอน build ซึ่งต้องเป็นที่อยู่ที่เบราว์เซอร์เห็น',
   ],
 ]);
-written(financialSoftwareGenai, 'chapter-6-1/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
-written(financialSoftwareGenai, 'chapter-6-2/', { dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
-written(financialSoftwareGenai, 'chapter-6-3/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
-written(financialSoftwareGenai, 'chapter-6-4/', { dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-6-5/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-6-1/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-6-1-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-6-2/', { dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/financial-software-genai/chapter-6-2-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-6-3/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-6-3-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-6-4/', { dateISO: '2026-12-10', readingMinutes: 5, videos: [{ local: 'reads-video/financial-software-genai/chapter-6-4-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-6-5/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-6-5-1.mp4', unchecked: true }] });
 // บทที่ 7 แตกหกตอน: 7.1 = ต้นบทถึง listing 7.4 p.194-199 (MVP, ชิ้นส่วน, NaN, NUMERIC, Decimal), 7.2 = listing 7.5 ถึง 7.3.1 p.199-207 (schema, query, แปลงชื่อ, BDD),
 // 7.3 = 7.4-7.4.2 p.207-215 (TDD 404, AchBatchesResponse, pylint plugin, จัดกลุ่ม batch), 7.4 = 7.4.3-7.6 p.215-224 (อัปโหลด, Docker, CORS, แยกแพ็กเกจ, ตัวสร้างไฟล์),
 // 7.5 = 7.7-7.8 p.224-231 (NextAuth, token, TLS ผ่าน nginx), 7.6 = 7.9-Summary p.231-236 (Playwright, ปิด MVP, แก้ปัญหา)
@@ -4230,12 +4230,12 @@ splitChapter(financialSoftwareGenai, 7, [
     'เทสต์จากมุมผู้ใช้ด้วย get_by_role กล่องที่ visible แล้วแต่ยังจาง และ error ของ CORS ที่ต้นเหตุคือ 500 จาก Pydantic',
   ],
 ]);
-written(financialSoftwareGenai, 'chapter-7-1/', { dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-7-2/', { dateISO: '2026-12-10', readingMinutes: 4, videos: [] });
-written(financialSoftwareGenai, 'chapter-7-3/', { dateISO: '2026-12-10', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-7-4/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
-written(financialSoftwareGenai, 'chapter-7-5/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
-written(financialSoftwareGenai, 'chapter-7-6/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-7-1/', { dateISO: '2026-12-10', readingMinutes: 5, videos: [{ local: 'reads-video/financial-software-genai/chapter-7-1-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-7-2/', { dateISO: '2026-12-10', readingMinutes: 4, videos: [{ local: 'reads-video/financial-software-genai/chapter-7-2-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-7-3/', { dateISO: '2026-12-10', readingMinutes: 5, videos: [{ local: 'reads-video/financial-software-genai/chapter-7-3-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-7-4/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-7-4-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-7-5/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-7-5-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-7-6/', { dateISO: '2026-12-10', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-7-6-1.mp4', unchecked: true }] });
 // บทที่ 8 แตกห้าตอน: 8.1 = ต้นบทถึง 8.3.4 p.239-247 (คำขอหลัง MVP, Gantt, error/exception/warning, ไฟล์ผิดสามระดับ, เก็บกวาดไวยากรณ์),
 // 8.2 = 8.4-8.5.3 p.247-256 (ENUM กับตารางรหัส, truncate, ทางแก้, TDD, ทางเดินในตัวแกะ, Pydantic), 8.3 = 8.6-8.6.1 p.256-263 (LEFT JOIN, API, exclude_none, ลำดับ route, บรรทัดต้นเหตุ),
 // 8.4 = 8.7-8.7.2 p.263-269 (หน้า Exceptions, valueGetter, ไอคอนเตือน), 8.5 = 8.8-Summary p.269-280 (component, สถิติ batch, Application, Grid)
@@ -4262,11 +4262,11 @@ splitChapter(financialSoftwareGenai, 8, [
     'component เดียวใช้สองหน้า กล่องสถิติที่สลับรหัส 22 กับ 27 จนเทสต์ของเล่มเองตก คอลัมน์ Application และ Grid ของ MUI 9 ที่ใช้ size แทน xs',
   ],
 ]);
-written(financialSoftwareGenai, 'chapter-8-1/', { dateISO: '2026-12-11', readingMinutes: 8, videos: [] });
-written(financialSoftwareGenai, 'chapter-8-2/', { dateISO: '2026-12-11', readingMinutes: 7, videos: [] });
-written(financialSoftwareGenai, 'chapter-8-3/', { dateISO: '2026-12-11', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-8-4/', { dateISO: '2026-12-11', readingMinutes: 4, videos: [] });
-written(financialSoftwareGenai, 'chapter-8-5/', { dateISO: '2026-12-11', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-8-1/', { dateISO: '2026-12-11', readingMinutes: 8, videos: [{ local: 'reads-video/financial-software-genai/chapter-8-1-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-8-2/', { dateISO: '2026-12-11', readingMinutes: 7, videos: [{ local: 'reads-video/financial-software-genai/chapter-8-2-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-8-3/', { dateISO: '2026-12-11', readingMinutes: 5, videos: [{ local: 'reads-video/financial-software-genai/chapter-8-3-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-8-4/', { dateISO: '2026-12-11', readingMinutes: 4, videos: [{ local: 'reads-video/financial-software-genai/chapter-8-4-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-8-5/', { dateISO: '2026-12-11', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-8-5-1.mp4', unchecked: true }] });
 // บทที่ 9 แตกสี่ตอน: 9.1 = ต้นบทถึง 9.2.2 p.281-291 (Gantt, ฉาก Sally Saver, GET กับ log, regex สองตัว, ILIKE),
 // 9.2 = 9.2.3-9.2.4 p.291-296 (หน้าค้นหา, getRowId, ลิงก์ batch, Playwright กับปุ่มที่ไม่มี id),
 // 9.3 = 9.3-9.4 p.297-303 (ตาราง audit_log, เทสต์ AnyUrl, middleware, decorator, ตัวจดที่ทำให้คำขอพัง), 9.4 = 9.5-Summary p.303-310 (หน้า Audit Log, /32, modal, router)
@@ -4289,10 +4289,10 @@ splitChapter(financialSoftwareGenai, 9, [
     'ตาราง audit บน DataGrid, ชื่อช่องที่ตรงกับ API, CIDR และ /32 ที่เพิ่งโผล่ตอนออกจาก API, กล่องรายละเอียดของแถว และ router ของ audit',
   ],
 ]);
-written(financialSoftwareGenai, 'chapter-9-1/', { dateISO: '2026-12-12', readingMinutes: 9, videos: [] });
-written(financialSoftwareGenai, 'chapter-9-2/', { dateISO: '2026-12-12', readingMinutes: 6, videos: [] });
-written(financialSoftwareGenai, 'chapter-9-3/', { dateISO: '2026-12-12', readingMinutes: 7, videos: [] });
-written(financialSoftwareGenai, 'chapter-9-4/', { dateISO: '2026-12-12', readingMinutes: 7, videos: [] });
+written(financialSoftwareGenai, 'chapter-9-1/', { dateISO: '2026-12-12', readingMinutes: 9, videos: [{ local: 'reads-video/financial-software-genai/chapter-9-1-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-9-2/', { dateISO: '2026-12-12', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-9-2-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-9-3/', { dateISO: '2026-12-12', readingMinutes: 7, videos: [{ local: 'reads-video/financial-software-genai/chapter-9-3-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-9-4/', { dateISO: '2026-12-12', readingMinutes: 7, videos: [{ local: 'reads-video/financial-software-genai/chapter-9-4-1.mp4', unchecked: true }] });
 // บทที่ 10 แตกหกตอน: 10.1 = ต้นบทถึง 10.2.2 p.311-319 (ลูกค้าบริษัท, blocker, ตารางบริษัท ENUM ที่อยู่ เบอร์, ข้อมูลปลอม, listing 10.8 ที่รันไม่ผ่าน),
 // 10.2 = 10.2.3-10.2.4 p.319-326 (Testcontainers, ชื่อตารางที่ไม่ตรงกัน, API รายชื่อ, regex ของโลโก้, หน้ารายการ), 10.3 = 10.3-10.4 p.326-333 (หน้า dashboard,
 // ไฟล์ ACH ของบริษัท, ชื่อยาวเกิน 16, แถวที่เป็นผลคูณ, JSON_AGG), 10.4 = 10.5 p.333-337 (batch ล่าสุดเป็นการค้นหา, ชื่อที่ตกทาง UUID, LPAD),
@@ -4324,12 +4324,12 @@ splitChapter(financialSoftwareGenai, 10, [
     'เพดานเดบิตเครดิต ตรวจที่ batch control จนได้ exception ทุก batch ยอดต่อวันที่ไม่มีวันที่ใน query สีแดงเขียว และ modal ที่บอกบริษัทกับทางแก้',
   ],
 ]);
-written(financialSoftwareGenai, 'chapter-10-1/', { dateISO: '2026-12-12', readingMinutes: 6, videos: [] });
-written(financialSoftwareGenai, 'chapter-10-2/', { dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-10-3/', { dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-10-4/', { dateISO: '2026-12-12', readingMinutes: 4, videos: [] });
-written(financialSoftwareGenai, 'chapter-10-5/', { dateISO: '2026-12-12', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-10-6/', { dateISO: '2026-12-12', readingMinutes: 7, videos: [] });
+written(financialSoftwareGenai, 'chapter-10-1/', { dateISO: '2026-12-12', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-10-1-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-10-2/', { dateISO: '2026-12-12', readingMinutes: 5, videos: [{ local: 'reads-video/financial-software-genai/chapter-10-2-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-10-3/', { dateISO: '2026-12-12', readingMinutes: 5, videos: [{ local: 'reads-video/financial-software-genai/chapter-10-3-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-10-4/', { dateISO: '2026-12-12', readingMinutes: 4, videos: [{ local: 'reads-video/financial-software-genai/chapter-10-4-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-10-5/', { dateISO: '2026-12-12', readingMinutes: 5, videos: [{ local: 'reads-video/financial-software-genai/chapter-10-5-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-10-6/', { dateISO: '2026-12-12', readingMinutes: 7, videos: [{ local: 'reads-video/financial-software-genai/chapter-10-6-1.mp4', unchecked: true }] });
 // บทที่ 11 แตกหกตอน: 11.1 = ต้นบทถึง 11.3 p.355-361 (sprint สุดท้าย, batch ของขวัญ 1 ดอลลาร์, addenda 710-716, batch header 104 ตัว),
 // 11.2 = 11.3.1-11.4 p.361-367 (เก้าตาราง, ชื่อตาราง, ตัวคั่นในช่องกว้างคงที่, เทสต์ 712 ที่ล้มสองรอบ), 11.3 = 11.5 p.367-375 (regression test, batch_type,
 // CCD ที่ถูกปฏิเสธ, addenda ผิดลำดับ), 11.4 = 11.6-11.7.1 p.375-379 (batch IAT บนหน้าไฟล์, LPAD ของเลขบัญชี, OFAC กับรายชื่อปลอม),
@@ -4361,12 +4361,12 @@ splitChapter(financialSoftwareGenai, 11, [
     'เทสต์ที่ต้องได้สามแถว endpoint ที่คืน list ว่างก่อน DataGrid ที่มีลิงก์และเครื่องหมายถูก หน้าจอมือถือ และสามเรื่องที่ทำให้ยังใช้จริงไม่ได้',
   ],
 ]);
-written(financialSoftwareGenai, 'chapter-11-1/', { dateISO: '2026-12-18', readingMinutes: 4, videos: [] });
-written(financialSoftwareGenai, 'chapter-11-2/', { dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-11-3/', { dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-11-4/', { dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-11-5/', { dateISO: '2026-12-18', readingMinutes: 5, videos: [] });
-written(financialSoftwareGenai, 'chapter-11-6/', { dateISO: '2026-12-18', readingMinutes: 6, videos: [] });
+written(financialSoftwareGenai, 'chapter-11-1/', { dateISO: '2026-12-18', readingMinutes: 4, videos: [{ local: 'reads-video/financial-software-genai/chapter-11-1-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-11-2/', { dateISO: '2026-12-18', readingMinutes: 5, videos: [{ local: 'reads-video/financial-software-genai/chapter-11-2-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-11-3/', { dateISO: '2026-12-18', readingMinutes: 5, videos: [{ local: 'reads-video/financial-software-genai/chapter-11-3-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-11-4/', { dateISO: '2026-12-18', readingMinutes: 5, videos: [{ local: 'reads-video/financial-software-genai/chapter-11-4-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-11-5/', { dateISO: '2026-12-18', readingMinutes: 5, videos: [{ local: 'reads-video/financial-software-genai/chapter-11-5-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-11-6/', { dateISO: '2026-12-18', readingMinutes: 6, videos: [{ local: 'reads-video/financial-software-genai/chapter-11-6-1.mp4', unchecked: true }] });
 // บทที่ 12 (p.393-403 บทสุดท้ายของเล่ม) แตกสองตอน (ตอนสุดท้ายของเล่ม): 12.1 = ต้นบทถึง 12.2.5 p.393-398 (แผนที่ระบบ, asynchronous กับสถานะของไฟล์, ORM, API ที่ขาด, GraphQL,
 // Docker, multitenant สองทาง, CI/CD, เทสต์, เปลี่ยนฐานข้อมูล), 12.2 = 12.3-Summary p.398-403 (กราฟข้ามเวลา, ฟอร์ม, dashboard สามขั้น, มือถือ, บัญชี, origination กับ return, Positive Pay, ค่าธรรมเนียม, ปิดเล่ม)
 // บทนี้ไม่มีโค้ด ไม่ได้รันอะไรเพิ่ม ตัวเลขที่ชี้กลับเป็นผลที่รันไว้ในตอนก่อน ภาพทั้งหมดวาดเอง
@@ -4380,8 +4380,8 @@ splitChapter(financialSoftwareGenai, 12, [
     'กราฟที่ดูข้ามเวลา dashboard ที่ผู้ใช้จัดเองสามขั้น บัญชีที่ลงซ้ำแล้วต้องย้อนสามขั้น ส่งไฟล์ออกกับรายการที่ถูกตีกลับ Positive Pay และแผนที่ทั้งเล่มจากตอนที่ 1 ถึง 57',
   ],
 ]);
-written(financialSoftwareGenai, 'chapter-12-1/', { dateISO: '2026-12-18', readingMinutes: 9, videos: [] });
-written(financialSoftwareGenai, 'chapter-12-2/', { dateISO: '2026-12-18', readingMinutes: 9, videos: [] });
+written(financialSoftwareGenai, 'chapter-12-1/', { dateISO: '2026-12-18', readingMinutes: 9, videos: [{ local: 'reads-video/financial-software-genai/chapter-12-1-1.mp4', unchecked: true }] });
+written(financialSoftwareGenai, 'chapter-12-2/', { dateISO: '2026-12-18', readingMinutes: 9, videos: [{ local: 'reads-video/financial-software-genai/chapter-12-2-1.mp4', unchecked: true }] });
 
 const fightFraud = chapterEpisodes('fight-fraud', FIGHT_FRAUD_CHAPTERS);
 // FRAUD-CHAPTERS (writers add splitChapter/written lines for their chapter here, in chapter order)
